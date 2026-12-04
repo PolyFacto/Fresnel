@@ -44,3 +44,16 @@ jobs:
         run: cargo build --workspace --all-targets --locked
       - name: Test
         run: cargo test --workspace --locked
+
+  # Runs the tests of the crates that hold unsafe code under Miri, which detects undefined
+  # behaviour (see .github/conventions/rust.md). Miri only exists on nightly.
+  miri:
+    name: Miri
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install toolchain
+        run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+      - uses: Swatinem/rust-cache@v2
+      - name: Test under Miri
+        run: cargo +nightly miri test -p fresnel_jobs --locked
