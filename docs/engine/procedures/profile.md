@@ -21,6 +21,7 @@ A crate of the engine depends on `fresnel_profile` and marks its work with:
 | Item                                     | Use                                                                      |
 |------------------------------------------|--------------------------------------------------------------------------|
 | `fresnel_profile::zone!("name")`         | Measures a zone, from this line to the end of the enclosing block        |
+| `fresnel_profile::zone_named(name)`      | Measures a zone named at run time, until the guard it returns is dropped |
 | `fresnel_profile::mark_frame()`          | Marks the end of a frame, once per frame, on the thread that drives them |
 | `fresnel_profile::set_thread_name(name)` | Names the calling thread, once, at its start                             |
 
@@ -30,6 +31,8 @@ fn update(world: &mut World) {
     // ...
 }
 ```
+
+`zone_named` is for names known only at run time, such as the systems of the ECS: Tracy copies the name each time, so `zone!` is the cheaper choice for a literal.
 
 A zone measures a piece of work: a system, a job, a pass. It is not placed inside a loop over entities, tiles or pixels: when profiling is enabled, each zone costs a few nanoseconds.
 
