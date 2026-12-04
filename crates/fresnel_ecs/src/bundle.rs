@@ -38,7 +38,9 @@ pub(crate) mod sealed {
 
         /// Pushes the components of the bundle to their columns in `archetype`, which has
         /// exactly these components.
-        fn push(self, components: &Components, archetype: &mut Archetype);
+        ///
+        /// `ids` yields the identifiers `register` gave, in the same order.
+        fn push(self, ids: &mut std::slice::Iter<'_, ComponentId>, archetype: &mut Archetype);
     }
 }
 
@@ -47,16 +49,18 @@ impl<C: Component> sealed::BundleImpl for C {
         ids.push(components.register::<C>());
     }
 
-    fn push(self, components: &Components, archetype: &mut Archetype) {
-        let id = components.id::<C>().expect("the bundle was registered");
-        typed_mut::<C>(archetype.component_column_mut(id)).push(self);
+    fn push(self, ids: &mut std::slice::Iter<'_, ComponentId>, archetype: &mut Archetype) {
+        let id = ids
+            .next()
+            .expect("`register` gave one identifier per component");
+        typed_mut::<C>(archetype.component_column_mut(*id)).push(self);
     }
 }
 
 impl sealed::BundleImpl for () {
     fn register(_components: &mut Components, _ids: &mut Vec<ComponentId>) {}
 
-    fn push(self, _components: &Components, _archetype: &mut Archetype) {}
+    fn push(self, _ids: &mut std::slice::Iter<'_, ComponentId>, _archetype: &mut Archetype) {}
 }
 
 /// Implements [`Bundle`] for the tuple of the given bundles, each named by a type and a binding.
@@ -67,9 +71,13 @@ macro_rules! impl_bundle {
                 $($bundle::register(components, ids);)+
             }
 
-            fn push(self, components: &Components, archetype: &mut Archetype) {
+            fn push(
+                self,
+                ids: &mut std::slice::Iter<'_, ComponentId>,
+                archetype: &mut Archetype,
+            ) {
                 let ($($value,)+) = self;
-                $($value.push(components, archetype);)+
+                $($value.push(ids, archetype);)+
             }
         }
     };

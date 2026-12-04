@@ -56,13 +56,19 @@ fn reused_indices_get_a_new_generation() {
 }
 
 #[test]
-fn handles_of_another_world_are_not_alive() {
+fn handles_to_a_free_index_are_not_alive() {
+    // A handle of another world can name a free index of this one with its current generation:
+    // the index being free is what makes it dead.
     let mut first = World::new();
-    let mut second = World::new();
+    let despawned = first.spawn(());
+    first.despawn(despawned);
     let entity = first.spawn(());
+
+    let mut second = World::new();
     let other = second.spawn(());
     second.despawn(other);
 
+    assert_eq!((entity.index(), entity.generation()), (other.index(), 1));
     assert!(!second.contains(entity));
     assert!(!second.despawn(entity));
 }

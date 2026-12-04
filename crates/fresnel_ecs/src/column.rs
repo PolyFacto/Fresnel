@@ -27,7 +27,7 @@ pub trait Column: Any + Send + Sync {
 
 impl<T: Send + Sync + 'static> Column for Vec<T> {
     fn swap_remove(&mut self, row: usize) {
-        Vec::swap_remove(self, row);
+        drop(Vec::swap_remove(self, row));
     }
 
     fn move_row(&mut self, row: usize, dst: &mut dyn Column) {

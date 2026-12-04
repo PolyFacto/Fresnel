@@ -31,7 +31,7 @@ let marker = world.spawn(());
 world.despawn(marker);
 ```
 
-An `Entity` is a handle: an index and a generation. Once its entity is despawned, the handle stays harmless: `contains` returns `false`, and `get`, `remove` and `despawn` return nothing, even after a new entity reuses the index. Handles are only meaningful for the world that made them.
+An `Entity` is a handle: an index and a generation. Once its entity is despawned, the handle stays harmless, even after a new entity reuses the index: `contains` and `despawn` return `false`, `get`, `get_mut` and `remove` return `None`, and `insert` panics. Handles are only meaningful for the world that made them.
 
 ## 3. Add, remove and read components
 
@@ -43,6 +43,8 @@ An `Entity` is a handle: an index and a generation. Once its entity is despawned
 | `get_mut::<C>(entity)` | Writes the `C` of the entity                                        |
 
 `insert` panics if the entity is not alive; the other methods return `None`.
+
+If the drop of a component panics while its entity is despawned, the entity is despawned and its other components are dropped all the same, then the panic goes on: the world stays consistent.
 
 The entities that have the same set of components share an archetype, which stores each component in its own contiguous array. Adding or removing a component moves the entity to another archetype: each of its components is moved once. This is cheap for one entity, but not meant to happen to many entities every tick: a state that changes often is a field of a component, not the presence of a component.
 

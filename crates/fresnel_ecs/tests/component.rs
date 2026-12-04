@@ -160,6 +160,38 @@ fn components_are_dropped_once() {
     );
 }
 
+/// Panics when dropped, if its flag is set.
+struct Bomb(bool);
+impl Component for Bomb {}
+
+impl Drop for Bomb {
+    fn drop(&mut self) {
+        assert!(!self.0, "the bomb went off");
+    }
+}
+
+#[test]
+fn a_panicking_drop_leaves_the_world_consistent() {
+    let mut world = World::new();
+    let exploding = world.spawn((Position(0), Bomb(true), Velocity(0)));
+    let other = world.spawn((Position(1), Bomb(false), Velocity(1)));
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        world.despawn(exploding);
+    }));
+
+    assert!(result.is_err(), "the panic of the drop is resumed");
+    assert!(!world.contains(exploding));
+    assert_eq!(world.len(), 1);
+    assert_eq!(world.get::<Position>(other), Some(&Position(1)));
+    assert_eq!(world.get::<Velocity>(other), Some(&Velocity(1)));
+    let visited: Vec<_> = world
+        .query::<(fresnel_ecs::Entity, &Position, &Velocity)>()
+        .map(|(entity, position, velocity)| (entity, position.0, velocity.0))
+        .collect();
+    assert_eq!(visited, vec![(other, 1, 1)]);
+}
+
 /// Spawns, despawns, inserts and removes at random, and checks the world against a plain model
 /// after each step.
 #[test]

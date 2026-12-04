@@ -61,7 +61,7 @@ impl Components {
         })
     }
 
-    /// The identifier of `C`, or `None` if no entity of the world ever had a `C`.
+    /// The identifier of `C`, or `None` if `C` was never registered: no archetype has it.
     pub(crate) fn id<C: Component>(&self) -> Option<ComponentId> {
         self.ids.get(&TypeId::of::<C>()).copied()
     }

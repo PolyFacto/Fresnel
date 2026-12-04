@@ -18,8 +18,11 @@ pub struct World {
     components: Components,
     archetypes: Archetypes,
     resources: Resources,
-    /// The components of the bundle being spawned, reused between spawns.
+    /// The components of the bundle being spawned, in the order of the bundle, reused between
+    /// spawns.
     bundle_ids: Vec<ComponentId>,
+    /// The same components, sorted, reused between spawns.
+    sorted_ids: Vec<ComponentId>,
 }
 
 impl Default for World {
@@ -39,6 +42,7 @@ impl World {
             components,
             resources: Resources::default(),
             bundle_ids: Vec::new(),
+            sorted_ids: Vec::new(),
         }
     }
 
@@ -58,32 +62,43 @@ impl World {
     ///
     /// # Panics
     ///
-    /// Panics if `bundle` holds a component type twice.
+    /// Panics if `bundle` holds a component type twice, or if the world already holds 2^32 - 1
+    /// entities.
     pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Entity {
         self.bundle_ids.clear();
         B::register(&mut self.components, &mut self.bundle_ids);
-        self.bundle_ids.sort_unstable();
-        if let Some(pair) = self.bundle_ids.windows(2).find(|pair| pair[0] == pair[1]) {
+        self.sorted_ids.clone_from(&self.bundle_ids);
+        self.sorted_ids.sort_unstable();
+        if let Some(pair) = self.sorted_ids.windows(2).find(|pair| pair[0] == pair[1]) {
             panic!("a bundle holds `{}` twice", self.components.name(pair[0]));
         }
         let index = self
             .archetypes
-            .get_or_create(&self.bundle_ids, &self.components);
+            .get_or_create(&self.sorted_ids, &self.components);
         let archetype = self.archetypes.get_mut(index);
         let entity = self.entities.alloc(Location::new(index, archetype.len()));
         archetype.push_entity(entity);
-        bundle.push(&self.components, archetype);
+        bundle.push(&mut self.bundle_ids.iter(), archetype);
         entity
     }
 
     /// Removes `entity` and drops its components, and returns whether it was alive.
+    ///
+    /// # Panics
+    ///
+    /// Resumes the panic of the drop of a component, if one panics. The entity is despawned and
+    /// its other components are dropped all the same, so the world stays consistent.
     pub fn despawn(&mut self, entity: Entity) -> bool {
         let Some(location) = self.entities.free(entity) else {
             return false;
         };
         let archetype = self.archetypes.get_mut(location.archetype());
-        if let Some(moved) = archetype.swap_remove(location.row()) {
+        let (moved, panic) = archetype.swap_remove(location.row());
+        if let Some(moved) = moved {
             self.entities.set_location(moved, location);
+        }
+        if let Some(payload) = panic {
+            std::panic::resume_unwind(payload);
         }
         true
     }
@@ -99,7 +114,8 @@ impl World {
     ///
     /// # Panics
     ///
-    /// Panics if `entity` is not alive.
+    /// Panics if `entity` is not alive, or if 2^32 - 1 entities already have the same components
+    /// as `entity` and `component`.
     pub fn insert<C: Component>(&mut self, entity: Entity, component: C) -> Option<C> {
         let location = self
             .entities
@@ -113,12 +129,10 @@ impl World {
             return Some(std::mem::replace(&mut column[location.row()], component));
         }
         let dst = self.archetypes.with(src, id, &self.components);
-        let (row, moved) = self.archetypes.move_row(src, dst, location.row());
+        let new_location = Location::new(dst, self.archetypes.get(dst).len());
+        let moved = self.archetypes.move_row(src, dst, location.row());
         typed_mut::<C>(self.archetypes.get_mut(dst).component_column_mut(id)).push(component);
-        self.entities.set_location(entity, Location::new(dst, row));
-        if let Some(moved) = moved {
-            self.entities.set_location(moved, location);
-        }
+        self.relocate(entity, location, new_location, moved);
         None
     }
 
@@ -133,14 +147,21 @@ impl World {
             .get(src)
             .column_index(ColumnKey::Component(id))?;
         let dst = self.archetypes.without(src, id, &self.components);
+        let new_location = Location::new(dst, self.archetypes.get(dst).len());
         let column = typed_mut::<C>(self.archetypes.get_mut(src).column_mut(index));
         let component = column.swap_remove(location.row());
-        let (row, moved) = self.archetypes.move_row(src, dst, location.row());
-        self.entities.set_location(entity, Location::new(dst, row));
-        if let Some(moved) = moved {
-            self.entities.set_location(moved, location);
-        }
+        let moved = self.archetypes.move_row(src, dst, location.row());
+        self.relocate(entity, location, new_location, moved);
         Some(component)
+    }
+
+    /// Records that `entity` moved from `old` to `new`, and that `moved`, if any, took its place
+    /// at `old`.
+    fn relocate(&mut self, entity: Entity, old: Location, new: Location, moved: Option<Entity>) {
+        self.entities.set_location(entity, new);
+        if let Some(moved) = moved {
+            self.entities.set_location(moved, old);
+        }
     }
 
     /// The component `C` of `entity`, or `None` if `entity` is not alive or has no `C`.

@@ -1,7 +1,9 @@
 //! Archetypes: the tables that store the entities sharing the same set of components, with one
 //! contiguous column per component.
 
+use std::any::Any;
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::column::{Column, new_column, typed};
 use crate::component::{ComponentId, Components};
@@ -20,6 +22,10 @@ pub enum ColumnKey {
 
 /// The index of the column of the entities, before the columns of the components.
 const ENTITIES_COLUMN: usize = 0;
+
+/// The index of the column of the first component: component `i` of an archetype is stored in
+/// column `FIRST_COMPONENT_COLUMN + i`.
+const FIRST_COMPONENT_COLUMN: usize = ENTITIES_COLUMN + 1;
 
 /// The entities that have exactly the same set of components, stored as Structure of Arrays.
 ///
@@ -68,7 +74,7 @@ impl Archetype {
                 .components
                 .binary_search(&id)
                 .ok()
-                .map(|index| index + 1),
+                .map(|index| FIRST_COMPONENT_COLUMN + index),
         }
     }
 
@@ -108,12 +114,32 @@ impl Archetype {
         row
     }
 
-    /// Drops the values at `row`, and returns the entity moved into its place, if any.
-    pub(crate) fn swap_remove(&mut self, row: usize) -> Option<Entity> {
-        for column in &mut self.columns {
-            column.swap_remove(row);
+    /// The column key of the column at `index`.
+    fn column_key(&self, index: usize) -> ColumnKey {
+        match index.checked_sub(FIRST_COMPONENT_COLUMN) {
+            Some(component) => ColumnKey::Component(self.components[component]),
+            None => ColumnKey::Entities,
         }
-        self.entities().get(row).copied()
+    }
+
+    /// Drops the values at `row`, and returns the entity moved into its place, if any, and the
+    /// payload of the first panic of a drop, if any.
+    ///
+    /// The row is removed from every column even if a drop panics, so that the columns stay
+    /// aligned: the caller updates the location of the moved entity, then resumes the panic.
+    pub(crate) fn swap_remove(
+        &mut self,
+        row: usize,
+    ) -> (Option<Entity>, Option<Box<dyn Any + Send>>) {
+        let mut panic = None;
+        for column in &mut self.columns {
+            // The column is consistent again once `swap_remove` returns or unwinds: the value is
+            // out of it before it is dropped.
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| column.swap_remove(row))) {
+                panic.get_or_insert(payload);
+            }
+        }
+        (self.entities().get(row).copied(), panic)
     }
 }
 
@@ -208,8 +234,8 @@ impl Archetypes {
         dst
     }
 
-    /// Moves the row `row` of `src` to a new row of `dst`, and returns the index of the new row
-    /// and the entity moved into the place of the old one, if any.
+    /// Moves the row `row` of `src` to a new row at the end of `dst`, and returns the entity moved
+    /// into the place of the old one, if any.
     ///
     /// Only the columns that `dst` also has are moved. Every other column of `src` must have had
     /// its value at `row` removed already, and the caller pushes a value to every column of `dst`
@@ -218,26 +244,16 @@ impl Archetypes {
     /// # Panics
     ///
     /// Panics if `src` and `dst` are the same archetype.
-    pub(crate) fn move_row(
-        &mut self,
-        src: usize,
-        dst: usize,
-        row: usize,
-    ) -> (usize, Option<Entity>) {
+    pub(crate) fn move_row(&mut self, src: usize, dst: usize, row: usize) -> Option<Entity> {
         let [src, dst] = self
             .archetypes
             .get_disjoint_mut([src, dst])
             .expect("an entity moves between two different archetypes");
-        let new_row = dst.len();
-        for (index, column) in src.columns.iter_mut().enumerate() {
-            let key = match index {
-                ENTITIES_COLUMN => ColumnKey::Entities,
-                _ => ColumnKey::Component(src.components[index - 1]),
-            };
-            if let Some(dst_index) = dst.column_index(key) {
-                column.move_row(row, dst.column_mut(dst_index));
+        for index in 0..src.columns.len() {
+            if let Some(dst_index) = dst.column_index(src.column_key(index)) {
+                src.columns[index].move_row(row, dst.column_mut(dst_index));
             }
         }
-        (new_row, src.entities().get(row).copied())
+        src.entities().get(row).copied()
     }
 }
