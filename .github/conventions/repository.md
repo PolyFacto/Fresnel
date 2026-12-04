@@ -4,11 +4,13 @@ This document describes the layout of the repository: what each top-level folder
 
 ## Top-level folders
 
-| Folder     | Purpose                                                                                                           |
-|------------|-------------------------------------------------------------------------------------------------------------------|
-| `.claude/` | Claude Code project settings, shared by everyone who works on the project with Claude                             |
-| `.github/` | GitHub configuration and the rules of the whole project                                                           |
-| `docs/`    | Documentation specific to a part of the project, organised as described in [`documentation.md`](documentation.md) |
+| Folder     | Purpose                                                                                                            |
+|------------|--------------------------------------------------------------------------------------------------------------------|
+| `.claude/` | Claude Code project settings, shared by everyone who works on the project with Claude                              |
+| `.github/` | GitHub configuration and the rules of the whole project                                                            |
+| `crates/`  | The Rust crates of the Cargo workspace, one `fresnel_<module>` folder per engine module (see [`rust.md`](rust.md)) |
+| `docs/`    | Documentation specific to a part of the project, organised as described in [`documentation.md`](documentation.md)  |
+| `target/`  | Local build output of Cargo. It is never committed: `.gitignore` lists it                                          |
 
 The other top-level folders are specific to the project, for example the source code or the local build output. Each one is added to this table along with its purpose, following the "Who decides" rules in [`task.md`](../procedures/task.md).
 
@@ -38,11 +40,20 @@ Claude Code also creates `.claude/settings.local.json` for the personal settings
 
 The root only holds files that tools or readers expect to find there: [`CLAUDE.md`](../../CLAUDE.md), [`README.md`](../../README.md), [`CHANGELOG.md`](../../CHANGELOG.md) (see [`version.md`](version.md)), `.editorconfig`, `.gitattributes` and `.gitignore`.
 
+The Rust toolchain also expects these files at the root:
+
+| File                  | Purpose                                                                                                                                            |
+|-----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Cargo.toml`          | Manifest of the Cargo workspace: its members, the version of the project (see [`version.md`](version.md)) and the lints (see [`rust.md`](rust.md)) |
+| `Cargo.lock`          | Exact versions of every dependency, committed so that every build uses the same ones                                                               |
+| `rust-toolchain.toml` | The pinned version of Rust and its components (see [`rust.md`](rust.md))                                                                           |
+
 ## Where a new file goes
 
 - A rule that applies to the whole project goes in `.github/conventions/`.
 - A step-by-step procedure that applies to the whole project goes in `.github/procedures/`.
 - Documentation about one part of the project goes in `docs/`, following [`documentation.md`](documentation.md).
+- Rust code goes in its crate in `crates/`.
 - GitHub configuration goes in `.github/`.
 - Claude Code configuration shared by the project goes in `.claude/`.
 - Generated files (builds, caches) are never committed: they are listed in `.gitignore`.

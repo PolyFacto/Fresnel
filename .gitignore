@@ -1,2 +1,5 @@
 # Generated files (builds, caches) specific to the project.
 # See .github/conventions/repository.md.
+
+# Cargo build output.
+/target/
