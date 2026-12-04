@@ -1,0 +1,16 @@
+[package]
+name = "fresnel_log"
+description = "Log files and crash reports of the Fresnel engine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Formats the UTC dates of the log files and of the crash reports.
+humantime = "2.4.0"
+# The logging facade: the dependencies that log through it, such as wgpu, write to the same file.
+log = { version = "0.4.35", features = ["std"] }
+
+[lints]
+workspace = true
