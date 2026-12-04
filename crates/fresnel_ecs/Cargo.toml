@@ -1,0 +1,12 @@
+[package]
+name = "fresnel_ecs"
+description = "Entity Component System of the Fresnel engine, with Structure of Arrays storage."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
