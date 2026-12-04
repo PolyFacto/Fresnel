@@ -82,6 +82,8 @@ Sprites are pre-rendered from 3D models. One render can give the colour, the nor
 
 - An engine editor built with egui. egui is used by the editor only, never in games.
 - A real UI editor for the in-game UI. The in-game UI has its own runtime UI system.
+- A localisation tool in the editor, to manage the texts of the games and their translations.
+- The interface of the editor is itself localised, with Fluent, like the games.
 
 ### Profiling
 
@@ -89,7 +91,7 @@ Sprites are pre-rendered from 3D models. One render can give the colour, the nor
 
 ### Localisation
 
-[Fluent](https://projectfluent.org/), which handles grammatical features such as plurals and genders.
+[Fluent](https://projectfluent.org/), which handles grammatical features such as plurals and genders. It localises both the games and the editor.
 
 ### Performance
 
@@ -117,24 +119,24 @@ Each module is one crate of the Cargo workspace, in `crates/` (see [`rust.md`](.
 | `fresnel_script`    | Optional Lua scripting                                                                                                                                | `ecs`, `assets`                |
 | `fresnel_ui`        | Runtime UI of the games, text rendering included                                                                                                      | `render`, `platform`, `assets` |
 | `fresnel_save`      | Save files of the game state, written with the serialisation of the ECS, synced to Steam Cloud                                                        | `ecs`, `steam`                 |
-| `fresnel_locale`    | Localisation with Fluent                                                                                                                              | `assets`                       |
+| `fresnel_locale`    | Localisation with Fluent, for the games and the editor                                                                                                | `assets`                       |
 | `fresnel_path`      | Pathfinding, optional, built when a game needs it                                                                                                     | `ecs`, `physics`               |
 | `fresnel_engine`    | The crate games depend on: game loop that drives the ticks at a fixed rate and interpolates rendering between them, and the public API of the modules | every runtime crate            |
-| `fresnel_editor`    | Engine editor built with egui, UI editor included. Never shipped in a game                                                                            | `engine`                       |
+| `fresnel_editor`    | Engine editor built with egui, UI editor and localisation tool included, its interface localised. Never shipped in a game                             | `engine`                       |
 
 ## Roadmap
 
 The modules are built in the order of the phases below. Each phase ends with something that runs. The `fresnel_engine` crate is created in phase 2 and grows with each module that follows.
 
-| Phase | Name               | Modules                                                                                                                         | Done when                                                        |
-|-------|--------------------|---------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------|
-| 1     | Foundations        | `fresnel_math`, `fresnel_profile`, `fresnel_jobs`, `fresnel_ecs`                                                                | Systems run in parallel on the ECS one tick at a time, profiled  |
-| 2     | First image        | `fresnel_platform`, `fresnel_assets`, `fresnel_render` (sprites, depth, transparency), `fresnel_engine`                         | A sprite moves on an isometric grid, driven by the input         |
-| 3     | Gameplay           | `fresnel_physics`, `fresnel_anim`, `fresnel_audio`                                                                              | An animated character walks, jumps and collides, with sound      |
-| 4     | Networking         | `fresnel_steam` (Steam Networking Sockets), `fresnel_net`                                                                       | Two players move in the same world, with prediction              |
-| 5     | Advanced rendering | `fresnel_render` (normal maps, lights, shadows), `fresnel_particles`                                                            | A scene is lit by dynamic lights casting shadows, with particles |
-| 6     | Content and tools  | `fresnel_script`, `fresnel_ui`, `fresnel_editor` (UI editor included)                                                           | A level and its UI are made in the editor and played             |
-| 7     | Game services      | `fresnel_save`, `fresnel_locale`, `fresnel_steam` (achievements, Steam Cloud, Steam Input), `fresnel_path` when a game needs it | A game saves, syncs to Steam Cloud and runs in several languages |
+| Phase | Name               | Modules                                                                                                       | Done when                                                                            |
+|-------|--------------------|---------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
+| 1     | Foundations        | `fresnel_math`, `fresnel_profile`, `fresnel_jobs`, `fresnel_ecs`                                              | Systems run in parallel on the ECS one tick at a time, profiled                      |
+| 2     | First image        | `fresnel_platform`, `fresnel_assets`, `fresnel_render` (sprites, depth, transparency), `fresnel_engine`       | A sprite moves on an isometric grid, driven by the input                             |
+| 3     | Gameplay           | `fresnel_physics`, `fresnel_anim`, `fresnel_audio`                                                            | An animated character walks, jumps and collides, with sound                          |
+| 4     | Networking         | `fresnel_steam` (Steam Networking Sockets), `fresnel_net`                                                     | Two players move in the same world, with prediction                                  |
+| 5     | Advanced rendering | `fresnel_render` (normal maps, lights, shadows), `fresnel_particles`                                          | A scene is lit by dynamic lights casting shadows, with particles                     |
+| 6     | Content and tools  | `fresnel_script`, `fresnel_ui`, `fresnel_locale`, `fresnel_editor` (UI editor and localisation tool included) | A level, its UI and its texts in several languages are made in the editor and played |
+| 7     | Game services      | `fresnel_save`, `fresnel_steam` (achievements, Steam Cloud, Steam Input), `fresnel_path` when a game needs it | A game saves, syncs to Steam Cloud and unlocks achievements                          |
 
 Networking comes early because the first game is multiplayer, and because it constrains the fixed tick and the snapshots of the ECS.
 
