@@ -48,14 +48,11 @@ impl IsoProjection {
         let half_tile_px = tile_size_px / 2.0;
         // The view direction is the one along which the screen position does not change: it is
         // orthogonal to the rows (half_w, -half_w, 0) and (half_h, half_h, -height) of the
-        // projection, and their cross product points towards the camera.
-        let towards_camera = Vec3::new(half_tile_px.x, -half_tile_px.x, 0.0)
-            .cross(Vec3::new(
-                half_tile_px.y,
-                half_tile_px.y,
-                -height_px_per_unit,
-            ))
-            .normalize();
+        // projection. Their cross product, (half_w * height, half_w * height, 2 * half_w *
+        // half_h), points towards the camera; it is divided by half_w, which keeps the direction
+        // and avoids multiplying the sizes together.
+        let towards_camera =
+            Vec3::new(height_px_per_unit, height_px_per_unit, tile_size_px.y).normalize();
         Self {
             half_tile_px,
             height_px_per_unit,
@@ -77,7 +74,8 @@ impl IsoProjection {
     /// Finds the world position at height `z` that projects to `screen`.
     ///
     /// A pixel covers a whole line of world positions: the height picks one of them. For
-    /// example, `z = 0` gives the point of the ground under the mouse.
+    /// example, `z = 0` gives the point of the ground under the mouse, once the position of the
+    /// cursor in the window has been brought back through the camera.
     #[inline]
     #[must_use]
     pub fn to_world(&self, screen: ScreenPos, z: f32) -> WorldPos {
