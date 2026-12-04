@@ -172,7 +172,7 @@ Any other use needs the user's agreement first.
 
 ### How it is tested
 
-The `unsafe` code is covered by tests that also run under [Miri](https://github.com/rust-lang/miri), which detects undefined behaviour. Miri is the only tool of the project that runs on nightly; the code itself still builds on stable. Miri cannot run FFI calls: tests that make them are skipped under Miri with `#[cfg_attr(miri, ignore)]`.
+The `unsafe` code is covered by tests that also run under [Miri](https://github.com/rust-lang/miri), which detects undefined behaviour. Miri is the only tool of the project that runs on nightly; the code itself still builds on stable. Miri cannot run FFI calls: tests that make them are skipped under Miri with `#[cfg_attr(miri, ignore)]`. The CI runs the tests of every crate that holds `unsafe` code under Miri: a crate that gains `unsafe` code is added to its Miri job in the same pull request.
 
 ## Performance
 

@@ -6,5 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+# Shows the workers and the jobs in Tracy.
+fresnel_profile = { path = "../fresnel_profile" }
+
 [lints]
 workspace = true
