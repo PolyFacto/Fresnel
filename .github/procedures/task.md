@@ -33,6 +33,8 @@ Create a branch from an up-to-date `main`, named following [`branch.md`](../conv
 
 Work toward the "Done when" conditions of the issue. They define when the task is finished: nothing less, and nothing more.
 
+When the work splits into independent parts, run them in parallel with subagents, following [`agent.md`](../conventions/agent.md).
+
 Commit following [`commit.md`](../conventions/commit.md). If something unrelated comes up along the way (a bug, an idea, a refactor), do not handle it here: report it to the user and propose a new issue for it following [`issue.md`](../conventions/issue.md), then carry on.
 
 If the task turns out to be bigger than expected, stop and propose a split to the user: what this branch will deliver, and new issues for the rest. Once the user agrees, update the current issue to cover only what this branch will deliver, and create the new issues.
@@ -45,7 +47,7 @@ Linking the pull request moves the issue's card to **In Progress** automatically
 
 ## 6. Review and merge
 
-Review following [`pull_request.md`](../conventions/pull_request.md). Once the user orders the merge, by typing `/merge` or in plain words, follow [`merge.md`](merge.md): it owns every step of the merge, from checking the "Done when" conditions of the issue to deleting the local branch.
+Review following [`pull_request.md`](../conventions/pull_request.md). A subagent can review the diff independently, following [`agent.md`](../conventions/agent.md). Once the user orders the merge, by typing `/merge` or in plain words, follow [`merge.md`](merge.md): it owns every step of the merge, from checking the "Done when" conditions of the issue to deleting the local branch.
 
 Merging closes the issue, and the project board moves its card to **Done** automatically.
 

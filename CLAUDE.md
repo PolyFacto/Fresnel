@@ -32,6 +32,7 @@ The rules of the whole project, in `.github/conventions/`:
 | [`version.md`](.github/conventions/version.md)              | Choosing a version number, or writing the changelog    |
 | [`documentation.md`](.github/conventions/documentation.md)  | Writing, editing or referencing a document             |
 | [`repository.md`](.github/conventions/repository.md)        | Adding a file or a folder to the repository            |
+| [`agent.md`](.github/conventions/agent.md)                  | Planning a task, or splitting it between subagents     |
 
 ## Procedures
 
