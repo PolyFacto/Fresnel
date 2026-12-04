@@ -27,6 +27,7 @@ Examples:
 
 ```
 feat/settings-reset
+improve/14-jump-height
 fix/18-empty-save-crash
 assets/settings-icons
 refactor/config-loader
