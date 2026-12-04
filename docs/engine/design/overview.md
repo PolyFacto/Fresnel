@@ -10,11 +10,10 @@ Games are written in Rust and use Fresnel as a library. They are written mostly 
 
 ## Targets
 
-| Platform | Details                         |
-|----------|---------------------------------|
-| Windows  | x64                             |
-| Linux    | X11 and Wayland                 |
-| Steam    | Steam Deck included, with Linux |
+| Platform | Details                              |
+|----------|--------------------------------------|
+| Windows  | x64                                  |
+| Linux    | X11 and Wayland, Steam Deck included |
 
 ## Technical choices
 
@@ -31,17 +30,17 @@ Home-made, lock-free, with work stealing. Every module that runs work in paralle
 ### ECS
 
 - Home-made, with Structure of Arrays storage in contiguous arrays.
-- Designed from the start for a fixed tick, and for snapshotting and restoring its state, which networking needs.
+- Designed from the start for a fixed tick, and for snapshotting, restoring and serialising its state, which networking, saves and the editor need.
 
 ### Window and input
 
 - SDL3 for the window and the input.
-- Keyboard and mouse, and PlayStation and Xbox controllers natively, so that the editor can be tested without Steam.
+- Keyboard and mouse, and PlayStation and Xbox controllers natively, so that controllers work in the editor without Steam.
 - When the game is launched from Steam, Steam Input layers on top.
 
 ### Math
 
-[`glam`](https://crates.io/crates/glam): vectors and matrices, SIMD-optimised, shared with the wgpu ecosystem.
+[`glam`](https://crates.io/crates/glam): vectors and matrices, SIMD-optimised, widely used by Rust game engines.
 
 ### Isometric projection
 
@@ -49,7 +48,7 @@ Isometric is a projection only. The simulation runs in world space, and the proj
 
 ### Rendering
 
-- wgpu.
+- Rendering uses wgpu.
 - Two kinds of sprites:
   - pixel art, scaled by integer factors only, pixel-perfect;
   - HD sprites, filtered.
@@ -83,8 +82,14 @@ Sprites are pre-rendered from 3D models. One render can give the colour, the nor
 
 - An engine editor built with egui. egui is used by the editor only, never in games.
 - A real UI editor for the in-game UI. The in-game UI has its own runtime UI system.
-- Profiling with [Tracy](https://github.com/wolfpld/tracy), which shows the work of every thread and of the GPU.
-- Localization with [Fluent](https://projectfluent.org/), which handles plurals, genders and the grammar of each language.
+
+### Profiling
+
+[Tracy](https://github.com/wolfpld/tracy), which shows the work of every thread and of the GPU.
+
+### Localisation
+
+[Fluent](https://projectfluent.org/), which handles grammatical features such as plurals and genders.
 
 ### Performance
 
@@ -92,39 +97,39 @@ Data-oriented design: the engine avoids cache misses and branch mispredictions. 
 
 ## Modules
 
-Each module is one crate of the Cargo workspace, in `crates/` (see [`rust.md`](../../../.github/conventions/rust.md)). Every crate may also depend on `fresnel_math` and `fresnel_profile`: the table lists only the other dependencies, without their `fresnel_` prefix.
+Each module is one crate of the Cargo workspace, in `crates/` (see [`rust.md`](../../../.github/conventions/rust.md)). `fresnel_math` and `fresnel_profile` depend on no other crate of the engine, and every other crate may depend on them: the table lists only the other dependencies, without their `fresnel_` prefix.
 
-| Crate               | Role                                                                                                              | Depends on                     |
-|---------------------|-------------------------------------------------------------------------------------------------------------------|--------------------------------|
-| `fresnel_math`      | World space types on top of `glam`, and the isometric projection                                                  |                                |
-| `fresnel_profile`   | Instrumentation of the engine for Tracy                                                                           |                                |
-| `fresnel_jobs`      | Lock-free, work-stealing job system                                                                               |                                |
-| `fresnel_ecs`       | Structure of Arrays ECS, fixed tick, snapshot and restore of its state                                            | `jobs`                         |
-| `fresnel_platform`  | Window and input through SDL3: keyboard, mouse, PlayStation and Xbox controllers                                  |                                |
-| `fresnel_assets`    | Asset pipeline: import, loading, hot reload                                                                       | `jobs`                         |
-| `fresnel_render`    | wgpu renderer: pixel art and HD sprites, depth buffer, transparency pass, normal maps, dynamic lights and shadows | `platform`, `assets`, `ecs`    |
-| `fresnel_physics`   | 2.5D physics: collisions on the ground plane, height `z`                                                          | `ecs`                          |
-| `fresnel_anim`      | Sprite animation                                                                                                  | `ecs`, `assets`, `render`      |
-| `fresnel_particles` | Particles                                                                                                         | `ecs`, `render`, `jobs`        |
-| `fresnel_audio`     | Audio playback and mixing                                                                                         | `ecs`, `assets`                |
-| `fresnel_steam`     | Steamworks: Steam Networking Sockets, achievements, Steam Cloud, Steam Input                                      | `platform`                     |
-| `fresnel_net`       | Authoritative client-server, client-side prediction and reconciliation                                            | `ecs`, `physics`, `steam`      |
-| `fresnel_script`    | Optional Lua scripting                                                                                            | `ecs`, `assets`                |
-| `fresnel_ui`        | Runtime UI of the games, text rendering included                                                                  | `render`, `platform`, `assets` |
-| `fresnel_save`      | Saves and serialization of the game state                                                                         | `ecs`, `steam`                 |
-| `fresnel_locale`    | Localization with Fluent                                                                                          | `assets`                       |
-| `fresnel_path`      | Pathfinding, optional, built when a game needs it                                                                 | `ecs`, `physics`               |
-| `fresnel`           | The crate games depend on: game loop, fixed tick, and the public API of the modules                               | every runtime crate            |
-| `fresnel_editor`    | Engine editor built with egui, UI editor included. Never shipped in a game                                        | `fresnel`                      |
+| Crate               | Role                                                                                                                                                  | Depends on                     |
+|---------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------|
+| `fresnel_math`      | World space types on top of `glam`, and the isometric projection                                                                                      |                                |
+| `fresnel_profile`   | Instrumentation of the engine for Tracy                                                                                                               |                                |
+| `fresnel_jobs`      | Lock-free, work-stealing job system                                                                                                                   |                                |
+| `fresnel_ecs`       | Structure of Arrays ECS, scheduler that runs the systems one tick at a time, snapshot, restore and serialisation of its state                         | `jobs`                         |
+| `fresnel_platform`  | Window and input through SDL3: keyboard, mouse, PlayStation and Xbox controllers                                                                      |                                |
+| `fresnel_assets`    | Asset pipeline: import, loading, hot reload                                                                                                           | `jobs`                         |
+| `fresnel_render`    | wgpu renderer: pixel art and HD sprites, depth buffer, transparency pass, normal maps, dynamic lights and shadows                                     | `platform`, `assets`, `ecs`    |
+| `fresnel_physics`   | 2.5D physics: collisions on the ground plane, height `z`                                                                                              | `ecs`                          |
+| `fresnel_anim`      | Sprite animation                                                                                                                                      | `ecs`, `assets`, `render`      |
+| `fresnel_particles` | Particles                                                                                                                                             | `ecs`, `render`, `jobs`        |
+| `fresnel_audio`     | Audio playback and mixing                                                                                                                             | `ecs`, `assets`                |
+| `fresnel_steam`     | Steamworks: Steam Networking Sockets, achievements, Steam Cloud, Steam Input                                                                          | `platform`                     |
+| `fresnel_net`       | Authoritative client-server, client-side prediction and reconciliation                                                                                | `ecs`, `physics`, `steam`      |
+| `fresnel_script`    | Optional Lua scripting                                                                                                                                | `ecs`, `assets`                |
+| `fresnel_ui`        | Runtime UI of the games, text rendering included                                                                                                      | `render`, `platform`, `assets` |
+| `fresnel_save`      | Save files of the game state, written with the serialisation of the ECS, synced to Steam Cloud                                                        | `ecs`, `steam`                 |
+| `fresnel_locale`    | Localisation with Fluent                                                                                                                              | `assets`                       |
+| `fresnel_path`      | Pathfinding, optional, built when a game needs it                                                                                                     | `ecs`, `physics`               |
+| `fresnel_engine`    | The crate games depend on: game loop that drives the ticks at a fixed rate and interpolates rendering between them, and the public API of the modules | every runtime crate            |
+| `fresnel_editor`    | Engine editor built with egui, UI editor included. Never shipped in a game                                                                            | `engine`                       |
 
 ## Roadmap
 
-The modules are built in the order of the phases below. Each phase ends with something that runs. The `fresnel` crate is created in phase 2 and grows with each module that follows.
+The modules are built in the order of the phases below. Each phase ends with something that runs. The `fresnel_engine` crate is created in phase 2 and grows with each module that follows.
 
 | Phase | Name               | Modules                                                                                                                         | Done when                                                        |
 |-------|--------------------|---------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------|
-| 1     | Foundations        | `fresnel_math`, `fresnel_profile`, `fresnel_jobs`, `fresnel_ecs`                                                                | Systems run in parallel on the ECS, at a fixed tick, profiled    |
-| 2     | First image        | `fresnel_platform`, `fresnel_assets`, `fresnel_render` (sprites, depth, transparency), `fresnel`                                | A sprite moves on an isometric grid, driven by the input         |
+| 1     | Foundations        | `fresnel_math`, `fresnel_profile`, `fresnel_jobs`, `fresnel_ecs`                                                                | Systems run in parallel on the ECS one tick at a time, profiled  |
+| 2     | First image        | `fresnel_platform`, `fresnel_assets`, `fresnel_render` (sprites, depth, transparency), `fresnel_engine`                         | A sprite moves on an isometric grid, driven by the input         |
 | 3     | Gameplay           | `fresnel_physics`, `fresnel_anim`, `fresnel_audio`                                                                              | An animated character walks, jumps and collides, with sound      |
 | 4     | Networking         | `fresnel_steam` (Steam Networking Sockets), `fresnel_net`                                                                       | Two players move in the same world, with prediction              |
 | 5     | Advanced rendering | `fresnel_render` (normal maps, lights, shadows), `fresnel_particles`                                                            | A scene is lit by dynamic lights casting shadows, with particles |
@@ -135,13 +140,14 @@ Networking comes early because the first game is multiplayer, and because it con
 
 ## Open questions
 
-| Question                                                                                   | Needed by        | Leads                                                                                                                                |
-|--------------------------------------------------------------------------------------------|------------------|--------------------------------------------------------------------------------------------------------------------------------------|
-| What is the rate of the fixed tick, and is rendering interpolated between ticks?           | `fresnel_ecs`    |                                                                                                                                      |
-| Must the simulation be deterministic across machines (floating point or fixed point)?      | `fresnel_net`    | Reconciliation needs the client to replay its own inputs with the same results                                                       |
-| Which tool renders the sprites, their normal maps and their depth maps from the 3D models? | `fresnel_assets` | A Blender script, or a tool of the engine that renders the models itself                                                             |
-| Which audio library?                                                                       | `fresnel_audio`  | [`kira`](https://crates.io/crates/kira), made for games: mixing, tweens, spatial sound                                               |
-| Which shadow technique?                                                                    | `fresnel_render` | Screen-space shadows, ray-marched through the depth buffer                                                                           |
-| Can the games be played over the network without Steam during development?                 | `fresnel_net`    | [GameNetworkingSockets](https://github.com/ValveSoftware/GameNetworkingSockets), the open source version of Steam Networking Sockets |
-| Which version of Lua, and which binding?                                                   | `fresnel_script` | Lua 5.4, LuaJIT or Luau, through [`mlua`](https://crates.io/crates/mlua)                                                             |
-| Which pathfinding algorithm?                                                               | `fresnel_path`   | Chosen per game: A* on the grid, or flow fields for many units                                                                       |
+| Question                                                                                    | Needed by                         | Leads                                                                                                                                                                                     |
+|---------------------------------------------------------------------------------------------|-----------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| What is the rate of the fixed tick?                                                         | `fresnel_engine`                  |                                                                                                                                                                                           |
+| Which serialisation format, for the network, the saves and the levels?                      | `fresnel_ecs`                     | A compact binary format for the network and the saves, a text format for the levels edited in the editor                                                                                  |
+| Must the simulation give the same results on every machine (floating point or fixed point)? | `fresnel_math`, `fresnel_physics` | Reconciliation only needs each client to replay its own inputs the same way; the same results on every machine are needed only for lockstep or replays. Fixed point would rule out `glam` |
+| Which tool renders the sprites, their normal maps and their depth maps from the 3D models?  | `fresnel_assets`                  | A Blender script, or a tool of the engine that renders the models itself                                                                                                                  |
+| Which audio library?                                                                        | `fresnel_audio`                   | [`kira`](https://crates.io/crates/kira), made for games: mixing, tweens, spatial sound                                                                                                    |
+| Which shadow technique?                                                                     | `fresnel_render`                  | Screen-space shadows, ray-marched through the depth buffer                                                                                                                                |
+| Can the games be played over the network without Steam during development?                  | `fresnel_net`                     | [GameNetworkingSockets](https://github.com/ValveSoftware/GameNetworkingSockets), the open source version of Steam Networking Sockets                                                      |
+| Which version of Lua, and which binding?                                                    | `fresnel_script`                  | Lua 5.4, LuaJIT or Luau, through [`mlua`](https://crates.io/crates/mlua)                                                                                                                  |
+| Which pathfinding algorithm?                                                                | `fresnel_path`                    | Chosen per game: A* on the grid, or flow fields for many units                                                                                                                            |
