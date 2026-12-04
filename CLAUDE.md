@@ -69,3 +69,4 @@ The procedures of the engine, in `docs/engine/procedures/`:
 | Read                                                        | When                                                   |
 |-------------------------------------------------------------|--------------------------------------------------------|
 | [`profile.md`](docs/engine/procedures/profile.md)           | Instrumenting engine code, or profiling with Tracy     |
+| [`log.md`](docs/engine/procedures/log.md)                   | Logging from engine code, or reading logs and crashes  |
