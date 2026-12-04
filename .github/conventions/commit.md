@@ -18,7 +18,8 @@ The scope is optional. The subject line is required.
 
 | Type       | Use it for                                                        |
 |------------|-------------------------------------------------------------------|
-| `feat`     | A new or changed behaviour of the project                         |
+| `feat`     | A new behaviour of the project                                    |
+| `improve`  | A change, addition or removal of an existing behaviour            |
 | `fix`      | A bug fix                                                         |
 | `refactor` | Code restructuring with no change in behaviour                    |
 | `perf`     | A performance improvement                                         |
@@ -66,6 +67,10 @@ Optional. Use it when the subject alone does not explain the change: why it was 
 
 ```
 feat(ui): add a reset button to the settings
+```
+
+```
+improve(input): lower the jump height
 ```
 
 ```

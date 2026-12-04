@@ -1,5 +1,5 @@
 name: Feature
-description: Propose a new or changed behaviour of the project
+description: Propose a new behaviour of the project
 title: "[Feature] "
 labels: ["c<feature>"]
 body:
@@ -7,7 +7,7 @@ body:
     id: what
     attributes:
       label: What
-      description: What should be added or changed, as seen by whoever uses the project.
+      description: What should be added, as seen by whoever uses the project. To change an existing behaviour, use the Improvement form instead.
     validations:
       required: true
   - type: textarea

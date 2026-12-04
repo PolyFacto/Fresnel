@@ -9,7 +9,7 @@ As long as the project is a prototype, `MAJOR` stays at `0`. Under SemVer, `0.x.
 | Part    | Bump it when                                                                                               | Example           |
 |---------|------------------------------------------------------------------------------------------------------------|-------------------|
 | `MINOR` | A milestone is reached, new features are added, or something breaks compatibility (save format, settings) | `0.2.3` → `0.3.0` |
-| `PATCH` | Only fixes or small improvements since the last version                                                    | `0.3.0` → `0.3.1` |
+| `PATCH` | Only fixes or improvements of existing features since the last version                                     | `0.3.0` → `0.3.1` |
 
 `1.0.0` is reserved for the first version considered stable and complete, typically the first public release. Moving to `1.0.0` is the user's decision: they ask for it when they start the release with `/release` (see [`release.md`](../procedures/release.md)). Claude never proposes it from the commits.
 
@@ -19,24 +19,24 @@ Every project starts at `0.1.0`, created once its setup pull request is merged (
 
 Once the project reaches `1.0.0`, a breaking change bumps `MAJOR`.
 
-| Part    | Bump it when                                                    | Example           |
-|---------|-----------------------------------------------------------------|-------------------|
-| `MAJOR` | Something breaks compatibility (save format, settings, API)     | `1.4.2` → `2.0.0` |
-| `MINOR` | New features are added, without breaking compatibility          | `1.4.2` → `1.5.0` |
-| `PATCH` | Only fixes or small improvements since the last version         | `1.5.0` → `1.5.1` |
+| Part    | Bump it when                                                           | Example           |
+|---------|------------------------------------------------------------------------|-------------------|
+| `MAJOR` | Something breaks compatibility (save format, settings, API)            | `1.4.2` → `2.0.0` |
+| `MINOR` | New features are added, without breaking compatibility                 | `1.4.2` → `1.5.0` |
+| `PATCH` | Only fixes or improvements of existing features since the last version | `1.5.0` → `1.5.1` |
 
 ## From commits to version
 
 The commit types in [`commit.md`](commit.md) tell you which number to bump since the last version. Before `1.0.0`:
 
 - at least one `feat` or a breaking change (`!`) → bump `MINOR`;
-- only `fix`, `perf`, `assets` or other types → bump `PATCH`.
+- only `fix`, `improve`, `perf`, `assets` or other types → bump `PATCH`.
 
 From `1.0.0`:
 
 - at least one breaking change (`!`) → bump `MAJOR`;
 - otherwise, at least one `feat` → bump `MINOR`;
-- only `fix`, `perf`, `assets` or other types → bump `PATCH`.
+- only `fix`, `improve`, `perf`, `assets` or other types → bump `PATCH`.
 
 When a number is bumped, the numbers to its right go back to `0`.
 
@@ -76,6 +76,10 @@ The breaking changes are read from the titles of the commits on `main`, which ar
 
 - ui: add a reset button to the settings (#14)
 
+### Improvements
+
+- input: lower the jump height (#16)
+
 ### Fixes
 
 - save: prevent crash when save file is empty (#18)
@@ -90,6 +94,7 @@ The breaking changes are read from the titles of the commits on `main`, which ar
 |--------------------|-----------------------------------------------------|
 | `Breaking changes` | Any type with a breaking change (`!`)               |
 | `Features`         | `feat`                                              |
+| `Improvements`     | `improve`                                           |
 | `Fixes`            | `fix`                                               |
 | `Refactoring`      | `refactor`                                          |
 | `Performance`      | `perf`                                              |
