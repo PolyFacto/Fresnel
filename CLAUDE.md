@@ -35,6 +35,18 @@ The rules of the whole project, in `.github/conventions/`:
 | [`agent.md`](.github/conventions/agent.md)                  | Planning a task, or splitting it between subagents     |
 | [`rust.md`](.github/conventions/rust.md)                    | Writing or reviewing Rust code, or its lint settings   |
 
+## Design
+
+Design decisions: what the project is and does. They belong to the user (see [`task.md`](.github/procedures/task.md)).
+
+### Engine
+
+The design of the engine, in `docs/engine/design/`:
+
+| Read                                                        | When                                                   |
+|-------------------------------------------------------------|--------------------------------------------------------|
+| [`overview.md`](docs/engine/design/overview.md)             | Planning, proposing or working on an engine module     |
+
 ## Procedures
 
 Step-by-step procedures. Every task follows [`task.md`](.github/procedures/task.md), from the issue to the end of the conversation. Read it at the start of each task and apply its rules as written. The project conventions above own the details of each step.
