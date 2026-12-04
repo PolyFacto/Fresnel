@@ -71,4 +71,4 @@ The procedures of the engine, in `docs/engine/procedures/`:
 | [`profile.md`](docs/engine/procedures/profile.md)           | Instrumenting engine code, or profiling with Tracy     |
 | [`log.md`](docs/engine/procedures/log.md)                   | Logging from engine code, or reading logs and crashes  |
 | [`jobs.md`](docs/engine/procedures/jobs.md)                 | Running work in parallel from engine code              |
-| [`ecs.md`](docs/engine/procedures/ecs.md)                   | Using entities, components, queries or resources       |
+| [`ecs.md`](docs/engine/procedures/ecs.md)                   | Using entities, components, resources or systems       |

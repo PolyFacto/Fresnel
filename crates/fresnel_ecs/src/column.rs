@@ -7,6 +7,8 @@
 
 use std::any::Any;
 
+use crate::raw::SyncCell;
+
 /// A type-erased contiguous array, one row per entity of its archetype.
 ///
 /// `pub` only so that the sealed traits of the crate can name it: the module is private.
@@ -39,6 +41,10 @@ impl<T: Send + Sync + 'static> Column for Vec<T> {
         Vec::len(self)
     }
 }
+
+/// A column in a cell, so that the systems running at the same time can borrow the columns they
+/// write through a shared world.
+pub(crate) type ColumnCell = SyncCell<Box<dyn Column>>;
 
 /// Makes an empty column of `T`.
 pub(crate) fn new_column<T: Send + Sync + 'static>() -> Box<dyn Column> {

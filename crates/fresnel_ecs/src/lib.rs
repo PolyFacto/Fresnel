@@ -1,13 +1,20 @@
 //! Entity Component System of the Fresnel engine: the entities of a game, their components
-//! stored as Structure of Arrays, its resources, and the queries that iterate over them.
+//! stored as Structure of Arrays, its resources, the queries that iterate over them, and the
+//! schedules that run its systems one tick at a time.
 //!
 //! A [`World`] holds the whole state of a game:
 //!
 //! - an [`Entity`] names a thing of the world, and holds at most one value of each
 //!   [`Component`] type;
 //! - the entities that have the same set of components share an archetype, which stores each
-//!   component in its own contiguous array, so that a [`Query`] visits them in linear passes;
+//!   component in its own contiguous array, so that a query (see [`QueryData`]) visits them in
+//!   linear passes;
 //! - a [`Resource`] is data the world holds once, outside of any entity.
+//!
+//! A [`Schedule`] runs systems on a world: functions whose parameters, such as [`Query`] and
+//! [`Res`], declare what they read and write (see [`IntoSystem`]). The systems that do not
+//! conflict run in parallel on `fresnel_jobs`. A game runs its tick schedule once per fixed tick,
+//! [`TICK_RATE_HZ`] times per second, and its frame schedule once per frame.
 //!
 //! How to use the ECS from engine and game code is described in
 //! `docs/engine/procedures/ecs.md`.
@@ -40,13 +47,19 @@ mod bundle;
 mod column;
 mod component;
 mod entity;
-mod query;
+#[expect(
+    unsafe_code,
+    reason = "systems running in parallel borrow disjoint columns and resources of one world"
+)]
+mod raw;
 mod resource;
+mod tick;
 mod world;
 
 pub use crate::bundle::Bundle;
 pub use crate::component::Component;
 pub use crate::entity::Entity;
-pub use crate::query::{Query, QueryIter};
+pub use crate::raw::{IntoSystem, Query, QueryData, QueryIter, Res, ResMut, Schedule};
 pub use crate::resource::Resource;
+pub use crate::tick::{TICK_DURATION, TICK_RATE_HZ};
 pub use crate::world::World;

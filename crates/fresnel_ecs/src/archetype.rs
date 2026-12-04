@@ -5,7 +5,7 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::column::{Column, new_column, typed};
+use crate::column::{Column, ColumnCell, new_column, typed};
 use crate::component::{ComponentId, Components};
 use crate::entity::Entity;
 
@@ -36,7 +36,7 @@ pub struct Archetype {
     /// The components of the archetype, sorted.
     components: Box<[ComponentId]>,
     /// The column of the entities, then one column per component, in the order of `components`.
-    columns: Box<[Box<dyn Column>]>,
+    columns: Box<[ColumnCell]>,
     /// The archetype with the same components plus one, cached once found.
     with: HashMap<ComponentId, usize>,
     /// The archetype with the same components minus one, cached once found.
@@ -47,6 +47,7 @@ impl Archetype {
     fn new(components: Box<[ComponentId]>, registry: &Components) -> Self {
         let columns = std::iter::once(new_column::<Entity>())
             .chain(components.iter().map(|&id| registry.new_column(id)))
+            .map(ColumnCell::new)
             .collect();
         Self {
             components,
@@ -58,12 +59,12 @@ impl Archetype {
 
     /// The number of entities of the archetype.
     pub(crate) fn len(&self) -> usize {
-        self.columns[ENTITIES_COLUMN].len()
+        self.columns[ENTITIES_COLUMN].get().len()
     }
 
     /// The entities of the archetype, one per row.
     pub(crate) fn entities(&self) -> &[Entity] {
-        typed(&*self.columns[ENTITIES_COLUMN])
+        typed(&**self.columns[ENTITIES_COLUMN].get())
     }
 
     /// The index of the column of `key`, or `None` if the archetype does not have it.
@@ -80,17 +81,17 @@ impl Archetype {
 
     /// The column at `index`.
     pub(crate) fn column(&self, index: usize) -> &dyn Column {
-        &*self.columns[index]
+        &**self.columns[index].get()
     }
 
-    /// The columns of the archetype, mutably, for queries to borrow several of them at once.
-    pub(crate) fn columns_mut(&mut self) -> &mut [Box<dyn Column>] {
-        &mut self.columns
+    /// The cell of the column at `index`, for queries to borrow it through a shared world.
+    pub(crate) fn column_cell(&self, index: usize) -> &ColumnCell {
+        &self.columns[index]
     }
 
     /// The column at `index`, mutably.
     pub(crate) fn column_mut(&mut self, index: usize) -> &mut dyn Column {
-        &mut *self.columns[index]
+        &mut **self.columns[index].get_mut()
     }
 
     /// The column of the component `id`, mutably.
@@ -135,6 +136,7 @@ impl Archetype {
         for column in &mut self.columns {
             // The column is consistent again once `swap_remove` returns or unwinds: the value is
             // out of it before it is dropped.
+            let column = column.get_mut();
             if let Err(payload) = catch_unwind(AssertUnwindSafe(|| column.swap_remove(row))) {
                 panic.get_or_insert(payload);
             }
@@ -174,9 +176,9 @@ impl Archetypes {
         &mut self.archetypes[index]
     }
 
-    /// Every archetype, mutably, for queries.
-    pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, Archetype> {
-        self.archetypes.iter_mut()
+    /// Every archetype, for queries.
+    pub(crate) fn as_slice(&self) -> &[Archetype] {
+        &self.archetypes
     }
 
     /// The index of the archetype of `components`, created first if needed.
@@ -251,7 +253,9 @@ impl Archetypes {
             .expect("an entity moves between two different archetypes");
         for index in 0..src.columns.len() {
             if let Some(dst_index) = dst.column_index(src.column_key(index)) {
-                src.columns[index].move_row(row, dst.column_mut(dst_index));
+                src.columns[index]
+                    .get_mut()
+                    .move_row(row, dst.column_mut(dst_index));
             }
         }
         src.entities().get(row).copied()

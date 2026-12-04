@@ -7,6 +7,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Runs the systems that do not conflict in parallel.
+fresnel_jobs = { path = "../fresnel_jobs" }
+# Logs the plan of each schedule.
+fresnel_log = { path = "../fresnel_log" }
+# Shows each system in Tracy.
+fresnel_profile = { path = "../fresnel_profile" }
 
 [lints]
 workspace = true

@@ -192,6 +192,9 @@ fn a_panicking_drop_leaves_the_world_consistent() {
     assert_eq!(visited, vec![(other, 1, 1)]);
 }
 
+/// The number of random changes, fewer under Miri, which is much slower.
+const RANDOM_STEPS: i32 = if cfg!(miri) { 200 } else { 2000 };
+
 /// Spawns, despawns, inserts and removes at random, and checks the world against a plain model
 /// after each step.
 #[test]
@@ -214,7 +217,7 @@ fn random_changes_match_a_model() {
         usize::try_from(state >> 33).unwrap() % bound
     };
 
-    for value in 0..2000_i32 {
+    for value in 0..RANDOM_STEPS {
         let action = next(6);
         if model.is_empty() || action == 0 {
             let entity = world.spawn(Position(value));

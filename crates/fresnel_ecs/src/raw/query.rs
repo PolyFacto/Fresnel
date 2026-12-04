@@ -1,11 +1,16 @@
 //! Queries: iteration over the entities that have a given set of components.
+//!
+//! A query borrows its columns through their cells, so that the systems running at the same time
+//! can query the same shared world, each of them borrowing the columns it writes.
 
 use std::any::TypeId;
 
 use crate::archetype::{Archetype, ColumnKey};
-use crate::column::{Column, typed, typed_mut};
+use crate::column::{ColumnCell, typed, typed_mut};
 use crate::component::{Component, Components};
 use crate::entity::Entity;
+use crate::raw::access::Access;
+use crate::world::World;
 
 /// What a query reads and writes from each entity it visits.
 ///
@@ -16,7 +21,8 @@ use crate::entity::Entity;
 /// - [`Entity`], to know which entity is visited.
 ///
 /// A query visits the entities that have every component it names, and names each component and
-/// [`Entity`] at most once.
+/// [`Entity`] at most once. It is run by [`World::query`](crate::World::query), or by a system
+/// through a [`Query`](crate::Query).
 ///
 /// ```
 /// use fresnel_ecs::{Component, Entity, World};
@@ -37,12 +43,12 @@ use crate::entity::Entity;
 ///     assert_eq!(position.0, 2.0);
 /// }
 /// ```
-pub trait Query: sealed::QueryImpl {}
+pub trait QueryData: sealed::QueryImpl {}
 
-impl<Q: sealed::QueryImpl> Query for Q {}
+impl<Q: sealed::QueryImpl> QueryData for Q {}
 
 pub(crate) mod sealed {
-    use super::{Archetype, Column, ColumnKey, Components, TypeId};
+    use super::{Access, Archetype, ColumnCell, ColumnKey, Components, TypeId};
 
     /// One term of a query, out of reach of other crates so that they cannot implement it.
     pub trait Term {
@@ -57,12 +63,20 @@ pub(crate) mod sealed {
         /// The column of the term, or `None` if no archetype can have it.
         fn key(components: &Components) -> Option<ColumnKey>;
 
-        /// Iterates over `column`, the column of the term in one archetype.
-        fn iter(column: &mut dyn Column) -> Self::Iter<'_>;
+        /// Adds what the term reads and writes to `access`.
+        fn access(access: &mut Access);
+
+        /// Iterates over the column of the term in one archetype, through its cell.
+        ///
+        /// # Safety
+        ///
+        /// While the iterator lives, no other reference to the column exists if the term writes
+        /// it, and no mutable reference to it exists if the term reads it.
+        unsafe fn iter(column: &ColumnCell) -> Self::Iter<'_>;
     }
 
-    /// What a [`Query`](super::Query) does, out of reach of other crates so that they cannot
-    /// implement it.
+    /// What a [`QueryData`](super::QueryData) does, out of reach of other crates so that they
+    /// cannot implement it.
     pub trait QueryImpl {
         /// What the query gives for each entity.
         type Item<'a>;
@@ -78,9 +92,23 @@ pub(crate) mod sealed {
         /// Panics if the query names a component or [`Entity`](crate::Entity) twice.
         fn keys(components: &Components) -> Option<Self::Keys>;
 
+        /// Adds what the query reads and writes to `access`.
+        ///
+        /// # Panics
+        ///
+        /// Panics if the query names a component or [`Entity`](crate::Entity) twice, or if
+        /// `access` already reads a component the query writes, or writes a component the query
+        /// reads or writes.
+        fn access(access: &mut Access);
+
         /// Iterates over the entities of `archetype`, or returns `None` if it does not have every
         /// column of `keys`.
-        fn iter(archetype: &mut Archetype, keys: Self::Keys) -> Option<Self::Iter<'_>>;
+        ///
+        /// # Safety
+        ///
+        /// While the iterator lives, no other reference to the columns the query writes exists,
+        /// and no mutable reference to the columns it reads exists.
+        unsafe fn iter(archetype: &Archetype, keys: Self::Keys) -> Option<Self::Iter<'_>>;
     }
 }
 
@@ -98,8 +126,12 @@ impl<T: Component> Term for &T {
         components.id::<T>().map(ColumnKey::Component)
     }
 
-    fn iter(column: &mut dyn Column) -> Self::Iter<'_> {
-        typed::<T>(column).iter()
+    fn access(access: &mut Access) {
+        access.read_component::<T>();
+    }
+
+    unsafe fn iter(column: &ColumnCell) -> Self::Iter<'_> {
+        typed::<T>(&**column.get()).iter()
     }
 }
 
@@ -115,8 +147,15 @@ impl<T: Component> Term for &mut T {
         components.id::<T>().map(ColumnKey::Component)
     }
 
-    fn iter(column: &mut dyn Column) -> Self::Iter<'_> {
-        typed_mut::<T>(column).iter_mut()
+    fn access(access: &mut Access) {
+        access.write_component::<T>();
+    }
+
+    unsafe fn iter(column: &ColumnCell) -> Self::Iter<'_> {
+        // SAFETY: the caller guarantees that no other reference to the column exists while the
+        // iterator lives.
+        let column = unsafe { column.borrow_mut() };
+        typed_mut::<T>(&mut **column).iter_mut()
     }
 }
 
@@ -132,8 +171,12 @@ impl Term for Entity {
         Some(ColumnKey::Entities)
     }
 
-    fn iter(column: &mut dyn Column) -> Self::Iter<'_> {
-        typed::<Entity>(column).iter().copied()
+    // The column of the entities changes only through an exclusive borrow of the world: no
+    // system writes it.
+    fn access(_access: &mut Access) {}
+
+    unsafe fn iter(column: &ColumnCell) -> Self::Iter<'_> {
+        typed::<Entity>(&**column.get()).iter().copied()
     }
 }
 
@@ -146,9 +189,29 @@ impl<T: Term> QueryImpl for T {
         T::key(components)
     }
 
-    fn iter(archetype: &mut Archetype, keys: Self::Keys) -> Option<Self::Iter<'_>> {
-        let index = archetype.column_index(keys)?;
-        Some(T::iter(archetype.column_mut(index)))
+    fn access(access: &mut Access) {
+        T::access(access);
+    }
+
+    unsafe fn iter(archetype: &Archetype, keys: Self::Keys) -> Option<Self::Iter<'_>> {
+        let column = archetype.column_cell(archetype.column_index(keys)?);
+        // SAFETY: the caller guarantees that the column is not borrowed in a way that conflicts
+        // with the term while the iterator lives.
+        Some(unsafe { T::iter(column) })
+    }
+}
+
+/// Checks that a query names each type at most once.
+///
+/// # Panics
+///
+/// Panics if `type_ids` holds a type twice.
+fn assert_distinct(type_ids: &[TypeId]) {
+    for (index, type_id) in type_ids.iter().enumerate() {
+        assert!(
+            !type_ids[index + 1..].contains(type_id),
+            "a query names each component and `Entity` at most once"
+        );
     }
 }
 
@@ -157,7 +220,7 @@ impl<T: Term> QueryImpl for T {
 /// `pub` only so that the sealed traits of the crate can name it: the module is private.
 pub struct Zip<T>(T);
 
-/// Implements [`Query`] for the tuple of the given terms, each named by a type and a binding.
+/// Implements [`QueryData`] for the tuple of the given terms, each named by a type and a binding.
 macro_rules! impl_query {
     ($count:literal: $($term:ident $value:ident),+) => {
         impl<$($term: Iterator),+> Iterator for Zip<($($term,)+)> {
@@ -175,24 +238,24 @@ macro_rules! impl_query {
             type Keys = [ColumnKey; $count];
 
             fn keys(components: &Components) -> Option<Self::Keys> {
-                let type_ids = [$($term::type_id()),+];
-                for (index, type_id) in type_ids.iter().enumerate() {
-                    assert!(
-                        !type_ids[index + 1..].contains(type_id),
-                        "a query names each component and `Entity` at most once"
-                    );
-                }
+                assert_distinct(&[$($term::type_id()),+]);
                 Some([$($term::key(components)?),+])
             }
 
-            fn iter(archetype: &mut Archetype, keys: Self::Keys) -> Option<Self::Iter<'_>> {
+            fn access(access: &mut Access) {
+                assert_distinct(&[$($term::type_id()),+]);
+                $($term::access(access);)+
+            }
+
+            unsafe fn iter(archetype: &Archetype, keys: Self::Keys) -> Option<Self::Iter<'_>> {
                 let [$($value),+] = keys;
-                let indices = [$(archetype.column_index($value)?),+];
-                let [$($value),+] = archetype
-                    .columns_mut()
-                    .get_disjoint_mut(indices)
-                    .expect("the terms of a query name distinct columns, checked by `keys`");
-                Some(Zip(($($term::iter(&mut **$value),)+)))
+                $(let $value = archetype.column_cell(archetype.column_index($value)?);)+
+                Some(Zip(($(
+                    // SAFETY: the terms name distinct columns, checked by `keys`, and the caller
+                    // guarantees that no other borrow of these columns conflicts with the terms
+                    // while the iterator lives.
+                    unsafe { $term::iter($value) },
+                )+)))
             }
         }
     };
@@ -207,30 +270,38 @@ impl_query!(6: A a, B b, C c, D d, E e, F f);
 impl_query!(7: A a, B b, C c, D d, E e, F f, G g);
 impl_query!(8: A a, B b, C c, D d, E e, F f, G g, H h);
 
-/// The iterator returned by [`World::query`](crate::World::query): visits each entity that has
-/// every component of the query `Q`, archetype by archetype.
-pub struct QueryIter<'w, Q: Query> {
-    archetypes: std::slice::IterMut<'w, Archetype>,
+/// The iterator over the entities that have every component of the query `Q`, archetype by
+/// archetype, returned by [`World::query`](crate::World::query) and
+/// [`Query::iter_mut`](crate::Query::iter_mut).
+pub struct QueryIter<'w, Q: QueryData> {
+    archetypes: std::slice::Iter<'w, Archetype>,
     /// The columns of the query, or `None` if no archetype has all of them.
     keys: Option<Q::Keys>,
     /// The iterator over the archetype being visited.
     current: Option<Q::Iter<'w>>,
 }
 
-impl<'w, Q: Query> QueryIter<'w, Q> {
-    pub(crate) fn new(
-        archetypes: std::slice::IterMut<'w, Archetype>,
-        components: &Components,
-    ) -> Self {
+impl<'w, Q: QueryData> QueryIter<'w, Q> {
+    /// Iterates over the entities of `archetypes` that have every component of `Q`.
+    ///
+    /// # Safety
+    ///
+    /// For `'w`, no other reference to the columns `Q` writes exists, and no mutable reference to
+    /// the columns `Q` reads exists.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `Q` names a component or [`Entity`] twice.
+    pub(crate) unsafe fn new(archetypes: &'w [Archetype], components: &Components) -> Self {
         Self {
-            archetypes,
+            archetypes: archetypes.iter(),
             keys: Q::keys(components),
             current: None,
         }
     }
 }
 
-impl<'w, Q: Query> Iterator for QueryIter<'w, Q> {
+impl<'w, Q: QueryData> Iterator for QueryIter<'w, Q> {
     type Item = Q::Item<'w>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -242,7 +313,22 @@ impl<'w, Q: Query> Iterator for QueryIter<'w, Q> {
             }
             let keys = self.keys?;
             let archetype = self.archetypes.next()?;
-            self.current = Q::iter(archetype, keys);
+            // SAFETY: `new` makes its caller guarantee that the columns of `Q` are not borrowed
+            // in a way that conflicts with `Q` for `'w`, which the iterator does not outlive.
+            self.current = unsafe { Q::iter(archetype, keys) };
         }
     }
+}
+
+/// Iterates over the entities of `world` that have every component of `Q`, through an exclusive
+/// borrow of the world.
+///
+/// # Panics
+///
+/// Panics if `Q` names a component or [`Entity`] twice.
+pub(crate) fn query_world<Q: QueryData>(world: &mut World) -> QueryIter<'_, Q> {
+    let world: &World = world;
+    // SAFETY: the world is borrowed exclusively for as long as the iterator lives, so no other
+    // reference to its columns exists.
+    unsafe { QueryIter::new(world.archetypes(), world.components()) }
 }
