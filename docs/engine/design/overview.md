@@ -57,6 +57,10 @@ A level is a scene: a set of entities built by composition of components. A scen
 
 Isometric is a projection only. The simulation runs in world space, and the projection is applied when drawing.
 
+- In world space, `x` and `y` lie on the ground plane and `z` is the height above it. One unit is the side of one tile.
+- Each game sets the size of a tile on the screen, in pixels, and how many pixels one unit of height raises a point.
+- On the screen, `+x` goes down and to the right, `+y` down and to the left, and `+z` up. The depth grows towards the camera, with `x + y` and with `z`: of two points on the same pixel, the one with the greater depth is in front.
+
 ### Camera
 
 The engine provides a camera component, as in any engine: a game creates a camera entity and moves it, for example to follow the player. The editor has its own camera.
