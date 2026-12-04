@@ -3,7 +3,7 @@
 mod common;
 
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
 use common::job_system;
@@ -186,4 +186,43 @@ fn job_system_still_works_after_a_panic() {
         }
     });
     assert_eq!(ran.into_inner(), 10);
+}
+
+/// Set once a `PanicsOnFirstDrop` has been dropped. A static, because a panic payload is
+/// `'static`, and only one test uses it.
+static PAYLOAD_DROPPED: AtomicBool = AtomicBool::new(false);
+
+/// A panic payload whose first drop panics.
+struct PanicsOnFirstDrop;
+
+impl Drop for PanicsOnFirstDrop {
+    fn drop(&mut self) {
+        assert!(
+            PAYLOAD_DROPPED.swap(true, Ordering::SeqCst),
+            "payload drop failed"
+        );
+    }
+}
+
+#[test]
+fn panic_of_a_payload_drop_is_resumed_once_every_job_is_done() {
+    // No workers: every job runs on the waiting thread, where a panic escaping a job would unwind
+    // out of the scope at once.
+    let jobs = job_system(0);
+    let ran = AtomicUsize::new(0);
+    let borrowed = [1_usize; 8];
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        jobs.scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| panic::panic_any(PanicsOnFirstDrop));
+            }
+            s.spawn(|| {
+                ran.fetch_add(borrowed.iter().sum(), Ordering::Relaxed);
+            });
+        });
+    }));
+
+    let payload = result.expect_err("the panic of the payload drop reaches the caller");
+    assert_eq!(payload.downcast_ref::<&str>(), Some(&"payload drop failed"));
+    assert_eq!(ran.into_inner(), 8);
 }

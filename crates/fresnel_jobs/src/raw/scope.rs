@@ -4,16 +4,16 @@
 use std::any::Any;
 use std::hint;
 use std::marker::PhantomData;
+use std::mem;
 use std::panic::{self, AssertUnwindSafe};
+use std::process;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
-use std::thread::{self, Thread};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::job::JobRef;
 use crate::system::{Shared, execute};
 
-/// Rounds a waiting thread spins, looking for jobs to run, before it parks until its scope is
-/// done.
+/// Rounds a waiting thread spins, looking for jobs to run, before it sleeps.
 const WAIT_SPIN_ROUNDS: u32 = 64;
 
 /// The payload of a panic, as given by [`panic::catch_unwind`].
@@ -24,17 +24,38 @@ type PanicPayload = Box<dyn Any + Send>;
 /// The jobs may borrow any data that outlives the scope, and spawn more jobs in it. The scope
 /// returns once all of them are done.
 pub struct Scope<'scope, 'env: 'scope> {
-    shared: &'scope Shared,
-    /// Jobs not done yet, plus one for the body of the scope until it returns.
-    pending: AtomicUsize,
-    /// Set once `pending` reaches zero, by the last job.
-    done: AtomicBool,
-    /// The thread that waits for the scope, woken by the last job.
-    waiter: Thread,
-    /// The payload of the first job that panicked.
-    panic: Mutex<Option<PanicPayload>>,
+    state: Arc<ScopeState>,
     /// Makes `'scope` and `'env` invariant, as in [`std::thread::Scope`].
     lifetimes: PhantomData<(&'scope mut &'scope (), &'env mut &'env ())>,
+}
+
+/// The state of a scope, shared with its jobs.
+///
+/// Each job holds it through its own `Arc`, so that the last job can still use it after it tells
+/// the waiting thread that the scope is done, while that thread returns.
+struct ScopeState {
+    shared: Arc<Shared>,
+    /// Jobs not done yet, plus one for the body of the scope until it returns.
+    pending: AtomicUsize,
+    /// Set once `pending` reaches zero.
+    done: AtomicBool,
+    /// The payloads of the jobs that panicked, in the order they panicked.
+    ///
+    /// Kept rather than dropped by the jobs: dropping a payload can panic, and the scope drops
+    /// them only once every job is done.
+    panics: Mutex<Vec<PanicPayload>>,
+}
+
+/// Aborts the process when dropped.
+///
+/// Guards the code that must not unwind: an unwinding there would let a job outlive the data it
+/// borrows, or let a scope wait forever. It is forgotten at the end of that code.
+struct AbortOnUnwind;
+
+impl Drop for AbortOnUnwind {
+    fn drop(&mut self) {
+        process::abort();
+    }
 }
 
 impl<'scope> Scope<'scope, '_> {
@@ -72,44 +93,49 @@ impl<'scope> Scope<'scope, '_> {
     where
         F: FnOnce() + Send + 'scope,
     {
+        // Once the job is counted, the scope waits for it: it must reach a queue.
+        let guard = AbortOnUnwind;
         // Counted before the job is visible to other threads, so that `pending` never reaches
         // zero while it waits in a queue.
-        self.pending.fetch_add(1, Ordering::Relaxed);
+        self.state.pending.fetch_add(1, Ordering::Relaxed);
+        let state = Arc::clone(&self.state);
         let wrapper = move || {
-            if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(job)) {
-                self.keep_panic(payload);
+            let result = panic::catch_unwind(AssertUnwindSafe(job));
+            let guard = AbortOnUnwind;
+            if let Err(payload) = result {
+                state.keep_panic(payload);
             }
-            self.complete_one();
+            state.complete_one();
+            mem::forget(guard);
         };
-        // SAFETY: the job borrows the scope and data that outlives it. `run_scope` returns only
-        // once `complete_one` has been called for every job spawned, after each job is done with
-        // all it borrows.
+        // SAFETY: the job borrows data that outlives the scope, and uses it only in `job`, which
+        // is consumed before `complete_one`. `run_scope` returns only once `complete_one` has
+        // been called for every job spawned, and nothing between the body and that point can
+        // unwind out of it: `AbortOnUnwind` aborts instead.
         let job = unsafe { JobRef::new(wrapper) };
-        self.shared.push(job);
+        self.state.shared.push(job);
+        mem::forget(guard);
     }
 }
 
-impl Scope<'_, '_> {
-    /// Keeps the payload of the first panic, to resume it once the scope is done.
+impl ScopeState {
+    /// Keeps the payload of a panic, to resume it, or drop it, once the scope is done.
     fn keep_panic(&self, payload: PanicPayload) {
-        let mut slot = self.panic.lock().unwrap_or_else(PoisonError::into_inner);
-        if slot.is_none() {
-            *slot = Some(payload);
-        }
+        self.panics
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(payload);
     }
 
     /// Marks one job, or the body, as done, and wakes the waiting thread after the last one.
     fn complete_one(&self) {
         if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
-            // The scope may be freed as soon as `done` is set: everything this needs after that
-            // is copied out first.
-            let waiter = self.waiter.clone();
-            self.done.store(true, Ordering::Release);
-            waiter.unpark();
+            self.done.store(true, Ordering::SeqCst);
+            self.shared.wake_waiters();
         }
     }
 
-    /// Runs jobs until the scope is done, then parks until it is.
+    /// Runs jobs until the scope is done, sleeping when there are none.
     fn wait(&self) {
         fresnel_profile::zone!("wait");
         let mut idle_rounds = 0;
@@ -121,8 +147,15 @@ impl Scope<'_, '_> {
                 idle_rounds += 1;
                 hint::spin_loop();
             } else {
-                // Woken by the last job of the scope. Waking up for no reason only loops again.
-                thread::park();
+                // Read before the last look, so that a job pushed after that look wakes this
+                // thread.
+                let seen = self.shared.events();
+                if let Some(job) = self.shared.find_job() {
+                    execute(job);
+                    idle_rounds = 0;
+                } else {
+                    self.shared.sleep_until_done(seen, &self.done);
+                }
             }
         }
     }
@@ -130,29 +163,38 @@ impl Scope<'_, '_> {
 
 /// Runs `body` with a new scope, waits for all the jobs spawned in it, then resumes the first
 /// panic, if any: the panic of the body, or else the first panic of a job.
-pub(crate) fn run_scope<'env, F, T>(shared: &Shared, body: F) -> T
+pub(crate) fn run_scope<'env, F, T>(shared: &Arc<Shared>, body: F) -> T
 where
     F: for<'scope> FnOnce(&'scope Scope<'scope, 'env>) -> T,
 {
     let scope = Scope {
-        shared,
-        pending: AtomicUsize::new(1),
-        done: AtomicBool::new(false),
-        waiter: thread::current(),
-        panic: Mutex::new(None),
+        state: Arc::new(ScopeState {
+            shared: Arc::clone(shared),
+            pending: AtomicUsize::new(1),
+            done: AtomicBool::new(false),
+            panics: Mutex::new(Vec::new()),
+        }),
         lifetimes: PhantomData,
     };
     // A panic of the body must not unwind past the scope while its jobs still borrow the data.
     let result = panic::catch_unwind(AssertUnwindSafe(|| body(&scope)));
-    scope.complete_one();
-    scope.wait();
+    let guard = AbortOnUnwind;
+    scope.state.complete_one();
+    scope.state.wait();
+    mem::forget(guard);
 
-    let job_panic = scope
-        .panic
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-    match (result, job_panic) {
+    // Every job is done: from here, unwinding is safe.
+    let mut job_panics = mem::take(
+        &mut *scope
+            .state
+            .panics
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+    );
+    let first_job_panic = (!job_panics.is_empty()).then(|| job_panics.remove(0));
+    // The payloads not resumed. Dropping one can panic, which then reaches the caller instead.
+    drop(job_panics);
+    match (result, first_job_panic) {
         (Err(payload), _) | (Ok(_), Some(payload)) => panic::resume_unwind(payload),
         (Ok(value), None) => value,
     }

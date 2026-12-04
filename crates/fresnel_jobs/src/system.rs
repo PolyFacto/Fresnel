@@ -5,7 +5,7 @@ use std::io;
 use std::num::NonZero;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use crate::padded::CachePadded;
@@ -66,9 +66,11 @@ impl JobSystem {
             stealers: stealers.into_boxed_slice(),
             events: CachePadded(AtomicUsize::new(0)),
             sleeping: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
             shutdown: AtomicBool::new(false),
             sleep_lock: Mutex::new(()),
             wake: Condvar::new(),
+            wake_waiters: Condvar::new(),
         });
         let mut system = Self {
             shared,
@@ -129,11 +131,7 @@ impl Drop for JobSystem {
         self.shared.shutdown.store(true, Ordering::SeqCst);
         {
             // Taken so that no worker is between its last check of `shutdown` and its sleep.
-            let _guard = self
-                .shared
-                .sleep_lock
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let _guard = self.shared.lock_sleep();
             self.shared.wake.notify_all();
         }
         for worker in self.workers.drain(..) {
@@ -149,14 +147,19 @@ pub(crate) struct Shared {
     injector: Injector,
     /// The thieves' end of the deque of each worker, by worker index.
     stealers: Box<[Stealer]>,
-    /// Counts the jobs pushed, so that a worker going to sleep sees whether one came in since it
+    /// Counts the jobs pushed, so that a thread going to sleep sees whether one came in since it
     /// last looked.
     events: CachePadded<AtomicUsize>,
     /// Workers asleep, or about to be.
     sleeping: AtomicUsize,
+    /// Threads waiting for a scope asleep, or about to be.
+    waiting: AtomicUsize,
     shutdown: AtomicBool,
     sleep_lock: Mutex<()>,
+    /// Wakes the workers asleep.
     wake: Condvar,
+    /// Wakes the threads waiting for a scope asleep: for a new job, or when a scope is done.
+    wake_waiters: Condvar,
 }
 
 /// What a worker thread knows about itself.
@@ -224,26 +227,41 @@ impl Shared {
         }
     }
 
-    /// Wakes a sleeping worker, if any, for a job just pushed.
+    /// The number of jobs pushed so far, to give to [`Shared::sleep_until_done`].
+    pub(crate) fn events(&self) -> usize {
+        self.events.load(Ordering::SeqCst)
+    }
+
+    /// Wakes a sleeping thread, if any, for a job just pushed: a worker, or else a thread waiting
+    /// for a scope, which runs jobs too.
     fn notify(&self) {
-        // Pairs with `sleep`: either the worker sees the new event and stays awake, or this sees
-        // the worker asleep and wakes it.
+        // Pairs with `sleep` and `sleep_until_done`: either the sleeper sees the new event and
+        // stays awake, or this sees the sleeper and wakes it.
         self.events.fetch_add(1, Ordering::SeqCst);
         if self.sleeping.load(Ordering::SeqCst) > 0 {
-            let _guard = self
-                .sleep_lock
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let _guard = self.lock_sleep();
             self.wake.notify_one();
+        } else if self.waiting.load(Ordering::SeqCst) > 0 {
+            let _guard = self.lock_sleep();
+            self.wake_waiters.notify_one();
         }
     }
 
-    /// Sleeps until a job is pushed after `seen` was read from `events`, or until shutdown.
+    /// Wakes the threads waiting for a scope, after `done` of a scope was set.
+    pub(crate) fn wake_waiters(&self) {
+        // Pairs with `sleep_until_done`, like `notify`.
+        if self.waiting.load(Ordering::SeqCst) > 0 {
+            let _guard = self.lock_sleep();
+            // Only the thread waiting for that scope needs it, but it cannot be told apart: the
+            // others go back to sleep.
+            self.wake_waiters.notify_all();
+        }
+    }
+
+    /// Sleeps a worker until a job is pushed after `seen` was read from `events`, or until
+    /// shutdown.
     fn sleep(&self, seen: usize) {
-        let mut guard = self
-            .sleep_lock
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self.lock_sleep();
         self.sleeping.fetch_add(1, Ordering::SeqCst);
         while self.events.load(Ordering::SeqCst) == seen && !self.shutdown.load(Ordering::SeqCst) {
             guard = self
@@ -252,6 +270,26 @@ impl Shared {
                 .unwrap_or_else(PoisonError::into_inner);
         }
         self.sleeping.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Sleeps a thread waiting for a scope until a job is pushed after `seen` was read from
+    /// `events`, or until `done` is set.
+    pub(crate) fn sleep_until_done(&self, seen: usize, done: &AtomicBool) {
+        let mut guard = self.lock_sleep();
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        while self.events.load(Ordering::SeqCst) == seen && !done.load(Ordering::SeqCst) {
+            guard = self
+                .wake_waiters
+                .wait(guard)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    fn lock_sleep(&self) -> MutexGuard<'_, ()> {
+        self.sleep_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
