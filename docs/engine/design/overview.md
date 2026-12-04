@@ -33,6 +33,7 @@ Home-made, lock-free, with work stealing. Every module that runs work in paralle
 ### ECS
 
 - Home-made, with Structure of Arrays storage in contiguous arrays.
+- Storage by archetype: the entities that have the same set of components share a table, which stores each component in its own contiguous array.
 - Designed from the start for a fixed tick, and for snapshotting, restoring and serialising its state, which networking, saves and the editor need.
 - The fixed tick runs at 60 Hz.
 - The state is serialised in a compact binary format for the network and the saves, and in a text format for the scenes, which are easier to read and to compare in Git.
