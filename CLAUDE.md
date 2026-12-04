@@ -1,6 +1,6 @@
-# Alpha
+# Fresnel
 
-Alpha is the template for working on a project with Claude. A new project is created from it and set up step by step with Claude, following [`setup.md`](.github/procedures/setup.md). Its setup script asks for the project name and replaces this paragraph with it, in a pull request. The project then adds what it is to that paragraph.
+Fresnel is a project made with Claude.
 
 ## Golden rules
 
