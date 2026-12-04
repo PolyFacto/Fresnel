@@ -33,6 +33,7 @@ The rules of the whole project, in `.github/conventions/`:
 | [`documentation.md`](.github/conventions/documentation.md)  | Writing, editing or referencing a document             |
 | [`repository.md`](.github/conventions/repository.md)        | Adding a file or a folder to the repository            |
 | [`agent.md`](.github/conventions/agent.md)                  | Planning a task, or splitting it between subagents     |
+| [`rust.md`](.github/conventions/rust.md)                    | Writing or reviewing Rust code, or its lint settings   |
 
 ## Procedures
 
