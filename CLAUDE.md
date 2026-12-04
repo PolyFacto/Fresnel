@@ -1,0 +1,49 @@
+# Alpha
+
+Alpha is the template for working on a project with Claude. A new project is created from it and set up step by step with Claude, following [`setup.md`](.github/procedures/setup.md). Its setup script asks for the project name and replaces this paragraph with it, in a pull request. The project then adds what it is to that paragraph.
+
+## Golden rules
+
+These rules apply in every conversation, without exception. Each one is written in full in the document it links to.
+
+1. Never merge a pull request without the user's explicit order: see [`pull_request.md`](.github/conventions/pull_request.md).
+2. Never commit or push to `main`: see [`branch.md`](.github/conventions/branch.md).
+3. Stay within the scope of the issue: see [`task.md`](.github/procedures/task.md).
+4. Design decisions belong to the user: see [`task.md`](.github/procedures/task.md).
+5. Update the documentation in the same pull request: see [`documentation.md`](.github/conventions/documentation.md).
+6. Issues proposed by Claude, plans, versions and project layout changes need the user's agreement: see [`task.md`](.github/procedures/task.md).
+
+The project settings of Claude Code enforce the first two rules: `gh pr merge` always asks the user for confirmation, and committing while on `main` or pushing to `main` is blocked (see [`repository.md`](.github/conventions/repository.md)).
+
+## Conventions
+
+Rules to follow. How documents are organised and referenced here is defined in [`documentation.md`](.github/conventions/documentation.md).
+
+### Project
+
+The rules of the whole project, in `.github/conventions/`:
+
+| Read                                                        | When                                                   |
+|-------------------------------------------------------------|--------------------------------------------------------|
+| [`issue.md`](.github/conventions/issue.md)                  | Creating or editing an issue                           |
+| [`branch.md`](.github/conventions/branch.md)                | Creating, updating or deleting a branch                |
+| [`commit.md`](.github/conventions/commit.md)                | Writing a commit message                               |
+| [`pull_request.md`](.github/conventions/pull_request.md)    | Opening, reviewing or merging a pull request           |
+| [`version.md`](.github/conventions/version.md)              | Choosing a version number, or writing the changelog    |
+| [`documentation.md`](.github/conventions/documentation.md)  | Writing, editing or referencing a document             |
+| [`repository.md`](.github/conventions/repository.md)        | Adding a file or a folder to the repository            |
+
+## Procedures
+
+Step-by-step procedures. Every task follows [`task.md`](.github/procedures/task.md), from the issue to the end of the conversation. Read it at the start of each task and apply its rules as written. The project conventions above own the details of each step.
+
+### Project
+
+The procedures of the whole project, in `.github/procedures/`:
+
+| Read                                                        | When                                                   |
+|-------------------------------------------------------------|--------------------------------------------------------|
+| [`setup.md`](.github/procedures/setup.md)                   | Asked how to get started, or setting up a new project  |
+| [`task.md`](.github/procedures/task.md)                     | Starting, working on or ending a task                  |
+| [`merge.md`](.github/procedures/merge.md)                   | `/merge`, or merging a pull request                    |
+| [`release.md`](.github/procedures/release.md)               | `/release`, or creating a version, a tag or a release  |

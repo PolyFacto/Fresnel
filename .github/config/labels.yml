@@ -1,0 +1,25 @@
+# Single source of truth for the repository labels.
+# Any change pushed to main is applied by .github/workflows/sync-labels.yml.
+# Labels not listed here are deleted from the repository.
+
+- name: "c<bug>"
+  color: "d73a4a"
+  description: "Something does not work as expected"
+- name: "c<feature>"
+  color: "0e8a16"
+  description: "New or changed behaviour of the project"
+- name: "c<task>"
+  color: "c5def5"
+  description: "Technical work that does not change the project's behaviour"
+- name: "p<urgent>"
+  color: "b60205"
+  description: "Priority: must be handled before anything else"
+- name: "p<high>"
+  color: "d93f0b"
+  description: "Priority: to handle soon"
+- name: "p<medium>"
+  color: "fbca04"
+  description: "Priority: to handle in the normal course of work"
+- name: "p<low>"
+  color: "1d76db"
+  description: "Priority: to handle when there is time"
