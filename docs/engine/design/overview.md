@@ -23,7 +23,7 @@ Games aim for the Steam Deck Verified rating.
 
 - The engine and the games are written in Rust.
 - The Rust code of a game can be hot reloaded during development, without restarting the game.
-- Lua scripting is optional, for high-level logic that benefits from hot reload: dialogues, quests, level scripts, events, and later modding.
+- Lua scripting is optional, for high-level logic that benefits from hot reload: dialogues, quests, level scripts, events, and later modding. The dialect is [Luau](https://luau.org/), through [`mlua`](https://crates.io/crates/mlua).
 - Heavy systems always stay in Rust.
 
 ### Job system
@@ -34,6 +34,9 @@ Home-made, lock-free, with work stealing. Every module that runs work in paralle
 
 - Home-made, with Structure of Arrays storage in contiguous arrays.
 - Designed from the start for a fixed tick, and for snapshotting, restoring and serialising its state, which networking, saves and the editor need.
+- The fixed tick runs at 60 Hz.
+- The state is serialised in a compact binary format for the network and the saves, and in a text format for the scenes, which are easier to read and to compare in Git.
+- The simulation does not need to give the same results on every machine: the server has authority, and each client only replays its own inputs. It uses floating point numbers.
 
 ### Scenes
 
@@ -62,7 +65,7 @@ The engine provides a camera component, as in any engine: a game creates a camer
 
 - Rendering uses wgpu.
 - Two kinds of sprites:
-  - pixel art, scaled by integer factors only, pixel-perfect;
+  - pixel art, scaled by integer factors only, pixel-perfect. Each game sets its reference resolution, 640×360 by default, which scales exactly to 1280×720, 1920×1080, 2560×1440 and 3840×2160. The largest integer factor that fits the screen is used, and the remaining pixels show more of the world instead of black bars, for example on the 1280×800 screen of the Steam Deck;
   - HD sprites, filtered.
 - Sprites are placed on a grid or freely.
 - Sprites can have normal maps.
@@ -91,6 +94,8 @@ Sprites are pre-rendered from 3D models. One render can give the colour, the nor
 - Client-side prediction and reconciliation.
 - Lag compensation: the server checks a hit against the world as the player saw it when acting.
 - Transport: Steam Networking Sockets. Players meet through Steam lobbies and matchmaking.
+- During development, games can be played over the network without Steam, through [GameNetworkingSockets](https://github.com/ValveSoftware/GameNetworkingSockets), the open source version of the same library.
+- A version number is checked when a player connects: a client and a server of different versions cannot play together.
 - A dedicated server runs headless: `fresnel_engine` builds without the crates that read devices, draw or play sound: `fresnel_platform`, `fresnel_input`, `fresnel_render`, `fresnel_anim`, `fresnel_particles`, `fresnel_audio`, `fresnel_ui` and `fresnel_debug`. The crates of the simulation never depend on them.
 
 ### Steam
@@ -112,6 +117,14 @@ The engine writes logs to a file, and makes a crash report when a game crashes.
 ### Player settings
 
 Graphics, audio and controls (the action bindings) are set by the player and saved on their machine.
+
+### Saves
+
+Each save stores the version of the game that wrote it, so that a newer version can still load it.
+
+### Audio
+
+[`kira`](https://crates.io/crates/kira), made for games: mixing, tweens, spatial sound.
 
 ### Profiling
 
@@ -176,15 +189,7 @@ Networking comes early because the first game is multiplayer, and because it con
 
 ## Open questions
 
-| Question                                                                                                   | Needed by                         | Leads                                                                                                                                |
-|------------------------------------------------------------------------------------------------------------|-----------------------------------|--------------------------------------------------------------------------------------------------------------------------------------|
-| What is the rate of the fixed tick?                                                                        | `fresnel_engine`                  |                                                                                                                                      |
-| Which serialisation format, for the network, the saves and the scenes?                                     | `fresnel_ecs`                     | A compact binary format for the network and the saves, a text format for the scenes edited in the editor                             |
-| Must the simulation give the same results on every machine (floating point or fixed point)?                | `fresnel_math`, `fresnel_physics` | Fixed point would rule out `glam`                                                                                                    |
-| What is the reference resolution of pixel art, given the integer scaling?                                  | `fresnel_render`                  | To choose with the first game                                                                                                        |
-| Which tool renders the sprites, their normal maps and their depth maps from the 3D models?                 | `fresnel_assets`                  | A Blender script, or a tool of the engine that renders the models itself                                                             |
-| Which audio library?                                                                                       | `fresnel_audio`                   | [`kira`](https://crates.io/crates/kira), made for games: mixing, tweens, spatial sound                                               |
-| Which shadow technique?                                                                                    | `fresnel_render`                  | Screen-space shadows, ray-marched through the depth buffer                                                                           |
-| Can the games be played over the network without Steam during development?                                 | `fresnel_net`                     | [GameNetworkingSockets](https://github.com/ValveSoftware/GameNetworkingSockets), the open source version of Steam Networking Sockets |
-| What happens when a game is updated: clients and servers of different versions, saves of an older version? | `fresnel_net`, `fresnel_save`     | A version number checked on connection and stored in each save                                                                       |
-| Which version of Lua, and which binding?                                                                   | `fresnel_script`                  | Lua 5.4, LuaJIT or Luau, through [`mlua`](https://crates.io/crates/mlua)                                                             |
+| Question                                                                                   | Needed by        | Leads                                                                    |
+|--------------------------------------------------------------------------------------------|------------------|--------------------------------------------------------------------------|
+| Which tool renders the sprites, their normal maps and their depth maps from the 3D models? | `fresnel_assets` | A Blender script, or a tool of the engine that renders the models itself |
+| Which shadow technique?                                                                    | `fresnel_render` | Screen-space shadows, ray-marched through the depth buffer               |
