@@ -37,6 +37,9 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked
+      # Optional features, such as the Tracy instrumentation, are off by default: lint them too.
+      - name: Lint (all features)
+        run: cargo clippy --workspace --all-targets --all-features --locked
       - name: Build
         run: cargo build --workspace --all-targets --locked
       - name: Test
