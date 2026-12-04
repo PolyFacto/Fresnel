@@ -11,6 +11,8 @@ A release has no issue and does not follow [`task.md`](task.md): the release pul
 | File                                 | What changes                                                                            |
 |--------------------------------------|-----------------------------------------------------------------------------------------|
 | [`CHANGELOG.md`](../../CHANGELOG.md) | A new entry for the version, at the top (see [`version.md`](../conventions/version.md)) |
+| [`Cargo.toml`](../../Cargo.toml)     | `version` in `[workspace.package]`, which every crate inherits                          |
+| [`Cargo.lock`](../../Cargo.lock)     | The version of every crate of the workspace, refreshed by running `cargo build`         |
 
 When the project gets a manifest that holds a version, such as a package manifest or the project settings, it is added to this table, and every release updates it as well.
 
