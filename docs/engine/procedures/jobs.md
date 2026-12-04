@@ -29,13 +29,13 @@ jobs.scope(|s| {
 ```
 
 - A job can spawn more jobs in the same scope, through the scope it captures: `s.spawn(move || ...)`.
-- A job can open a scope of its own: the thread that waits for a scope runs other jobs meanwhile, so nested scopes do not block the workers.
+- A job can open a scope of its own: the thread that waits for a scope runs other jobs meanwhile, and wakes up for new jobs while it sleeps, so nested scopes do not block the workers.
 - A job is a piece of work worth a thread: a system, a chunk of entities, a pass. It is not one entity, tile or pixel: each job costs an allocation and a trip through a queue.
 - A job does not block on a lock or on I/O: it would hold a worker that other jobs need.
 
 ## 3. Panics
 
-A job that panics does not stop the others. Once every job of the scope is done, `scope` resumes the panic on the calling thread: the panic of the body of the scope if it panicked, or else the panic of the first job that panicked. The job system keeps working after it.
+A job that panics does not stop the others. Once every job of the scope is done, `scope` resumes the panic on the calling thread: the panic of the body of the scope if it panicked, or else the panic of the first job that panicked. The payloads of the other panics are dropped then, on the calling thread: if dropping one panics, that panic is resumed instead. The job system keeps working after it.
 
 ## 4. See the jobs in Tracy
 
