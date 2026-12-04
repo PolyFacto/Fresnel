@@ -76,7 +76,7 @@ The engine provides a camera component, as in any engine: a game creates a camer
 
 ### Lighting
 
-Dynamic lights and dynamic shadows, using the normal maps and the depth.
+Dynamic lights and dynamic shadows, using the normal maps and the depth. Shadows are computed in screen space: from each pixel, a ray steps towards the light through the depth buffer, and the pixel is in shadow if something closer to the light is met on the way. Only what is on screen casts shadows.
 
 ### Assets
 
@@ -192,4 +192,3 @@ Networking comes early because the first game is multiplayer, and because it con
 | Question                                                                                   | Needed by        | Leads                                                                    |
 |--------------------------------------------------------------------------------------------|------------------|--------------------------------------------------------------------------|
 | Which tool renders the sprites, their normal maps and their depth maps from the 3D models? | `fresnel_assets` | A Blender script, or a tool of the engine that renders the models itself |
-| Which shadow technique?                                                                    | `fresnel_render` | Screen-space shadows, ray-marched through the depth buffer               |
