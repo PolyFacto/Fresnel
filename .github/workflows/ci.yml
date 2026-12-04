@@ -56,4 +56,4 @@ jobs:
         run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       - uses: Swatinem/rust-cache@v2
       - name: Test under Miri
-        run: cargo +nightly miri test -p fresnel_jobs --locked
+        run: cargo +nightly miri test -p fresnel_jobs -p fresnel_ecs --locked
