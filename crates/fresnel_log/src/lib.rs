@@ -154,9 +154,9 @@ pub fn flush() {
 
 /// Opens the log file, then installs the logger and the panic hook.
 fn start(config: Config) -> Result<(), InitError> {
-    let file = file::open(&config.directory, &config.game_name)?;
+    let log_file = file::open(&config.directory, &config.game_name)?;
     // The logger lives until the program exits, as `log` requires.
-    let logger: &'static Logger = Box::leak(Box::new(Logger::new(file, config.console)));
+    let logger: &'static Logger = Box::leak(Box::new(Logger::new(log_file.file, config.console)));
     log::set_logger(logger).map_err(|_| InitError::AlreadyInitialised)?;
     log::set_max_level(config.max_level);
     log::info!(
@@ -165,6 +165,9 @@ fn start(config: Config) -> Result<(), InitError> {
         config.game_version,
         time::format_date(std::time::SystemTime::now()),
     );
+    if let Some(error) = log_file.rotation_error {
+        log::warn!("the logs of the previous runs could not be rotated: {error}");
+    }
     Reporter::new(logger, config).install();
     Ok(())
 }

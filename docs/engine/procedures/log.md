@@ -43,7 +43,7 @@ A log is not placed inside a loop over entities, tiles or pixels: each line is f
 
 ## 3. Read the log file
 
-The log of the current run is `<directory>/<game_name>.log`. At the next start, it is renamed `<game_name>_<date>.log`, with the UTC date it was last written, and only the 5 most recent of these logs are kept.
+The log of the current run is `<directory>/<game_name>.log`. At the next start, it is renamed `<game_name>_<date>.log`, with the UTC date it was last written, and only the 5 most recent of these logs are kept. If an old log cannot be renamed or deleted, for example because another program holds it open, the game still logs, and the new log warns about it after its first line.
 
 The first line gives the game, its version, the version of the engine and the UTC date of the start. Each line then gives the time since the start, the level, the thread and the module that logged it:
 

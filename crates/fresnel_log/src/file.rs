@@ -13,20 +13,34 @@ const LOG_EXTENSION: &str = "log";
 /// Number of logs of previous runs kept next to the log of the current run.
 const KEPT_PREVIOUS_LOGS: usize = 5;
 
-/// Creates the log file of this run, `<directory>/<game_name>.log`.
-///
-/// The log of the previous run is renamed `<game_name>_<date>.log`, with the date it was last
-/// written, and the oldest of these logs are deleted so that [`KEPT_PREVIOUS_LOGS`] remain.
-pub(crate) fn open(directory: &Path, game_name: &str) -> io::Result<File> {
+/// The log file of this run, opened by [`open`].
+pub(crate) struct LogFile {
+    pub(crate) file: File,
+    /// Why the logs of the previous runs could not be kept or deleted, if they could not. The
+    /// game still logs: the error is written to the new log instead.
+    pub(crate) rotation_error: Option<io::Error>,
+}
+
+/// Creates the log file of this run, `<directory>/<game_name>.log`, after [`rotate`].
+pub(crate) fn open(directory: &Path, game_name: &str) -> io::Result<LogFile> {
     fs::create_dir_all(directory)?;
     let current = directory.join(format!("{game_name}.{LOG_EXTENSION}"));
-    if let Some(modified) = modified_time(&current)? {
+    let rotation_error = rotate(directory, game_name, &current).err();
+    Ok(LogFile {
+        file: File::create(current)?,
+        rotation_error,
+    })
+}
+
+/// Renames the log of the previous run, `current`, to `<game_name>_<date>.log`, with the date it
+/// was last written, then deletes the oldest of these logs so that [`KEPT_PREVIOUS_LOGS`] remain.
+fn rotate(directory: &Path, game_name: &str, current: &Path) -> io::Result<()> {
+    if let Some(modified) = modified_time(current)? {
         let date = time::format_file_date(modified);
         let previous = directory.join(format!("{game_name}_{date}.{LOG_EXTENSION}"));
-        fs::rename(&current, previous)?;
+        fs::rename(current, previous)?;
     }
-    delete_oldest_logs(directory, game_name)?;
-    File::create(current)
+    delete_oldest_logs(directory, game_name)
 }
 
 /// When the file at `path` was last written, or `None` if it does not exist.

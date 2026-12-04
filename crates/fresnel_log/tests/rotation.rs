@@ -6,6 +6,9 @@ use std::fs;
 
 const PREVIOUS_RUN: &str = "the previous run";
 
+/// Logs of other games whose names start with the name of the game.
+const OTHER_GAMES: [&str; 2] = ["game_editor.log", "game_2.log"];
+
 #[test]
 fn keeps_the_logs_of_the_last_runs() {
     let directory = common::empty_directory("rotation");
@@ -14,8 +17,9 @@ fn keeps_the_logs_of_the_last_runs() {
         let old = directory.join(format!("game_2000-01-0{day}_00-00-00-000.log"));
         fs::write(old, "").expect("the old log should be written");
     }
-    // The log of another game whose name starts with the same word.
-    fs::write(directory.join("game_editor.log"), "").expect("the log should be written");
+    for other in OTHER_GAMES {
+        fs::write(directory.join(other), "").expect("the log should be written");
+    }
 
     fresnel_log::init(common::config(&directory)).expect("the logs should start");
 
@@ -27,7 +31,7 @@ fn keeps_the_logs_of_the_last_runs() {
     names.sort_unstable();
     let previous: Vec<&String> = names
         .iter()
-        .filter(|name| name.starts_with("game_") && name.as_str() != "game_editor.log")
+        .filter(|name| name.starts_with("game_") && !OTHER_GAMES.contains(&name.as_str()))
         .collect();
     assert_eq!(previous.len(), 5, "{names:?}");
     assert!(
@@ -38,10 +42,9 @@ fn keeps_the_logs_of_the_last_runs() {
         !names.iter().any(|name| name.contains("2000-01-02")),
         "{names:?}"
     );
-    assert!(
-        names.iter().any(|name| name == "game_editor.log"),
-        "{names:?}"
-    );
+    for other in OTHER_GAMES {
+        assert!(names.iter().any(|name| name == other), "{names:?}");
+    }
 
     let renamed = previous.last().expect("the previous run should be kept");
     let text = fs::read_to_string(directory.join(renamed)).expect("the log should be readable");

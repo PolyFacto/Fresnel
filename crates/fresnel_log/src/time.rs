@@ -18,12 +18,19 @@ pub(crate) fn format_file_date(time: SystemTime) -> String {
         .replace([':', '.'], "-")
 }
 
-/// Whether `text` can be a date written by [`format_file_date`].
+/// The shape of a date written by [`format_file_date`]: each `0` stands for a digit.
+const FILE_DATE_PATTERN: &str = "0000-00-00_00-00-00-000";
+
+/// Whether `text` is a date written by [`format_file_date`].
 pub(crate) fn is_file_date(text: &str) -> bool {
-    !text.is_empty()
+    text.len() == FILE_DATE_PATTERN.len()
         && text
             .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'-' || byte == b'_')
+            .zip(FILE_DATE_PATTERN.bytes())
+            .all(|(byte, expected)| match expected {
+                b'0' => byte.is_ascii_digit(),
+                _ => byte == expected,
+            })
 }
 
 #[cfg(test)]
@@ -52,5 +59,8 @@ mod tests {
     fn rejects_text_that_is_not_a_date() {
         assert!(!is_file_date(""));
         assert!(!is_file_date("editor"));
+        assert!(!is_file_date("2"));
+        assert!(!is_file_date("1_2026-12-04_21-26-55-123"));
+        assert!(!is_file_date("2026-12-04-21-26-55-123"));
     }
 }
