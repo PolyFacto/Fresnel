@@ -61,3 +61,11 @@ The procedures of the whole project, in `.github/procedures/`:
 | [`task.md`](.github/procedures/task.md)                     | Starting, working on or ending a task                  |
 | [`merge.md`](.github/procedures/merge.md)                   | `/merge`, or merging a pull request                    |
 | [`release.md`](.github/procedures/release.md)               | `/release`, or creating a version, a tag or a release  |
+
+### Engine
+
+The procedures of the engine, in `docs/engine/procedures/`:
+
+| Read                                                        | When                                                   |
+|-------------------------------------------------------------|--------------------------------------------------------|
+| [`profile.md`](docs/engine/procedures/profile.md)           | Instrumenting engine code, or profiling with Tracy     |
