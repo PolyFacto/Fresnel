@@ -280,7 +280,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "fresnel_assets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fresnel_jobs",
  "fresnel_log",
@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_ecs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "erased-serde",
  "fresnel_jobs",
@@ -305,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fresnel_assets",
  "fresnel_ecs",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fresnel_math",
  "fresnel_platform",
@@ -331,14 +331,14 @@ dependencies = [
 
 [[package]]
 name = "fresnel_jobs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fresnel_profile",
 ]
 
 [[package]]
 name = "fresnel_log"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "humantime",
  "log",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_math"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "postcard",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_platform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fresnel_log",
  "raw-window-handle",
@@ -365,14 +365,14 @@ dependencies = [
 
 [[package]]
 name = "fresnel_profile"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tracy-client",
 ]
 
 [[package]]
 name = "fresnel_render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "fresnel_assets",
@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "grid_walk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fresnel_engine",
 ]
