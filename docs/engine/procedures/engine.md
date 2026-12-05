@@ -1,14 +1,16 @@
 # Engine procedure
 
-This document describes how a game uses the engine, through the `fresnel_engine` crate (see [`overview.md`](../design/overview.md)). It covers depending on the engine, setting up an app, its world and its systems, moving entities between two ticks, what the game loop does each frame, quitting, seeing the frames in Tracy, and how to test the crate and run the demos.
+This document describes how a game uses the engine, through the `fresnel_engine` crate (see [`overview.md`](../design/overview.md)). It covers depending on the engine, setting up an app, its world, its scenes and its systems, moving entities between two ticks, what the game loop does each frame, quitting, seeing the frames in Tracy, and how to test the crate and run the demos.
 
 ## 1. Depend on the engine
 
-A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::anim`, `::audio`, `::debug`, `::assets`, `::spatial`, `::physics`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
+A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::anim`, `::audio`, `::debug`, `::assets`, `::scene`, `::spatial`, `::physics`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
 
 ```rust
 use fresnel_engine::prelude::*;
 ```
+
+The `hot_reload` feature of `fresnel_engine` turns on the hot reload of the assets and of the scenes, during development: it is off by default, and in shipped builds (see [`assets.md`](assets.md) and [`scene.md`](scene.md)).
 
 ## 2. Set up an app
 
@@ -36,11 +38,11 @@ App::new(AppConfig::new("my_game", env!("CARGO_PKG_VERSION"), projection))
 | `physics` | The gravity of the physics (see [`physics.md`](physics.md))                                                    | 30 tiles per second squared                          |
 | `audio`   | The audio (see [`audio.md`](audio.md))                                                                         | The default audio device                             |
 
-`run` starts the logs, the jobs, the window, the renderer, the assets and the audio, in this order. It returns an `AppError` if one of them cannot start, and writes it to the log file once the logs are started, and panics if a step of the setup or a system panics. The audio never stops the game from starting: without an audio device, it is silent (see [`audio.md`](audio.md)).
+`run` starts the logs, the jobs, the window, the renderer, the assets, the scenes and the audio, in this order. It returns an `AppError` if one of them cannot start, and writes it to the log file once the logs are started, and panics if a step of the setup or a system panics. The audio never stops the game from starting: without an audio device, it is silent (see [`audio.md`](audio.md)).
 
 ## 3. Set up the world
 
-Each step given to `setup` runs once, in order, before the first frame. It gets a `Setup`, which gives the world, the assets, the input and the audio:
+Each step given to `setup` runs once, in order, before the first frame. It gets a `Setup`, which gives the world, the assets, the scenes, the input and the audio:
 
 ```rust
 fn set_up(setup: &mut Setup<'_>) {
@@ -56,7 +58,25 @@ fn set_up(setup: &mut Setup<'_>) {
 
 The actions are declared and bound as described in [`input.md`](input.md). The game keeps their handles in a resource of its own, here `Controls`, for its systems to read. In the development builds, the input already holds the `debug_draw` action, which shows and hides the debug drawing (see [`debug.md`](debug.md)).
 
-The app registers the loaders of the animation files (see [`anim.md`](anim.md)) and of the sounds (see [`audio.md`](audio.md)) before the setup. Once the setup is done, it moves the assets and the audio into the world, where the systems find them as the `Assets` and the `Audio` resources: the world given to the setup does not hold them yet. The setup creates the groups of sounds, sets the listener and starts the music with `setup.audio`.
+The app registers the loaders of the animation files (see [`anim.md`](anim.md)), of the sounds (see [`audio.md`](audio.md)) and of the scenes (see [`scene.md`](scene.md)) before the setup. Once the setup is done, it moves the assets, the scenes and the audio into the world, where the systems find them as the `Assets`, the `Scenes` and the `Audio` resources: the world given to the setup does not hold them yet. The setup creates the groups of sounds, sets the listener and starts the music with `setup.audio`.
+
+### Spawn the scenes
+
+The levels of a game are scenes, loaded from files (see [`scene.md`](scene.md)). The game registers on its `App` the component and resource types its scenes hold, and spawns them from the setup:
+
+```rust
+App::new(config)
+    .register_component::<Player>()
+    .register_component::<Look>()
+    .setup(|setup| {
+        setup.scenes.spawn(setup.assets.load::<Scene>("levels/forest.scene"));
+    })
+```
+
+- `register_component` and `register_resource` panic if the type is not serialised, or if another type is registered under its name. The engine registers its own serialised components: `position`, `include`, `collider`, `velocity`, `gravity` and `sensor`.
+- The game loop spawns each scene once its files are loaded, at the start of a frame (see section 6): the setup and the first frames do not see its entities yet.
+- `Sprite` and `Animator` hold the handles of their assets and are not serialised: a scene says what each entity looks like with a component of the game, such as `Look` above, and a system of the game gives it its sprite once the scene is spawned, as the `scene_walk` demo does (see section 10).
+- `app.scene_types()` gives the registered types, so that the tests of a game read its scene files without running it, with `World::read_text` (see [`ecs.md`](ecs.md)).
 
 ## 4. Add systems
 
@@ -67,18 +87,19 @@ The systems of the game run in two schedules (see [`ecs.md`](ecs.md)):
 | `add_tick_system`  | Tick     | `TICK_RATE_HZ` (60) times per second       | `actions.tick()`       |
 | `add_frame_system` | Frame    | Once per frame, whatever the screen's rate | `actions.frame()`      |
 
-The engine keeps eight resources in the world, which the systems read:
+The engine keeps nine resources in the world, which the systems read:
 
-| Resource       | Use                                                                                                     |
-|----------------|---------------------------------------------------------------------------------------------------------|
-| `Actions`      | The state of the actions for the tick and for the frame, and the input, to rebind them while running    |
-| `Time`         | The time elapsed since the previous frame, `delta`, and how far the frame is between two ticks, `alpha` |
-| `Exit`         | Whether a system asked to exit (see section 7)                                                          |
-| `SpatialIndex` | The entities near a point or inside an area (see [`spatial.md`](spatial.md))                            |
-| `Physics`      | The state of the physics between its systems: games do not use it (see [`physics.md`](physics.md))      |
-| `Assets`       | The assets: `Res<Assets>` reads them, `ResMut<Assets>` loads more (see [`assets.md`](assets.md))        |
-| `Audio`        | The audio: `ResMut<Audio>` plays sounds, from the frame schedule only (see [`audio.md`](audio.md))      |
-| `DebugDraw`    | Lines drawn in the world for debugging, during development only (see [`debug.md`](debug.md))            |
+| Resource       | Use                                                                                                       |
+|----------------|-----------------------------------------------------------------------------------------------------------|
+| `Actions`      | The state of the actions for the tick and for the frame, and the input, to rebind them while running      |
+| `Time`         | The time elapsed since the previous frame, `delta`, and how far the frame is between two ticks, `alpha`   |
+| `Exit`         | Whether a system asked to exit (see section 7)                                                            |
+| `SpatialIndex` | The entities near a point or inside an area (see [`spatial.md`](spatial.md))                              |
+| `Physics`      | The state of the physics between its systems: games do not use it (see [`physics.md`](physics.md))        |
+| `Assets`       | The assets: `Res<Assets>` reads them, `ResMut<Assets>` loads more (see [`assets.md`](assets.md))          |
+| `Scenes`       | The scenes: an exclusive system spawns and despawns them, or saves the world (see [`scene.md`](scene.md)) |
+| `Audio`        | The audio: `ResMut<Audio>` plays sounds, from the frame schedule only (see [`audio.md`](audio.md))        |
+| `DebugDraw`    | Lines drawn in the world for debugging, during development only (see [`debug.md`](debug.md))              |
 
 ```rust
 fn move_player(mut players: Query<(&mut Position, &Player)>, actions: Res<Actions>, controls: Res<Controls>) {
@@ -107,7 +128,7 @@ The frame is thus drawn up to one tick behind the simulation. The renderer finds
 
 Each frame, the game loop:
 
-1. reads the events of the window, and updates the assets (see [`assets.md`](assets.md));
+1. reads the events of the window, updates the assets (see [`assets.md`](assets.md)), and spawns the scenes whose files are loaded (see [`scene.md`](scene.md));
 2. updates the actions, and starts the frame of the `DebugDraw`, which forgets the lines of the previous frame and shows or hides them when the `debug_draw` action was just pressed (see [`debug.md`](debug.md));
 3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions, starting with the rebuild of the `SpatialIndex`, and ending with the physics, after the systems of the game: it moves the bodies by their velocity and their gravity, and fills the sensors (see [`physics.md`](physics.md));
 4. runs the frame schedule once, after updating `Time`, starting with the rebuild of the `SpatialIndex` and the placement of the sprites of the entities that have a `Position`, and ending with the animation of the sprites of the entities that have an `Animator` (see [`anim.md`](anim.md)), after the systems of the game, then, in the development builds, the debug drawing of the shapes of the physics, when it is shown;
@@ -140,11 +161,11 @@ When profiling is enabled (see [`profile.md`](profile.md)), each frame of the ga
 cargo test -p fresnel_engine
 ```
 
-The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the physics that moves the bodies after the systems of the game, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, the debug drawing, hidden at first, shown by its action with the shapes of the physics where the frame draws them and the lines of the ticks, then forgotten at the next frame, and quitting.
+The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the physics that moves the bodies after the systems of the game, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, a scene loaded from its file with every component of the physics, whose bodies the game loop then moves, and a scene of an unknown type, which fails and leaves the world as it was, the debug drawing, hidden at first, shown by its action with the shapes of the physics where the frame draws them and the lines of the ticks, then forgotten at the next frame, and quitting.
 
 ## 10. Run the demos
 
-The demos are small games made with the engine only. Each one is a package of the workspace, in its own folder of `examples/`, with its images next to it:
+The demos are small games made with the engine, and with `serde` for the components their scenes hold. Each one is a package of the workspace, in its own folder of `examples/`, with its images, its sounds and its scenes next to it:
 
 ```
 examples/<demo>/
@@ -153,10 +174,13 @@ examples/<demo>/
 └── assets/
 ```
 
-The CI builds them on every target, with the rest of the workspace. What only a real window, a real GPU and real devices show is checked by hand with them.
+The CI builds them on every target, with the rest of the workspace, and runs their tests, which read their scene files. What only a real window, a real GPU and real devices show is checked by hand with them. Their log file is written to the `fresnel_<demo>` folder of the temporary folder of the system.
 
-| Demo        | Shows                                                                    | Run                      |
-|-------------|--------------------------------------------------------------------------|--------------------------|
-| `grid_walk` | A character walking on an isometric grid, with the keyboard or a gamepad | `cargo run -p grid_walk` |
+| Demo         | Shows                                                                                                                 | Run                       |
+|--------------|-----------------------------------------------------------------------------------------------------------------------|---------------------------|
+| `grid_walk`  | A character walking on an isometric grid, with the keyboard or a gamepad                                              | `cargo run -p grid_walk`  |
+| `scene_walk` | An animated character that walks, jumps and collides with walls and crates, in a room loaded from a scene, with sound | `cargo run -p scene_walk` |
 
-In `grid_walk`, `WASD`, the arrows, the left stick or the D-pad move the character, in the direction they point on the screen, without leaving the floor. `Escape`, the start button or the close button quits. The log file is written to the `fresnel_grid_walk` folder of the temporary folder of the system.
+In both demos, `WASD`, the arrows, the left stick or the D-pad move the character, in the direction they point on the screen, and `Escape`, the start button or the close button quits. In `grid_walk`, the character never leaves the floor.
+
+In `scene_walk`, `Space` or the south button of a gamepad jumps, onto the crates and the stacks of two crates too, and `F1` or the back button shows and hides the shapes of the physics, in the development builds. The room is the scene `levels/room.scene`, made of the groups of `groups/`: the floor, the walls and the crates. The front edges of the room are walls without a sprite, which only the debug drawing shows. Steps, jumps and landings are heard on the character, which is the listener. With `cargo run -p scene_walk --features hot_reload`, editing a scene file spawns the room again, and editing an image or an animation shows it at once.
