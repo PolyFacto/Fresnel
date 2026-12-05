@@ -1,0 +1,8 @@
+(
+    sheet: "images/hero_jump.png",
+    frame_size: (96, 128),
+    directions: 8,
+    frames: 1,
+    frame_duration_ms: 100,
+    mode: Once,
+)

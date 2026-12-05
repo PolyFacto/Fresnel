@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use fresnel_assets::{Assets, Handle, LoadState};
-use fresnel_ecs::{Entity, SerialiseError, TypeRegistry, World};
+use fresnel_ecs::{Entity, Resource, SerialiseError, TypeRegistry, World};
 use fresnel_math::Vec3;
 use fresnel_spatial::Position;
 
@@ -81,6 +81,9 @@ impl std::error::Error for SceneError {}
 /// assets.update();
 /// scenes.update(&mut world, &mut assets);
 /// ```
+///
+/// It is a [`Resource`], which `fresnel_engine` keeps in the world of a game and updates once per
+/// frame.
 pub struct Scenes {
     /// The types the scenes may hold, [`Include`] and [`Position`] included.
     types: TypeRegistry,
@@ -88,6 +91,8 @@ pub struct Scenes {
     /// Free indices, reused last in, first out.
     free: Vec<u32>,
 }
+
+impl Resource for Scenes {}
 
 /// The scene spawned at one index, if any, and how many times the index was freed.
 struct Slot {

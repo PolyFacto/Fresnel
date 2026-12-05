@@ -1,0 +1,8 @@
+(
+    sheet: "images/hero_walk.png",
+    frame_size: (96, 128),
+    directions: 8,
+    frames: 8,
+    frame_duration_ms: 90,
+    mode: Loop,
+)

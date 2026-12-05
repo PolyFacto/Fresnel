@@ -57,7 +57,7 @@ A reusable group of entities, such as a tree or a house, is a scene file of its 
 
 ## 3. Spawn and despawn scenes
 
-A game registers the loader of the scenes once, and makes one `Scenes` with every component and resource type its scenes hold. `Scenes` adds `Include` and `Position` to them itself: the names `include` and `position` are therefore taken.
+A game made with `fresnel_engine` registers the types of its scenes on its `App`, and spawns its scenes through the `Scenes` the engine keeps and updates (see [`engine.md`](engine.md)). A tool that uses `fresnel_scene` without the engine registers the loader once, and makes one `Scenes` with every component and resource type its scenes hold. `Scenes` adds `Include` and `Position` to them itself: the names `include` and `position` are therefore taken.
 
 ```rust
 assets.register_loader(SceneLoader);
@@ -68,7 +68,7 @@ let mut scenes = Scenes::new(types);
 let forest = scenes.spawn(assets.load::<Scene>("levels/forest.scene"));
 ```
 
-`spawn` returns a `SceneId` right away. Once per frame, after `assets.update()`, `scenes.update(&mut world, &mut assets)` spawns the scenes whose file and groups are all loaded:
+`spawn` returns a `SceneId` right away. Once per frame, after `assets.update()`, `scenes.update(&mut world, &mut assets)` spawns the scenes whose file and groups are all loaded: the engine calls it before the ticks and the frame schedule of each frame.
 
 | Method                       | Use                                                                          |
 |------------------------------|------------------------------------------------------------------------------|
@@ -84,7 +84,7 @@ let forest = scenes.spawn(assets.load::<Scene>("levels/forest.scene"));
 
 ## 4. Spawn a scene again when its files change
 
-With the `hot_reload` feature of `fresnel_scene`, which turns on the hot reload of the assets (see [`assets.md`](assets.md)), a scene whose file, or the file of a group it includes, changes is despawned, then spawned again from the new version, by the next `update`:
+With the `hot_reload` feature of `fresnel_scene`, or that of `fresnel_engine`, which turns on the hot reload of the assets (see [`assets.md`](assets.md)), a scene whose file, or the file of a group it includes, changes is despawned, then spawned again from the new version, by the next `update`:
 
 - its entities get new handles, and lose the changes made to them since they were spawned;
 - a scene that failed is tried again when one of its files changes: fixing the file, or adding a missing group, spawns it.

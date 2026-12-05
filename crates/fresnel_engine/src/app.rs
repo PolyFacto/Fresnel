@@ -12,18 +12,20 @@ use fresnel_anim::AnimationLoader;
 use fresnel_assets::{AssetConfig, Assets};
 use fresnel_audio::{Audio, AudioConfig, SoundLoader, StreamedSoundLoader};
 use fresnel_debug::DebugDraw;
-use fresnel_ecs::{IntoSystem, Schedule, World};
+use fresnel_ecs::{Component, IntoSystem, Resource, Schedule, TypeRegistry, World};
 use fresnel_input::Input;
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::IsoProjection;
 use fresnel_physics::{Physics, PhysicsConfig, move_bodies, update_sensors};
 use fresnel_platform::{Platform, WindowConfig};
 use fresnel_render::{RenderConfig, RenderError, Renderer};
+use fresnel_scene::{SceneLoader, Scenes};
 use fresnel_spatial::{SpatialConfig, SpatialIndex, index_positions};
 
 use crate::animation::animate_sprites;
 use crate::game_loop::{Flow, GameLoop};
 use crate::interpolation::interpolate_sprites;
+use crate::scenes::{engine_scene_types, update_scenes};
 use crate::shapes::draw_physics_shapes;
 use crate::sound::update_audio;
 
@@ -85,10 +87,14 @@ impl AppConfig {
 pub struct Setup<'a> {
     /// The world of the game, empty but for what the setups before this one put in it.
     pub world: &'a mut World,
-    /// The assets, to load the images of the sprites, the animations and the sounds. Once the setup is
-    /// done, the engine moves them into the world, where the systems find them as the
-    /// [`Assets`] resource.
+    /// The assets, to load the images of the sprites, the animations, the sounds and the scenes.
+    /// Once the setup is done, the engine moves them into the world, where the systems find them
+    /// as the [`Assets`] resource.
     pub assets: &'a mut Assets,
+    /// The scenes, to spawn those of the game, which the game loop spawns into the world once
+    /// their files are loaded. Once the setup is done, the engine moves them into the world, where
+    /// the systems find them as the [`Scenes`] resource.
+    pub scenes: &'a mut Scenes,
     /// The input, to declare the actions and bind them. The systems read them through the
     /// [`Actions`](crate::Actions) resource. In the development builds, it already holds the
     /// action that shows and hides the [`DebugDraw`].
@@ -126,6 +132,8 @@ type SetupFn = Box<dyn FnOnce(&mut Setup<'_>)>;
 #[must_use = "an app does nothing until it runs"]
 pub struct App {
     config: AppConfig,
+    /// The types the scenes of the game may hold.
+    scene_types: TypeRegistry,
     world: World,
     setups: Vec<SetupFn>,
     tick: Schedule,
@@ -138,6 +146,7 @@ impl App {
         let (tick, frame) = engine_schedules();
         Self {
             config,
+            scene_types: engine_scene_types(),
             world: World::new(),
             setups: Vec::new(),
             tick,
@@ -150,6 +159,41 @@ impl App {
     pub fn setup(mut self, setup: impl FnOnce(&mut Setup<'_>) + 'static) -> Self {
         self.setups.push(Box::new(setup));
         self
+    }
+
+    /// Registers the component type `C`, which the scenes of the game hold, under the name its
+    /// `SERIALISE` constant gives it (see `docs/engine/procedures/scene.md`).
+    ///
+    /// The components of the engine that are serialised are registered already: `position`,
+    /// `include`, `collider`, `velocity`, `gravity` and `sensor`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `C` is not serialised, or if another component type is registered under the
+    /// same name, such as one of the engine.
+    pub fn register_component<C: Component>(mut self) -> Self {
+        self.scene_types.register_component::<C>();
+        self
+    }
+
+    /// Registers the resource type `R`, which the scenes of the game hold, under the name its
+    /// `SERIALISE` constant gives it (see `docs/engine/procedures/scene.md`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `R` is not serialised, or if another resource type is registered under the same
+    /// name.
+    pub fn register_resource<R: Resource>(mut self) -> Self {
+        self.scene_types.register_resource::<R>();
+        self
+    }
+
+    /// The types the scenes of the game may hold, those of the engine included: to read its scene
+    /// files without running it, as its tests do with
+    /// [`World::read_text`](fresnel_ecs::World::read_text).
+    #[must_use]
+    pub fn scene_types(&self) -> &TypeRegistry {
+        &self.scene_types
     }
 
     /// Adds a system to the tick schedule, after those already added: the simulation, run
@@ -176,9 +220,9 @@ impl App {
 
     /// Starts the game, and runs it until its window is closed or a system asks to exit.
     ///
-    /// It starts the logs, the jobs, the window, the renderer and the assets, runs the setup,
-    /// then the game loop, until the end of the game. Called once, on the main thread, which the
-    /// window needs.
+    /// It starts the logs, the jobs, the window, the renderer, the assets, the scenes and the
+    /// audio, runs the setup, then the game loop, until the end of the game. Called once, on the
+    /// main thread, which the window needs.
     ///
     /// # Errors
     ///
@@ -205,6 +249,7 @@ impl App {
     fn play(self) -> Result<(), AppError> {
         let Self {
             config,
+            scene_types,
             mut world,
             setups,
             mut tick,
@@ -218,6 +263,8 @@ impl App {
         assets.register_loader(AnimationLoader);
         assets.register_loader(SoundLoader);
         assets.register_loader(StreamedSoundLoader);
+        assets.register_loader(SceneLoader);
+        let mut scenes = Scenes::new(scene_types);
         let mut audio = Audio::new(config.audio);
         world.insert_resource(SpatialIndex::new(config.spatial));
         world.insert_resource(Physics::new(config.spatial, config.physics));
@@ -230,11 +277,13 @@ impl App {
             setup(&mut Setup {
                 world: &mut world,
                 assets: &mut assets,
+                scenes: &mut scenes,
                 input: &mut input,
                 audio: &mut audio,
             });
         }
         world.insert_resource(assets);
+        world.insert_resource(scenes);
         world.insert_resource(audio);
         add_engine_tick_end(&mut tick);
         add_engine_frame_end(&mut frame);
@@ -249,6 +298,9 @@ impl App {
             let elapsed = now - previous_frame;
             previous_frame = now;
             engine_assets(game.world_mut()).update();
+            // Before the frame, so that its systems see the entities of the scenes loaded since
+            // the previous one.
+            update_scenes(game.world_mut());
             if game.run_frame(&events, elapsed, &jobs) == Flow::Exit {
                 return Ok(());
             }

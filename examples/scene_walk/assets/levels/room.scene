@@ -1,0 +1,148 @@
+(
+    entities: {
+        0: {
+            "position": (6.0, 6.0, -1.0),
+            "collider": (shape: Rect(half_size: (6.0, 6.0)), height: 1.0),
+        },
+        1: {
+            "hero": (),
+            "look": Hero,
+            "position": (6.5, 5.5, 0.0),
+            "collider": (shape: Circle(radius: 0.3), height: 1.6),
+            "velocity": ((0.0, 0.0)),
+            "gravity": (),
+        },
+        2: {
+            "include": "groups/floor.scene",
+            "position": (0.0, 0.0, 0.0),
+        },
+        3: {
+            "include": "groups/floor.scene",
+            "position": (4.0, 0.0, 0.0),
+        },
+        4: {
+            "include": "groups/floor.scene",
+            "position": (0.0, 4.0, 0.0),
+        },
+        5: {
+            "include": "groups/floor.scene",
+            "position": (4.0, 4.0, 0.0),
+        },
+        6: {
+            "include": "groups/floor.scene",
+            "position": (8.0, 4.0, 0.0),
+        },
+        7: {
+            "include": "groups/floor.scene",
+            "position": (8.0, 8.0, 0.0),
+        },
+        8: {
+            "include": "groups/floor_row.scene",
+            "position": (8.0, 0.0, 0.0),
+        },
+        9: {
+            "include": "groups/floor_row.scene",
+            "position": (8.0, 1.0, 0.0),
+        },
+        10: {
+            "include": "groups/floor_row.scene",
+            "position": (8.0, 3.0, 0.0),
+        },
+        11: {
+            "include": "groups/floor_row.scene",
+            "position": (4.0, 9.0, 0.0),
+        },
+        12: {
+            "include": "groups/floor_row.scene",
+            "position": (4.0, 10.0, 0.0),
+        },
+        13: {
+            "include": "groups/floor_row.scene",
+            "position": (4.0, 11.0, 0.0),
+        },
+        14: {
+            "include": "groups/floor_row.scene",
+            "position": (0.0, 8.0, 0.0),
+        },
+        15: {
+            "include": "groups/floor_row.scene",
+            "position": (0.0, 9.0, 0.0),
+        },
+        16: {
+            "include": "groups/floor_row.scene",
+            "position": (0.0, 11.0, 0.0),
+        },
+        17: {
+            "include": "groups/wall.scene",
+            "position": (-1.0, -1.0, 0.0),
+        },
+        18: {
+            "include": "groups/wall_row_x.scene",
+            "position": (0.0, -1.0, 0.0),
+        },
+        19: {
+            "include": "groups/wall_row_x.scene",
+            "position": (4.0, -1.0, 0.0),
+        },
+        20: {
+            "include": "groups/wall_row_x.scene",
+            "position": (8.0, -1.0, 0.0),
+        },
+        21: {
+            "include": "groups/wall_row_y.scene",
+            "position": (-1.0, 0.0, 0.0),
+        },
+        22: {
+            "include": "groups/wall_row_y.scene",
+            "position": (-1.0, 4.0, 0.0),
+        },
+        23: {
+            "include": "groups/wall_row_y.scene",
+            "position": (-1.0, 8.0, 0.0),
+        },
+        24: {
+            "position": (6.0, 12.5, 0.0),
+            "collider": (shape: Rect(half_size: (6.5, 0.5))),
+        },
+        25: {
+            "position": (12.5, 6.0, 0.0),
+            "collider": (shape: Rect(half_size: (0.5, 6.5))),
+        },
+        26: {
+            "include": "groups/wall_row_x.scene",
+            "position": (4.0, 8.0, 0.0),
+        },
+        27: {
+            "include": "groups/crate.scene",
+            "position": (8.0, 2.0, 0.0),
+        },
+        28: {
+            "include": "groups/crate.scene",
+            "position": (9.0, 2.0, 0.0),
+        },
+        29: {
+            "include": "groups/crate_stack.scene",
+            "position": (10.0, 2.0, 0.0),
+        },
+        30: {
+            "include": "groups/crate.scene",
+            "position": (11.0, 2.0, 0.0),
+        },
+        31: {
+            "include": "groups/crate.scene",
+            "position": (0.0, 10.0, 0.0),
+        },
+        32: {
+            "include": "groups/crate.scene",
+            "position": (1.0, 10.0, 0.0),
+        },
+        33: {
+            "include": "groups/crate_stack.scene",
+            "position": (2.0, 10.0, 0.0),
+        },
+        34: {
+            "include": "groups/crate.scene",
+            "position": (3.0, 10.0, 0.0),
+        },
+    },
+)
