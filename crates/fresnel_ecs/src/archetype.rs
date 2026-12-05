@@ -57,6 +57,11 @@ impl Archetype {
         }
     }
 
+    /// The components of the archetype, sorted.
+    pub(crate) fn components(&self) -> &[ComponentId] {
+        &self.components
+    }
+
     /// The number of entities of the archetype.
     pub(crate) fn len(&self) -> usize {
         self.columns[ENTITIES_COLUMN].get().len()
@@ -123,6 +128,35 @@ impl Archetype {
         }
     }
 
+    /// Moves the row `row` to a new row at the end of `dst`, and returns the entity moved into the
+    /// place of the old one, if any.
+    ///
+    /// Only the columns that `dst` also has are moved. Every other column must have had its value
+    /// at `row` removed already, and the caller pushes a value to every column of `dst` that `self`
+    /// does not have right after.
+    pub(crate) fn move_row(&mut self, row: usize, dst: &mut Self) -> Option<Entity> {
+        for index in 0..self.columns.len() {
+            if let Some(dst_index) = dst.column_index(self.column_key(index)) {
+                self.columns[index]
+                    .get_mut()
+                    .move_row(row, dst.column_mut(dst_index));
+            }
+        }
+        self.entities().get(row).copied()
+    }
+
+    /// Drops every row, even if a drop panics, after a panic that left the columns out of line.
+    ///
+    /// The panics of the drops are swallowed: the caller resumes the panic it is recovering from.
+    pub(crate) fn clear(&mut self) {
+        for column in &mut self.columns {
+            // `Vec::clear` empties the column before it drops the values: it is consistent again
+            // once `clear` returns or unwinds.
+            let column = column.get_mut();
+            drop(catch_unwind(AssertUnwindSafe(|| column.clear())));
+        }
+    }
+
     /// Drops the values at `row`, and returns the entity moved into its place, if any, and the
     /// payload of the first panic of a drop, if any.
     ///
@@ -176,9 +210,19 @@ impl Archetypes {
         &mut self.archetypes[index]
     }
 
+    /// The number of archetypes.
+    pub(crate) fn len(&self) -> usize {
+        self.archetypes.len()
+    }
+
     /// Every archetype, for queries.
     pub(crate) fn as_slice(&self) -> &[Archetype] {
         &self.archetypes
+    }
+
+    /// Every archetype, mutably.
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [Archetype] {
+        &mut self.archetypes
     }
 
     /// The index of the archetype of `components`, created first if needed.
@@ -236,12 +280,8 @@ impl Archetypes {
         dst
     }
 
-    /// Moves the row `row` of `src` to a new row at the end of `dst`, and returns the entity moved
-    /// into the place of the old one, if any.
-    ///
-    /// Only the columns that `dst` also has are moved. Every other column of `src` must have had
-    /// its value at `row` removed already, and the caller pushes a value to every column of `dst`
-    /// that `src` does not have right after.
+    /// Moves the row `row` of `src` to a new row at the end of `dst`, as [`Archetype::move_row`]
+    /// does, and returns the entity moved into the place of the old one, if any.
     ///
     /// # Panics
     ///
@@ -251,13 +291,6 @@ impl Archetypes {
             .archetypes
             .get_disjoint_mut([src, dst])
             .expect("an entity moves between two different archetypes");
-        for index in 0..src.columns.len() {
-            if let Some(dst_index) = dst.column_index(src.column_key(index)) {
-                src.columns[index]
-                    .get_mut()
-                    .move_row(row, dst.column_mut(dst_index));
-            }
-        }
-        src.entities().get(row).copied()
+        src.move_row(row, dst)
     }
 }

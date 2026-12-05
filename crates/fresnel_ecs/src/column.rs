@@ -23,6 +23,9 @@ pub trait Column: Any + Send + Sync {
     /// Panics if `dst` does not hold the same type as `self`.
     fn move_row(&mut self, row: usize, dst: &mut dyn Column);
 
+    /// Drops every value.
+    fn clear(&mut self);
+
     /// The number of rows.
     fn len(&self) -> usize;
 }
@@ -35,6 +38,10 @@ impl<T: Send + Sync + 'static> Column for Vec<T> {
     fn move_row(&mut self, row: usize, dst: &mut dyn Column) {
         let value = Vec::swap_remove(self, row);
         typed_mut::<T>(dst).push(value);
+    }
+
+    fn clear(&mut self) {
+        Vec::clear(self);
     }
 
     fn len(&self) -> usize {

@@ -55,6 +55,7 @@ impl Location {
 }
 
 /// One index of the allocator.
+#[derive(Clone, Copy)]
 struct Slot {
     /// The generation of the entity that holds the index, or of the next one if it is free.
     generation: u32,
@@ -133,6 +134,27 @@ impl Entities {
     /// The number of living entities.
     pub(crate) fn len(&self) -> usize {
         self.slots.len() - self.free.len()
+    }
+
+    /// The number of indices ever used, living or free: every entity index is below it.
+    pub(crate) fn index_count(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Makes `self` a copy of `src`, reusing the memory of `self`.
+    pub(crate) fn copy_from(&mut self, src: &Self) {
+        self.slots.clone_from(&src.slots);
+        self.free.clone_from(&src.free);
+    }
+
+    /// Frees every living entity, without regard to where it was stored.
+    pub(crate) fn free_all(&mut self) {
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            if slot.location.take().is_some() {
+                slot.generation = slot.generation.wrapping_add(1);
+                self.free.push(to_u32(index));
+            }
+        }
     }
 }
 

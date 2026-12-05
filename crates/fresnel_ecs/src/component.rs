@@ -5,6 +5,7 @@ use std::any::{TypeId, type_name};
 use std::collections::HashMap;
 
 use crate::column::{Column, new_column};
+use crate::snapshot::{CloneFns, SnapshotMode};
 
 /// Data attached to an entity, such as a position or a velocity.
 ///
@@ -13,16 +14,31 @@ use crate::column::{Column, new_column};
 /// types meant to be components:
 ///
 /// ```
-/// use fresnel_ecs::Component;
+/// use fresnel_ecs::{Component, SnapshotMode};
 ///
+/// #[derive(Clone)]
 /// struct Position {
 ///     x: f32,
 ///     y: f32,
 /// }
 ///
-/// impl Component for Position {}
+/// // Part of the simulation: snapshots capture it.
+/// impl Component for Position {
+///     const SNAPSHOT: SnapshotMode<Self> = SnapshotMode::CLONE;
+/// }
+///
+/// struct Sparkle {
+///     age: f32,
+/// }
+///
+/// // Part of the presentation: snapshots leave it out.
+/// impl Component for Sparkle {}
 /// ```
-pub trait Component: Send + Sync + 'static {}
+pub trait Component: Send + Sync + 'static {
+    /// Whether the snapshots of a world capture this component, and how (see
+    /// [`Snapshot`](crate::Snapshot)). By default, they do not.
+    const SNAPSHOT: SnapshotMode<Self> = SnapshotMode::NONE;
+}
 
 /// The identifier of a component type in a world: an index into its registry.
 ///
@@ -37,6 +53,8 @@ struct ComponentInfo {
     name: &'static str,
     /// Makes an empty column of the type.
     new_column: fn() -> Box<dyn Column>,
+    /// How snapshots copy the type, or `None` if they leave it out.
+    snapshot: Option<CloneFns>,
 }
 
 /// The component types of a world.
@@ -56,6 +74,7 @@ impl Components {
             infos.push(ComponentInfo {
                 name: type_name::<C>(),
                 new_column: new_column::<C>,
+                snapshot: C::SNAPSHOT.clone_fns(),
             });
             ComponentId(infos.len() - 1)
         })
@@ -69,6 +88,11 @@ impl Components {
     /// Makes an empty column for the component `id`.
     pub(crate) fn new_column(&self, id: ComponentId) -> Box<dyn Column> {
         (self.infos[id.0].new_column)()
+    }
+
+    /// How snapshots copy the component `id`, or `None` if they leave it out.
+    pub(crate) fn snapshot(&self, id: ComponentId) -> Option<CloneFns> {
+        self.infos[id.0].snapshot
     }
 
     /// The name of the type of the component `id`.

@@ -1,6 +1,6 @@
 //! Entity Component System of the Fresnel engine: the entities of a game, their components
-//! stored as Structure of Arrays, its resources, the queries that iterate over them, and the
-//! schedules that run its systems one tick at a time.
+//! stored as Structure of Arrays, its resources, the queries that iterate over them, the
+//! schedules that run its systems one tick at a time, and the snapshots of its state.
 //!
 //! A [`World`] holds the whole state of a game:
 //!
@@ -15,6 +15,10 @@
 //! [`Res`], declare what they read and write (see [`IntoSystem`]). The systems that do not
 //! conflict run in parallel on `fresnel_jobs`. A game runs its tick schedule once per fixed tick,
 //! [`TICK_RATE_HZ`] times per second, and its frame schedule once per frame.
+//!
+//! A [`Snapshot`] captures the state of a world, which the world can be restored to later: the
+//! networking rolls the simulation back to a past tick to replay it. Each component and resource
+//! type says whether snapshots capture it (see [`SnapshotMode`]).
 //!
 //! How to use the ECS from engine and game code is described in
 //! `docs/engine/procedures/ecs.md`.
@@ -53,6 +57,7 @@ mod entity;
 )]
 mod raw;
 mod resource;
+mod snapshot;
 mod tick;
 mod world;
 
@@ -61,5 +66,6 @@ pub use crate::component::Component;
 pub use crate::entity::Entity;
 pub use crate::raw::{IntoSystem, Query, QueryData, QueryIter, Res, ResMut, Schedule};
 pub use crate::resource::Resource;
+pub use crate::snapshot::{Snapshot, SnapshotMode};
 pub use crate::tick::{TICK_DURATION, TICK_RATE_HZ};
 pub use crate::world::World;
