@@ -1,0 +1,39 @@
+[package]
+name = "fresnel_scene"
+description = "Scenes of the Fresnel engine: entities loaded from files, with reusable groups of entities."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Spawns a scene again when its file, or the file of a group it includes, changes, during
+# development, through the hot reload of the assets. Off in shipped builds.
+hot_reload = ["fresnel_assets/hot_reload"]
+
+[dependencies]
+# Loads the files of the scenes, and reloads them when they change.
+fresnel_assets = { path = "../fresnel_assets" }
+# Spawns the entities of the scenes, read from and written to the text format of the ECS.
+fresnel_ecs = { path = "../fresnel_ecs" }
+# Logs the scenes that fail to spawn.
+fresnel_log = { path = "../fresnel_log" }
+# The offset of each group of entities, in world space.
+fresnel_math = { path = "../fresnel_math" }
+# Shows the spawns of the scenes in Tracy.
+fresnel_profile = { path = "../fresnel_profile" }
+# The positions that place each group of entities where it is included.
+fresnel_spatial = { path = "../fresnel_spatial" }
+# Finds the groups a scene includes, in its text.
+ron = "0.12.3"
+# The traits the include component implements to be serialised by the ECS.
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+# The job system the assets decode the scenes on.
+fresnel_jobs = { path = "../fresnel_jobs" }
+# The folders of scenes the tests write.
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

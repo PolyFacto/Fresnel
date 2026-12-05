@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::archetype::{Archetype, Archetypes};
 use crate::component::Components;
-use crate::entity::Entities;
+use crate::entity::{Entities, Entity};
 use crate::resource::Resources;
 use crate::serialise::entity::WriteScope;
 use crate::serialise::read::Reader;
@@ -86,6 +86,8 @@ pub(crate) fn write_binary(
 /// Reads the state written by [`write_binary`] from `bytes`, and adds it to the world made of the
 /// other arguments.
 ///
+/// Returns the handles of the entities added, in the order of their indices in the data.
+///
 /// # Errors
 ///
 /// Fails if `bytes` does not hold a state of a world whose types `types` knows. The world is then
@@ -101,7 +103,7 @@ pub(crate) fn read_binary(
     components: &mut Components,
     archetypes: &mut Archetypes,
     resources: &mut Resources,
-) -> Result<(), SerialiseError> {
+) -> Result<Vec<Entity>, SerialiseError> {
     let mut de = BytesDeserializer::from_bytes(bytes);
     let names: Vec<&str> = take(&mut de)?;
     let groups: Vec<(Vec<u32>, Vec<u32>)> = take(&mut de)?;
@@ -144,8 +146,7 @@ pub(crate) fn read_binary(
             "the data goes on after the state of the world",
         ));
     }
-    reader.finish();
-    Ok(())
+    Ok(reader.finish())
 }
 
 /// The entities of an archetype that the data holds, and the columns of their serialised

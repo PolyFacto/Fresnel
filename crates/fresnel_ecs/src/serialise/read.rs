@@ -17,7 +17,7 @@ use std::collections::hash_map::Entry;
 use crate::archetype::Archetypes;
 use crate::column::Column;
 use crate::component::{ComponentId, Components};
-use crate::entity::{Entities, Location};
+use crate::entity::{Entities, Entity, Location};
 use crate::resource::Resources;
 use crate::serialise::entity::ReadScope;
 use crate::serialise::registry::{ResourceType, TypeRegistry};
@@ -277,10 +277,12 @@ impl<'a> Reader<'a> {
     /// Adds what was read to the world: every entity, with its components, and every resource,
     /// which replaces the resource of the same type, if any.
     ///
+    /// Returns the handles of the entities added, in the order of their indices in the data.
+    ///
     /// # Panics
     ///
     /// Panics if the drop of a replaced resource panics, once every entity and resource is added.
-    pub(crate) fn finish(self) {
+    pub(crate) fn finish(self) -> Vec<Entity> {
         debug_assert_eq!(self.staged.len(), self.scope.len());
         let Self {
             components,
@@ -307,6 +309,7 @@ impl<'a> Reader<'a> {
             .collect();
         // In the order of the indices in the data, so that each entity gets the handle it was
         // given when the data was read.
+        let mut added = Vec::with_capacity(staged.len());
         for (position, staged) in staged.iter().enumerate() {
             let staged = staged.expect("the formats stage every entity of the data");
             let (archetype, first_row) =
@@ -317,6 +320,7 @@ impl<'a> Reader<'a> {
                 scope.handle(position),
                 "the world gives the handles it announced"
             );
+            added.push(entity);
         }
         for (table, destination) in staging.as_mut_slice().iter_mut().zip(&destinations) {
             if let Some((archetype, _)) = *destination {
@@ -328,5 +332,6 @@ impl<'a> Reader<'a> {
             .filter_map(|(resource, value)| (resource.insert)(world_resources, value))
             .collect();
         drop(replaced);
+        added
     }
 }

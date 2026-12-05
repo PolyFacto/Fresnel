@@ -391,6 +391,19 @@ impl Assets {
         }
     }
 
+    /// The path of the asset of `handle`, relative to the root folder, as it was given to
+    /// [`load`](Self::load).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `handle` was not made by this `Assets`.
+    #[must_use]
+    pub fn path<T: Asset>(&self, handle: Handle<T>) -> &Path {
+        self.paths
+            .get(handle.index() as usize)
+            .expect("the handle was made by this `Assets`")
+    }
+
     fn entry<T>(&self, handle: Handle<T>) -> &Entry {
         self.entries
             .get(handle.index() as usize)

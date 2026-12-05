@@ -60,9 +60,12 @@ jobs:
         run: cargo build --workspace --all-targets --locked
       - name: Test
         run: cargo test --workspace --locked
-      # The hot reload of the assets is an optional feature, off by default: test it too.
+      # The hot reload of the assets and of the scenes is an optional feature, off by default: test
+      # it too.
       - name: Test (hot reload)
-        run: cargo test -p fresnel_assets --features hot_reload --locked
+        run: |
+          cargo test -p fresnel_assets --features hot_reload --locked
+          cargo test -p fresnel_scene --features hot_reload --locked
 
   # Runs the tests of the crates that hold unsafe code under Miri, which detects undefined
   # behaviour (see .github/conventions/rust.md). Miri only exists on nightly.

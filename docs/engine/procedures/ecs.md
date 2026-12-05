@@ -195,9 +195,9 @@ The state of a world is written to and read from two formats:
 | Format | Methods                                                                  | Fits                                                                                             |
 |--------|--------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
 | Binary | `to_binary()`, `write_binary(&mut bytes)`, `read_binary(&bytes, &types)` | The network and the saves: compact, written with [`postcard`](https://crates.io/crates/postcard) |
-| Text   | `to_text()`, `read_text(&text, &types)`                                  | The scenes: easy to read and to compare in Git, written in [RON](https://github.com/ron-rs/ron)  |
+| Text   | `to_text()`, `to_text_filtered(keep)`, `read_text(&text, &types)`        | The scenes: easy to read and to compare in Git, written in [RON](https://github.com/ron-rs/ron)  |
 
-`write_binary` replaces what `bytes` held and reuses its memory, as `snapshot_to` does.
+`write_binary` replaces what `bytes` held and reuses its memory, as `snapshot_to` does. `to_text_filtered` writes what `to_text` does, but with only the entities for which `keep` returns `true`: a reference to an entity left out is written as `None`. The scenes use it to leave out the entities of their groups (see [`scene.md`](scene.md)).
 
 ### Choose what the formats hold
 
@@ -242,7 +242,7 @@ let mut copy = World::new();
 copy.read_binary(&bytes, &types)?;
 ```
 
-Reading adds the state to the world, which may already hold entities:
+Reading adds the state to the world, which may already hold entities, and returns the handles of the entities added, in the order of their indices in the state:
 
 - **the entities** of the state are spawned, with their components. Read into a new world, which never held an entity, a state whose entities had the indices `0` to `n - 1` gives them the same indices;
 - **the resources** of the state replace the resources of the same type, if any;

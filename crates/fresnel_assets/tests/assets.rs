@@ -129,6 +129,20 @@ fn loads_an_image_in_the_background() {
 }
 
 #[test]
+fn a_handle_gives_its_path() {
+    let mut fixture = Fixture::new(1);
+    let hero = fixture.assets.load::<Image>("sprites/hero.png");
+    let missing = fixture.assets.load::<Image>("missing.png");
+    assert_eq!(fixture.assets.path(hero), Path::new("sprites/hero.png"));
+    assert_eq!(fixture.wait(missing), LoadState::Failed);
+    assert_eq!(
+        fixture.assets.path(missing),
+        Path::new("missing.png"),
+        "a failed asset keeps its path"
+    );
+}
+
+#[test]
 fn loads_without_workers() {
     let mut fixture = Fixture::new(0);
     fixture.write("hero.png", &encode_rgba(1, 1, &RED));
