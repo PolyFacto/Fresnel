@@ -153,6 +153,7 @@ impl Gpu {
             mapped_at_creation: false,
         });
 
+        pass.forget_reloaded(assets);
         pass.prepare(&self.device, &self.queue, world, assets, (width, height));
         let mut encoder = self
             .device

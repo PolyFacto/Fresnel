@@ -43,10 +43,8 @@
 //! 'frame: loop {
 //!     platform.poll_events(&mut events);
 //!     for event in &events {
-//!         match *event {
-//!             Event::Quit | Event::CloseRequested { .. } => break 'frame,
-//!             Event::Resized { width, height, .. } => renderer.resize(width, height),
-//!             _ => {}
+//!         if let Event::Quit | Event::CloseRequested { .. } = event {
+//!             break 'frame;
 //!         }
 //!     }
 //!     assets.update();

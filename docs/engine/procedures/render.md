@@ -1,6 +1,6 @@
 # Render procedure
 
-This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, following the size of the window, placing the camera, drawing sprites on the grid or freely, drawing each frame, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, in which order the sprites are drawn, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
+This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing each frame, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, in which order the sprites are drawn, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
 
 ## 1. Start the renderer
 
@@ -18,17 +18,11 @@ let mut renderer = fresnel_render::Renderer::new(&window, RenderConfig::new(proj
 | `clear_color`    | The colour of the pixels no sprite covers, in sRGB, as in an image. Black by default          |
 | `vsync`          | Whether each frame waits for the refresh of the screen, which avoids tearing. On by default   |
 
-The renderer borrows the window: the window outlives it. `Renderer::new` fails when the window has no native handle, as with the offscreen driver of the tests, when no GPU can draw into it, or when the GPU refuses to open a device. It logs the GPU it picked (see [`log.md`](log.md)).
+The renderer borrows the window: the window outlives it, and the renderer stays on the main thread with it. `Renderer::new` fails when the window has no native handle, as with the offscreen driver of the tests, when no GPU can draw into it, or when the GPU refuses to open a device. It logs the GPU it picked (see [`log.md`](log.md)).
 
 ## 2. Follow the size of the window
 
-On each `Resized` event of the window, the game gives the new size, in pixels, to the renderer:
-
-```rust
-Event::Resized { width, height, .. } => renderer.resize(width, height),
-```
-
-A window minimised to an empty drawable area draws nothing until it is restored.
+The renderer reads the size of the window, in pixels, at each frame, and follows it: the game does nothing on the `Resized` events. A window minimised to an empty drawable area draws nothing until it is restored.
 
 ## 3. Place the camera
 
@@ -74,7 +68,7 @@ frame.run(&mut world, &jobs);
 renderer.render(&mut world, &assets);
 ```
 
-`render` reads the camera and the sprites, uploads to the GPU the images loaded since the last frame, draws, and shows the frame in the window. A sprite whose image is still loading, or failed to load, is not drawn. When the frame cannot be shown, because the window is hidden or its surface changed, the frame is skipped, and the next one draws again.
+`render` reads the camera and the sprites, uploads to the GPU the images loaded since the last frame, draws, and shows the frame in the window. A sprite whose image is still loading, or failed to load, is not drawn. When the frame cannot be shown, because the window is hidden or its surface changed or was lost, the frame is skipped, and the next one draws again. An image reloaded meanwhile is still drawn in its new version once the frames are shown again.
 
 ## 6. Scale to the screen
 
@@ -95,7 +89,7 @@ The camera, and the top left corner of each sprite, are rounded to whole pixels 
 The images are filtered: they stay smooth at any factor. They are drawn without mipmaps, so an image is made for the reference resolution, at the size it is drawn, rather than much larger.
 
 - **Edges.** Before an image is uploaded, each fully transparent pixel next to a visible one takes the mean colour of its visible neighbours, and stays transparent. The filtering mixes each pixel with its neighbours: without it, the colour of the transparent pixels, often black or white, would show as a fringe around the sprite.
-- **Size.** An image wider or higher than 8192 pixels, the largest texture every GPU accepts, is not drawn, and the error is logged.
+- **Size.** An image wider or higher than the largest texture the GPU accepts, 16384 pixels on most of them, is not drawn, and the error is logged.
 - **Hot reload.** When `fresnel_assets` reloads an image (see [`assets.md`](assets.md)), the next `render` uploads it again, and its sprites are drawn in the new version, at its new size.
 
 ## 8. Draw order

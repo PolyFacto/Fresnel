@@ -24,6 +24,11 @@ struct VertexOutput {
     @location(0) uv: vec2<f32>,
 }
 
+// Added before rounding down, to round to the nearest whole pixel.
+const HALF_PIXEL: f32 = 0.5;
+// The clip space position of the top left corner of the target.
+const CLIP_TOP_LEFT: vec2<f32> = vec2<f32>(-1.0, 1.0);
+
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
@@ -34,10 +39,10 @@ fn vertex(@builtin(vertex_index) index: u32, instance: Instance) -> VertexOutput
     let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u));
     // The top left corner is rounded to a whole target pixel, so that a sprite at a scale of 1
     // covers whole pixels and is not blurred by the filtering.
-    let top_left = floor(instance.origin * view.scale + view.origin_px + 0.5);
+    let top_left = floor(instance.origin * view.scale + view.origin_px + HALF_PIXEL);
     let pixel = top_left + corner * instance.size * view.scale;
     var out: VertexOutput;
-    out.position = vec4<f32>(pixel * view.clip_per_px + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
+    out.position = vec4<f32>(pixel * view.clip_per_px + CLIP_TOP_LEFT, 0.0, 1.0);
     out.uv = corner;
     return out;
 }

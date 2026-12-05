@@ -114,7 +114,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 | Event::KeyPressed {
                     key: Key::Escape, ..
                 } => return Ok(()),
-                Event::Resized { width, height, .. } => renderer.resize(width, height),
                 _ => {}
             }
         }

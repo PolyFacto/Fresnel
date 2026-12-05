@@ -105,8 +105,16 @@ impl SpritePass {
         }
     }
 
-    /// Reads the camera and the sprites of `world`, uploads the images not uploaded yet and the
-    /// images reloaded, and writes the buffers of the frame, for a target of `target_size`
+    /// Forgets the textures of the images that the last update of `assets` reloaded, so that the
+    /// next [`prepare`](Self::prepare) uploads their new version.
+    ///
+    /// Called every frame, drawn or not: the next update of the assets forgets the reloads.
+    pub(crate) fn forget_reloaded(&mut self, assets: &Assets) {
+        self.textures.forget_reloaded(assets);
+    }
+
+    /// Reads the camera and the sprites of `world`, uploads the images not uploaded yet, and
+    /// writes the buffers of the frame, for a target of `target_size`
     /// pixels.
     pub(crate) fn prepare(
         &mut self,
@@ -117,7 +125,6 @@ impl SpritePass {
         target_size: (u32, u32),
     ) {
         fresnel_profile::zone!("prepare sprites");
-        self.textures.forget_reloaded(assets);
         self.batches.clear();
         let Some(camera) = self.camera(world) else {
             return;

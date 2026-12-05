@@ -14,14 +14,20 @@ const FRAMES_IN_FLIGHT: u32 = 2;
 /// Draws the sprites of a world through its camera, into a window, with wgpu.
 ///
 /// A game creates one renderer for its window, on the main thread, and keeps it until it closes
-/// the window: the renderer borrows the window, which therefore outlives it. Each frame, after
-/// [`Assets::update`] and the frame schedule, the game calls [`render`](Self::render).
+/// the window: the renderer borrows the window, which therefore outlives it, and stays on the
+/// main thread with it. Each frame, after [`Assets::update`] and the frame schedule, the game
+/// calls [`render`](Self::render).
 pub struct Renderer<'window> {
+    window: &'window Window,
+    instance: wgpu::Instance,
     surface: wgpu::Surface<'window>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface_config: wgpu::SurfaceConfiguration,
     sprites: SpritePass,
+    /// Whether the surface could not be created again after it was lost, so that it is logged
+    /// once.
+    surface_lost_logged: bool,
 }
 
 impl<'window> Renderer<'window> {
@@ -62,9 +68,16 @@ impl<'window> Renderer<'window> {
             info.driver,
             info.driver_info
         );
+        // The default limits, except the size of the textures: as large as the GPU allows, for
+        // the window as for the images.
+        let limits = wgpu::Limits {
+            max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+            ..wgpu::Limits::default()
+        };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("fresnel_render"),
+                required_limits: limits,
                 ..wgpu::DeviceDescriptor::default()
             }))?;
 
@@ -99,25 +112,17 @@ impl<'window> Renderer<'window> {
         };
         let sprites = SpritePass::new(&device, format, config);
         let renderer = Self {
+            window,
+            instance,
             surface,
             device,
             queue,
             surface_config,
             sprites,
+            surface_lost_logged: false,
         };
         renderer.configure();
         Ok(renderer)
-    }
-
-    /// Follows a new size of the drawable area of the window, in pixels: the size the
-    /// [`Event::Resized`](fresnel_platform::Event::Resized) of the window gives.
-    ///
-    /// The view keeps the reference resolution scaled to fit, and shows more of the world in
-    /// the other dimension.
-    pub fn resize(&mut self, width: u32, height: u32) {
-        self.surface_config.width = width;
-        self.surface_config.height = height;
-        self.configure();
     }
 
     /// Draws the sprites of `world` through its camera, with the images of `assets`, and shows
@@ -126,9 +131,19 @@ impl<'window> Renderer<'window> {
     /// A sprite whose image is not loaded is not drawn; an image reloaded by the last
     /// [`Assets::update`] is drawn in its new version. Without a camera, only the background
     /// is drawn. When the window is minimised, or the frame cannot be shown, nothing is drawn.
+    ///
+    /// It follows the size of the window: the view keeps the reference resolution scaled to
+    /// fit, and shows more of the world in the other dimension.
     pub fn render(&mut self, world: &mut World, assets: &Assets) {
         fresnel_profile::zone!("render");
-        if self.surface_config.width == 0 || self.surface_config.height == 0 {
+        // Before any frame is skipped: the next update of the assets forgets the reloads.
+        self.sprites.forget_reloaded(assets);
+        let size = self.window.size_in_pixels();
+        if size != (self.surface_config.width, self.surface_config.height) {
+            (self.surface_config.width, self.surface_config.height) = size;
+            self.configure();
+        }
+        if size.0 == 0 || size.1 == 0 {
             return;
         }
         let (frame, suboptimal) = match self.surface.get_current_texture() {
@@ -137,8 +152,12 @@ impl<'window> Renderer<'window> {
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
                 return;
             }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+            wgpu::CurrentSurfaceTexture::Outdated => {
                 self.configure();
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Lost => {
+                self.create_surface_again();
                 return;
             }
             wgpu::CurrentSurfaceTexture::Validation => {
@@ -163,6 +182,22 @@ impl<'window> Renderer<'window> {
         if suboptimal {
             // The frame was shown all the same; the next one gets a surface that fits again.
             self.configure();
+        }
+    }
+
+    /// Creates the surface again after the system lost it, so that the next frame draws again.
+    fn create_surface_again(&mut self) {
+        match raw::create_surface(&self.instance, self.window) {
+            Ok(surface) => {
+                self.surface = surface;
+                self.surface_lost_logged = false;
+                self.configure();
+            }
+            Err(error) if !self.surface_lost_logged => {
+                fresnel_log::error!("the window was lost and cannot be drawn into again: {error}");
+                self.surface_lost_logged = true;
+            }
+            Err(_) => {}
         }
     }
 
