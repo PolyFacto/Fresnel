@@ -610,6 +610,7 @@ dependencies = [
  "fresnel_anim",
  "fresnel_assets",
  "fresnel_audio",
+ "fresnel_debug",
  "fresnel_ecs",
  "fresnel_input",
  "fresnel_jobs",

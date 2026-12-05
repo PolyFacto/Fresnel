@@ -11,6 +11,7 @@ use std::time::Instant;
 use fresnel_anim::AnimationLoader;
 use fresnel_assets::{AssetConfig, Assets};
 use fresnel_audio::{Audio, AudioConfig, SoundLoader, StreamedSoundLoader};
+use fresnel_debug::DebugDraw;
 use fresnel_ecs::{IntoSystem, Schedule, World};
 use fresnel_input::Input;
 use fresnel_jobs::{JobConfig, JobSystem};
@@ -23,6 +24,7 @@ use fresnel_spatial::{SpatialConfig, SpatialIndex, index_positions};
 use crate::animation::animate_sprites;
 use crate::game_loop::{Flow, GameLoop};
 use crate::interpolation::interpolate_sprites;
+use crate::shapes::draw_physics_shapes;
 use crate::sound::update_audio;
 
 /// The size of the window a game opens by default, in pixels.
@@ -88,7 +90,8 @@ pub struct Setup<'a> {
     /// [`Assets`] resource.
     pub assets: &'a mut Assets,
     /// The input, to declare the actions and bind them. The systems read them through the
-    /// [`Actions`](crate::Actions) resource.
+    /// [`Actions`](crate::Actions) resource. In the development builds, it already holds the
+    /// action that shows and hides the [`DebugDraw`].
     pub input: &'a mut Input,
     /// The audio, to create the groups of sounds and start the music. Once the setup is done,
     /// the engine moves it into the world, where the systems find it as the [`Audio`] resource.
@@ -220,6 +223,9 @@ impl App {
         world.insert_resource(Physics::new(config.spatial, config.physics));
 
         let mut input = Input::new();
+        // Before the setup, so that it can bind the action that shows and hides it.
+        let debug = DebugDraw::new(&mut input);
+        world.insert_resource(debug);
         for setup in setups {
             setup(&mut Setup {
                 world: &mut world,
@@ -247,13 +253,17 @@ impl App {
             }
             // Before the draw, so that the sounds the frame played start as soon as possible.
             update_audio(game.world_mut());
-            // Out of the world while the renderer reads both.
+            // Out of the world while the renderer reads them and the world.
             let world = game.world_mut();
             let assets = world
                 .remove_resource::<Assets>()
                 .expect("the systems of the game do not remove the `Assets` of the engine");
-            renderer.render(world, &assets, &[]);
+            let debug = world
+                .remove_resource::<DebugDraw>()
+                .expect("the systems of the game do not remove the `DebugDraw` of the engine");
+            renderer.render(world, &assets, debug.lines());
             world.insert_resource(assets);
+            world.insert_resource(debug);
             fresnel_profile::mark_frame();
         }
     }
@@ -284,6 +294,10 @@ pub(crate) fn add_engine_tick_end(tick: &mut Schedule) {
 pub(crate) fn add_engine_frame_end(frame: &mut Schedule) {
     // After the systems of the game, so that an animation they switch to shows from this frame.
     frame.add_system(animate_sprites);
+    // Left out of the release builds, where nothing is drawn.
+    if fresnel_debug::ENABLED {
+        frame.add_system(draw_physics_shapes);
+    }
 }
 
 /// The assets the engine keeps in `world`.

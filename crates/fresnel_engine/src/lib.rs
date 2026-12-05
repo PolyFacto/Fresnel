@@ -4,15 +4,16 @@
 //! then the game loop, frame after frame:
 //!
 //! 1. it reads the events of the window and updates the assets;
-//! 2. it updates the [`Actions`] of the player;
+//! 2. it updates the [`Actions`] of the player, and starts the frame of the
+//!    [`DebugDraw`](debug::DebugDraw), which forgets the lines of the previous one;
 //! 3. it runs the tick schedule as many times as the elapsed time requires,
 //!    [`TICK_RATE_HZ`](ecs::TICK_RATE_HZ) times per second: the simulation, which ends with the
 //!    physics;
 //! 4. it runs the frame schedule once: the presentation, which ends with the animation of the
-//!    sprites;
+//!    sprites and, in the development builds, the debug drawing of the shapes of the physics;
 //! 5. it updates the [`Audio`](audio::Audio): it starts the sounds the systems played, and
 //!    moves the listener and the sounds that follow entities;
-//! 6. it draws the world.
+//! 6. it draws the world, and the lines of the debug drawing over it.
 //!
 //! The simulation moves the [`Position`] of the entities one tick at a time; each frame draws
 //! their sprites between the last two ticks, so that they move smoothly at any frame rate. The
@@ -21,7 +22,9 @@
 //! the [`physics`] moves the bodies by their velocity and their gravity, stops them against each
 //! other, lands them on the bodies under them, and fills the sensors. The [`Assets`](assets::Assets)
 //! are a resource of the world, which the systems read and load from, and so is the
-//! [`Audio`](audio::Audio), which the systems of the frame schedule play sounds from.
+//! [`Audio`](audio::Audio), which the systems of the frame schedule play sounds from, and the
+//! [`DebugDraw`](debug::DebugDraw), which they draw lines in the world with, shown and hidden by
+//! `F1` in the development builds, and left out of the release builds.
 //!
 //! The modules of the engine are re-exported under their own names: [`ecs`], [`input`],
 //! [`render`], and so on. The [`prelude`] holds what most games use.
@@ -33,6 +36,7 @@ mod app;
 mod game_loop;
 mod interpolation;
 mod resources;
+mod shapes;
 mod sound;
 mod step;
 
@@ -45,6 +49,7 @@ pub use fresnel_spatial::{Position, SpatialIndex};
 pub use fresnel_anim as anim;
 pub use fresnel_assets as assets;
 pub use fresnel_audio as audio;
+pub use fresnel_debug as debug;
 pub use fresnel_ecs as ecs;
 pub use fresnel_input as input;
 pub use fresnel_jobs as jobs;
@@ -61,6 +66,7 @@ pub mod prelude {
     pub use crate::anim::{Animation, Animator};
     pub use crate::assets::{Assets, Handle, Image};
     pub use crate::audio::{Audio, Group, PlaySound, Sound, SoundId, StreamedSound};
+    pub use crate::debug::DebugDraw;
     pub use crate::ecs::{
         Component, Entity, Query, Res, ResMut, Resource, SnapshotMode, TICK_DURATION, World,
     };
