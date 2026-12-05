@@ -43,6 +43,11 @@ jobs:
             libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libdecor-0-dev \
             libdrm-dev libgbm-dev libegl-dev libgl-dev libgles-dev libudev-dev libdbus-1-dev \
             libibus-1.0-dev libusb-1.0-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev
+      # The tests of the renderer draw without a GPU, on lavapipe, the software Vulkan driver of
+      # Mesa (see docs/engine/procedures/render.md). Windows ships its own, WARP.
+      - name: Install software Vulkan driver
+        if: runner.os == 'Linux'
+        run: sudo apt-get install --no-install-recommends -y mesa-vulkan-drivers libvulkan1
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all --check

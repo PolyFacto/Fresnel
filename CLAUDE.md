@@ -75,3 +75,4 @@ The procedures of the engine, in `docs/engine/procedures/`:
 | [`platform.md`](docs/engine/procedures/platform.md)         | Opening a window, reading devices, building SDL3       |
 | [`input.md`](docs/engine/procedures/input.md)               | Declaring, binding or reading the actions of a game    |
 | [`assets.md`](docs/engine/procedures/assets.md)             | Loading or hot reloading assets, or adding a new kind  |
+| [`render.md`](docs/engine/procedures/render.md)             | Drawing sprites, placing the camera, choosing the GPU  |

@@ -141,7 +141,8 @@ No lint detects magic numbers: review checks this rule.
 
 - the lock-free job system;
 - the Structure of Arrays storage of the ECS, which the systems running in parallel share;
-- FFI calls to C libraries, such as SDL3 and Steamworks.
+- FFI calls to C libraries, such as SDL3 and Steamworks;
+- the creation of the wgpu surface on the window of SDL, which wgpu takes only as raw handles, since the window cannot be sent to other threads (`fresnel_render`).
 
 Any other use needs the user's agreement first.
 
@@ -172,7 +173,7 @@ Any other use needs the user's agreement first.
 
 ### How it is tested
 
-The `unsafe` code is covered by tests that also run under [Miri](https://github.com/rust-lang/miri), which detects undefined behaviour. Miri is the only tool of the project that runs on nightly; the code itself still builds on stable. Miri cannot run FFI calls: tests that make them are skipped under Miri with `#[cfg_attr(miri, ignore)]`. The CI runs the tests of every crate that holds `unsafe` code under Miri: a crate that gains `unsafe` code is added to its Miri job in the same pull request. That job tries a single seed, which sets the order Miri runs the threads in. A concurrency bug may need another order to show up, so the workflow [`miri-seeds.yml`](../workflows/miri-seeds.yml) runs the same crates over many seeds every night, and on demand: a crate added to the Miri job is added there too.
+The `unsafe` code is covered by tests that also run under [Miri](https://github.com/rust-lang/miri), which detects undefined behaviour. Miri is the only tool of the project that runs on nightly; the code itself still builds on stable. Miri cannot run FFI calls: tests that make them are skipped under Miri with `#[cfg_attr(miri, ignore)]`. The CI runs the tests of every crate that holds `unsafe` code under Miri: a crate that gains `unsafe` code is added to its Miri job in the same pull request. A crate whose only `unsafe` code is FFI calls, which Miri cannot run, is not added: it would have nothing to check. That job tries a single seed, which sets the order Miri runs the threads in. A concurrency bug may need another order to show up, so the workflow [`miri-seeds.yml`](../workflows/miri-seeds.yml) runs the same crates over many seeds every night, and on demand: a crate added to the Miri job is added there too.
 
 ## Performance
 
