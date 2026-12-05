@@ -3,14 +3,61 @@
 mod common;
 
 use std::io::ErrorKind;
+use std::path::Path;
 use std::str::Utf8Error;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use fresnel_assets::{Asset, AssetLoader, Assets, Handle, Image, LoadError, LoadState};
+use fresnel_assets::{
+    Asset, AssetConfig, AssetLoader, Assets, Handle, Image, LoadError, LoadState,
+};
+use fresnel_jobs::{JobConfig, JobSystem};
+use tempfile::TempDir;
 
-use common::{Fixture, encode_rgba};
+use common::encode_rgba;
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 128];
+/// How long a test waits for a load before it fails.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a test sleeps between two calls to `update`.
+const FRAME: Duration = Duration::from_millis(1);
+
+/// A folder of assets, removed when the test ends, and the assets loaded from it.
+struct Fixture {
+    folder: TempDir,
+    assets: Assets,
+}
+
+impl Fixture {
+    fn new(worker_count: usize) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let jobs = Arc::new(JobSystem::new(JobConfig { worker_count }).unwrap());
+        let assets = Assets::new(jobs, AssetConfig::new(folder.path())).unwrap();
+        Self { folder, assets }
+    }
+
+    fn write(&self, path: impl AsRef<Path>, bytes: &[u8]) {
+        let path = self.folder.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// Calls `update` until the asset of `handle` is no longer loading, and returns its state.
+    fn wait<T: Asset>(&mut self, handle: Handle<T>) -> LoadState {
+        let deadline = Instant::now() + LOAD_TIMEOUT;
+        loop {
+            self.assets.update();
+            let state = self.assets.state(handle);
+            if state != LoadState::Loading {
+                return state;
+            }
+            assert!(Instant::now() < deadline, "the asset is still loading");
+            thread::sleep(FRAME);
+        }
+    }
+}
 
 /// A kind of asset added by a test, as another crate would.
 #[derive(Debug)]

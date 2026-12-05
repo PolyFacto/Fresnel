@@ -139,7 +139,8 @@ impl Assets {
     /// Registers a loader for the extensions it gives.
     ///
     /// It replaces the loader registered before for the same type of asset and the same
-    /// extension, if any. The assets already asked for keep their loader.
+    /// extension, if any. It applies to the paths asked for afterwards only: the assets already
+    /// asked for keep their state, even those that failed for want of a loader.
     pub fn register_loader<L: AssetLoader>(&mut self, loader: L) {
         let type_id = TypeId::of::<L::Asset>();
         let extensions: Vec<String> = loader
@@ -161,9 +162,12 @@ impl Assets {
     /// the file again. When no loader of `T` is registered for the extension of the file, the
     /// asset fails at once, and the error is logged.
     ///
+    /// The path is not checked: an absolute path, or one that goes up with `..`, reaches out of
+    /// the root folder.
+    ///
     /// # Panics
     ///
-    /// Panics if `u32::MAX` assets were already asked for.
+    /// Panics if 2³² different assets were already asked for.
     pub fn load<T: Asset>(&mut self, path: impl AsRef<Path>) -> Handle<T> {
         let path = path.as_ref();
         let type_id = TypeId::of::<T>();
@@ -171,7 +175,7 @@ impl Assets {
         if let Some(&index) = self.handles.get(&key) {
             return Handle::new(index);
         }
-        let index = u32::try_from(self.entries.len()).expect("fewer than u32::MAX assets");
+        let index = u32::try_from(self.entries.len()).expect("fewer than 2³² assets");
         let extension = path
             .extension()
             .and_then(OsStr::to_str)

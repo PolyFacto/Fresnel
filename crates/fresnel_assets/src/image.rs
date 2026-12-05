@@ -50,7 +50,7 @@ impl Image {
 ///
 /// Every PNG colour type and bit depth is read: palettes, grey and transparency are expanded to
 /// red, green, blue and alpha, and 16-bit samples are reduced to 8 bits. An animated PNG gives its
-/// first frame.
+/// default image, the one shown by viewers that do not animate.
 ///
 /// [`Assets::new`](crate::Assets::new) registers it.
 #[derive(Clone, Copy, Debug, Default)]

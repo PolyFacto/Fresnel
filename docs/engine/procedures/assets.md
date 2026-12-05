@@ -17,7 +17,7 @@ Dropping the `Assets` cancels the loads that have not started yet, waits for the
 
 ## 2. Load assets
 
-`assets.load::<T>(path)` returns a `Handle<T>` right away, and the file is loaded in the background. The path is relative to the root folder, with `/` between the folders:
+`assets.load::<T>(path)` returns a `Handle<T>` right away, and the file is loaded in the background. The path is relative to the root folder, with `/` between the folders. It is not checked: an absolute path, or one that goes up with `..`, reaches out of the root folder.
 
 ```rust
 let hero = assets.load::<Image>("sprites/hero.png");
@@ -45,7 +45,7 @@ A load fails when no loader of the type is registered for the extension of the f
 
 An `Image` is read from a PNG file by the `ImageLoader`, which `Assets::new` registers for the `png` extension. Its `pixels` are 8-bit red, green, blue and alpha, in rows from the top, with `width` and `height`.
 
-Every PNG colour type and bit depth is read: palettes, grey and transparency are expanded to red, green, blue and alpha, and 16-bit samples are reduced to 8 bits. The colours stay as the file gives them, in sRGB, and the alpha is not premultiplied. An animated PNG gives its first frame.
+Every PNG colour type and bit depth is read: palettes, grey and transparency are expanded to red, green, blue and alpha, and 16-bit samples are reduced to 8 bits. The colours stay as the file gives them, in sRGB, and the alpha is not premultiplied. An animated PNG gives its default image, the one shown by viewers that do not animate.
 
 ## 6. Add a kind of asset
 
@@ -78,7 +78,7 @@ assets.register_loader(DialogueLoader);
 
 - The extensions are given without the dot, and matched without regard to case.
 - A loader runs as a job: it does not block on a lock or on I/O. The bytes of the file are read before it is called.
-- Registering a loader for a type and an extension that already have one replaces it, for the loads asked for afterwards.
+- Registering a loader for a type and an extension that already have one replaces it. A loader applies to the paths asked for afterwards only: the assets already asked for keep their state, even those that failed for want of a loader.
 
 ## 7. See the loads in Tracy
 
