@@ -10,8 +10,7 @@
 //!
 //! Debug drawing is left out of the release builds: when [`ENABLED`] is `false`, without
 //! `debug_assertions`, the action is not declared, the drawing is never shown, and every method
-//! that draws returns at once, so that the compiler removes it. The game calls the same API in
-//! every build.
+//! that draws returns at once. The game calls the same API in every build.
 //!
 //! How to draw from engine and game code is described in `docs/engine/procedures/debug.md`.
 //!
@@ -27,9 +26,12 @@
 //! let mut debug = DebugDraw::new(&mut input);
 //! debug.set_visible(true);
 //!
-//! // Once per frame, with the state of the actions of the frame.
+//! // At the start of each frame, with the state of the actions of the frame.
 //! input.update(&[]);
-//! debug.begin_frame(input.frame());
+//! debug.begin_frame();
+//! if debug.toggle_pressed(input.frame()) {
+//!     debug.toggle();
+//! }
 //! debug.line(WorldPos::ZERO, WorldPos::new(2.0, 0.0, 0.0), [255, 0, 0, 255]);
 //! debug.circle(WorldPos::new(1.0, 1.0, 0.5), 0.5, [0, 255, 0, 255]);
 //! debug.shape(WorldPos::ZERO, Shape::rect(Vec2::ONE), 1.0, [0, 0, 255, 255]);

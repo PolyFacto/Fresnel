@@ -6,8 +6,8 @@
 //! `docs/engine/procedures/render.md`, then:
 //!
 //! - the floor never hides the character, which stands on it, wherever it walks;
-//! - the yellow outline of the floor is drawn over the tiles and over the character, as thick at
-//!   every size of the window;
+//! - the yellow outline of the floor is drawn over the tiles and over the character, and grows
+//!   thicker with the window, as the sprites grow larger;
 //! - resize the window: the reference resolution stays fitted, and the other dimension shows
 //!   more of the floor;
 //! - edit `tile.png` or `character.png`, in the folder the example prints: the sprites are drawn

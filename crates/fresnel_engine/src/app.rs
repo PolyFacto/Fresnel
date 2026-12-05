@@ -241,6 +241,7 @@ impl App {
         let mut game = GameLoop::new(world, input, tick, frame);
 
         let mut events = Vec::new();
+        let mut debug_lines = Vec::new();
         let mut previous_frame = Instant::now();
         loop {
             platform.poll_events(&mut events);
@@ -253,17 +254,22 @@ impl App {
             }
             // Before the draw, so that the sounds the frame played start as soon as possible.
             update_audio(game.world_mut());
-            // Out of the world while the renderer reads them and the world.
+            // Copied out of the world while the renderer reads it, into memory kept from frame to
+            // frame: empty in the release builds.
             let world = game.world_mut();
+            debug_lines.clear();
+            debug_lines.extend_from_slice(
+                world
+                    .resource::<DebugDraw>()
+                    .expect("the systems of the game do not remove the `DebugDraw` of the engine")
+                    .lines(),
+            );
+            // Out of the world while the renderer reads both.
             let assets = world
                 .remove_resource::<Assets>()
                 .expect("the systems of the game do not remove the `Assets` of the engine");
-            let debug = world
-                .remove_resource::<DebugDraw>()
-                .expect("the systems of the game do not remove the `DebugDraw` of the engine");
-            renderer.render(world, &assets, debug.lines());
+            renderer.render(world, &assets, &debug_lines);
             world.insert_resource(assets);
-            world.insert_resource(debug);
             fresnel_profile::mark_frame();
         }
     }

@@ -57,6 +57,11 @@ impl DebugDraw {
     /// named [`TOGGLE_ACTION`] and bound to [`DEFAULT_TOGGLE_KEY`].
     ///
     /// In the release builds, the action is not declared.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `input` already has an action named [`TOGGLE_ACTION`], in the development
+    /// builds.
     #[must_use]
     pub fn new(input: &mut Input) -> Self {
         let toggle = ENABLED.then(|| {
@@ -91,18 +96,26 @@ impl DebugDraw {
         self.visible = visible;
     }
 
-    /// Starts a frame: forgets the lines of the previous one, and shows or hides the debug
-    /// drawing if the toggle action was just pressed in `actions`, the state of the actions of
-    /// the frame.
+    /// Shows the debug drawing if it is hidden, and hides it if it is shown.
+    pub fn toggle(&mut self) {
+        self.visible = !self.visible;
+    }
+
+    /// Whether the toggle action was just pressed in `actions`.
+    #[must_use]
+    pub fn toggle_pressed(&self, actions: &ActionState) -> bool {
+        self.toggle
+            .is_some_and(|toggle| actions.just_pressed(toggle))
+    }
+
+    /// Starts a frame: forgets the lines of the previous one, keeping their memory for the next
+    /// ones.
     ///
-    /// The engine calls it at the start of each frame, before the ticks.
-    pub fn begin_frame(&mut self, actions: &ActionState) {
+    /// The engine calls it at the start of each frame, before the ticks, then
+    /// [`toggle`](Self::toggle) if [`toggle_pressed`](Self::toggle_pressed) by the actions of
+    /// the frame.
+    pub fn begin_frame(&mut self) {
         self.lines.clear();
-        if let Some(toggle) = self.toggle
-            && actions.just_pressed(toggle)
-        {
-            self.visible = !self.visible;
-        }
     }
 
     /// The lines drawn since the start of the frame, for the renderer.
@@ -112,6 +125,7 @@ impl DebugDraw {
     }
 
     /// Draws a line from `from` to `to`.
+    #[inline]
     pub fn line(&mut self, from: WorldPos, to: WorldPos, color: [u8; 4]) {
         if self.is_visible() {
             self.lines.push(Line::new(from, to, color));
@@ -120,12 +134,14 @@ impl DebugDraw {
 
     /// Draws a rectangle lying on the horizontal plane at the height of `centre`, aligned with
     /// the `x` and `y` axes, of size `size` along them, in tiles.
+    #[inline]
     pub fn rect(&mut self, centre: WorldPos, size: Vec2, color: [u8; 4]) {
         self.shape(centre, Shape::rect(size), 0.0, color);
     }
 
     /// Draws a circle lying on the horizontal plane at the height of `centre`, of radius `radius`,
     /// in tiles, with [`CIRCLE_SEGMENTS`] lines.
+    #[inline]
     pub fn circle(&mut self, centre: WorldPos, radius: f32, color: [u8; 4]) {
         self.shape(centre, Shape::circle(radius), 0.0, color);
     }
@@ -138,10 +154,28 @@ impl DebugDraw {
     /// A shape of no height, or of an infinite height, which covers every height, is drawn by
     /// its outline at the height of `position` only. A negative or NaN size or height counts as
     /// `0.0`, as in the physics.
+    #[inline]
     pub fn shape(&mut self, position: WorldPos, shape: Shape, height: f32, color: [u8; 4]) {
-        if !self.is_visible() {
-            return;
+        if self.is_visible() {
+            self.add_shape(position, shape, height, color);
         }
+    }
+
+    /// Draws the shape of `collider`, at `position`, in [`BODY_COLOR`].
+    #[inline]
+    pub fn collider(&mut self, position: WorldPos, collider: &Collider) {
+        self.shape(position, collider.shape, collider.height, BODY_COLOR);
+    }
+
+    /// Draws the area of `sensor`, at `position`, in [`SENSOR_COLOR`].
+    #[inline]
+    pub fn sensor(&mut self, position: WorldPos, sensor: &Sensor) {
+        self.shape(position, sensor.shape, sensor.height, SENSOR_COLOR);
+    }
+
+    /// Adds the lines of [`shape`](Self::shape), apart from it so that the check of the
+    /// visibility inlines alone.
+    fn add_shape(&mut self, position: WorldPos, shape: Shape, height: f32, color: [u8; 4]) {
         // `max` gives `0.0` for NaN.
         let height = height.max(0.0);
         let rises = height > 0.0 && height.is_finite();
@@ -168,16 +202,6 @@ impl DebugDraw {
                 }
             }
         }
-    }
-
-    /// Draws the shape of `collider`, at `position`, in [`BODY_COLOR`].
-    pub fn collider(&mut self, position: WorldPos, collider: &Collider) {
-        self.shape(position, collider.shape, collider.height, BODY_COLOR);
-    }
-
-    /// Draws the area of `sensor`, at `position`, in [`SENSOR_COLOR`].
-    pub fn sensor(&mut self, position: WorldPos, sensor: &Sensor) {
-        self.shape(position, sensor.shape, sensor.height, SENSOR_COLOR);
     }
 
     /// Draws the outline of `shape`, centred on `centre`, on the horizontal plane at its height.
@@ -267,6 +291,14 @@ mod tests {
             );
         }
 
+        /// Starts a frame of `debug` as the engine does, with the actions of `input`.
+        fn start_frame(debug: &mut DebugDraw, input: &Input) {
+            debug.begin_frame();
+            if debug.toggle_pressed(input.frame()) {
+                debug.toggle();
+            }
+        }
+
         #[test]
         fn toggle_action_is_declared_and_bound_to_its_key() {
             let (debug, input) = debug_draw();
@@ -279,17 +311,17 @@ mod tests {
         fn toggle_action_shows_then_hides() {
             let (mut debug, mut input) = debug_draw();
             input.update(&[press(DEFAULT_TOGGLE_KEY)]);
-            debug.begin_frame(input.frame());
+            start_frame(&mut debug, &input);
             assert!(debug.is_visible());
             // Held down: no change.
             input.update(&[]);
-            debug.begin_frame(input.frame());
+            start_frame(&mut debug, &input);
             assert!(debug.is_visible());
             input.update(&[Event::KeyReleased {
                 key: DEFAULT_TOGGLE_KEY,
             }]);
             input.update(&[press(DEFAULT_TOGGLE_KEY)]);
-            debug.begin_frame(input.frame());
+            start_frame(&mut debug, &input);
             assert!(!debug.is_visible());
         }
 
@@ -302,7 +334,7 @@ mod tests {
                 debug.lines(),
                 [Line::new(WorldPos::ZERO, WorldPos::new(1.0, 0.0, 0.0), RED)]
             );
-            debug.begin_frame(input.frame());
+            start_frame(&mut debug, &input);
             assert_eq!(debug.lines(), []);
         }
 

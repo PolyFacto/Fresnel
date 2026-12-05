@@ -127,7 +127,7 @@ let outline = Line::new(WorldPos::ZERO, WorldPos::new(4.0, 0.0, 0.0), [240, 200,
 renderer.render(&mut world, &assets, &[outline]);
 ```
 
-A line goes from one world position, `from`, to another, `to`, projected by the isometric projection as the sprites are. Its `color` is in sRGB, as in an image, followed by its opacity, and is blended over what is behind it. The lines have no depth: they are drawn over every sprite, in their order, after the transparency pass. Each one is 2 reference pixels wide, scaled to the screen as the sprites are, and never thinner than one pixel of the screen; it goes one width past each of its ends, so that two lines that meet at a corner leave no notch in it. A line with an end that is not finite is not drawn, and without a camera no line is.
+A line goes from one world position, `from`, to another, `to`, projected by the isometric projection as the sprites are. Its `color` is in sRGB, as in an image, followed by its opacity, and is blended over what is behind it. The lines have no depth: they are drawn over every sprite, in their order, after the transparency pass. Each one is 2 reference pixels wide, scaled to the screen as the sprites are, and never thinner than one pixel of the screen; it goes half its width past each of its ends, so that two lines that meet at a corner leave no notch in it. A line with an end that is not finite is not drawn, and without a camera no line is. A frame draws at most `MAX_LINES` lines, about a million: the lines after them are not drawn, and a warning is logged once.
 
 ## 6. Scale to the screen
 
@@ -200,7 +200,7 @@ On DirectX 12, the shaders are compiled by FXC, which every Windows ships. wgpu 
 
 ## 10. See the frames in Tracy
 
-When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, which selects the sprites in view, an `upload image` zone for each image uploaded, an `encode sprites` zone, which records the opaque pass and the transparency pass, and, when there are lines, a `prepare lines` and an `encode lines` zone.
+When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, which selects the sprites in view, an `upload image` zone for each image uploaded, an `encode sprites` zone, which records the opaque pass and the transparency pass, and, on the frames that draw lines, a `prepare lines` and an `encode lines` zone.
 
 ## 11. Test the crate
 
@@ -232,4 +232,4 @@ What only a real window and a real GPU show is checked by hand with the example,
 cargo run -p fresnel_render --example sprites
 ```
 
-The floor never hides the character, and the yellow outline of the floor is drawn over the tiles and over the character, as thick at every size of the window. Resizing the window keeps the art fitted and shows more of the floor. The example writes its images, and its log file, to the `fresnel_render_example` folder of the temporary folder of the system, and prints it: editing an image there redraws its sprites in the new version. `Escape` or the close button quits.
+The floor never hides the character, and the yellow outline of the floor is drawn over the tiles and over the character, and grows thicker with the window, as the sprites grow larger. Resizing the window keeps the art fitted and shows more of the floor. The example writes its images, and its log file, to the `fresnel_render_example` folder of the temporary folder of the system, and prints it: editing an image there redraws its sprites in the new version. `Escape` or the close button quits.

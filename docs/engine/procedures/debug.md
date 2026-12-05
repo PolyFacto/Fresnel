@@ -1,6 +1,6 @@
 # Debug procedure
 
-This document describes the debug tools of the engine, used during development only, through the `fresnel_debug` crate (see [`overview.md`](../design/overview.md)). It covers drawing lines, rectangles, circles and shapes in the world, seeing the shapes of the physics, showing and hiding the debug drawing, how it is left out of the release builds, and how to test the crate. The in-game console and the on-screen statistics come later, with the runtime UI.
+This document describes the debug tools of the engine, used during development only, through the `fresnel_debug` crate (see [`overview.md`](../design/overview.md)). It covers drawing lines, rectangles, circles and shapes in the world, the frame the lines last, seeing the shapes of the physics, showing and hiding the debug drawing, how it is left out of the release builds, and how to test the crate. The in-game console and the on-screen statistics come later, with the runtime UI.
 
 ## 1. Draw in the world
 
@@ -25,15 +25,15 @@ fn draw_routes(mut debug: ResMut<DebugDraw>, mut routes: Query<&Route>) {
 | `collider(position, collider)`          | The shape of a `Collider`, in `BODY_COLOR`, green                                                                       |
 | `sensor(position, sensor)`              | The area of a `Sensor`, in `SENSOR_COLOR`, yellow                                                                       |
 
-The colours are in sRGB, as in an image, followed by the opacity: `[255, 0, 0, 255]` is an opaque red, `[255, 0, 0, 128]` a half transparent one.
+The colours are those of the lines of the renderer: in sRGB, followed by the opacity, `[255, 0, 0, 255]` for an opaque red.
 
 A shape is drawn as the physics sees it (see [`physics.md`](physics.md)): its outline at the height of its position and at its top, joined by vertical lines on the corners of a box, or on the left and the right of a cylinder, as the screen shows it. A shape of no height, or of an infinite height, which covers every height, is drawn by its outline at the height of its position only. A negative or NaN size or height counts as `0.0`, as in the physics.
 
-The renderer draws the lines over the sprites, through the isometric projection, without depth: a line behind a wall is still seen (see [`render.md`](render.md)). They are 2 reference pixels wide, scaled to the screen as the sprites are, and never thinner than one pixel of the screen.
+The renderer draws the lines over the sprites, without depth: a line behind a wall is still seen. How it projects them, how wide they are and how many a frame draws is described in [`render.md`](render.md).
 
 ## 2. Draw each frame
 
-The lines last one frame: the game loop forgets them at the start of each frame, before the ticks, and draws them at its end, after the frame schedule (see [`engine.md`](engine.md)). A system that draws every frame keeps its lines on the screen.
+The lines last one frame: the game loop forgets them at the start of each frame, before the ticks, with `begin_frame`, keeping their memory for the next frames, and draws them at its end, after the frame schedule (see [`engine.md`](engine.md)). A system that draws every frame keeps its lines on the screen.
 
 The lines are drawn from the systems of the frame schedule. A system of the tick schedule can draw too, but its lines show only on the frames that run a tick, once per tick they run: they flicker when the screen runs faster than the ticks. To draw where the frame draws a moving entity, between two ticks, use `position.interpolate(time.alpha())` (see [`engine.md`](engine.md)).
 
@@ -43,7 +43,7 @@ While the debug drawing is shown, the engine draws the shape of each entity that
 
 ## 4. Show and hide
 
-The debug drawing is hidden when the game starts. The `debug_draw` action (`TOGGLE_ACTION`) shows and hides it, and is bound to `F1` (`DEFAULT_TOGGLE_KEY`) by default. The engine declares it before the setup of the game, which can bind it to other keys or buttons (see [`input.md`](input.md)):
+The debug drawing is hidden when the game starts. The `debug_draw` action (`TOGGLE_ACTION`) shows and hides it, and is bound to `F1` (`DEFAULT_TOGGLE_KEY`) by default. The engine declares it before the setup of the game, which can bind it to other keys or buttons, and toggles the drawing when it is pressed, at the start of the frame (see [`input.md`](input.md)):
 
 ```rust
 fn set_up(setup: &mut Setup<'_>) {
@@ -53,7 +53,7 @@ fn set_up(setup: &mut Setup<'_>) {
 }
 ```
 
-A system shows or hides it itself with `set_visible`, and reads whether it is shown with `is_visible`. While it is hidden, drawing records nothing: a system that computes many lines checks `is_visible` first, and skips the work.
+A system shows or hides it itself with `set_visible` or `toggle`, and reads whether it is shown with `is_visible`. `DebugDraw::new` panics if the input already has an action named `debug_draw`: a game does not declare one of its own. While it is hidden, drawing records nothing: a system that computes many lines checks `is_visible` first, and skips the work.
 
 ## 5. Release builds
 
@@ -61,7 +61,7 @@ Debug drawing is left out of the release builds, those built without `debug_asse
 
 - the `debug_draw` action is not declared, so that it is not shown in the menu where the player rebinds the actions;
 - the debug drawing is never shown, even with `set_visible(true)`;
-- every method that draws returns at once: the compiler removes them, and the systems that call them cost nothing more;
+- every method that draws returns at once, and is inlined, so that the compiler can remove the call; what the game computes to draw, though, is still computed, unless it checks `is_visible` first;
 - the engine does not run the system that draws the shapes of the physics.
 
 The game calls the same API in every build: it does not need a feature or a `cfg` of its own. To see the debug drawing in an optimised build, for example to measure the frame rate of a large level, a game adds a profile of its own to its `Cargo.toml`, built with `cargo run --profile dev-optimised`:

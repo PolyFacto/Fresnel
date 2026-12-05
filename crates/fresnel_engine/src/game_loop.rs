@@ -74,15 +74,17 @@ impl GameLoop {
         }
         self.actions().update(events);
         // Before the ticks, so that the lines they draw are drawn with those of the frame.
-        let world = &mut self.world;
-        let actions = world
-            .remove_resource::<Actions>()
-            .expect("the systems of the game do not remove the `Actions` of the engine");
-        world
-            .resource_mut::<DebugDraw>()
-            .expect("the systems of the game do not remove the `DebugDraw` of the engine")
-            .begin_frame(actions.frame());
-        world.insert_resource(actions);
+        let toggle_pressed = self.debug().toggle_pressed(
+            self.world
+                .resource::<Actions>()
+                .expect("the systems of the game do not remove the `Actions` of the engine")
+                .frame(),
+        );
+        let debug = self.debug_mut();
+        debug.begin_frame();
+        if toggle_pressed {
+            debug.toggle();
+        }
 
         for _ in 0..self.step.advance(elapsed) {
             keep_previous_positions(&mut self.world);
@@ -111,6 +113,20 @@ impl GameLoop {
         self.world
             .resource_mut::<Actions>()
             .expect("the systems of the game do not remove the `Actions` of the engine")
+    }
+
+    /// The debug drawing of the game.
+    fn debug(&self) -> &DebugDraw {
+        self.world
+            .resource::<DebugDraw>()
+            .expect("the systems of the game do not remove the `DebugDraw` of the engine")
+    }
+
+    /// The debug drawing of the game, to change.
+    fn debug_mut(&mut self) -> &mut DebugDraw {
+        self.world
+            .resource_mut::<DebugDraw>()
+            .expect("the systems of the game do not remove the `DebugDraw` of the engine")
     }
 
     /// Whether a system asked to exit.

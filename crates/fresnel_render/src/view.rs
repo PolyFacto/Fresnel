@@ -23,7 +23,8 @@ pub(crate) fn scale_factor(target_size: (u32, u32), reference_size: (u32, u32)) 
     ratio.min_element()
 }
 
-/// The view of one frame, as the sprite shader reads it from its uniform buffer.
+/// The view of one frame, as the shaders of the sprites and of the lines read it from its
+/// uniform buffer.
 ///
 /// A screen position `s`, in reference pixels, is drawn at the target pixel
 /// `s * scale + origin_px`. The top left corner of each sprite is rounded to a whole target

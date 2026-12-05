@@ -94,6 +94,6 @@ mod visible;
 pub use crate::camera::Camera;
 pub use crate::config::{DEFAULT_REFERENCE_SIZE, DEFAULT_SPRITE_REACH, RenderConfig};
 pub use crate::error::RenderError;
-pub use crate::lines::Line;
+pub use crate::lines::{Line, MAX_LINES};
 pub use crate::renderer::Renderer;
 pub use crate::sprite::{Orientation, Placement, Region, Sprite};

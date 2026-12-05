@@ -12,6 +12,9 @@ const QUAD_VERTICES: u32 = 4;
 /// The number of lines the instance buffer holds at first. It grows to the next power of two
 /// when a frame draws more.
 const INITIAL_INSTANCES: usize = 1024;
+/// The most lines a frame draws: 32 MiB of instances, far below the size of a buffer every GPU
+/// accepts. The lines after them are not drawn.
+pub const MAX_LINES: usize = 1 << 20;
 /// The label of the pass of the lines, of its pipeline and of its instance buffer.
 const LABEL: &str = "lines";
 
@@ -96,6 +99,9 @@ pub(crate) struct LinePass {
     instance_capacity: usize,
     /// The instances of the lines of the frame, kept to reuse their memory.
     instances: Vec<LineInstance>,
+    /// Whether a frame with more than [`MAX_LINES`] lines was already reported, so that it is
+    /// logged once.
+    warned_max: bool,
 }
 
 impl LinePass {
@@ -160,16 +166,27 @@ impl LinePass {
             ),
             instance_capacity: INITIAL_INSTANCES,
             instances: Vec::with_capacity(INITIAL_INSTANCES),
+            warned_max: false,
         }
     }
 
     /// Projects `lines` and writes them to the instance buffer. A line with an end that is not
-    /// finite is left out.
+    /// finite is left out, and so are the lines after the first [`MAX_LINES`].
     pub(crate) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, lines: &[Line]) {
-        fresnel_profile::zone!("prepare lines");
         self.instances.clear();
+        if lines.is_empty() {
+            return;
+        }
+        fresnel_profile::zone!("prepare lines");
+        if lines.len() > MAX_LINES && !self.warned_max {
+            fresnel_log::warn!(
+                "a frame draws {} lines: only the first {MAX_LINES} are drawn",
+                lines.len()
+            );
+            self.warned_max = true;
+        }
         self.instances.extend(
-            lines
+            lines[..lines.len().min(MAX_LINES)]
                 .iter()
                 .filter_map(|line| LineInstance::new(&self.projection, line)),
         );
