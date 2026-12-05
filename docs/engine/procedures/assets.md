@@ -1,6 +1,6 @@
 # Assets procedure
 
-This document describes how the engine loads assets, through the `fresnel_assets` crate (see [`overview.md`](../design/overview.md)). It covers starting the asset manager, loading assets and reading them through their handles, the images, adding a new kind of asset, how to see the loads in Tracy, and how to test the crate.
+This document describes how the engine loads assets, through the `fresnel_assets` crate (see [`overview.md`](../design/overview.md)). It covers starting the asset manager, loading assets and reading them through their handles, the hot reload of assets, the images, adding a new kind of asset, how to see the loads in Tracy, and how to test the crate.
 
 ## 1. Start the asset manager
 
@@ -41,13 +41,49 @@ let hero = assets.load::<Image>("sprites/hero.png");
 
 A load fails when no loader of the type is registered for the extension of the file (at once, in `load`), when the file cannot be read, when its loader rejects its bytes, or when its loader panics. Each failure is logged as an error (see [`log.md`](log.md)).
 
-## 5. Images
+## 5. Hot reload
+
+During development, when the file of an asset changes, the asset is loaded again, and its handles give the new version, without restarting the game.
+
+### Turn it on
+
+| Switch                    | Effect                                                                                                                        |
+|---------------------------|-------------------------------------------------------------------------------------------------------------------------------|
+| `hot_reload` feature      | Builds the watcher of the files, through the `notify` crate. Off by default, and in shipped builds                            |
+| `AssetConfig::hot_reload` | Turns the hot reload off at run time when `false`. `AssetConfig::new` sets it to `true`; without the feature, it does nothing |
+
+`assets.hot_reload()` says whether the hot reload is on. When the root folder cannot be watched, for example because it does not exist, `Assets::new` logs the error and the hot reload stays off.
+
+### How it works
+
+- The operating system reports the changes of the files of the root folder and its subfolders. A file must stay unchanged for 300 ms before it is loaded again, so that a file that an editor writes in several steps is read once it is whole.
+- `assets.update()` sends the assets of the changed files to the loader thread, which reads and decodes them the same way as the first time, with the loader that read them first. A file loaded as several types reloads each of them.
+- The reloaded asset is stored by a later `update`, and its state stays `Loaded` meanwhile: the game keeps the previous version until then.
+- A file that fails to load again, because it was removed, cannot be read or is not a valid asset, keeps the previous version, and the error is logged.
+- An asset that failed to load is tried again when its file changes: a file added or fixed then loads. An asset without a loader for its extension is not.
+- When the operating system drops changes, for example after many files changed at once, every asset is loaded again, and a warning is logged.
+- The paths are matched as written in `load`: a path that goes up with `..` or is absolute is never reloaded, and on a file system that ignores case, a path is written with the case of its file.
+
+### Know that an asset changed
+
+`assets.reloaded::<T>()` gives the handles of the assets of type `T` that the last `update` stored loaded again, each once, including those that had failed and now load. A crate that keeps a copy of an asset reads it once per frame, after `update`, and updates its copy:
+
+```rust
+assets.update();
+for image in assets.reloaded::<Image>() {
+    textures.upload(image, assets.get(image).unwrap());
+}
+```
+
+A reload not read before the next `update` is no longer listed. Without the hot reload, the list is always empty, so the code that reads it needs no `cfg`.
+
+## 6. Images
 
 An `Image` is read from a PNG file by the `ImageLoader`, which `Assets::new` registers for the `png` extension. Its `pixels` are 8-bit red, green, blue and alpha, in rows from the top, with `width` and `height`.
 
 Every PNG colour type and bit depth is read: palettes, grey and transparency are expanded to red, green, blue and alpha, and 16-bit samples are reduced to 8 bits. The colours stay as the file gives them, in sRGB, and the alpha is not premultiplied. An animated PNG gives its default image, the one shown by viewers that do not animate.
 
-## 6. Add a kind of asset
+## 7. Add a kind of asset
 
 A crate adds a kind of asset with two traits: `Asset`, a marker implemented by hand on the type of the asset, and `AssetLoader`, which reads the asset from the bytes of a file. It then registers its loader:
 
@@ -80,14 +116,15 @@ assets.register_loader(DialogueLoader);
 - A loader runs as a job: it does not block on a lock or on I/O. The bytes of the file are read before it is called.
 - Registering a loader for a type and an extension that already have one replaces it. A loader applies to the paths asked for afterwards only: the assets already asked for keep their state, even those that failed for want of a loader.
 
-## 7. See the loads in Tracy
+## 8. See the loads in Tracy
 
-When profiling is enabled (see [`profile.md`](profile.md)), the loader thread shows up as `assets`, each file read as an `asset read` zone, each decode as an `asset decode` zone inside a `job`, and each call to `update` as an `assets update` zone.
+When profiling is enabled (see [`profile.md`](profile.md)), the loader thread shows up as `assets`, each file read as an `asset read` zone, each decode as an `asset decode` zone inside a `job`, and each call to `update` as an `assets update` zone. The reloads show up the same way as the first loads.
 
-## 8. Test the crate
+## 9. Test the crate
 
 ```
 cargo test -p fresnel_assets
+cargo test -p fresnel_assets --features hot_reload
 ```
 
-The tests write their PNG files into a temporary folder, encoded with the `png` crate, so the repository holds no image. They cover the loads in the background, the handles, the states and the failures, a kind of asset added by a test, and every PNG colour type and bit depth.
+The tests write their PNG files into a temporary folder, encoded with the `png` crate, so the repository holds no image. They cover the loads in the background, the handles, the states and the failures, a kind of asset added by a test, and every PNG colour type and bit depth. With the `hot_reload` feature, the tests of the hot reload write the files again, as editors save them, and wait for the watcher to report the changes: each of them takes up to a second.

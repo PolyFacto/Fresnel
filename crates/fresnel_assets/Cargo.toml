@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Loads an asset again when its file changes, during development. Off in shipped builds: without
+# it, the files are not watched and the watcher is not built.
+hot_reload = ["dep:notify-debouncer-full"]
+
 [dependencies]
 # Decodes the assets in parallel.
 fresnel_jobs = { path = "../fresnel_jobs" }
@@ -13,6 +18,8 @@ fresnel_jobs = { path = "../fresnel_jobs" }
 fresnel_log = { path = "../fresnel_log" }
 # Shows the reads and the decodes in Tracy.
 fresnel_profile = { path = "../fresnel_profile" }
+# Watches the files of the assets for the hot reload, and merges the steps of a write.
+notify-debouncer-full = { version = "0.8.0", optional = true }
 # Decodes the PNG images.
 png = "0.18.1"
 

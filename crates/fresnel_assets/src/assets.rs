@@ -4,6 +4,9 @@
 //! block. It reads every file asked for since its last batch, then decodes them in parallel, one
 //! job per file, in a scope of the job system. The decoded assets go back to the [`Assets`]
 //! through a channel, and [`Assets::update`] stores them, so that reading an asset takes no lock.
+//!
+//! With the `hot_reload` feature, [`Assets::update`] also sends the assets whose file changed to
+//! the loader thread, which loads them again the same way.
 
 use std::any::TypeId;
 use std::collections::HashMap;
@@ -21,6 +24,8 @@ use std::thread::{self, JoinHandle};
 use fresnel_jobs::JobSystem;
 
 use crate::handle::Handle;
+#[cfg(feature = "hot_reload")]
+use crate::hot_reload::HotReload;
 use crate::image::ImageLoader;
 use crate::loader::{AnyAsset, Asset, AssetLoader, ErasedLoader, LoadError};
 
@@ -32,13 +37,19 @@ const LOADER_THREAD_NAME: &str = "assets";
 pub struct AssetConfig {
     /// The folder the paths given to [`Assets::load`] are relative to.
     pub root: PathBuf,
+    /// Whether an asset is loaded again when its file changes. It has an effect only with the
+    /// `hot_reload` feature, which shipped builds leave off.
+    pub hot_reload: bool,
 }
 
 impl AssetConfig {
-    /// Settings with the given root folder.
+    /// Settings with the given root folder, and the hot reload on.
     #[must_use]
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            hot_reload: true,
+        }
     }
 }
 
@@ -64,6 +75,9 @@ pub enum LoadState {
 /// of the file. [`Assets::new`] registers the [`ImageLoader`] of PNG images; other crates
 /// register their own with [`Assets::register_loader`].
 ///
+/// With the `hot_reload` feature and [`AssetConfig::hot_reload`], an asset whose file changes is
+/// loaded again, and [`Assets::reloaded`] lists it after the next [`Assets::update`].
+///
 /// Dropping the `Assets` cancels the loads that have not started yet, and waits for the others.
 pub struct Assets {
     root: PathBuf,
@@ -81,6 +95,11 @@ pub struct Assets {
     /// Set on drop, so that the loader thread skips the loads it has not started.
     stop: Arc<AtomicBool>,
     loader_thread: Option<JoinHandle<()>>,
+    /// The indices of the assets loaded again by the last call to `update`.
+    reloaded: Vec<u32>,
+    /// `None` when the hot reload is off, or could not start.
+    #[cfg(feature = "hot_reload")]
+    hot_reload: Option<HotReload>,
 }
 
 /// The state of one asset.
@@ -96,17 +115,24 @@ struct Request {
     /// The full path of the file.
     path: PathBuf,
     loader: Arc<dyn ErasedLoader>,
+    /// Whether the file changed after it was asked for, and is loaded again.
+    reload: bool,
 }
 
 /// A load done, sent back by the loader thread.
 struct Completion {
     index: u32,
+    reload: bool,
     result: Result<AnyAsset, LoadError>,
 }
 
 impl Assets {
     /// Starts the loader thread, which decodes the assets on `jobs`, and registers the
     /// [`ImageLoader`].
+    ///
+    /// With the `hot_reload` feature and [`AssetConfig::hot_reload`], it also starts watching the
+    /// root folder. If it cannot, such as when the root folder does not exist, the error is
+    /// logged and the hot reload stays off.
     ///
     /// # Errors
     ///
@@ -131,7 +157,23 @@ impl Assets {
             completions: Mutex::new(completions),
             stop,
             loader_thread: Some(loader_thread),
+            reloaded: Vec::new(),
+            #[cfg(feature = "hot_reload")]
+            hot_reload: None,
         };
+        #[cfg(feature = "hot_reload")]
+        if config.hot_reload {
+            assets.hot_reload = match HotReload::new(&assets.root) {
+                Ok(hot_reload) => Some(hot_reload),
+                Err(error) => {
+                    fresnel_log::error!(
+                        "the hot reload of the assets is off: `{}` cannot be watched: {error}",
+                        assets.root.display()
+                    );
+                    None
+                }
+            };
+        }
         assets.register_loader(ImageLoader);
         Ok(assets)
     }
@@ -181,9 +223,13 @@ impl Assets {
             .and_then(OsStr::to_str)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let loader = self.loaders.get(&(type_id, extension.clone()));
+        let loader = self.loaders.get(&(type_id, extension.clone())).cloned();
+        #[cfg(feature = "hot_reload")]
+        if let Some(hot_reload) = &mut self.hot_reload {
+            hot_reload.add(index, path, loader.clone());
+        }
         let entry = if let Some(loader) = loader {
-            self.request(index, path, Arc::clone(loader))
+            self.request(index, path, loader, false)
         } else {
             let error = LoadError::NoLoader { extension };
             log_failure(path, &error);
@@ -196,11 +242,18 @@ impl Assets {
     }
 
     /// Sends a file to the loader thread, and returns the state of its asset.
-    fn request(&self, index: u32, path: &Path, loader: Arc<dyn ErasedLoader>) -> Entry {
+    fn request(
+        &self,
+        index: u32,
+        path: &Path,
+        loader: Arc<dyn ErasedLoader>,
+        reload: bool,
+    ) -> Entry {
         let request = Request {
             index,
             path: self.root.join(path),
             loader,
+            reload,
         };
         let sent = self
             .requests
@@ -219,23 +272,83 @@ impl Assets {
     /// Stores the assets loaded since the last call, and logs the loads that failed.
     ///
     /// Called once per frame: until then, the assets loaded meanwhile stay
-    /// [`LoadState::Loading`].
+    /// [`LoadState::Loading`]. With the hot reload on, it also starts loading again the assets
+    /// whose file changed, and [`Assets::reloaded`] gives those loaded again since the last call.
     pub fn update(&mut self) {
         fresnel_profile::zone!("assets update");
+        self.reloaded.clear();
         let completions = self
             .completions
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner);
-        for Completion { index, result } in completions.try_iter() {
-            let index = index as usize;
-            self.entries[index] = match result {
-                Ok(asset) => Entry::Loaded(asset),
-                Err(error) => {
-                    log_failure(&self.paths[index], &error);
-                    Entry::Failed(error)
+        for Completion {
+            index,
+            reload,
+            result,
+        } in completions.try_iter()
+        {
+            let entry = &mut self.entries[index as usize];
+            let path = &self.paths[index as usize];
+            match result {
+                Ok(asset) => {
+                    *entry = Entry::Loaded(asset);
+                    if reload && !self.reloaded.contains(&index) {
+                        self.reloaded.push(index);
+                    }
                 }
-            };
+                // A file that fails to load again keeps its previous version.
+                Err(error) if reload && matches!(entry, Entry::Loaded(_)) => {
+                    fresnel_log::error!(
+                        "the asset `{}` failed to reload and keeps its previous version: {error}",
+                        path.display()
+                    );
+                }
+                Err(error) => {
+                    log_failure(path, &error);
+                    *entry = Entry::Failed(error);
+                }
+            }
         }
+        #[cfg(feature = "hot_reload")]
+        self.request_reloads();
+    }
+
+    /// Sends the assets whose file changed to the loader thread, to load them again.
+    #[cfg(feature = "hot_reload")]
+    fn request_reloads(&mut self) {
+        let Some(hot_reload) = &mut self.hot_reload else {
+            return;
+        };
+        for (index, loader) in hot_reload.changed() {
+            // When the loader thread is gone, `request` logs it, and the asset keeps its state.
+            let _ = self.request(index, &self.paths[index as usize], loader, true);
+        }
+    }
+
+    /// Whether the assets are loaded again when their file changes: the `hot_reload` feature is
+    /// on, [`AssetConfig::hot_reload`] too, and the root folder is watched.
+    #[must_use]
+    pub fn hot_reload(&self) -> bool {
+        #[cfg(feature = "hot_reload")]
+        return self.hot_reload.is_some();
+        #[cfg(not(feature = "hot_reload"))]
+        false
+    }
+
+    /// The handles of the assets of type `T` that the last call to [`Assets::update`] stored
+    /// loaded again, after their file changed.
+    ///
+    /// The crates that keep a copy of an asset, such as a texture sent to the graphics card,
+    /// read it once per frame, after `update`, to update their copy. An asset that had failed to
+    /// load and loads once its file is fixed is listed too. Without the hot reload, it is always
+    /// empty.
+    pub fn reloaded<T: Asset>(&self) -> impl Iterator<Item = Handle<T>> + '_ {
+        self.reloaded
+            .iter()
+            .filter(|&&index| {
+                matches!(&self.entries[index as usize], Entry::Loaded(asset) if asset.is::<T>())
+            })
+            .map(|&index| Handle::new(index))
     }
 
     /// Where the load of the asset of `handle` stands.
@@ -306,21 +419,30 @@ fn run_loader(
 ) {
     fresnel_profile::set_thread_name(LOADER_THREAD_NAME);
     while let Ok(first) = requests.recv() {
-        let mut files = Vec::new();
+        // An asset asked for twice in a batch, such as one whose file changed while it was
+        // loading, is read once. It is a reload only if each request was one, so that the first
+        // load of an asset is never listed as a reload.
+        let mut batch: HashMap<u32, Request> = HashMap::new();
         for request in iter::once(first).chain(requests.try_iter()) {
+            let reload = request.reload;
+            let merged = batch.entry(request.index).or_insert(request);
+            merged.reload &= reload;
+        }
+        let mut files = Vec::new();
+        for request in batch.into_values() {
             if stop.load(Ordering::Relaxed) {
                 return;
             }
             match read(&request.path) {
                 Ok(bytes) => files.push((request, bytes)),
-                Err(error) => send(completions, request.index, Err(LoadError::Read(error))),
+                Err(error) => send(completions, &request, Err(LoadError::Read(error))),
             }
         }
         jobs.scope(|s| {
             for (request, bytes) in files {
                 s.spawn(move || {
                     let result = decode(request.loader.as_ref(), &bytes);
-                    send(completions, request.index, result);
+                    send(completions, &request, result);
                 });
             }
         });
@@ -338,9 +460,13 @@ fn decode(loader: &dyn ErasedLoader, bytes: &[u8]) -> Result<AnyAsset, LoadError
     panic::catch_unwind(AssertUnwindSafe(|| loader.load(bytes))).unwrap_or(Err(LoadError::Panicked))
 }
 
-fn send(completions: &Sender<Completion>, index: u32, result: Result<AnyAsset, LoadError>) {
+fn send(completions: &Sender<Completion>, request: &Request, result: Result<AnyAsset, LoadError>) {
     // The channel is closed only once the `Assets` is dropped, which no longer needs the result.
-    let _ = completions.send(Completion { index, result });
+    let _ = completions.send(Completion {
+        index: request.index,
+        reload: request.reload,
+        result,
+    });
 }
 
 fn log_failure(path: &Path, error: &LoadError) {
