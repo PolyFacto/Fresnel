@@ -4,7 +4,7 @@ This document describes how a game uses the engine, through the `fresnel_engine`
 
 ## 1. Depend on the engine
 
-A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::anim`, `::audio`, `::assets`, `::spatial`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
+A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::anim`, `::audio`, `::assets`, `::spatial`, `::physics`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
 
 ```rust
 use fresnel_engine::prelude::*;
@@ -25,15 +25,15 @@ App::new(AppConfig::new("my_game", env!("CARGO_PKG_VERSION"), projection))
 
 `AppConfig::new` takes the name of the game, its version and the isometric projection of its art. It holds the settings of each module the app starts, which the game can change before `run`:
 
-| Field     | Settings                                           | Default                                              |
-|-----------|----------------------------------------------------|------------------------------------------------------|
-| `log`     | The log file (see [`log.md`](log.md))              | `logs/<name>.log`, relative to the working folder    |
-| `jobs`    | The job system (see [`jobs.md`](jobs.md))          | One worker per logical core but one                  |
-| `window`  | The window (see [`platform.md`](platform.md))      | Titled with the name, 1280×720, resizable            |
-| `render`  | The renderer (see [`render.md`](render.md))        | The projection, 1920×1080 of reference, black, vsync |
-| `assets`  | The assets (see [`assets.md`](assets.md))          | Read from `assets/`, relative to the working folder  |
-| `spatial` | The spatial index (see [`spatial.md`](spatial.md)) | Cells of 4 tiles                                     |
-| `audio`   | The audio (see [`audio.md`](audio.md))             | The default audio device                             |
+| Field     | Settings                                                                                                       | Default                                              |
+|-----------|----------------------------------------------------------------------------------------------------------------|------------------------------------------------------|
+| `log`     | The log file (see [`log.md`](log.md))                                                                          | `logs/<name>.log`, relative to the working folder    |
+| `jobs`    | The job system (see [`jobs.md`](jobs.md))                                                                      | One worker per logical core but one                  |
+| `window`  | The window (see [`platform.md`](platform.md))                                                                  | Titled with the name, 1280×720, resizable            |
+| `render`  | The renderer (see [`render.md`](render.md))                                                                    | The projection, 1920×1080 of reference, black, vsync |
+| `assets`  | The assets (see [`assets.md`](assets.md))                                                                      | Read from `assets/`, relative to the working folder  |
+| `spatial` | The spatial index and the index of the physics (see [`spatial.md`](spatial.md) and [`physics.md`](physics.md)) | Cells of 4 tiles                                     |
+| `audio`   | The audio (see [`audio.md`](audio.md))                                                                         | The default audio device                             |
 
 `run` starts the logs, the jobs, the window, the renderer, the assets and the audio, in this order. It returns an `AppError` if one of them cannot start, and writes it to the log file once the logs are started, and panics if a step of the setup or a system panics. The audio never stops the game from starting: without an audio device, it is silent (see [`audio.md`](audio.md)).
 
@@ -66,7 +66,7 @@ The systems of the game run in two schedules (see [`ecs.md`](ecs.md)):
 | `add_tick_system`  | Tick     | `TICK_RATE_HZ` (60) times per second       | `actions.tick()`       |
 | `add_frame_system` | Frame    | Once per frame, whatever the screen's rate | `actions.frame()`      |
 
-The engine keeps six resources in the world, which the systems read:
+The engine keeps seven resources in the world, which the systems read:
 
 | Resource       | Use                                                                                                     |
 |----------------|---------------------------------------------------------------------------------------------------------|
@@ -74,6 +74,7 @@ The engine keeps six resources in the world, which the systems read:
 | `Time`         | The time elapsed since the previous frame, `delta`, and how far the frame is between two ticks, `alpha` |
 | `Exit`         | Whether a system asked to exit (see section 7)                                                          |
 | `SpatialIndex` | The entities near a point or inside an area (see [`spatial.md`](spatial.md))                            |
+| `Physics`      | The state of the physics between its systems: games do not use it (see [`physics.md`](physics.md))      |
 | `Assets`       | The assets: `Res<Assets>` reads them, `ResMut<Assets>` loads more (see [`assets.md`](assets.md))        |
 | `Audio`        | The audio: `ResMut<Audio>` plays sounds, from the frame schedule only (see [`audio.md`](audio.md))      |
 
@@ -92,7 +93,7 @@ The game loop updates the input and samples it before each tick (see [`input.md`
 
 The simulation runs at 60 ticks per second, and the screen at its own rate. A sprite moved by the ticks alone would stutter: some frames would see no tick, others two. The `Position` component, defined in `fresnel_spatial` and re-exported by the engine (see [`spatial.md`](spatial.md)), smooths it out:
 
-- the systems of the tick schedule move `position.current`;
+- the systems of the tick schedule move `position.current`, themselves or through a `Velocity` that the physics follows (see [`physics.md`](physics.md));
 - before each tick, the game loop keeps the current position as the previous one;
 - each frame, before the systems of the frame schedule, the `Sprite` of each entity that has a `Position` is placed freely at the position between the previous tick and the current one, `alpha` of the way.
 
@@ -106,7 +107,7 @@ Each frame, the game loop:
 
 1. reads the events of the window, and updates the assets (see [`assets.md`](assets.md));
 2. updates the actions;
-3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions, and starting with the rebuild of the `SpatialIndex`;
+3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions, starting with the rebuild of the `SpatialIndex`, and ending with the physics, after the systems of the game: it moves the bodies by their velocity and fills the sensors (see [`physics.md`](physics.md));
 4. runs the frame schedule once, after updating `Time`, starting with the rebuild of the `SpatialIndex` and the placement of the sprites of the entities that have a `Position`, and ending with the animation of the sprites of the entities that have an `Animator` (see [`anim.md`](anim.md)), after the systems of the game;
 5. updates the audio: starts the sounds played by the systems, and moves the listener and the sounds that follow entities (see [`audio.md`](audio.md));
 6. draws the world (see [`render.md`](render.md)).
@@ -137,7 +138,7 @@ When profiling is enabled (see [`profile.md`](profile.md)), each frame of the ga
 cargo test -p fresnel_engine
 ```
 
-The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, and quitting.
+The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the physics that moves the bodies after the systems of the game, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, and quitting.
 
 ## 10. Run the demos
 
