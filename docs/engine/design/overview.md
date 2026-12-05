@@ -46,7 +46,7 @@ A level is a scene: a set of entities built by composition of components. A scen
 
 ### Window and input
 
-- SDL3 for the window and the devices.
+- SDL3 for the window and the devices, through the [`sdl3`](https://crates.io/crates/sdl3) crate. SDL3 is built from its sources and linked statically: every machine runs the same version, and nothing is shipped next to the game.
 - Keyboard and mouse, and PlayStation and Xbox controllers natively, so that controllers work in the editor without Steam.
 - The game reads actions, such as "jump" or "attack", rather than keys and buttons. The player can rebind them.
 - When the game is launched from Steam, Steam Input layers on top.
