@@ -213,6 +213,9 @@ impl TryFrom<AnimationFile> for Animation {
             .ok()
             .filter(|duration| !duration.is_zero())
             .ok_or(AnimationError::InvalidDuration(file.frame_duration_ms))?;
+        if frame_duration.checked_mul(file.frames).is_none() {
+            return Err(AnimationError::TooLong);
+        }
         Ok(Self {
             sheet: file.sheet,
             frame_size: file.frame_size,
@@ -241,6 +244,8 @@ pub enum AnimationError {
     /// The duration of a frame, in milliseconds, is not a positive number of nanoseconds at
     /// least.
     InvalidDuration(f64),
+    /// The animation lasts longer than a [`Duration`] holds, about 584 billion years.
+    TooLong,
 }
 
 impl fmt::Display for AnimationError {
@@ -255,6 +260,7 @@ impl fmt::Display for AnimationError {
                 f,
                 "`frame_duration_ms` is {ms}: a frame lasts a positive number of milliseconds"
             ),
+            Self::TooLong => f.write_str("the animation lasts longer than a `Duration` holds"),
         }
     }
 }
@@ -267,7 +273,8 @@ impl std::error::Error for AnimationError {
             | Self::NoDirection
             | Self::NoFrame
             | Self::SheetTooLarge
-            | Self::InvalidDuration(_) => None,
+            | Self::InvalidDuration(_)
+            | Self::TooLong => None,
         }
     }
 }
@@ -380,6 +387,10 @@ mod tests {
                 "{duration}"
             );
         }
+        assert!(matches!(
+            file("(1, 1)", 1, 2000, "1e19"),
+            Err(AnimationError::TooLong)
+        ));
         assert!(matches!(
             parse(r#"(sheet: "a.png", frames: 1)"#),
             Err(AnimationError::Syntax(_))

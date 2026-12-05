@@ -341,8 +341,9 @@ mod tests {
             // Both animations read the same sheet: `walk` has 1 direction, its first row, and
             // `jump` 2 directions, its two rows.
             let text = format!(
-                "(sheet: \"sheet.png\", frame_size: (4, 4), directions: {}, frames: 4,                  frame_duration_ms: 100, mode: {mode})",
-                row + 1
+                "(sheet: \"sheet.png\", frame_size: (4, 4), directions: {directions}, \
+                 frames: 4, frame_duration_ms: 100, mode: {mode})",
+                directions = row + 1
             );
             std::fs::write(folder.path().join(name), text).unwrap();
         }

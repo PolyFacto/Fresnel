@@ -42,7 +42,7 @@ An animation is an asset of its own (see [`assets.md`](assets.md)): a file of ex
 | `frame_duration_ms` | How long each frame is shown, in milliseconds, such as `80` or `41.67`. Every frame of the animation lasts as long | |
 | `mode`              | `Loop`: starts again after its last frame, such as a walk. `Once`: stays on its last frame, such as a jump       | `Loop`  |
 
-A file that misses a field without a default, has a field it does not know, a size, a number of directions or frames of zero, or a duration that is not a positive number fails to load, and the error is logged.
+A file that misses a field without a default, has a field it does not know, a size, a number of directions or frames of zero, a duration that is not a positive number, or a total duration too long to count fails to load, and the error is logged.
 
 ## 3. Play an animation
 
@@ -60,7 +60,7 @@ world.spawn((
 
 Each frame, the animator advances its time, then sets the `image` of the sprite to the sheet of the animation and its `region` to the frame shown, in the direction the entity faces. The other fields of the sprite, its placement, its anchor, its scale and its orientation, stay the game's: the anchor is a fraction of the frame, the feet of a character at `(0.5, 1.0)`.
 
-Until the animation and its sheet are loaded, the sprite shows its own image: the image given to `Sprite::new`, such as a standing pose, or the first frame on its own. A game that waits for its assets to load before spawning, behind a loading screen, never shows it.
+Until the animation and its sheet are loaded, its time does not run, and the sprite shows its own image: the image given to `Sprite::new`, such as a standing pose, or the first frame on its own. A game that waits for its assets to load before spawning, behind a loading screen, never shows it.
 
 | Field or method         | Use                                                                                                            |
 |-------------------------|----------------------------------------------------------------------------------------------------------------|
@@ -91,7 +91,7 @@ fn animate_hero(mut heroes: Query<(&mut Animator, &Hero)>, animations: Res<HeroA
 }
 ```
 
-- `play` with the animation already played does nothing: a system can call it every frame without starting the animation again. Another animation starts from its first frame. Until the sheet of the new animation is loaded, the sprite keeps the frame it shows.
+- `play` with the animation already played does nothing: a system can call it every frame without starting the animation again. Another animation starts from its first frame, then advances by the time of the frame it is switched in. Until the sheet of the new animation is loaded, the sprite keeps the frame it shows, and the new animation waits at its start: an animation played once is never over before it is seen.
 - `facing` is a direction of the ground plane, in world units: `+x` and `+y`, whatever its length. The animation shows the row of its sheet closest to it. A zero `facing` keeps the last direction shown, so a game can copy the velocity of a character into it: the character stays turned the way it walked when it stops.
 - Changing `facing` keeps the time of the animation: a character that turns while it walks does not start its step again.
 
@@ -115,7 +115,7 @@ With the hot reload of the assets (see [`assets.md`](assets.md)), editing an ani
 
 - an animation file reloaded keeps the time of its animators, and its sheet is asked for again, in case its path changed;
 - a sheet reloaded is drawn in its new version, as any image (see [`render.md`](render.md));
-- an animation reloaded with fewer frames or directions stays within them: its animators bring their time within its new duration, and those that faced a direction it no longer has show its last one.
+- an animation reloaded with fewer frames or directions stays within them: its animators bring their time within its new duration, and show the row closest to the direction they face, or its last row if they face none and showed a row it no longer has.
 
 ## 7. See the animations in Tracy
 

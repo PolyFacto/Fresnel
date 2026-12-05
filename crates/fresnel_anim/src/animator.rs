@@ -77,7 +77,8 @@ impl Animator {
     /// Plays `animation` from its start, unless it is already the one played: playing the walk
     /// every frame while the character walks does not start it again.
     ///
-    /// Until the sheet of the new animation is loaded, the sprite keeps the frame it shows.
+    /// Until the sheet of the new animation is loaded, the sprite keeps the frame it shows, and the
+    /// new animation waits at its start.
     pub fn play(&mut self, animation: Handle<Animation>) {
         if animation != self.animation {
             self.animation = animation;
@@ -121,8 +122,8 @@ impl Animator {
 
     /// Advances the animation by `delta`, and shows its frame on `sprite`.
     ///
-    /// Leaves the sprite as it is while the animation or its sheet is loading, or if one of them
-    /// failed to load.
+    /// Leaves the sprite as it is, and the time of the animation where it is, while the animation
+    /// or its sheet is loading, or if one of them failed to load.
     fn update(
         &mut self,
         sprite: &mut Sprite,
@@ -134,21 +135,26 @@ impl Animator {
             // Its sheet may have changed.
             self.sheet = None;
         }
+        let sheet = if let Some(sheet) = self.sheet {
+            sheet
+        } else {
+            let Some(animation) = assets.get(self.animation) else {
+                return;
+            };
+            let path = animation.sheet().to_path_buf();
+            *self.sheet.insert(assets.load::<Image>(path))
+        };
+        // The time starts once the animation can be shown: an animation played once is not over
+        // before its first frame is seen.
+        if assets.state(sheet) != LoadState::Loaded {
+            return;
+        }
         let Some(animation) = assets.get(self.animation) else {
             return;
         };
         self.advance(animation, delta);
-        let region = animation.region(self.frame, self.direction);
-        let sheet = if let Some(sheet) = self.sheet {
-            sheet
-        } else {
-            let path = animation.sheet().to_path_buf();
-            *self.sheet.insert(assets.load::<Image>(path))
-        };
-        if assets.state(sheet) == LoadState::Loaded {
-            sprite.image = sheet;
-            sprite.region = Some(region);
-        }
+        sprite.image = sheet;
+        sprite.region = Some(animation.region(self.frame, self.direction));
     }
 
     /// Advances the time of `animation` by `delta` times the speed, and finds the frame and the

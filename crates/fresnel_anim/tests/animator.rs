@@ -253,6 +253,7 @@ fn sprite_is_left_as_it_is_until_the_animation_and_its_sheet_load() {
     walk.play(&mut entity, Duration::from_millis(100));
     assert_eq!(entity.1.image, walk.standing);
     assert_eq!(entity.1.region, None);
+    assert_eq!(entity.0.time(), Duration::ZERO);
 
     // Then switched to a loaded animation: the frame is shown at once.
     entity.0.play(walk.walk);
