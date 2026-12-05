@@ -175,7 +175,7 @@ The formats of the ECS write the components under these names:
 | `Gravity`  | `gravity`  | `"gravity": ()`, or `"gravity": (speed: 2.0)` in tiles per second: it starts off the ground                                      |
 | `Sensor`   | `sensor`   | `"sensor": (shape: Circle(radius: 1.5))` or `"sensor": (shape: Circle(radius: 1.5), height: 0.1)`: it starts with nothing inside |
 
-A game that writes them in its scenes registers them with the other types of its scenes (see [`scene.md`](scene.md)):
+A game made with `fresnel_engine` writes them in its scenes as they are: the engine registers them (see [`engine.md`](engine.md)). A tool that uses `fresnel_scene` without the engine registers them with the other types of its scenes (see [`scene.md`](scene.md)):
 
 ```rust
 types.register_component::<Collider>().register_component::<Velocity>().register_component::<Gravity>().register_component::<Sensor>();

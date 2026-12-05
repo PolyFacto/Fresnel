@@ -74,7 +74,21 @@ App::new(config)
 ```
 
 - `register_component` and `register_resource` panic if the type is not serialised, or if another type is registered under its name. The engine registers its own serialised components: `position`, `include`, `collider`, `velocity`, `gravity` and `sensor`.
+- A serialised type implements the traits of `serde` (see [`ecs.md`](ecs.md)), which the engine re-exports, so that the game depends on `fresnel_engine` only. Its derives name the re-export:
+
+  ```rust
+  use fresnel_engine::serde::{Deserialize, Serialize};
+
+  #[derive(Clone, Serialize, Deserialize)]
+  #[serde(crate = "fresnel_engine::serde")]
+  struct Player;
+  impl Component for Player {
+      const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("player");
+  }
+  ```
+
 - The game loop spawns each scene once its files are loaded, at the start of a frame (see section 6): the setup and the first frames do not see its entities yet.
+- Once the setup is done, a system spawns more scenes with `ResMut<Scenes>` and `ResMut<Assets>`. Despawning a scene and saving the world need the world itself: an exclusive system takes the `Scenes` out of the world with `remove_resource`, calls `despawn(world, id)` or `save(world)`, then inserts them back, or the game loop panics at the next frame.
 - `Sprite` and `Animator` hold the handles of their assets and are not serialised: a scene says what each entity looks like with a component of the game, such as `Look` above, and a system of the game gives it its sprite once the scene is spawned, as the `scene_walk` demo does (see section 10).
 - `app.scene_types()` gives the registered types, so that the tests of a game read its scene files without running it, with `World::read_text` (see [`ecs.md`](ecs.md)).
 
@@ -97,7 +111,7 @@ The engine keeps nine resources in the world, which the systems read:
 | `SpatialIndex` | The entities near a point or inside an area (see [`spatial.md`](spatial.md))                              |
 | `Physics`      | The state of the physics between its systems: games do not use it (see [`physics.md`](physics.md))        |
 | `Assets`       | The assets: `Res<Assets>` reads them, `ResMut<Assets>` loads more (see [`assets.md`](assets.md))          |
-| `Scenes`       | The scenes: an exclusive system spawns and despawns them, or saves the world (see [`scene.md`](scene.md)) |
+| `Scenes`       | The scenes: a system spawns more, an exclusive system despawns them or saves the world (see section 3)    |
 | `Audio`        | The audio: `ResMut<Audio>` plays sounds, from the frame schedule only (see [`audio.md`](audio.md))        |
 | `DebugDraw`    | Lines drawn in the world for debugging, during development only (see [`debug.md`](debug.md))              |
 
@@ -165,7 +179,7 @@ The tests need no window and no GPU: they run the game loop on a world, frame by
 
 ## 10. Run the demos
 
-The demos are small games made with the engine, and with `serde` for the components their scenes hold. Each one is a package of the workspace, in its own folder of `examples/`, with its images, its sounds and its scenes next to it:
+The demos are small games made with the engine only. Each one is a package of the workspace, in its own folder of `examples/`, with its assets next to it: its images, and its animations, sounds and scenes when it has some:
 
 ```
 examples/<demo>/
@@ -174,7 +188,7 @@ examples/<demo>/
 └── assets/
 ```
 
-The CI builds them on every target, with the rest of the workspace, and runs their tests, which read their scene files. What only a real window, a real GPU and real devices show is checked by hand with them. Their log file is written to the `fresnel_<demo>` folder of the temporary folder of the system.
+The CI builds them on every target, with the rest of the workspace, and runs their tests: those of a demo with scenes read its scene files. What only a real window, a real GPU and real devices show is checked by hand with them. Their log file is written to the `fresnel_<demo>` folder of the temporary folder of the system.
 
 | Demo         | Shows                                                                                                                 | Run                       |
 |--------------|-----------------------------------------------------------------------------------------------------------------------|---------------------------|
@@ -183,4 +197,4 @@ The CI builds them on every target, with the rest of the workspace, and runs the
 
 In both demos, `WASD`, the arrows, the left stick or the D-pad move the character, in the direction they point on the screen, and `Escape`, the start button or the close button quits. In `grid_walk`, the character never leaves the floor.
 
-In `scene_walk`, `Space` or the south button of a gamepad jumps, onto the crates and the stacks of two crates too, and `F1` or the back button shows and hides the shapes of the physics, in the development builds. The room is the scene `levels/room.scene`, made of the groups of `groups/`: the floor, the walls and the crates. The front edges of the room are walls without a sprite, which only the debug drawing shows. Steps, jumps and landings are heard on the character, which is the listener. With `cargo run -p scene_walk --features hot_reload`, editing a scene file spawns the room again, and editing an image or an animation shows it at once.
+In `scene_walk`, `Space` or the south button of a gamepad jumps, onto the crates and the stacks of two crates too, and `F1` or the back button shows and hides the shapes of the physics, in the development builds. The room is the scene `levels/room.scene`, made of the groups of `groups/`: the floor, the walls and the crates. The walls and the crates stand on tiles without floor, which would hide the bottom of their image (see [`render.md`](render.md)). The front edges of the room are walls without a sprite, which only the debug drawing shows. Steps, jumps and landings are heard on the character, which is the listener. With `cargo run -p scene_walk --features hot_reload`, editing a scene file spawns the room again, and editing an image or an animation shows it at once.

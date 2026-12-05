@@ -57,18 +57,7 @@ A reusable group of entities, such as a tree or a house, is a scene file of its 
 
 ## 3. Spawn and despawn scenes
 
-A game made with `fresnel_engine` registers the component and resource types its scenes hold on its `App`, and spawns its scenes from its setup, or from an exclusive system through the `Scenes` resource. The engine registers the loader of the scenes, keeps the `Scenes` in the world, and updates them once per frame (see [`engine.md`](engine.md)):
-
-```rust
-App::new(config)
-    .register_component::<Health>()
-    .register_resource::<Ambient>()
-    .setup(|setup| {
-        setup.scenes.spawn(setup.assets.load::<Scene>("levels/forest.scene"));
-    })
-```
-
-A tool that uses `fresnel_scene` without the engine registers the loader once, and makes one `Scenes` with every component and resource type its scenes hold. `Scenes` adds `Include` and `Position` to them itself: the names `include` and `position` are therefore taken.
+A game made with `fresnel_engine` registers the types of its scenes on its `App`, and spawns its scenes through the `Scenes` the engine keeps and updates (see [`engine.md`](engine.md)). A tool that uses `fresnel_scene` without the engine registers the loader once, and makes one `Scenes` with every component and resource type its scenes hold. `Scenes` adds `Include` and `Position` to them itself: the names `include` and `position` are therefore taken.
 
 ```rust
 assets.register_loader(SceneLoader);
