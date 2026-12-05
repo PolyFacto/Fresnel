@@ -425,6 +425,7 @@ dependencies = [
 name = "fresnel_assets"
 version = "0.2.0"
 dependencies = [
+ "fresnel_ecs",
  "fresnel_jobs",
  "fresnel_log",
  "fresnel_profile",
@@ -450,6 +451,7 @@ dependencies = [
 name = "fresnel_engine"
 version = "0.2.0"
 dependencies = [
+ "fresnel_anim",
  "fresnel_assets",
  "fresnel_ecs",
  "fresnel_input",
@@ -460,6 +462,8 @@ dependencies = [
  "fresnel_profile",
  "fresnel_render",
  "fresnel_spatial",
+ "png",
+ "tempfile",
 ]
 
 [[package]]

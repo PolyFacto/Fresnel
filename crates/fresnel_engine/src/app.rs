@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use fresnel_anim::AnimationLoader;
 use fresnel_assets::{AssetConfig, Assets};
 use fresnel_ecs::{IntoSystem, Schedule, World};
 use fresnel_input::Input;
@@ -17,6 +18,7 @@ use fresnel_platform::{Platform, WindowConfig};
 use fresnel_render::{RenderConfig, RenderError, Renderer};
 use fresnel_spatial::{SpatialConfig, SpatialIndex, index_positions};
 
+use crate::animation::animate_sprites;
 use crate::game_loop::{Flow, GameLoop};
 use crate::interpolation::interpolate_sprites;
 
@@ -71,7 +73,9 @@ impl AppConfig {
 pub struct Setup<'a> {
     /// The world of the game, empty but for what the setups before this one put in it.
     pub world: &'a mut World,
-    /// The assets, to load the images of the sprites.
+    /// The assets, to load the images of the sprites and the animations. Once the setup is
+    /// done, the engine moves them into the world, where the systems find them as the
+    /// [`Assets`] resource.
     pub assets: &'a mut Assets,
     /// The input, to declare the actions and bind them. The systems read them through the
     /// [`Actions`](crate::Actions) resource.
@@ -188,13 +192,14 @@ impl App {
             mut world,
             setups,
             tick,
-            frame,
+            mut frame,
         } = self;
         let jobs = Arc::new(JobSystem::new(config.jobs).map_err(AppError::Jobs)?);
         let mut platform = Platform::new()?;
         let window = platform.create_window(&config.window)?;
         let mut renderer = Renderer::new(&window, config.render)?;
         let mut assets = Assets::new(Arc::clone(&jobs), config.assets).map_err(AppError::Assets)?;
+        assets.register_loader(AnimationLoader);
         world.insert_resource(SpatialIndex::new(config.spatial));
 
         let mut input = Input::new();
@@ -205,6 +210,8 @@ impl App {
                 input: &mut input,
             });
         }
+        world.insert_resource(assets);
+        add_engine_frame_end(&mut frame);
         let mut game = GameLoop::new(world, input, tick, frame);
 
         let mut events = Vec::new();
@@ -214,11 +221,17 @@ impl App {
             let now = Instant::now();
             let elapsed = now - previous_frame;
             previous_frame = now;
-            assets.update();
+            engine_assets(game.world_mut()).update();
             if game.run_frame(&events, elapsed, &jobs) == Flow::Exit {
                 return Ok(());
             }
-            renderer.render(game.world_mut(), &assets);
+            // Out of the world while the renderer reads both.
+            let world = game.world_mut();
+            let assets = world
+                .remove_resource::<Assets>()
+                .expect("the systems of the game do not remove the `Assets` of the engine");
+            renderer.render(world, &assets);
+            world.insert_resource(assets);
             fresnel_profile::mark_frame();
         }
     }
@@ -236,6 +249,19 @@ pub(crate) fn engine_schedules() -> (Schedule, Schedule) {
     // Before the systems of the game, so that they see where the frame draws each sprite.
     frame.add_system(interpolate_sprites);
     (tick, frame)
+}
+
+/// Adds the systems of the engine that run after those of the game to the frame schedule.
+pub(crate) fn add_engine_frame_end(frame: &mut Schedule) {
+    // After the systems of the game, so that an animation they switch to shows from this frame.
+    frame.add_system(animate_sprites);
+}
+
+/// The assets the engine keeps in `world`.
+fn engine_assets(world: &mut World) -> &mut Assets {
+    world
+        .resource_mut::<Assets>()
+        .expect("the systems of the game do not remove the `Assets` of the engine")
 }
 
 /// Why an [`App`] could not start.

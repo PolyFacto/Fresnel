@@ -21,6 +21,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
+use fresnel_ecs::Resource;
 use fresnel_jobs::JobSystem;
 
 use crate::handle::Handle;
@@ -77,6 +78,9 @@ pub enum LoadState {
 ///
 /// With the `hot_reload` feature and [`AssetConfig::hot_reload`], an asset whose file changes is
 /// loaded again, and [`Assets::reloaded`] lists it after the next [`Assets::update`].
+///
+/// It is a [`Resource`]: the engine keeps it in the world, so that the systems read assets with
+/// `Res<Assets>` and load them with `ResMut<Assets>`. Snapshots leave it out.
 ///
 /// Dropping the `Assets` cancels the loads that have not started yet, and waits for the others.
 pub struct Assets {
@@ -410,6 +414,8 @@ impl Assets {
             .expect("the handle was made by this `Assets`")
     }
 }
+
+impl Resource for Assets {}
 
 impl Drop for Assets {
     fn drop(&mut self) {
