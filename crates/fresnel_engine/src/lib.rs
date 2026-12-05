@@ -9,13 +9,16 @@
 //!    [`TICK_RATE_HZ`](ecs::TICK_RATE_HZ) times per second: the simulation;
 //! 4. it runs the frame schedule once: the presentation, which ends with the animation of the
 //!    sprites;
-//! 5. it draws the world.
+//! 5. it updates the [`Audio`](audio::Audio): it starts the sounds the systems played, and
+//!    moves the listener and the sounds that follow entities;
+//! 6. it draws the world.
 //!
 //! The simulation moves the [`Position`] of the entities one tick at a time; each frame draws
 //! their sprites between the last two ticks, so that they move smoothly at any frame rate. The
 //! [`SpatialIndex`] finds the entities near a point or inside an area: the game loop rebuilds it
 //! from their positions at the start of each tick and of each frame. The [`Assets`](assets::Assets)
-//! are a resource of the world, which the systems read and load from.
+//! are a resource of the world, which the systems read and load from, and so is the
+//! [`Audio`](audio::Audio), which the systems of the frame schedule play sounds from.
 //!
 //! The modules of the engine are re-exported under their own names: [`ecs`], [`input`],
 //! [`render`], and so on. The [`prelude`] holds what most games use.
@@ -27,6 +30,7 @@ mod app;
 mod game_loop;
 mod interpolation;
 mod resources;
+mod sound;
 mod step;
 
 pub use crate::app::{
@@ -37,6 +41,7 @@ pub use fresnel_spatial::{Position, SpatialIndex};
 
 pub use fresnel_anim as anim;
 pub use fresnel_assets as assets;
+pub use fresnel_audio as audio;
 pub use fresnel_ecs as ecs;
 pub use fresnel_input as input;
 pub use fresnel_jobs as jobs;
@@ -51,6 +56,7 @@ pub use fresnel_spatial as spatial;
 pub mod prelude {
     pub use crate::anim::{Animation, Animator};
     pub use crate::assets::{Assets, Handle, Image};
+    pub use crate::audio::{Audio, Group, PlaySound, Sound, SoundId, StreamedSound};
     pub use crate::ecs::{
         Component, Entity, Query, Res, ResMut, Resource, SnapshotMode, TICK_DURATION, World,
     };

@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use fresnel_anim::AnimationLoader;
 use fresnel_assets::{AssetConfig, Assets};
+use fresnel_audio::{Audio, AudioConfig, SoundLoader, StreamedSoundLoader};
 use fresnel_ecs::{IntoSystem, Schedule, World};
 use fresnel_input::Input;
 use fresnel_jobs::{JobConfig, JobSystem};
@@ -21,6 +22,7 @@ use fresnel_spatial::{SpatialConfig, SpatialIndex, index_positions};
 use crate::animation::animate_sprites;
 use crate::game_loop::{Flow, GameLoop};
 use crate::interpolation::interpolate_sprites;
+use crate::sound::update_audio;
 
 /// The size of the window a game opens by default, in pixels.
 pub const DEFAULT_WINDOW_SIZE: (u32, u32) = (1280, 720);
@@ -47,6 +49,8 @@ pub struct AppConfig {
     pub assets: AssetConfig,
     /// The spatial index (see `docs/engine/procedures/spatial.md`).
     pub spatial: SpatialConfig,
+    /// The audio (see `docs/engine/procedures/audio.md`).
+    pub audio: AudioConfig,
 }
 
 impl AppConfig {
@@ -65,6 +69,7 @@ impl AppConfig {
             render: RenderConfig::new(projection),
             assets: AssetConfig::new(PathBuf::from(DEFAULT_ASSET_FOLDER)),
             spatial: SpatialConfig::default(),
+            audio: AudioConfig::default(),
         }
     }
 }
@@ -73,13 +78,16 @@ impl AppConfig {
 pub struct Setup<'a> {
     /// The world of the game, empty but for what the setups before this one put in it.
     pub world: &'a mut World,
-    /// The assets, to load the images of the sprites and the animations. Once the setup is
+    /// The assets, to load the images of the sprites, the animations and the sounds. Once the setup is
     /// done, the engine moves them into the world, where the systems find them as the
     /// [`Assets`] resource.
     pub assets: &'a mut Assets,
     /// The input, to declare the actions and bind them. The systems read them through the
     /// [`Actions`](crate::Actions) resource.
     pub input: &'a mut Input,
+    /// The audio, to create the groups of sounds and start the music. Once the setup is done,
+    /// the engine moves it into the world, where the systems find it as the [`Audio`] resource.
+    pub audio: &'a mut Audio,
 }
 
 /// A step of the setup of a game.
@@ -200,6 +208,9 @@ impl App {
         let mut renderer = Renderer::new(&window, config.render)?;
         let mut assets = Assets::new(Arc::clone(&jobs), config.assets).map_err(AppError::Assets)?;
         assets.register_loader(AnimationLoader);
+        assets.register_loader(SoundLoader);
+        assets.register_loader(StreamedSoundLoader);
+        let mut audio = Audio::new(config.audio);
         world.insert_resource(SpatialIndex::new(config.spatial));
 
         let mut input = Input::new();
@@ -208,9 +219,11 @@ impl App {
                 world: &mut world,
                 assets: &mut assets,
                 input: &mut input,
+                audio: &mut audio,
             });
         }
         world.insert_resource(assets);
+        world.insert_resource(audio);
         add_engine_frame_end(&mut frame);
         let mut game = GameLoop::new(world, input, tick, frame);
 
@@ -225,6 +238,8 @@ impl App {
             if game.run_frame(&events, elapsed, &jobs) == Flow::Exit {
                 return Ok(());
             }
+            // Before the draw, so that the sounds the frame played start as soon as possible.
+            update_audio(game.world_mut());
             // Out of the world while the renderer reads both.
             let world = game.world_mut();
             let assets = world
