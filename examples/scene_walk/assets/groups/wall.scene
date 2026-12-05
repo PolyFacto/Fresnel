@@ -1,7 +1,10 @@
 (
     entities: {
         0: {
-            "look": Wall,
+            // The centre of the base of the wall, 32 pixels above the bottom corner of the 192 of
+            // the image (160 / 192), on the centre of the tile. The pixels below it are behind the
+            // floor of its tile: the room has no floor tile under its walls and crates.
+            "sprite": (image: "images/wall.png", anchor: (0.5, 0.8333333)),
             "position": (0.5, 0.5, 0.0),
             "collider": (shape: Rect(half_size: (0.5, 0.5))),
         },

@@ -1,12 +1,15 @@
 (
     entities: {
         0: {
-            "look": CrateSides,
+            // The centre of the base of the sides, 32 pixels above the bottom corner of the 128
+            // of the image, on the centre of the tile, as for the walls.
+            "sprite": (image: "images/crate_sides.png", anchor: (0.5, 0.75)),
             "position": (0.5, 0.5, 0.0),
             "collider": (shape: Rect(half_size: (0.5, 0.5)), height: 1.0),
         },
         1: {
-            "look": CrateLid,
+            // The top of the crate, lying on it, where the character stands.
+            "sprite": (image: "images/crate_lid.png", orientation: Flat),
             "position": (0.5, 0.5, 1.0),
         },
     },

@@ -6,7 +6,14 @@
         },
         1: {
             "hero": (),
-            "look": Hero,
+            // The first frame of the idle animation until it is loaded, its feet, 120 pixels down
+            // the 128 of a frame, on the position. A foot that steps towards the screen goes below.
+            "sprite": (
+                image: "images/hero_idle.png",
+                region: Some((x: 0, y: 0, width: 96, height: 128)),
+                anchor: (0.5, 0.9375),
+            ),
+            "animator": (animation: "anims/hero_idle.anim"),
             "position": (6.5, 5.5, 0.0),
             "collider": (shape: Circle(radius: 0.3), height: 1.6),
             "velocity": ((0.0, 0.0)),
