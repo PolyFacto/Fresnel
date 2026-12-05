@@ -115,6 +115,17 @@ impl Sim {
         *self.world.get::<Gravity>(entity).unwrap()
     }
 
+    /// The gravity of every entity that has one, sorted by entity.
+    fn gravities(&mut self) -> Vec<(Entity, Gravity)> {
+        let mut gravities: Vec<_> = self
+            .world
+            .query::<(Entity, &Gravity)>()
+            .map(|(entity, gravity)| (entity, *gravity))
+            .collect();
+        gravities.sort_unstable_by_key(|&(entity, _)| entity);
+        gravities
+    }
+
     /// Makes `entity` jump at `speed`, and returns whether it did.
     fn jump(&mut self, entity: Entity, speed: f32) -> bool {
         self.world.get_mut::<Gravity>(entity).unwrap().jump(speed)
@@ -205,8 +216,11 @@ fn character() -> Shape {
 /// How high a character rises, in tiles.
 const CHARACTER_HEIGHT: f32 = 1.8;
 
+/// How much two bodies may share of their heights without colliding, in tiles.
+const HEIGHT_SKIN: f32 = 1.0e-3;
+
 /// Whether the heights from `a_z` up by `a_height` and from `b_z` up by `b_height` overlap by
-/// more than a rounding error. Written apart from the crate, as a check of it.
+/// more than the skin. Written apart from the crate, as a check of it.
 fn heights_overlap(a_z: f32, a_height: f32, b_z: f32, b_height: f32) -> bool {
     let span = |z: f32, height: f32| {
         if height.is_infinite() {
@@ -216,7 +230,7 @@ fn heights_overlap(a_z: f32, a_height: f32, b_z: f32, b_height: f32) -> bool {
         }
     };
     let ((a_bottom, a_top), (b_bottom, b_top)) = (span(a_z, a_height), span(b_z, b_height));
-    a_bottom < b_top - 1.0e-4 && b_bottom < a_top - 1.0e-4
+    a_bottom < b_top - HEIGHT_SKIN && b_bottom < a_top - HEIGHT_SKIN
 }
 
 /// A wall one tile thick and 20 long, along `y`.
@@ -743,6 +757,62 @@ fn a_body_stops_under_a_ceiling() {
 }
 
 #[test]
+fn a_body_launched_up_each_tick_stays_under_a_ceiling() {
+    for (ceiling, speed) in [(0.07, 60.0), (-0.3, 60.0), (0.07, 3.0), (2.11, 60.0)] {
+        let mut sim = Sim::new();
+        sim.floor(Vec2::ZERO, Vec2::splat(20.0), -4.0, 1.0);
+        sim.floor(Vec2::ZERO, Vec2::splat(4.0), ceiling, 0.2);
+        let body = sim.faller(Vec2::ZERO, -3.0, Vec2::ZERO);
+        for _ in 0..30 {
+            // A spring, as a game may set the speed itself.
+            sim.world.get_mut::<Gravity>(body).unwrap().speed = speed;
+            sim.run(1);
+            let top = sim.z(body) + CHARACTER_HEIGHT;
+            assert!(
+                top <= ceiling + HEIGHT_SKIN,
+                "{ceiling} {speed}: top at {top}"
+            );
+        }
+    }
+}
+
+#[test]
+fn floors_a_rounding_error_apart_do_not_stop_a_body() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(2.0), 0.0, 0.7);
+    // Its top, `0.1 + 0.6`, is a rounding error above `0.7`.
+    sim.floor(Vec2::new(2.0, 0.0), Vec2::splat(2.0), 0.1, 0.6);
+    let body = sim.world.spawn((
+        Position::new(WorldPos::new(0.0, 0.0, 0.7)),
+        Collider::new(Shape::circle(0.3)).with_height(CHARACTER_HEIGHT),
+        Velocity(Vec2::new(SPEED, 0.0)),
+        Gravity::default(),
+    ));
+    sim.run(20);
+    assert!((sim.point(body).x - 2.0).abs() < 1.0e-4);
+    assert!((sim.z(body) - 0.7).abs() < HEIGHT_SKIN);
+    assert!(sim.gravity(body).on_ground());
+}
+
+#[test]
+fn a_body_caught_between_a_floor_and_a_low_ceiling_is_pushed_out_where_it_fits() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(20.0), -1.0, 1.0);
+    // 1.7 tiles over the floor: too low for a character, which cannot be pushed down under it.
+    sim.floor(Vec2::ZERO, Vec2::splat(4.0), 1.7, 0.2);
+    // Near the edge, the shortest way out is on the ground plane.
+    let near_edge = sim.faller(Vec2::new(1.5, 0.2), 0.0, Vec2::ZERO);
+    // Near the middle, it is up onto the ceiling.
+    let middle = sim.faller(Vec2::new(-0.3, 0.2), 0.0, Vec2::ZERO);
+    sim.run(30);
+    assert!(sim.point(near_edge).x > 2.5, "{}", sim.point(near_edge));
+    assert_eq!(sim.z(near_edge), 0.0);
+    assert_eq!(sim.point(middle), Vec2::new(-0.3, 0.2));
+    assert!((sim.z(middle) - 1.9).abs() < 1.0e-5);
+    assert!(sim.gravity(middle).on_ground());
+}
+
+#[test]
 fn bodies_at_heights_that_do_not_overlap_do_not_collide() {
     let mut sim = Sim::new();
     // A bridge along `x`, from the height 2 to 2.2, over a floor.
@@ -886,7 +956,11 @@ fn jumping_crowd(sim: &mut Sim, seed: u64, movers: usize, platforms: usize, half
     }
     while placed.len() < platforms + movers {
         let point = Vec2::new(random.between(-half, half), random.between(-half, half));
-        let velocity = Vec2::new(random.between(-6.0, 6.0), random.between(-6.0, 6.0));
+        let mut velocity = Vec2::new(random.between(-6.0, 6.0), random.between(-6.0, 6.0));
+        // A few characters cross several cells in one tick.
+        if (placed.len() - platforms).is_multiple_of(FAST_EVERY) {
+            velocity *= FAST_FACTOR;
+        }
         if placed
             .iter()
             .all(|&(other, other_point)| gap(character(), point, other, other_point) > 0.0)
@@ -971,13 +1045,13 @@ fn jumps_give_the_same_result_whatever_the_cells_and_when_replayed() {
                 jump_some(&mut sim, tick);
                 sim.run(1);
             }
-            let first = sim.bodies();
+            let first = (sim.bodies(), sim.gravities());
             sim.world.restore(&snapshot);
             for tick in 30..60 {
                 jump_some(&mut sim, tick);
                 sim.run(1);
             }
-            assert_eq!(sim.bodies(), first, "seed {seed}");
+            assert_eq!((sim.bodies(), sim.gravities()), first, "seed {seed}");
             results.push(first);
         }
         assert_eq!(results[0], results[1], "seed {seed}");

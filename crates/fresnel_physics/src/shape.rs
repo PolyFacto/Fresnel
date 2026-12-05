@@ -150,6 +150,12 @@ impl Rounded {
     }
 }
 
+/// How much two spans must share, in tiles, to overlap. Tops and bottoms computed from different
+/// sums differ by rounding errors: without it, a floor whose top is a rounding error higher than
+/// the next would stop a body as a wall, and a body stopped under a ceiling could end a rounding
+/// error inside it.
+pub(crate) const HEIGHT_SKIN: f32 = 1.0e-3;
+
 /// The heights a body or a sensor covers, from `bottom` to `top`, in tiles: from minus to plus
 /// infinity for one that covers every height.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,10 +180,10 @@ impl Span {
         }
     }
 
-    /// Whether the two spans share heights. Two spans that only touch, such as a body standing
-    /// on another, do not.
+    /// Whether the two spans share more than [`HEIGHT_SKIN`] of heights. Two spans that only
+    /// touch, such as a body standing on another, do not.
     pub(crate) fn overlaps(self, other: Self) -> bool {
-        self.bottom < other.top && other.bottom < self.top
+        self.bottom < other.top - HEIGHT_SKIN && other.bottom < self.top - HEIGHT_SKIN
     }
 }
 

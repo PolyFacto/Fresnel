@@ -28,7 +28,7 @@ The body rises `height` tiles from the height `z` of its position: it covers the
 | `Collider::new(shape).with_height(h)` | From `z` to `z + h`               | Characters, crates, floors, bridges |
 
 - A negative or NaN height counts as `0.0`. A body of height `0.0` is a floor of no thickness: it is stood on, and walked under, at its `z`.
-- Two bodies collide only if the heights they cover overlap. Two bodies that only touch, such as a character standing on a floor, do not.
+- Two bodies collide only if the heights they cover overlap by more than `0.001` tiles. Two bodies that only touch, such as a character standing on a floor, do not, and neither do two floors whose tops differ by a rounding error, such as `0.7` and `0.1 + 0.6`.
 
 ## 2. Move bodies
 
@@ -57,7 +57,7 @@ Each tick, each moving body goes by its velocity until it meets another body who
 - in a corner between two bodies, it stops;
 - however fast it goes, it never goes through a body: its whole way is tested, not only where it ends;
 - it stops `0.001` tiles before what it meets, along its way: a gap that keeps its next move from starting inside it;
-- a moving body that starts the tick overlapping other bodies is first pushed out of them, by the shortest way: on the ground plane, up onto the other body or down under it. A character spawned a little inside a floor is thus pushed up onto it. Static bodies may overlap each other.
+- a moving body that starts the tick overlapping other bodies is first pushed out of them, by the shortest way: on the ground plane, up onto the other body or down under it. It goes up or down only to a height where it overlaps no other body. A character spawned a little inside a floor is thus pushed up onto it, and one caught between a floor and a ceiling too low for it is pushed out on the ground plane, or up onto the ceiling if that is shorter. Static bodies may overlap each other.
 
 The moving bodies move one after the other, in the order of their `Entity`: a body that moves later sees where the earlier ones ended.
 
@@ -85,7 +85,7 @@ The `Gravity` component pulls an entity down. It holds its vertical speed, `spee
 
 1. takes the gravity of the `PhysicsConfig` off the speed, `30` tiles per second squared by default;
 2. moves the height of the entity by the speed;
-3. if the entity has a `Collider`, lands it on the top of the highest body under it that it meets on the way, or stops it under the body over it that it meets, and sets its speed to `0.0` in both cases.
+3. if the entity has a `Collider`, lands it on the top of the highest body under it that it meets on the way, or stops it under the body over it that it meets, and sets its speed to `0.0` in both cases. A top at most `0.001` tiles above its feet is landed on too.
 
 `on_ground()` tells whether the entity stood on a body at the last tick. `jump(speed)` launches it, only if it is on the ground, and returns whether it did:
 
@@ -213,6 +213,6 @@ cargo test -p fresnel_physics
 
 The tests check the distances and the ray casts of the shapes, rectangles of no thickness included, then the bodies: stopping against a wall, sliding along it and round a circle, stopping in a corner, a fast body against a thin wall, moving bodies stopping each other without pushing, a body pushed out of an overlap, the height and the velocity left as they are without a gravity, and the bodies added and removed between ticks. In crowds of random bodies, some of them fast, they check that no two bodies ever overlap, and that a tick gives the same result when it is replayed, whatever the size of the cells of the index and the order the ECS stores the bodies in. With bodies spawned overlapping, they check that the size of the cells does not change how they are pushed out either.
 
-For the heights, they check falling and landing on floors at several heights, a floor of no thickness included, a fast fall through a thin floor, jumping and landing again, no jump in the air, stopping under a ceiling, walking under a bridge and on it, and a body too tall to go under it, falling off the edge of a floor and stopping against its side, jumping onto a higher floor, a body pushed up onto the floor it starts inside, an entity without a collider falling through floors, and a body landing on another. In crowds of characters that jump among platforms and bridges, they check that no two bodies whose heights overlap ever overlap on the ground plane, that the characters stand at several heights, and that a tick gives the same result when it is replayed, whatever the size of the cells of the index.
+For the heights, they check falling and landing on floors at several heights, a floor of no thickness included, a fast fall through a thin floor, jumping and landing again, no jump in the air, stopping under a ceiling, also when the game launches the body up at each tick, walking from a floor to another whose top is a rounding error higher, a body caught between a floor and a low ceiling, walking under a bridge and on it, and a body too tall to go under it, falling off the edge of a floor and stopping against its side, jumping onto a higher floor, a body pushed up onto the floor it starts inside, an entity without a collider falling through floors, and a body landing on another. In crowds of characters that jump among platforms and bridges, some of them fast, they check that no two bodies whose heights overlap ever overlap on the ground plane, that the characters stand at several heights, and that a tick gives the same result when it is replayed, their vertical speeds included, whatever the size of the cells of the index.
 
 They also check what the sensors find, at their heights only, their entities in any order after a world is read, and the formats of the components.

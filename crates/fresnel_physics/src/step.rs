@@ -21,7 +21,7 @@ use fresnel_ecs::{Entity, Query, ResMut, Resource, TICK_DURATION};
 use fresnel_math::{Vec2, Vec3, WorldPos};
 use fresnel_spatial::{GroundRect, Position, SpatialConfig, SpatialIndex};
 
-use crate::shape::{Hit, Rounded, Span};
+use crate::shape::{HEIGHT_SKIN, Hit, Rounded, Span};
 use crate::{Collider, Gravity, Sensor, Velocity};
 
 /// The gravity of a [`PhysicsConfig`] by default, in tiles per second squared: about three times
@@ -373,7 +373,7 @@ impl Physics {
         let mut z = start.z;
         self.find_candidates(entity, shape, point, distance);
         for _ in 0..MAX_PUSHES {
-            match self.push_out(shape, point, Span::new(z, height)) {
+            match self.push_out(shape, point, z, height) {
                 None => break,
                 Some(Push::Plane(push)) => {
                     // A push may go farther than the motion: the search starts again from there.
@@ -419,9 +419,10 @@ impl Physics {
         if rise <= 0.0 {
             // The highest top between the bottom of the body and where it falls to: a body
             // standing on it falls by nothing and lands on it again, which keeps it on the ground.
+            // A top that the skin keeps from overlapping the body is landed on too.
             let floor = under
                 .map(|other| other.span.top)
-                .filter(|&top| top <= span.bottom && top >= span.bottom + rise)
+                .filter(|&top| top <= span.bottom + HEIGHT_SKIN && top >= span.bottom + rise)
                 .reduce(f32::max);
             match floor {
                 Some(top) => (top, 0.0, true),
@@ -430,7 +431,7 @@ impl Physics {
         } else {
             let ceiling = under
                 .map(|other| other.span.bottom)
-                .filter(|&bottom| bottom >= span.top && bottom <= span.top + rise)
+                .filter(|&bottom| bottom >= span.top - HEIGHT_SKIN && bottom <= span.top + rise)
                 .reduce(f32::min);
             match ceiling {
                 Some(bottom) => (bottom - (span.top - span.bottom), 0.0, false),
@@ -469,10 +470,20 @@ impl Physics {
         self.candidates.dedup_by_key(|&mut (found, _)| found);
     }
 
-    /// The push that takes a body of shape `shape` at `point`, covering `span`, out of the
-    /// candidate it overlaps most, if it overlaps one: by the shortest way, on the ground plane,
-    /// up onto it or down under it.
-    fn push_out(&self, shape: Rounded, point: Vec2, span: Span) -> Option<Push> {
+    /// The push that takes a body of shape `shape` at `point`, rising `height` from `z`, out of
+    /// the candidate it overlaps most, if it overlaps one: by the shortest way, on the ground
+    /// plane, up onto it or down under it. It goes up or down only to a height where no other
+    /// candidate is, so that a body caught between a floor and a ceiling too low for it is
+    /// pushed out on the ground plane rather than from one to the other.
+    fn push_out(&self, shape: Rounded, point: Vec2, z: f32, height: f32) -> Option<Push> {
+        let span = Span::new(z, height);
+        let fits = |to: f32| {
+            let moved = Span::new(to, height);
+            self.candidates.iter().all(|(_, other)| {
+                !moved.overlaps(other.span)
+                    || shape.sum(other.shape).distance(point - other.point).0 >= 0.0
+            })
+        };
         let mut deepest: Option<(f32, Push)> = None;
         for (_, other) in &self.candidates {
             let other_span = other.span;
@@ -486,13 +497,23 @@ impl Physics {
             }
             // The tops and bottoms are exact, unlike a contact on the ground plane: a body pushed
             // up stands on the other, without a gap.
-            let (up, down) = (other_span.top - span.bottom, span.top - other_span.bottom);
+            let (to_up, to_down) = (other_span.top, other_span.bottom - (span.top - span.bottom));
+            // A body that covers every height can only be pushed on the ground plane.
+            let reach = |depth: f32, to: f32| {
+                if depth.is_finite() && fits(to) {
+                    depth
+                } else {
+                    f32::INFINITY
+                }
+            };
+            let up = reach(other_span.top - span.bottom, to_up);
+            let down = reach(span.top - other_span.bottom, to_down);
             let (depth, push) = if -distance <= up.min(down) {
                 (-distance, Push::Plane(normal * (SKIN - distance)))
             } else if up <= down {
-                (up, Push::To(other_span.top))
+                (up, Push::To(to_up))
             } else {
-                (down, Push::To(other_span.bottom - (span.top - span.bottom)))
+                (down, Push::To(to_down))
             };
             if deepest.is_none_or(|(deepest, _)| depth > deepest) {
                 deepest = Some((depth, push));
