@@ -135,7 +135,11 @@ pub enum Orientation {
 ///
 /// The placement is what is drawn: like the [`Camera`](crate::Camera), the sprite is part of the
 /// presentation, written once per frame, and snapshots leave it out. The simulation keeps its
-/// own position, which the game copies into the sprite.
+/// own position, the [`Position`](fresnel_spatial::Position), which the engine copies into the
+/// sprite.
+///
+/// In a world that holds a [`SpatialIndex`](fresnel_spatial::SpatialIndex), the renderer finds
+/// the sprites in view through it: a sprite is drawn only when its entity has a `Position`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sprite {
     /// The image drawn.

@@ -21,6 +21,8 @@ fresnel_math = { path = "../fresnel_math" }
 fresnel_platform = { path = "../fresnel_platform" }
 # Shows the preparation and the submission of each frame in Tracy.
 fresnel_profile = { path = "../fresnel_profile" }
+# The spatial index, which finds the sprites in view without going through every sprite.
+fresnel_spatial = { path = "../fresnel_spatial" }
 # The traits that give the native handles of the window, to create the surface on it.
 raw-window-handle = "0.6.2"
 # Waits for the adapter and the device, which wgpu gives as futures.
@@ -30,6 +32,8 @@ pollster = "1.0.3"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "dx12", "vulkan"] }
 
 [dev-dependencies]
+# Measures the preparation of the sprites of a large level. Its plots are not needed.
+criterion = { version = "0.8.2", default-features = false }
 # The tests reload the images they write again; the example lets them be edited while it runs.
 fresnel_assets = { path = "../fresnel_assets", features = ["hot_reload"] }
 # The asset manager of the tests and of the example decodes on the job system.

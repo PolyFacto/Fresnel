@@ -7,10 +7,12 @@ use std::num::NonZero;
 use fresnel_assets::Assets;
 use fresnel_ecs::{Entity, World};
 use fresnel_math::WorldPos;
+use fresnel_spatial::SpatialIndex;
 
 use crate::batch::{Batch, SpriteBatches, SpriteInstance};
 use crate::textures::Textures;
 use crate::view::View;
+use crate::visible::{ScreenRect, reach};
 use crate::{Camera, RenderConfig, Sprite};
 
 /// The vertices of the quad of a sprite, in a triangle strip.
@@ -58,6 +60,20 @@ pub(crate) struct SpritePass {
     /// The images whose sprites drew a region out of them, by the index of their handle, so that
     /// each one is logged once.
     warned_regions: HashSet<u32>,
+    /// The images whose sprites reached further than the reach of the configuration, by the
+    /// index of their handle, so that each one is logged once.
+    warned_reaches: HashSet<u32>,
+}
+
+/// What the sprites of one frame are prepared with.
+struct Frame<'a> {
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    assets: &'a Assets,
+    /// The world position of the camera.
+    camera: WorldPos,
+    /// The rectangle of the screen the target shows.
+    shown: ScreenRect,
 }
 
 impl SpritePass {
@@ -129,6 +145,7 @@ impl SpritePass {
             },
             warned_cameras: false,
             warned_regions: HashSet::new(),
+            warned_reaches: HashSet::new(),
         }
     }
 
@@ -140,9 +157,12 @@ impl SpritePass {
         self.textures.forget_reloaded(assets);
     }
 
-    /// Reads the camera and the sprites of `world`, uploads the images not uploaded yet, and
-    /// writes the buffers of the frame, for a target of `target_size`
-    /// pixels.
+    /// Reads the camera and the sprites in view of `world`, uploads the images not uploaded yet,
+    /// and writes the buffers of the frame, for a target of `target_size` pixels.
+    ///
+    /// When `world` holds a [`SpatialIndex`], the sprites are those of the entities it finds near
+    /// the screen; otherwise, every sprite of `world` is looked at. Either way, only the sprites
+    /// whose image covers part of the screen are drawn.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -158,32 +178,36 @@ impl SpritePass {
             return;
         };
         let projection = self.config.projection;
-        for (entity, sprite) in world.query::<(Entity, &Sprite)>() {
-            let Some(image) = self
-                .textures
-                .get_or_upload(device, queue, assets, sprite.image)
-            else {
-                continue;
-            };
-            let Some((depth, instance)) = sprite.layout(&projection, camera, image.size) else {
-                self.report_region(assets, sprite);
-                continue;
-            };
-            self.batches.push(
-                depth,
-                sprite.orientation,
-                sprite.image.index(),
-                entity,
-                instance,
-            );
-        }
-        self.batches.build();
-
         let view = View::new(
             target_size,
             self.config.reference_size,
             projection.to_screen(camera),
         );
+        let frame = Frame {
+            device,
+            queue,
+            assets,
+            camera,
+            shown: ScreenRect::shown(&view, target_size),
+        };
+        if let Some(index) = world.resource::<SpatialIndex>() {
+            let area = frame
+                .shown
+                .grown(self.config.sprite_reach)
+                .ground_under(&projection);
+            for entity in index.within(area) {
+                // An entity despawned since the index was rebuilt has no sprite any more.
+                if let Some(sprite) = world.get::<Sprite>(entity) {
+                    self.add(&frame, entity, sprite);
+                }
+            }
+        } else {
+            for (entity, sprite) in world.query::<(Entity, &Sprite)>() {
+                self.add(&frame, entity, sprite);
+            }
+        }
+        self.batches.build();
+
         queue.write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(&view));
         let instances = self.batches.instances();
         if instances.len() > self.instance_capacity {
@@ -191,6 +215,43 @@ impl SpritePass {
             self.instance_buffer = create_instance_buffer(device, self.instance_capacity);
         }
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(instances));
+    }
+
+    /// Adds `sprite`, of `entity`, to the frame if its image is loaded and covers part of the
+    /// screen.
+    fn add(&mut self, frame: &Frame<'_>, entity: Entity, sprite: &Sprite) {
+        let Some(image) =
+            self.textures
+                .get_or_upload(frame.device, frame.queue, frame.assets, sprite.image)
+        else {
+            return;
+        };
+        let projection = &self.config.projection;
+        let Some((depth, instance)) = sprite.layout(projection, frame.camera, image.size) else {
+            self.report_region(frame.assets, sprite);
+            return;
+        };
+        if !frame.shown.overlaps(&instance) {
+            return;
+        }
+        let sprite_reach = reach(projection, sprite.placement.position(), &instance);
+        if sprite_reach > self.config.sprite_reach {
+            self.report_reach(frame.assets, sprite, sprite_reach);
+        }
+        self.batches.push(
+            depth,
+            sprite.orientation,
+            sprite.image.index(),
+            entity,
+            instance,
+        );
+    }
+
+    /// The instances of the sprites the last [`prepare`](Self::prepare) kept, in the order of
+    /// the transparency pass, then in the order of the opaque pass.
+    #[cfg(test)]
+    pub(crate) fn instances(&self) -> &[SpriteInstance] {
+        self.batches.instances()
     }
 
     /// Records the drawing of the sprites prepared by [`prepare`](Self::prepare) into `target`,
@@ -270,6 +331,18 @@ impl SpritePass {
                  not drawn",
                 assets.path(sprite.image).display(),
                 sprite.region,
+            );
+        }
+    }
+
+    /// Logs that a sprite of `sprite.image` reaches `sprite_reach` reference pixels from the
+    /// ground under its position, further than the reach of the configuration, once per image.
+    fn report_reach(&mut self, assets: &Assets, sprite: &Sprite, sprite_reach: f32) {
+        if self.warned_reaches.insert(sprite.image.index()) {
+            fresnel_log::warn!(
+                "a sprite of {} reaches {sprite_reach} reference pixels from the ground under its                  position, further than the sprite reach of {}: it may vanish near the edges of                  the screen",
+                assets.path(sprite.image).display(),
+                self.config.sprite_reach,
             );
         }
     }

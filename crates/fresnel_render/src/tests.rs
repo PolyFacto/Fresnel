@@ -4,8 +4,9 @@
 use fresnel_assets::{Handle, Image};
 use fresnel_ecs::World;
 use fresnel_math::{IsoProjection, Vec2, WorldPos};
+use fresnel_spatial::{Position, SpatialIndex};
 
-use crate::test_support::{Gpu, TestAssets};
+use crate::test_support::{Gpu, TestAssets, index_positions};
 use crate::{Camera, Orientation, Placement, Region, RenderConfig, Sprite};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -471,4 +472,131 @@ fn reloaded_image_is_drawn_in_its_new_version() {
         row[7] = BACKGROUND;
         row
     });
+}
+
+#[test]
+fn with_a_spatial_index_only_the_sprites_of_its_entities_are_drawn() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    assets.write("red.png", 4, 4, RED);
+    assets.write("blue.png", 4, 4, BLUE);
+    let red = assets.load("red.png");
+    let blue = assets.load("blue.png");
+    let mut pass = gpu.sprite_pass(config());
+
+    // The red sprite has a position, at the centre of the target; the blue one has none, and
+    // would be drawn around the pixel (40, 20).
+    let mut world = world(WorldPos::ZERO);
+    world.spawn((
+        Position::new(WorldPos::ZERO),
+        Sprite::new(red, WorldPos::ZERO),
+    ));
+    world.spawn(Sprite::new(blue, WorldPos::new(1.0, 0.0, 0.0)));
+    index_positions(&mut world);
+    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    assert_eq!(pixels.at(32, 16), RED);
+    assert_eq!(pixels.at(40, 20), BACKGROUND);
+
+    // Without an index, every sprite is looked at.
+    world.remove_resource::<SpatialIndex>();
+    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    assert_eq!(pixels.at(32, 16), RED);
+    assert_eq!(pixels.at(40, 20), BLUE);
+}
+
+#[test]
+fn tall_sprite_whose_position_is_below_the_screen_is_drawn() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    assets.write("wall.png", 4, 80, RED);
+    let wall = assets.load("wall.png");
+
+    // The feet of the wall project to (0, 48), 32 pixels below the target, and its top to
+    // (0, -32), above it: it covers the whole height of the column 32.
+    let position = WorldPos::new(6.0, 6.0, 0.0);
+    let mut world = world(WorldPos::ZERO);
+    world.spawn((
+        Position::new(position),
+        Sprite::new(wall, position).with_anchor(Vec2::new(0.5, 1.0)),
+    ));
+    index_positions(&mut world);
+    let mut pass = gpu.sprite_pass(config());
+    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    for y in [0, 16, 31] {
+        assert_eq!(pixels.at(32, y), RED, "row {y}");
+    }
+
+    // A reach shorter than the wall leaves its position out of the area the index is asked for.
+    let mut pass = gpu.sprite_pass(RenderConfig {
+        sprite_reach: 4.0,
+        ..config()
+    });
+    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    assert_eq!(pixels.at(32, 16), BACKGROUND);
+}
+
+/// The `i`-th point of the R2 sequence, spread evenly over the square of `side` tiles centred on
+/// the origin: points that cover the square without a generator of random numbers.
+fn spread(i: u16, side: f32) -> Vec2 {
+    const R2: Vec2 = Vec2::new(0.754_877_7, 0.569_840_3);
+    let fraction = (R2 * f32::from(i)).fract();
+    (fraction - 0.5) * side
+}
+
+#[test]
+fn the_index_keeps_the_sprites_a_scan_of_every_sprite_keeps() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    assets.write("small.png", 4, 4, RED);
+    assets.write("tall.png", 6, 30, BLUE);
+    assets.write("wide.png", 20, 4, HALF_RED);
+    let images = [
+        assets.load("small.png"),
+        assets.load("tall.png"),
+        assets.load("wide.png"),
+    ];
+    let anchors = [Vec2::splat(0.5), Vec2::new(0.5, 1.0), Vec2::ZERO, Vec2::ONE];
+    // The tall image, 3 units high, reaches 30 + 3 × 8 pixels from the ground under it.
+    let mut pass = gpu.sprite_pass(RenderConfig {
+        sprite_reach: 60.0,
+        ..config()
+    });
+
+    let mut world = World::new();
+    let camera = world.spawn(Camera::new(WorldPos::ZERO));
+    let count: u16 = 3_000;
+    for i in 0..count {
+        let ground = spread(i, 80.0);
+        let height = f32::from(i % 4);
+        let position = WorldPos::new(ground.x, ground.y, height);
+        let sprite = Sprite::new(images[usize::from(i) % images.len()], position)
+            .with_anchor(anchors[usize::from(i / 3) % anchors.len()]);
+        world.spawn((Position::new(position), sprite));
+    }
+
+    let targets = [REFERENCE, (128, 96), (64, 64)];
+    for (view, centre) in [
+        WorldPos::ZERO,
+        WorldPos::new(10.0, -5.0, 0.0),
+        WorldPos::new(-30.0, 25.0, 2.0),
+        WorldPos::new(38.0, 38.0, 0.0),
+        WorldPos::new(-45.0, 0.0, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        world.get_mut::<Camera>(camera).unwrap().position = centre;
+        let target = targets[view % targets.len()];
+        index_positions(&mut world);
+        gpu.prepare(&mut pass, &mut world, &assets.assets, target);
+        let found = pass.instances().to_vec();
+        world.remove_resource::<SpatialIndex>();
+        gpu.prepare(&mut pass, &mut world, &assets.assets, target);
+        let scanned = pass.instances();
+        assert_eq!(found, scanned, "camera at {centre:?}");
+        assert!(scanned.len() < usize::from(count), "camera at {centre:?}");
+        if view < 3 {
+            assert!(!scanned.is_empty(), "camera at {centre:?}");
+        }
+    }
 }

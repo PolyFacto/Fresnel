@@ -1,6 +1,6 @@
 # Render procedure
 
-This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, drawing each frame, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
+This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, drawing each frame and only the sprites in view, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
 
 ## 1. Start the renderer
 
@@ -17,6 +17,7 @@ let mut renderer = fresnel_render::Renderer::new(&window, RenderConfig::new(proj
 | `reference_size` | The screen size the art is made for (see section 6). `DEFAULT_REFERENCE_SIZE`, 1920×1080      |
 | `clear_color`    | The colour of the pixels no sprite covers, in sRGB, as in an image. Black by default          |
 | `vsync`          | Whether each frame waits for the refresh of the screen, which avoids tearing. On by default   |
+| `sprite_reach`   | How far the image of a sprite may reach from the ground under its position (see section 5). `DEFAULT_SPRITE_REACH`, 1080 reference pixels |
 
 The renderer borrows the window: the window outlives it, and the renderer stays on the main thread with it. `Renderer::new` fails when the window has no native handle, as with the offscreen driver of the tests, when no GPU can draw into it, or when the GPU refuses to open a device. It logs the GPU it picked (see [`log.md`](log.md)).
 
@@ -42,9 +43,13 @@ A sprite is a component: an image of `fresnel_assets` (see [`assets.md`](assets.
 ```rust
 let tile = assets.load::<Image>("sprites/tile.png");
 let hero = assets.load::<Image>("sprites/hero.png");
-world.spawn(Sprite::new(tile, Placement::grid(3, 2, 0)).with_orientation(Orientation::Flat));
-world.spawn(Sprite::new(hero, WorldPos::new(3.4, 2.7, 0.0)).with_anchor(Vec2::new(0.5, 1.0)));
+let floor = Placement::grid(3, 2, 0);
+world.spawn((Position::new(floor.position()), Sprite::new(tile, floor).with_orientation(Orientation::Flat)));
+let start = WorldPos::new(3.4, 2.7, 0.0);
+world.spawn((Position::new(start), Sprite::new(hero, start).with_anchor(Vec2::new(0.5, 1.0))));
 ```
+
+In a world that holds a `SpatialIndex`, as the worlds of `fresnel_engine` all do, the renderer finds the sprites through the index, which holds only the entities that have a `Position` (see [`spatial.md`](spatial.md)): a sprite is drawn only when its entity has one, the tiles of the floor included (see section 5).
 
 | Field         | Use                                                                                                                                     |
 |---------------|-----------------------------------------------------------------------------------------------------------------------------------------|
@@ -73,7 +78,7 @@ The sprite is then the size of the region, times its scale, and its anchor is a 
 
 A region that holds no pixel, or does not lie inside the image, is not drawn, and the error is logged once per image. `Region::fits` says whether a region fits an image of a given size.
 
-The camera and the sprites are the presentation, written once per frame: snapshots leave them out (see [`ecs.md`](ecs.md)). The simulation keeps its own position, and the game copies it into the sprite, by a system of the frame schedule for example.
+The camera and the sprites are the presentation, written once per frame: snapshots leave them out (see [`ecs.md`](ecs.md)). The simulation keeps its own position, the `Position`, which the game loop of `fresnel_engine` copies into the placement of the sprite each frame (see [`engine.md`](engine.md)).
 
 ## 5. Draw each frame
 
@@ -88,7 +93,30 @@ renderer.render(&mut world, &assets);
 
 The game loop of `fresnel_engine` makes these calls itself (see [`engine.md`](engine.md)).
 
-`render` reads the camera and the sprites, uploads to the GPU the images loaded since the last frame, draws, and shows the frame in the window. A sprite whose image is still loading, or failed to load, is not drawn. When the frame cannot be shown, because the window is hidden or its surface changed or was lost, the frame is skipped, and the next one draws again. An image reloaded meanwhile is still drawn in its new version once the frames are shown again.
+`render` reads the camera and the sprites in view, uploads to the GPU the images loaded since the last frame, draws, and shows the frame in the window. A sprite whose image is still loading, or failed to load, is not drawn. When the frame cannot be shown, because the window is hidden or its surface changed or was lost, the frame is skipped, and the next one draws again. An image reloaded meanwhile is still drawn in its new version once the frames are shown again.
+
+### Only the sprites in view
+
+A level holds many more sprites than the screen shows. Each frame, the renderer looks only at the sprites near the screen, and draws only those whose image covers part of it:
+
+1. It asks the `SpatialIndex` of the world for the entities whose position lies under the screen, widened by `sprite_reach` reference pixels on each side, as an area of the ground plane (see [`spatial.md`](spatial.md)).
+2. It reads the sprite of each entity found, and draws it if the rectangle of its image covers part of the screen.
+
+The index finds an entity by the point of the ground under its position, while its image can reach far from it: a tall wall, whose foot is below the screen while its top is in view; a sprite high above the ground, drawn higher on the screen. The reach is how far an image may reach from that point, along the width or the height of the screen, counting its size around its anchor and its height. A sprite that reaches further than `sprite_reach` may vanish near the edges of the screen: the renderer logs a warning, once per image, when it draws one. The default reach, 1080 reference pixels, the height of the default reference resolution, draws a sprite as tall as the screen whose foot is out of it.
+
+A shorter reach makes each frame look at fewer sprites: a game whose sprites all reach less far from their ground sets it to the size of its largest one. Without a `SpatialIndex` in the world, as in a tool that draws a world of its own, the renderer looks at every sprite of the world, with or without a `Position`, and still draws only those in view.
+
+The index holds the positions of its last rebuild, at the start of the frame schedule (see [`spatial.md`](spatial.md)): a sprite whose entity is spawned during the frame schedule is drawn from the next frame on.
+
+Measured on the software adapter of Windows, which prepares on the CPU like a GPU does, for a square level of flat tiles of 128×64 pixels on a 1920×1080 screen, which draws about 1,100 of them:
+
+| Tiles     | Before, every sprite | Scan of every sprite | Index  | Index, reach of 256 pixels |
+|-----------|----------------------|----------------------|--------|----------------------------|
+| 10,000    | 980 µs               | 237 µs               | 366 µs | 145 µs                     |
+| 100,000   | 11.4 ms              | 1.83 ms              | 379 µs | 149 µs                     |
+| 1,000,000 | 142 ms               | 18.0 ms              | 410 µs | 160 µs                     |
+
+"Before" is the preparation of the frame without the selection, which laid out, sorted and uploaded every sprite of the world. The scan is the selection without an index: it looks at every sprite, and draws only those in view. With the index, the cost follows what the screen shows, not the size of the level. The rebuild of the index is not counted: the engine makes it at the start of each frame anyway, for every system that queries it, and it costs one linear pass over the positions (see [`spatial.md`](spatial.md)). Each entity found costs more than one met by a scan, which reads the sprites in the order of the world: below about 17,000 sprites with the default reach, the scan would be faster.
 
 ## 6. Scale to the screen
 
@@ -142,7 +170,7 @@ Each frame sorts its sprites from the back to the front: by the depth of their w
 
 Two flat sprites at the same height but at different positions, such as a mark painted on a floor, lie on the same plane without having the same depth: where their opaque pixels overlap, the order is not decided. A game avoids it by raising the mark slightly above the floor.
 
-A sprite whose world position is not finite only goes to the back or to the front of the transparency pass, without changing the order of the others.
+A sprite whose world position is not finite covers no part of the screen, and is not drawn (see section 5).
 
 The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image are drawn by one draw call. The sprites of equal depth and orientation are grouped by image, so that they share batches.
 
@@ -161,7 +189,7 @@ On DirectX 12, the shaders are compiled by FXC, which every Windows ships. wgpu 
 
 ## 10. See the frames in Tracy
 
-When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, an `upload image` zone for each image uploaded, and an `encode sprites` zone, which records the opaque pass and the transparency pass.
+When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, which selects the sprites in view, an `upload image` zone for each image uploaded, and an `encode sprites` zone, which records the opaque pass and the transparency pass.
 
 ## 11. Test the crate
 
@@ -169,15 +197,23 @@ When profiling is enabled (see [`profile.md`](profile.md)), each call to `render
 cargo test -p fresnel_render
 ```
 
-What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images and the shader, which `naga` validates.
+What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images and the shader, which `naga` validates.
 
-The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, and the reload of an image. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
+The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, the reload of an image, and the sprites in view: only the sprites of the entities of the index are drawn, a tall wall whose foot is below the screen is still drawn, unless the reach is shorter than the wall, and the index keeps the same sprites as a scan of every sprite, for many positions of the camera and sizes of the screen. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
 
 ```
 sudo apt-get install mesa-vulkan-drivers
 ```
 
 The CI installs it too (see [`ci.yml`](../../../.github/workflows/ci.yml)).
+
+The preparation of a large level is measured by a test that is ignored unless asked for, since the benchmarks of `cargo bench` cannot reach the sprite pass and the device of the tests:
+
+```
+cargo test -p fresnel_render --release -- --ignored --nocapture prepare_sprites_of_a_large_level
+```
+
+It measures levels of 10,000, 100,000 and 1,000,000 tiles, through the index and by a scan, with [`criterion`](https://crates.io/crates/criterion). A change to the preparation of the sprites shows its numbers before and after, as [`rust.md`](../../../.github/conventions/rust.md) requires.
 
 What only a real window and a real GPU show is checked by hand with the example, which draws a flat floor of tiles and an upright character walking around it:
 

@@ -128,6 +128,10 @@ impl<'window> Renderer<'window> {
     /// Draws the sprites of `world` through its camera, with the images of `assets`, and shows
     /// the frame in the window.
     ///
+    /// Only the sprites whose image covers part of the screen are drawn. When `world` holds a
+    /// [`SpatialIndex`](fresnel_spatial::SpatialIndex), they are found through it, and only the
+    /// sprites of the entities that have a [`Position`](fresnel_spatial::Position) are drawn.
+    ///
     /// A sprite whose image is not loaded is not drawn; an image reloaded by the last
     /// [`Assets::update`] is drawn in its new version. Without a camera, only the background
     /// is drawn. When the window is minimised, or the frame cannot be shown, nothing is drawn.

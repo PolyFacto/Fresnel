@@ -6,6 +6,11 @@ use fresnel_math::IsoProjection;
 /// for.
 pub const DEFAULT_REFERENCE_SIZE: (u32, u32) = (1920, 1080);
 
+/// Default reach of the sprites, in reference pixels: the height of the default reference
+/// resolution, so that a sprite as tall as the screen is still drawn when its position is out of
+/// it.
+pub const DEFAULT_SPRITE_REACH: f32 = 1080.0;
+
 /// Settings of a [`Renderer`](crate::Renderer), given to
 /// [`Renderer::new`](crate::Renderer::new).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,11 +28,21 @@ pub struct RenderConfig {
     pub clear_color: [u8; 3],
     /// Whether each frame waits for the refresh of the screen, which avoids tearing.
     pub vsync: bool,
+    /// How far the image of a sprite may reach from the point of the ground under its position,
+    /// along the width or the height of the screen, in reference pixels: its size around its
+    /// anchor, and its height above the ground.
+    ///
+    /// When the world holds a [`SpatialIndex`](fresnel_spatial::SpatialIndex), the renderer asks
+    /// it for the entities whose position is at most this far from the screen. A sprite that
+    /// reaches further may vanish near the edges of the screen: the renderer logs it, once per
+    /// image. A smaller reach makes each frame look at fewer sprites.
+    pub sprite_reach: f32,
 }
 
 impl RenderConfig {
     /// Settings for the art of `projection`, with the reference resolution
-    /// [`DEFAULT_REFERENCE_SIZE`], a black background and vsync on.
+    /// [`DEFAULT_REFERENCE_SIZE`], a black background, vsync on, and the reach of the sprites
+    /// [`DEFAULT_SPRITE_REACH`].
     #[must_use]
     pub fn new(projection: IsoProjection) -> Self {
         Self {
@@ -35,6 +50,7 @@ impl RenderConfig {
             reference_size: DEFAULT_REFERENCE_SIZE,
             clear_color: [0, 0, 0],
             vsync: true,
+            sprite_reach: DEFAULT_SPRITE_REACH,
         }
     }
 }
