@@ -97,9 +97,9 @@ fn set_up(setup: &mut Setup<'_>, projection: IsoProjection) {
     let tile = setup.assets.load::<Image>("tile.png");
     for x in 0..i32::from(FLOOR_TILES) {
         for y in 0..i32::from(FLOOR_TILES) {
-            setup
-                .world
-                .spawn(Sprite::new(tile, Placement::grid(x, y, 0)));
+            setup.world.spawn(
+                Sprite::new(tile, Placement::grid(x, y, 0)).with_orientation(Orientation::Flat),
+            );
         }
     }
     // The character stands on its feet; its sprite follows its position, between two ticks.

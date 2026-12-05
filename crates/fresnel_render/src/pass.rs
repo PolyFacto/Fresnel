@@ -20,7 +20,7 @@ const INITIAL_INSTANCES: usize = 1024;
 
 /// The format of the depth buffer.
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// The depth of the pixels no sprite covers: the back of the depth buffer.
+/// The depth of the pixels no sprite covers: the back of the depth buffer, behind every sprite.
 const DEPTH_BACK: f32 = 0.0;
 
 /// sRGB values up to this one are on the linear segment of the sRGB curve.
@@ -160,9 +160,14 @@ impl SpritePass {
             else {
                 continue;
             };
-            let (depth, instance) = sprite.layout(&projection, image.size);
-            self.batches
-                .push(depth, sprite.image.index(), entity, instance);
+            let (depth, instance) = sprite.layout(&projection, camera, image.size);
+            self.batches.push(
+                depth,
+                sprite.orientation,
+                sprite.image.index(),
+                entity,
+                instance,
+            );
         }
         self.batches.build();
 
@@ -312,7 +317,7 @@ fn create_pipeline(
                 attributes: &wgpu::vertex_attr_array![
                     0 => Float32x2,
                     1 => Float32x2,
-                    2 => Float32
+                    2 => Float32x2
                 ],
             })],
         },
@@ -323,8 +328,8 @@ fn create_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(settings.depth_write),
-            // The depth grows towards the camera. No two sprites share a depth: an equal depth is
-            // the pixel of the background.
+            // The depth grows towards the camera. Of two pixels of equal depth, the one drawn last
+            // is in front: the ties between sprites are broken before (see `SpriteBatches`).
             depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),

@@ -6,7 +6,7 @@ use fresnel_ecs::World;
 use fresnel_math::{IsoProjection, Vec2, WorldPos};
 
 use crate::test_support::{Gpu, TestAssets};
-use crate::{Camera, Placement, RenderConfig, Sprite};
+use crate::{Camera, Orientation, Placement, RenderConfig, Sprite};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
@@ -271,6 +271,64 @@ fn sprites_of_equal_depth_keep_one_order_in_both_passes() {
     ) {
         assert!(red > MIXED && blue > MIXED, "red and blue are mixed");
         assert_eq!(alpha, u8::MAX);
+    }
+}
+
+/// The anchor of a character: its feet, at the bottom centre of its image.
+const FEET: Vec2 = Vec2::new(0.5, 1.0);
+
+/// Draws a red character of 4×8 pixels standing at `character`, and a blue flat floor of 16×8
+/// pixels at `floor`, once with each order of the entities, and returns the pixels of the
+/// column 32, from row `rows.start` included to `rows.end` excluded, each time.
+fn draw_character_and_floor(
+    character: WorldPos,
+    floor: WorldPos,
+    rows: std::ops::Range<u32>,
+) -> [Vec<[u8; 4]>; 2] {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    assets.write("red.png", 4, 8, RED);
+    assets.write("floor.png", 16, 8, BLUE);
+    let red = assets.load("red.png");
+    let floor_image = assets.load("floor.png");
+    let mut pass = gpu.sprite_pass(config());
+    let character = Sprite::new(red, character).with_anchor(FEET);
+    let floor = Sprite::new(floor_image, floor).with_orientation(Orientation::Flat);
+    [[character, floor], [floor, character]].map(|sprites| {
+        let mut world = world(WorldPos::ZERO);
+        for sprite in sprites {
+            world.spawn(sprite);
+        }
+        let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+        rows.clone().map(|y| pixels.at(32, y)).collect()
+    })
+}
+
+#[test]
+fn floor_closer_than_the_feet_does_not_hide_the_character() {
+    // The character projects to (0, 0.5): the top left corner of its image, at the target pixel
+    // (30, 8.5), is rounded down to the row 9, and its anchor is the bottom edge of the row 16.
+    // The centre of the floor, closer to the camera than the feet, projects to (0, 2.5): its
+    // image covers the rows 15 to 22, from above the feet to below them.
+    let character = WorldPos::new(0.0625, 0.0625, 0.0);
+    let floor = WorldPos::new(0.3125, 0.3125, 0.0);
+    let mut column = vec![RED; 8];
+    column.extend([BLUE; 6]);
+    for drawn in draw_character_and_floor(character, floor, 9..23) {
+        assert_eq!(drawn, column);
+    }
+}
+
+#[test]
+fn raised_floor_in_front_hides_the_character() {
+    // The character stands at the origin: its image covers the rows 8 to 15. A flat floor one
+    // unit higher and one tile closer, at (1, 1, 1), covers the rows 12 to 19.
+    let character = WorldPos::ZERO;
+    let floor = WorldPos::new(1.0, 1.0, 1.0);
+    let mut column = vec![RED; 4];
+    column.extend([BLUE; 8]);
+    for drawn in draw_character_and_floor(character, floor, 8..20) {
+        assert_eq!(drawn, column);
     }
 }
 

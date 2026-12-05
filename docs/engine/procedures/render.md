@@ -1,6 +1,6 @@
 # Render procedure
 
-This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing each frame, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, in which order the sprites are drawn, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
+This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing each frame, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
 
 ## 1. Start the renderer
 
@@ -42,18 +42,21 @@ A sprite is a component: an image of `fresnel_assets` (see [`assets.md`](assets.
 ```rust
 let tile = assets.load::<Image>("sprites/tile.png");
 let hero = assets.load::<Image>("sprites/hero.png");
-world.spawn(Sprite::new(tile, Placement::grid(3, 2, 0)));
+world.spawn(Sprite::new(tile, Placement::grid(3, 2, 0)).with_orientation(Orientation::Flat));
 world.spawn(Sprite::new(hero, WorldPos::new(3.4, 2.7, 0.0)).with_anchor(Vec2::new(0.5, 1.0)));
 ```
 
-| Field       | Use                                                                                                                                     |
-|-------------|-----------------------------------------------------------------------------------------------------------------------------------------|
-| `image`     | The `Handle<Image>` drawn                                                                                                               |
-| `placement` | `Placement::Grid { x, y, z }`, the centre of the tile `(x, y)` at the height `z`, in whole tiles; or `Placement::Free(position)`, anywhere |
-| `anchor`    | The point of the image placed on the position, as a fraction of its size: the centre `(0.5, 0.5)` by default, the feet `(0.5, 1.0)`   |
-| `scale`     | How many reference pixels one pixel of the image covers. `1.0` by default, for images made for the reference resolution                |
+| Field         | Use                                                                                                                                     |
+|---------------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `image`       | The `Handle<Image>` drawn                                                                                                               |
+| `placement`   | `Placement::Grid { x, y, z }`, the centre of the tile `(x, y)` at the height `z`, in whole tiles; or `Placement::Free(position)`, anywhere |
+| `anchor`      | The point of the image placed on the position, as a fraction of its size: the centre `(0.5, 0.5)` by default, the feet `(0.5, 1.0)`   |
+| `scale`       | How many reference pixels one pixel of the image covers. `1.0` by default, for images made for the reference resolution                |
+| `orientation` | `Orientation::Upright`, standing, such as a character or a wall, by default; or `Orientation::Flat`, lying on the ground, such as a floor (see section 8) |
 
-`Sprite::new` takes a `Placement`, or a `WorldPos` for a free position. `with_anchor` and `with_scale` change the anchor and the scale.
+`Sprite::new` takes a `Placement`, or a `WorldPos` for a free position. `with_anchor`, `with_scale` and `with_orientation` change the anchor, the scale and the orientation.
+
+The anchor of an upright sprite is the point where it stands on the ground: the feet of a character, the foot of a wall. Its pixels below the anchor are behind the floor under it, so the anchor of a character is the lowest point of its image.
 
 The camera and the sprites are the presentation, written once per frame: snapshots leave them out (see [`ecs.md`](ecs.md)). The simulation keeps its own position, and the game copies it into the sprite, by a system of the frame schedule for example.
 
@@ -96,7 +99,14 @@ The images are filtered: they stay smooth at any factor. They are drawn without 
 
 ## 8. Draw order
 
-Each sprite has the depth of its world position, given by the isometric projection: of two sprites on the same pixel, the one with the greater depth, lower on the screen or higher, is in front, whatever the order of the entities. The whole sprite has that depth: the per-pixel depth maps of the HD sprites come with the renders of the 3D models (see [`overview.md`](../design/overview.md)).
+Each pixel of a sprite has a depth: of two sprites on the same pixel, the one whose pixel has the greater depth is in front, whatever the order of the entities. The depth of a pixel follows the world position of its sprite and its orientation (see [`overview.md`](../design/overview.md)):
+
+| Orientation | Depth of a pixel                                                                         | On the screen                     |
+|-------------|------------------------------------------------------------------------------------------|-----------------------------------|
+| `Flat`      | The one of the point under it on the horizontal plane of the sprite, at its height       | The lower, the closer             |
+| `Upright`   | The one of the point at its height above the anchor, on a plane facing the camera        | The higher, the closer            |
+
+A character standing on a floor is thus in front of the floor above its feet, wherever the centres of the tiles are. A floor raised in front of it, such as a step, still hides its feet. On the row of its anchor, an upright sprite has the depth of the floor under it, and stays in front. A wall running along `x` or `y` is diagonal on the screen, and its depth changes along its length, which the plane facing the camera ignores: the rule is exact only for wall pieces about one tile wide, until the depth maps. The per-pixel depth maps of the HD sprites, which will add to this depth, come with the renders of the 3D models.
 
 The sprites are drawn in two passes:
 
@@ -105,11 +115,20 @@ The sprites are drawn in two passes:
 | Opaque       | Those of alpha 255, after the filtering                                        | Grouped by image        | Written: it puts the pixels in front of each other |
 | Transparency | Those of an alpha between 0 and 255, such as the filtered edges of the sprites | Back to front, by depth | Read only: an opaque pixel in front hides them     |
 
-A pixel of alpha 0 is drawn by neither. A semi-transparent pixel is blended over what is behind it: the opaque pixels, then the semi-transparent pixels of the sprites behind it.
+A pixel of alpha 0 is drawn by neither. A semi-transparent pixel is blended over what is behind it: the opaque pixels, then the semi-transparent pixels of the sprites behind it. The transparency pass sorts whole sprites, by the depth of their world position: two semi-transparent pixels are blended in the order of their sprites, not of their own depths.
 
-The depth buffer holds the order of the sprites, not their distance to the camera. Each frame sorts its sprites from the back to the front, by depth, then by image, then by entity, and gives each sprite its rank in that order as its depth in the buffer. No two sprites share a depth in the buffer, up to 2^24 sprites per frame (about 16 million), and both passes put them in the same order. A sprite whose world position is not finite only goes to the back or to the front of the frame, without changing the order of the others. The per-pixel depths and the screen-space shadows (see [`overview.md`](../design/overview.md)) will need a depth that measures a distance instead.
+The depth buffer measures a distance from the camera. The depth of the world has no bounds: the shader brings it into the range of the buffer by a function that grows slower and slower away from the camera, so that no sprite is ever cut, and depths a hundred-thousandth of a tile apart stay apart around the camera, which the screen shows.
 
-The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image are drawn by one draw call. The sprites of equal depth are grouped by image, so that they share batches: of two sprites of equal depth, the one whose image was first loaded later is in front, in both passes; of two sprites of equal depth and image, the order of their `Entity` handles decides.
+Each frame sorts its sprites from the back to the front: by the depth of their world position, then flat before upright, then by image, then by entity. Two sprites can have pixels of exactly the same depth, which each pass would order its own way. The ties are broken by moving sprites towards the camera by a small fraction of a pixel (`TIE_DEPTH_TILES` in `batch.rs`, a thousandth of a tile):
+
+- Two sprites of the same depth and orientation, such as two sprites at the same position, are moved once for each sprite of the same depth and orientation before them in the order of the frame. Both passes then put them in that order: of two sprites of equal depth, the one whose image was first loaded later is in front; of two sprites of equal depth and image, the order of their `Entity` handles decides.
+- An upright sprite is moved once more, which keeps it in front of the floor on the row of its anchor.
+
+Two flat sprites at the same height but at different positions, such as a mark painted on a floor, lie on the same plane without having the same depth: where their opaque pixels overlap, the order is not decided. A game avoids it by raising the mark slightly above the floor.
+
+A sprite whose world position is not finite only goes to the back or to the front of the transparency pass, without changing the order of the others.
+
+The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image are drawn by one draw call. The sprites of equal depth and orientation are grouped by image, so that they share batches.
 
 ## 9. Choose the GPU
 
@@ -134,9 +153,9 @@ When profiling is enabled (see [`profile.md`](profile.md)), each call to `render
 cargo test -p fresnel_render
 ```
 
-What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the placements, the depth of the sprites in the depth buffer, their order and their batches in each pass, the edges of the images and the shader, which `naga` validates.
+What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the placements, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images and the shader, which `naga` validates.
 
-The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the scaling to a larger screen, the order of the sprites, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, and the reload of an image. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
+The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, and the reload of an image. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
 
 ```
 sudo apt-get install mesa-vulkan-drivers
@@ -144,10 +163,10 @@ sudo apt-get install mesa-vulkan-drivers
 
 The CI installs it too (see [`ci.yml`](../../../.github/workflows/ci.yml)).
 
-What only a real window and a real GPU show is checked by hand with the example, which draws a floor of tiles and a character walking around it:
+What only a real window and a real GPU show is checked by hand with the example, which draws a flat floor of tiles and an upright character walking around it:
 
 ```
 cargo run -p fresnel_render --example sprites
 ```
 
-Resizing the window keeps the art fitted and shows more of the floor. The example writes its images, and its log file, to the `fresnel_render_example` folder of the temporary folder of the system, and prints it: editing an image there redraws its sprites in the new version. `Escape` or the close button quits.
+The floor never hides the character. Resizing the window keeps the art fitted and shows more of the floor. The example writes its images, and its log file, to the `fresnel_render_example` folder of the temporary folder of the system, and prints it: editing an image there redraws its sprites in the new version. `Escape` or the close button quits.

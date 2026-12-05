@@ -3,6 +3,11 @@
 // The sprites are drawn twice. The opaque pass draws their opaque pixels, which the depth buffer
 // puts in front of each other (`opaque`). The transparency pass then draws their
 // semi-transparent pixels, back to front, blended over what is behind them (`transparent`).
+//
+// Each pixel of a sprite has its own depth, which varies only along the height of the screen,
+// linearly: the depth of a flat sprite grows downwards, the one of an upright sprite upwards
+// (`Orientation` in `sprite.rs`). It is computed at the corners of the quad and interpolated,
+// then brought into the range of the depth buffer by the fragment shader.
 
 // How the reference pixels around the camera map to the pixels of the target: `View` in
 // `view.rs`.
@@ -21,13 +26,22 @@ struct Instance {
     @location(0) origin: vec2<f32>,
     // The size of the image on the screen, in reference pixels.
     @location(1) size: vec2<f32>,
-    // The depth of the sprite in the depth buffer, from 0 at the back to 1 at the front.
-    @location(2) depth: f32,
+    // The depth of the pixels, which grows towards the camera, in tiles from the depth of the
+    // camera: the depth of the top edge of the image, then how much it grows from one reference
+    // pixel to the one below it.
+    @location(2) depth: vec2<f32>,
 }
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
+    // The depth of the pixel, in tiles from the depth of the camera.
+    @location(1) depth: f32,
+}
+
+struct FragmentOutput {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
 }
 
 // Added before rounding down, to round to the nearest whole pixel.
@@ -40,6 +54,10 @@ const HALF_ALPHA_STEP: f32 = 0.5 / 255.0;
 const OPAQUE_ALPHA: f32 = 1.0 - HALF_ALPHA_STEP;
 // A pixel less opaque than this one is fully transparent: neither pass draws it.
 const VISIBLE_ALPHA: f32 = HALF_ALPHA_STEP;
+// The distance from the camera, in tiles, brought to a quarter of the range of the depth buffer
+// from its middle (`buffer_depth`). Around the camera, the buffer tells apart depths about
+// 1e-5 tiles apart, far less than the ties broken by `TIE_DEPTH_TILES` in `batch.rs`.
+const DEPTH_SPREAD_TILES: f32 = 64.0;
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var image: texture_2d<f32>;
@@ -51,31 +69,46 @@ fn vertex(@builtin(vertex_index) index: u32, instance: Instance) -> VertexOutput
     let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u));
     // The top left corner is rounded to a whole target pixel, so that a sprite at a scale of 1
     // covers whole pixels and is not blurred by the filtering.
-    let top_left = floor(instance.origin * view.scale + view.origin_px + HALF_PIXEL);
+    let exact_top_left = instance.origin * view.scale + view.origin_px;
+    let top_left = floor(exact_top_left + HALF_PIXEL);
     let pixel = top_left + corner * instance.size * view.scale;
+    // The depth is the one of the exact position of the sprite under the pixel, not of its
+    // image moved by the rounding: the depths of two sprites rounded the other way stay
+    // consistent, and the floor does not cut the row of the anchor of a character.
+    let below_top = corner.y * instance.size.y + (top_left.y - exact_top_left.y) / view.scale;
     var out: VertexOutput;
-    out.position = vec4<f32>(pixel * view.clip_per_px + CLIP_TOP_LEFT, instance.depth, 1.0);
+    out.position = vec4<f32>(pixel * view.clip_per_px + CLIP_TOP_LEFT, 0.0, 1.0);
     out.uv = corner;
+    out.depth = instance.depth.x + instance.depth.y * below_top;
     return out;
+}
+
+// Brings a depth, in tiles from the depth of the camera, into the range of the depth buffer: from
+// 0 at the back to 1 at the front, the camera in the middle. The depth of the world has no
+// bounds: this keeps every sprite in the buffer, wherever it is, with the finest precision
+// around the camera, which the screen shows.
+fn buffer_depth(depth: f32) -> f32 {
+    let spread = depth / DEPTH_SPREAD_TILES;
+    return 0.5 + 0.5 * spread / (1.0 + abs(spread));
 }
 
 // The opaque pass: draws the opaque pixels only.
 @fragment
-fn opaque(in: VertexOutput) -> @location(0) vec4<f32> {
+fn opaque(in: VertexOutput) -> FragmentOutput {
     let color = textureSample(image, image_sampler, in.uv);
     if color.a < OPAQUE_ALPHA {
         discard;
     }
-    return color;
+    return FragmentOutput(color, buffer_depth(in.depth));
 }
 
 // The transparency pass: draws the semi-transparent pixels only, the opaque ones being drawn
 // already.
 @fragment
-fn transparent(in: VertexOutput) -> @location(0) vec4<f32> {
+fn transparent(in: VertexOutput) -> FragmentOutput {
     let color = textureSample(image, image_sampler, in.uv);
     if color.a >= OPAQUE_ALPHA || color.a < VISIBLE_ALPHA {
         discard;
     }
-    return color;
+    return FragmentOutput(color, buffer_depth(in.depth));
 }
