@@ -86,6 +86,8 @@ An `Image` is read from a PNG file by the `ImageLoader`, which `Assets::new` reg
 
 Every PNG colour type and bit depth is read: palettes, grey and transparency are expanded to red, green, blue and alpha, and 16-bit samples are reduced to 8 bits. The colours stay as the file gives them, in sRGB, and the alpha is not premultiplied. An animated PNG gives its default image, the one shown by viewers that do not animate.
 
+The other kinds of assets are added by the crates that use them, with the traits of section 7: the animations (see [`anim.md`](anim.md)) and the sounds (see [`audio.md`](audio.md)), whose loaders the engine registers.
+
 ## 7. Add a kind of asset
 
 A crate adds a kind of asset with two traits: `Asset`, a marker implemented by hand on the type of the asset, and `AssetLoader`, which reads the asset from the bytes of a file. It then registers its loader:
