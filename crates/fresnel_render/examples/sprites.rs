@@ -4,6 +4,7 @@
 //! `cargo run -p fresnel_render --example sprites`, as described in
 //! `docs/engine/procedures/render.md`, then:
 //!
+//! - the floor never hides the character, which stands on it, wherever it walks;
 //! - resize the window: the reference resolution stays fitted, and the other dimension shows
 //!   more of the floor;
 //! - edit `tile.png` or `character.png`, in the folder the example prints: the sprites are drawn
@@ -23,7 +24,7 @@ use fresnel_ecs::World;
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::{IsoProjection, Vec2, WorldPos};
 use fresnel_platform::{Event, Key, Platform, WindowConfig};
-use fresnel_render::{Camera, Placement, RenderConfig, Renderer, Sprite};
+use fresnel_render::{Camera, Orientation, Placement, RenderConfig, Renderer, Sprite};
 
 // The sizes are `u16` and `i16`, which convert to `f32` exactly.
 const WINDOW_WIDTH: u32 = 1280;
@@ -91,13 +92,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     world.spawn(Camera::new(WorldPos::new(centre, centre, 0.0)));
     for x in 0..FLOOR_TILES {
         for y in 0..FLOOR_TILES {
-            world.spawn(Sprite::new(
-                tile,
-                Placement::grid(i32::from(x), i32::from(y), 0),
-            ));
+            world.spawn(
+                Sprite::new(tile, Placement::grid(i32::from(x), i32::from(y), 0))
+                    .with_orientation(Orientation::Flat),
+            );
         }
     }
-    // The tiles are drawn centred on their tile; the character stands on its feet.
+    // The tiles lie on the ground, centred on their tile; the character stands on its feet, the
+    // lowest point of its image.
     let character = world.spawn(
         Sprite::new(character_image, WorldPos::new(centre, centre, 0.0))
             .with_anchor(Vec2::new(0.5, 1.0)),

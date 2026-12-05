@@ -51,6 +51,6 @@ pub mod prelude {
     };
     pub use crate::math::{IsoProjection, Vec2, Vec3, WorldPos};
     pub use crate::platform::{GamepadAxis, GamepadButton, Key, MouseButton};
-    pub use crate::render::{Camera, Placement, Sprite};
+    pub use crate::render::{Camera, Orientation, Placement, Sprite};
     pub use crate::{Actions, App, AppConfig, Exit, Position, Setup, Time};
 }

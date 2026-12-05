@@ -6,8 +6,16 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use fresnel_ecs::Entity;
 
+use crate::Orientation;
+
+/// How far a sprite is moved towards the camera, in tiles, to break a tie: once if it is upright,
+/// and once for each sprite of the same depth and orientation before it in the order of the
+/// frame. A small fraction of a pixel, between a tenth and a hundredth for the usual sizes of
+/// tiles, which the depth buffer still tells apart around the camera (see `sprite.wgsl`).
+const TIE_DEPTH_TILES: f32 = 1.0e-3;
+
 /// A sprite as the shader reads it from the instance buffer: the rectangle it covers on the
-/// screen, in reference pixels, and its depth in the depth buffer.
+/// screen, in reference pixels, and the depth of its pixels.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct SpriteInstance {
@@ -15,17 +23,21 @@ pub(crate) struct SpriteInstance {
     pub(crate) origin: [f32; 2],
     /// The size of the image on the screen.
     pub(crate) size: [f32; 2],
-    /// The depth of the sprite in the depth buffer, from `0.0` at the back towards `1.0` at the
-    /// front: its rank in the frame, not a distance. Set by [`SpriteBatches::build`].
-    pub(crate) depth: f32,
+    /// The depth of the pixels of the sprite, which grows towards the camera, in tiles, measured
+    /// from the depth of the camera: the depth of the top edge of the image, then how much it
+    /// grows from one reference pixel to the one below it on the screen.
+    pub(crate) depth: [f32; 2],
 }
 
 /// A sprite to draw this frame, before sorting.
 #[derive(Clone, Copy, Debug)]
 struct DrawItem {
-    /// The depth of the world position of the sprite: of two sprites on the same pixel, the
-    /// one with the greater depth is in front.
+    /// The depth of the world position of the sprite, which orders the sprites from the back to
+    /// the front.
     depth: f32,
+    /// How the sprite stands in the world: of two sprites of equal depth, the upright one is in
+    /// front.
+    orientation: Orientation,
     /// The index of the handle of the image, which names its texture.
     texture: u32,
     /// The entity of the sprite, which tells apart the sprites of equal depth and image.
@@ -44,15 +56,23 @@ pub(crate) struct Batch {
 
 /// The sprites of a frame, grouped into batches for the two passes that draw them.
 ///
-/// The sprites of a frame are in one total order, from the back to the front: by depth, then by
-/// image, then by entity. Each sprite has its rank in that order as its depth in the depth
-/// buffer, so that no two sprites share a depth, and both passes put them in the same order:
+/// The sprites of a frame are in one total order, from the back to the front: by the depth of
+/// their world position, then flat before upright, then by image, then by entity. Each pixel of
+/// a sprite has its own depth, from the world position and the orientation of the sprite (see
+/// [`Orientation`]), and both passes compare these depths:
 ///
 /// - The opaque pass draws the opaque pixels of every sprite. The depth buffer puts them in
 ///   front of each other, so the sprites are only grouped by texture, one batch per texture.
 /// - The transparency pass then draws the semi-transparent pixels of every sprite, blended over
 ///   what is behind them. The depth buffer cannot order them, so the sprites are drawn back to
 ///   front.
+///
+/// Two upright sprites of the same depth lie on the same plane, as do two flat sprites at the
+/// same position: their pixels would have the same depth, and each pass would order them its
+/// own way. Each of them is moved towards the camera by [`TIE_DEPTH_TILES`] for each sprite of
+/// the same depth and orientation before it in the order of the frame, so that both passes
+/// follow that order. An upright sprite is also moved once, so that it is in front of the floor
+/// it stands on, on the row of its anchor.
 ///
 /// The instance buffer holds the sprites twice: in the order of the transparency pass, then in
 /// the order of the opaque pass.
@@ -81,35 +101,44 @@ impl SpriteBatches {
     pub(crate) fn push(
         &mut self,
         depth: f32,
+        orientation: Orientation,
         texture: u32,
         entity: Entity,
         instance: SpriteInstance,
     ) {
         self.items.push(DrawItem {
             depth,
+            orientation,
             texture,
             entity,
             instance,
         });
     }
 
-    /// Sets the depth of each sprite in the depth buffer, then orders and groups the sprites for
+    /// Breaks the ties between the depths of the sprites, then orders and groups the sprites for
     /// the transparency pass and for the opaque pass.
     ///
-    /// The sprites are ordered from the back to the front by depth, then by texture index, then
-    /// by entity: of two sprites of equal depth, the one of the greater texture index is in
-    /// front, in both passes. A non-finite depth only moves its own sprite to the back or to the
-    /// front.
+    /// The sprites are ordered from the back to the front by depth, then flat before upright,
+    /// then by texture index, then by entity: of two sprites of equal depth and orientation, the
+    /// one of the greater texture index is in front, in both passes. A non-finite depth only
+    /// moves its own sprite to the back or to the front of the transparency pass.
     pub(crate) fn build(&mut self) {
         self.items.sort_unstable_by(|a, b| {
             a.depth
                 .total_cmp(&b.depth)
+                .then(a.orientation.cmp(&b.orientation))
                 .then(a.texture.cmp(&b.texture))
                 .then(a.entity.cmp(&b.entity))
         });
-        let count = self.items.len();
-        for (rank, item) in self.items.iter_mut().enumerate() {
-            item.instance.depth = buffer_depth(rank, count);
+        for run in self.items.chunk_by_mut(|a, b| {
+            a.depth.total_cmp(&b.depth).is_eq() && a.orientation == b.orientation
+        }) {
+            let upright = u16::from(run[0].orientation == Orientation::Upright);
+            let mut steps = f32::from(upright);
+            for item in run {
+                item.instance.depth[0] += steps * TIE_DEPTH_TILES;
+                steps += 1.0;
+            }
         }
         Self::append(&self.items, &mut self.instances, &mut self.transparent);
 
@@ -154,20 +183,6 @@ fn instance_index(count: usize) -> u32 {
     u32::try_from(count).expect("fewer than 2^32 sprites per frame")
 }
 
-/// The depth in the depth buffer of the sprite of rank `rank`, from the back, among the `count`
-/// sprites of a frame.
-///
-/// The depth of a world position has no bounds, can be negative or not finite: the depth buffer
-/// holds the order of the sprites instead, which keeps them apart whatever their depths. The
-/// ranks give distinct depths up to 2^24 sprites per frame, the precision of an `f32`.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "exact up to 2^24 sprites per frame, far more than a frame draws"
-)]
-fn buffer_depth(rank: usize, count: usize) -> f32 {
-    rank as f32 / count as f32
-}
-
 #[cfg(test)]
 mod tests {
     use fresnel_ecs::World;
@@ -180,7 +195,7 @@ mod tests {
         SpriteInstance {
             origin: [x, 0.0],
             size: [1.0, 1.0],
-            depth: 0.0,
+            depth: [0.0, 0.0],
         }
     }
 
@@ -192,12 +207,22 @@ mod tests {
             .collect()
     }
 
-    /// Builds the batches of sprites given as `(depth, texture, x)`, `x` naming each sprite. The
-    /// entities of the sprites are in the order of `items`.
+    /// Builds the batches of flat sprites given as `(depth, texture, x)`, `x` naming each
+    /// sprite. The entities of the sprites are in the order of `items`.
     fn build(items: &[(f32, u32, f32)]) -> SpriteBatches {
+        let items: Vec<_> = items
+            .iter()
+            .map(|&(depth, texture, x)| (depth, Orientation::Flat, texture, x))
+            .collect();
+        build_oriented(&items)
+    }
+
+    /// Builds the batches of sprites given as `(depth, orientation, texture, x)`, `x` naming each
+    /// sprite. The entities of the sprites are in the order of `items`.
+    fn build_oriented(items: &[(f32, Orientation, u32, f32)]) -> SpriteBatches {
         let mut batches = SpriteBatches::default();
-        for (&(depth, texture, x), entity) in items.iter().zip(entities(items.len())) {
-            batches.push(depth, texture, entity, instance(x));
+        for (&(depth, orientation, texture, x), entity) in items.iter().zip(entities(items.len())) {
+            batches.push(depth, orientation, texture, entity, instance(x));
         }
         batches.build();
         batches
@@ -220,13 +245,13 @@ mod tests {
             .collect()
     }
 
-    /// The depths in the depth buffer of the sprites drawn by `batches`, by their `x`.
-    fn depths(sprites: &SpriteBatches, batches: &[Batch]) -> Vec<(f32, f32)> {
-        let mut depths: Vec<(f32, f32)> = drawn_instances(sprites, batches)
-            .map(|instance| (instance.origin[0], instance.depth))
+    /// How far each sprite drawn by `batches` was moved towards the camera, in ties, by its `x`.
+    fn ties(sprites: &SpriteBatches, batches: &[Batch]) -> Vec<(f32, f32)> {
+        let mut ties: Vec<(f32, f32)> = drawn_instances(sprites, batches)
+            .map(|instance| (instance.origin[0], instance.depth[0] / TIE_DEPTH_TILES))
             .collect();
-        depths.sort_by(|a, b| a.0.total_cmp(&b.0));
-        depths
+        ties.sort_by(|a, b| a.0.total_cmp(&b.0));
+        ties
     }
 
     fn batch(texture: u32, instances: Range<u32>) -> Batch {
@@ -234,35 +259,48 @@ mod tests {
     }
 
     #[test]
-    fn depth_is_the_rank_from_the_back_to_the_front() {
-        let sprites = build(&[(3.0, 0, 3.0), (-1.0, 0, -1.0), (2.0, 0, 2.0), (0.0, 0, 0.0)]);
-        let depths: Vec<f32> = drawn_instances(&sprites, sprites.transparent())
-            .map(|instance| instance.depth)
-            .collect();
-        assert_eq!(depths, [0.0, 0.25, 0.5, 0.75]);
+    fn sprites_of_distinct_depths_keep_their_depth() {
+        let sprites = build(&[(3.0, 0, 3.0), (-1.0, 0, -1.0), (2.0, 1, 2.0), (0.0, 0, 0.0)]);
+        for (_, ties) in ties(&sprites, sprites.transparent()) {
+            assert_eq!(ties, 0.0);
+        }
     }
 
     #[test]
-    fn every_sprite_has_a_distinct_depth_shared_by_both_passes() {
+    fn sprites_of_equal_depth_and_orientation_are_moved_apart_in_their_order() {
         let sprites = build(&[
             (1.0, 2, 0.0),
             (1.0, 1, 1.0),
             (1.0, 2, 2.0),
             (0.0, 1, 3.0),
             (1.0, 1, 4.0),
-            (1.0e5, 2, 5.0),
         ]);
-        let transparent = depths(&sprites, sprites.transparent());
-        assert_eq!(transparent, depths(&sprites, sprites.opaque()));
-        let mut distinct: Vec<f32> = transparent.iter().map(|&(_, depth)| depth).collect();
-        distinct.sort_by(f32::total_cmp);
-        distinct.dedup();
-        assert_eq!(distinct.len(), transparent.len());
-        // The transparency pass draws them in the order of their depths in the depth buffer.
-        let ranks: Vec<f32> = drawn_instances(&sprites, sprites.transparent())
-            .map(|instance| instance.depth)
-            .collect();
-        assert!(ranks.is_sorted_by(|a, b| a < b));
+        // In the order of the frame: 3.0 alone, then 1.0, 4.0, 0.0 and 2.0 at the depth 1.0.
+        assert_eq!(
+            drawn(&sprites, sprites.transparent()),
+            [3.0, 1.0, 4.0, 0.0, 2.0]
+        );
+        let transparent = ties(&sprites, sprites.transparent());
+        assert_eq!(
+            transparent,
+            [(0.0, 2.0), (1.0, 0.0), (2.0, 3.0), (3.0, 0.0), (4.0, 1.0)]
+        );
+        assert_eq!(transparent, ties(&sprites, sprites.opaque()));
+    }
+
+    #[test]
+    fn upright_sprite_is_in_front_of_a_flat_one_of_equal_depth() {
+        // The flat sprite is behind the upright ones, even with a greater image.
+        let sprites = build_oriented(&[
+            (1.0, Orientation::Upright, 0, 0.0),
+            (1.0, Orientation::Flat, 1, 1.0),
+            (1.0, Orientation::Upright, 1, 2.0),
+        ]);
+        assert_eq!(drawn(&sprites, sprites.transparent()), [1.0, 0.0, 2.0]);
+        assert_eq!(
+            ties(&sprites, sprites.transparent()),
+            [(0.0, 1.0), (1.0, 0.0), (2.0, 2.0)]
+        );
     }
 
     #[test]
@@ -283,7 +321,7 @@ mod tests {
                 ordered.reverse();
             }
             for (texture, entity, x) in ordered {
-                sprites.push(1.0, texture, entity, instance(x));
+                sprites.push(1.0, Orientation::Upright, texture, entity, instance(x));
             }
             sprites.build();
             assert_eq!(drawn(&sprites, sprites.transparent()), [3.0, 1.0, 2.0, 0.0]);
@@ -305,10 +343,6 @@ mod tests {
             items.insert(2, (depth, 0, 9.0));
             let sprites = build(&items);
             assert_eq!(drawn(&sprites, sprites.transparent()), order);
-            let ranks: Vec<f32> = drawn_instances(&sprites, sprites.transparent())
-                .map(|instance| instance.depth)
-                .collect();
-            assert!(ranks.is_sorted_by(|a, b| a < b));
         }
     }
 
@@ -363,7 +397,7 @@ mod tests {
     fn clear_forgets_the_previous_frame() {
         let mut sprites = build(&[(0.0, 0, 0.0), (1.0, 1, 1.0)]);
         sprites.clear();
-        sprites.push(0.0, 4, entities(1)[0], instance(9.0));
+        sprites.push(0.0, Orientation::Flat, 4, entities(1)[0], instance(9.0));
         sprites.build();
         assert_eq!(sprites.instances(), [instance(9.0), instance(9.0)]);
         assert_eq!(sprites.transparent(), [batch(4, 0..1)]);
@@ -380,6 +414,6 @@ mod tests {
 
     #[test]
     fn instance_matches_the_layout_of_the_shader() {
-        assert_eq!(size_of::<SpriteInstance>(), 20);
+        assert_eq!(size_of::<SpriteInstance>(), 24);
     }
 }
