@@ -29,6 +29,7 @@ use crate::handle::Handle;
 use crate::hot_reload::HotReload;
 use crate::image::ImageLoader;
 use crate::loader::{AnyAsset, Asset, AssetLoader, ErasedLoader, LoadError};
+use crate::serialise::{ReadScope, WriteScope};
 
 /// Name of the loader thread, in Tracy and in the panic messages.
 const LOADER_THREAD_NAME: &str = "assets";
@@ -216,12 +217,28 @@ impl Assets {
     /// Panics if 2³² different assets were already asked for.
     pub fn load<T: Asset>(&mut self, path: impl AsRef<Path>) -> Handle<T> {
         let path = path.as_ref();
-        let type_id = TypeId::of::<T>();
-        let key = (type_id, path.to_path_buf());
+        let key = (TypeId::of::<T>(), path.to_path_buf());
         if let Some(&index) = self.handles.get(&key) {
             return Handle::new(index);
         }
-        let index = u32::try_from(self.entries.len()).expect("fewer than 2³² assets");
+        let index = self.next_index();
+        self.start(key.0, key.1.clone());
+        self.handles.insert(key, index);
+        Handle::new(index)
+    }
+
+    /// The index the next asset asked for gets.
+    ///
+    /// # Panics
+    ///
+    /// Panics if 2³² different assets were already asked for.
+    fn next_index(&self) -> u32 {
+        u32::try_from(self.entries.len()).expect("fewer than 2³² assets")
+    }
+
+    /// Starts loading the file at `path` as a new asset of the type `type_id`, at the next index.
+    fn start(&mut self, type_id: TypeId, path: PathBuf) {
+        let index = self.next_index();
         let extension = path
             .extension()
             .and_then(OsStr::to_str)
@@ -230,19 +247,17 @@ impl Assets {
         let loader = self.loaders.get(&(type_id, extension.clone())).cloned();
         #[cfg(feature = "hot_reload")]
         if let Some(hot_reload) = &mut self.hot_reload {
-            hot_reload.add(index, path, loader.clone());
+            hot_reload.add(index, &path, loader.clone());
         }
         let entry = if let Some(loader) = loader {
-            self.request(index, path, loader, false)
+            self.request(index, &path, loader, false)
         } else {
             let error = LoadError::NoLoader { extension };
-            log_failure(path, &error);
+            log_failure(&path, &error);
             Entry::Failed(error)
         };
         self.entries.push(entry);
-        self.paths.push(key.1.clone());
-        self.handles.insert(key, index);
-        Handle::new(index)
+        self.paths.push(path);
     }
 
     /// Sends a file to the loader thread, and returns the state of its asset.
@@ -408,6 +423,58 @@ impl Assets {
             .expect("the handle was made by this `Assets`")
     }
 
+    /// Runs `write`, in which each [`Handle`] made by this `Assets` that a format of the ECS writes
+    /// is written as the path of its asset, relative to the root folder.
+    ///
+    /// A handle is an index, only meaningful for the `Assets` that made it: a component or a
+    /// resource that holds one is written to a format of the ECS within `writing`, which the
+    /// scenes do when they save a world.
+    ///
+    /// ```no_run
+    /// # use fresnel_assets::Assets;
+    /// # use fresnel_ecs::World;
+    /// # fn save(assets: &Assets, world: &World) {
+    /// let text = assets.writing(|| world.to_text());
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if an `Assets` is already writing or reading its handles on the current thread.
+    pub fn writing<R>(&self, write: impl FnOnce() -> R) -> R {
+        let _scope = WriteScope::new(&self.paths);
+        write()
+    }
+
+    /// Runs `read`, in which each [`Handle`] that a format of the ECS reads is read from the path of
+    /// its asset, and loaded through this `Assets`, as [`load`](Self::load) does.
+    ///
+    /// The assets read are loaded even if the read fails afterwards. The scenes read their files
+    /// within `reading`.
+    ///
+    /// ```no_run
+    /// # use fresnel_assets::Assets;
+    /// # use fresnel_ecs::{TypeRegistry, World};
+    /// # fn spawn(assets: &mut Assets, world: &mut World, text: &str, types: &TypeRegistry) {
+    /// let entities = assets.reading(|| world.read_text(text, types));
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if an `Assets` is already writing or reading its handles on the current thread, or
+    /// if 2³² different assets were already asked for.
+    pub fn reading<R>(&mut self, read: impl FnOnce() -> R) -> R {
+        let first = self.next_index();
+        let scope = Reading {
+            scope: ReadScope::new(&mut self.handles, first),
+            assets: self,
+        };
+        let result = read();
+        drop(scope);
+        result
+    }
+
     fn entry<T>(&self, handle: Handle<T>) -> &Entry {
         self.entries
             .get(handle.index() as usize)
@@ -416,6 +483,23 @@ impl Assets {
 }
 
 impl Resource for Assets {}
+
+/// Gives an `Assets` back its handles when it stops reading them, even if the read panics, and
+/// starts loading the assets asked for meanwhile.
+struct Reading<'a> {
+    scope: ReadScope,
+    assets: &'a mut Assets,
+}
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        let (handles, asked) = self.scope.leave();
+        self.assets.handles = handles;
+        for (type_id, path) in asked {
+            self.assets.start(type_id, path);
+        }
+    }
+}
 
 impl Drop for Assets {
     fn drop(&mut self) {

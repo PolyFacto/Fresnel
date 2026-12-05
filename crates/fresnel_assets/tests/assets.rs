@@ -1,8 +1,10 @@
-//! Tests of the loading of assets: handles, states, failures and kinds added by other crates.
+//! Tests of the loading of assets: handles, states, failures, kinds added by other crates, and
+//! handles written to and read from the formats of the ECS.
 
 mod common;
 
 use std::io::ErrorKind;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::str::Utf8Error;
 use std::sync::Arc;
@@ -12,7 +14,9 @@ use std::time::{Duration, Instant};
 use fresnel_assets::{
     Asset, AssetConfig, AssetLoader, Assets, Handle, Image, LoadError, LoadState,
 };
+use fresnel_ecs::{Component, SerialiseMode, TypeRegistry, World};
 use fresnel_jobs::{JobConfig, JobSystem};
+use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
 use common::encode_rgba;
@@ -106,6 +110,33 @@ impl AssetLoader for PanickingLoader {
 #[derive(Clone, Copy)]
 struct Sprite {
     image: Handle<Image>,
+}
+
+/// A component of a game that refers to assets of two kinds, written to the formats of the ECS.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+struct Look {
+    image: Handle<Image>,
+    dialogue: Handle<Dialogue>,
+}
+
+impl Component for Look {
+    const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("look");
+}
+
+fn look_types() -> TypeRegistry {
+    let mut types = TypeRegistry::new();
+    types.register_component::<Look>();
+    types
+}
+
+/// The `Look` of each entity of `world`, in the order of the entities.
+fn looks(world: &mut World) -> Vec<Look> {
+    let mut looks: Vec<(u32, Look)> = world
+        .query::<(fresnel_ecs::Entity, &Look)>()
+        .map(|(entity, look)| (entity.index(), *look))
+        .collect();
+    looks.sort_by_key(|(index, _)| *index);
+    looks.into_iter().map(|(_, look)| look).collect()
 }
 
 #[test]
@@ -336,4 +367,172 @@ fn without_the_feature_nothing_is_reloaded() {
     assert_eq!(fixture.wait(hero), LoadState::Loaded);
     assert!(!fixture.assets.hot_reload());
     assert_eq!(fixture.assets.reloaded::<Image>().count(), 0);
+}
+
+#[test]
+fn handles_are_written_as_the_paths_of_their_assets() {
+    let mut fixture = Fixture::new(1);
+    fixture.assets.register_loader(DialogueLoader);
+    let look = Look {
+        image: fixture.assets.load("sprites/hero.png"),
+        dialogue: fixture.assets.load("talk/hello.dlg"),
+    };
+    let mut world = World::new();
+    world.spawn(look);
+
+    let text = fixture.assets.writing(|| world.to_text()).unwrap();
+    assert!(text.contains(r#"image: "sprites/hero.png""#), "{text}");
+    assert!(text.contains(r#"dialogue: "talk/hello.dlg""#), "{text}");
+
+    let mut copy = World::new();
+    fixture
+        .assets
+        .reading(|| copy.read_text(&text, &look_types()))
+        .unwrap();
+    assert_eq!(
+        looks(&mut copy),
+        [look],
+        "the same paths give the same handles"
+    );
+}
+
+#[test]
+fn handles_go_through_the_binary_format() {
+    let mut fixture = Fixture::new(1);
+    fixture.assets.register_loader(DialogueLoader);
+    let look = Look {
+        image: fixture.assets.load("hero.png"),
+        dialogue: fixture.assets.load("hello.dlg"),
+    };
+    let mut world = World::new();
+    world.spawn(look);
+
+    let bytes = fixture.assets.writing(|| world.to_binary()).unwrap();
+    let mut copy = World::new();
+    fixture
+        .assets
+        .reading(|| copy.read_binary(&bytes, &look_types()))
+        .unwrap();
+    assert_eq!(looks(&mut copy), [look]);
+}
+
+#[test]
+fn reading_a_path_loads_its_asset() {
+    let mut fixture = Fixture::new(2);
+    fixture.assets.register_loader(DialogueLoader);
+    fixture.write("hero.png", &encode_rgba(1, 1, &RED));
+    fixture.write("hello.dlg", b"hello\nworld");
+    let text = r#"(
+        entities: {
+            0: { "look": (image: "hero.png", dialogue: "hello.dlg") },
+            1: { "look": (image: "hero.png", dialogue: "hero.png") },
+        },
+    )"#;
+
+    let mut world = World::new();
+    fixture
+        .assets
+        .reading(|| world.read_text(text, &look_types()))
+        .unwrap();
+    let [first, second] = looks(&mut world)[..] else {
+        panic!("two entities are read");
+    };
+
+    assert_eq!(
+        first.image, second.image,
+        "a path read twice is asked for once"
+    );
+    assert_eq!(first.image, fixture.assets.load::<Image>("hero.png"));
+    assert_eq!(first.dialogue, fixture.assets.load::<Dialogue>("hello.dlg"));
+    assert_eq!(fixture.wait(first.image), LoadState::Loaded);
+    assert_eq!(fixture.wait(first.dialogue), LoadState::Loaded);
+    assert_eq!(
+        fixture.assets.get(first.dialogue).unwrap().lines,
+        ["hello", "world"]
+    );
+    // The same path as another type of asset is another asset, with no loader for it here.
+    assert_ne!(second.dialogue.index(), first.image.index());
+    assert_eq!(fixture.wait(second.dialogue), LoadState::Failed);
+}
+
+#[test]
+fn handles_are_only_written_and_read_by_an_assets() {
+    let mut fixture = Fixture::new(1);
+    let look = Look {
+        image: fixture.assets.load("hero.png"),
+        dialogue: fixture.assets.load("hello.dlg"),
+    };
+    let mut world = World::new();
+    world.spawn(look);
+
+    let error = world.to_text().unwrap_err();
+    assert!(error.to_string().contains("Assets::writing"), "{error}");
+    let text = fixture.assets.writing(|| world.to_text()).unwrap();
+    let error = World::new().read_text(&text, &look_types()).unwrap_err();
+    assert!(error.to_string().contains("Assets::reading"), "{error}");
+}
+
+#[test]
+fn a_handle_of_another_assets_is_not_written() {
+    let mut fixture = Fixture::new(1);
+    let other = Fixture::new(1);
+    let mut world = World::new();
+    world.spawn(Look {
+        image: fixture.assets.load("hero.png"),
+        dialogue: fixture.assets.load("hello.dlg"),
+    });
+
+    let error = other.assets.writing(|| world.to_text()).unwrap_err();
+    assert!(error.to_string().contains("no asset"), "{error}");
+}
+
+#[test]
+fn a_read_that_panics_keeps_the_handles() {
+    let mut fixture = Fixture::new(1);
+    fixture.write("hero.png", &encode_rgba(1, 1, &RED));
+    let first = fixture.assets.load::<Image>("first.png");
+    let text = r#"(entities: { 0: { "look": (image: "hero.png", dialogue: "hello.dlg") } })"#;
+
+    let mut world = World::new();
+    let read = panic::catch_unwind(AssertUnwindSafe(|| {
+        fixture.assets.reading(|| {
+            world.read_text(text, &look_types()).unwrap();
+            panic!("the read panics");
+        });
+    }));
+    assert!(read.is_err());
+
+    assert_eq!(fixture.assets.load::<Image>("first.png"), first);
+    let [look] = looks(&mut world)[..] else {
+        panic!("the entity is read before the panic");
+    };
+    assert_eq!(fixture.assets.load::<Image>("hero.png"), look.image);
+    assert_eq!(fixture.wait(look.image), LoadState::Loaded);
+}
+
+#[test]
+fn an_assets_reads_alone_on_its_thread() {
+    let mut fixture = Fixture::new(1);
+    let other = Fixture::new(1);
+    let hero = fixture.assets.load::<Image>("hero.png");
+
+    let nested = panic::catch_unwind(AssertUnwindSafe(|| {
+        other.assets.writing(|| fixture.assets.reading(|| ()));
+    }));
+    assert!(nested.is_err());
+
+    assert_eq!(
+        fixture.assets.load::<Image>("hero.png"),
+        hero,
+        "the handles are kept"
+    );
+    let mut world = World::new();
+    world.spawn(Look {
+        image: hero,
+        dialogue: fixture.assets.load("hello.dlg"),
+    });
+    assert!(
+        fixture.assets.writing(|| world.to_text()).is_ok(),
+        "the thread writes again once the panic is over"
+    );
 }
