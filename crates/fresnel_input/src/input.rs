@@ -232,6 +232,13 @@ impl Input {
         &self.tick
     }
 
+    /// The state of the actions in the last sample of a tick, as [`Input::sample_tick`] returned
+    /// it, for the simulation to read it again without sampling.
+    #[must_use]
+    pub fn tick(&self) -> &ActionState {
+        &self.tick
+    }
+
     /// Updates every action from the state of the devices, after the bindings changed.
     fn refresh(&mut self) {
         self.update_buttons();

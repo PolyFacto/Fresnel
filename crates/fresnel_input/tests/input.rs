@@ -183,6 +183,18 @@ fn a_press_between_two_ticks_is_never_lost() {
 }
 
 #[test]
+fn tick_reads_the_last_sample_again() {
+    let (mut input, jump) = input_with_jump();
+    input.update(&[press(Key::Space)]);
+    let sample = input.sample_tick().clone();
+
+    // The frame moves on, but no tick is sampled: the last sample stays as it was.
+    input.update(&[release(Key::Space)]);
+    assert_eq!(input.tick(), &sample);
+    assert!(input.tick().just_pressed(jump));
+}
+
+#[test]
 fn only_the_first_tick_of_a_frame_sees_a_press() {
     let (mut input, jump) = input_with_jump();
     input.update(&[press(Key::Space)]);
