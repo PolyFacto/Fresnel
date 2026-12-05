@@ -19,7 +19,7 @@
 
 use fresnel_engine::math::ScreenPos;
 use fresnel_engine::prelude::*;
-use serde::{Deserialize, Serialize};
+use fresnel_engine::serde::{Deserialize, Serialize};
 
 /// Tiles of 128×64 reference pixels, and 64 pixels per unit of height, as in the images.
 const TILE_SIZE_PX: Vec2 = Vec2::new(128.0, 64.0);
@@ -38,14 +38,19 @@ const STEP_FRAMES: [u32; 2] = [0, 4];
 /// The point of a frame of the character placed on its position: the middle of its feet, 120
 /// pixels down the 128 of the frame. A foot that steps towards the screen goes below it.
 const FEET_ANCHOR: Vec2 = Vec2::new(0.5, 0.9375);
-/// The point of the images of the walls and of the sides of the crates placed on the position of
-/// their entity, which stands on the front corner of its tile: their bottom corner.
-const BOTTOM_ANCHOR: Vec2 = Vec2::new(0.5, 1.0);
+/// The point of the image of a wall, 192 pixels high, placed on the centre of its tile: the
+/// centre of its base, 32 pixels above its bottom corner. The pixels below it are behind the
+/// floor of its tile: the room has no floor tile under its walls and crates.
+const WALL_ANCHOR: Vec2 = Vec2::new(0.5, 160.0 / 192.0);
+/// The point of the image of the sides of a crate, 128 pixels high, placed on the centre of its
+/// tile: the centre of its base, 32 pixels above its bottom corner, as for the walls.
+const CRATE_SIDES_ANCHOR: Vec2 = Vec2::new(0.5, 96.0 / 128.0);
 /// sRGB colour of the background.
 const CLEAR_COLOR: [u8; 3] = [24, 28, 36];
 
 /// The character the player moves, written `"hero": ()` in a scene.
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(crate = "fresnel_engine::serde")]
 struct Hero;
 impl Component for Hero {
     const SNAPSHOT: SnapshotMode<Self> = SnapshotMode::CLONE;
@@ -55,14 +60,15 @@ impl Component for Hero {
 /// What an entity of the scene looks like, written `"look": Wall` in a scene: the demo gives it
 /// the sprite of its look once the scene is spawned.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(crate = "fresnel_engine::serde")]
 enum Look {
     /// The character, animated.
     Hero,
     /// A tile of the floor, lying on the ground.
     Floor,
-    /// A block of wall, one tile wide and two high, standing on the front corner of its tile.
+    /// A block of wall, one tile wide and two high.
     Wall,
-    /// The sides of a crate, standing on the front corner of its tile.
+    /// The sides of a crate, one tile wide and high.
     CrateSides,
     /// The top of a crate, lying on it, where the character stands.
     CrateLid,
@@ -72,12 +78,15 @@ impl Component for Look {
     const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("look");
 }
 
-/// What the sounds of the character last saw of it: the presentation, outside of the scene.
+/// What the sounds of the character saw of it at the previous frame: the presentation, outside
+/// of the scene.
 #[derive(Clone, Copy)]
 struct Footing {
-    /// Whether it stood on the ground at the previous frame.
-    on_ground: bool,
-    /// The frame of its animation shown at the previous frame.
+    /// Whether it was in the air (see [`is_airborne`]).
+    airborne: bool,
+    /// The animation it played.
+    animation: Handle<Animation>,
+    /// The frame of that animation it showed.
     frame: u32,
 }
 impl Component for Footing {}
@@ -259,8 +268,10 @@ fn dress_entities(world: &mut World) {
                 ))
                 .with_anchor(FEET_ANCHOR),
             Look::Floor => Sprite::new(art.floor, position).with_orientation(Orientation::Flat),
-            Look::Wall => Sprite::new(art.wall, position).with_anchor(BOTTOM_ANCHOR),
-            Look::CrateSides => Sprite::new(art.crate_sides, position).with_anchor(BOTTOM_ANCHOR),
+            Look::Wall => Sprite::new(art.wall, position).with_anchor(WALL_ANCHOR),
+            Look::CrateSides => {
+                Sprite::new(art.crate_sides, position).with_anchor(CRATE_SIDES_ANCHOR)
+            }
             Look::CrateLid => {
                 Sprite::new(art.crate_lid, position).with_orientation(Orientation::Flat)
             }
@@ -272,7 +283,8 @@ fn dress_entities(world: &mut World) {
             world.insert(
                 entity,
                 Footing {
-                    on_ground: true,
+                    airborne: false,
+                    animation: idle,
                     frame: 0,
                 },
             );
@@ -287,7 +299,7 @@ fn dress_entities(world: &mut World) {
 /// Plays the animation of what the character does, turned the way it walks.
 fn animate_hero(mut heroes: Query<(&mut Animator, &Velocity, &Gravity, &Hero)>, art: Res<Art>) {
     for (animator, velocity, gravity, _) in &mut heroes {
-        let animation = if !gravity.on_ground() {
+        let animation = if is_airborne(*gravity) {
             art.jump
         } else if velocity.0 == Vec2::ZERO {
             art.idle
@@ -299,7 +311,16 @@ fn animate_hero(mut heroes: Query<(&mut Animator, &Velocity, &Gravity, &Hero)>, 
     }
 }
 
+/// Whether the character is in the air: off the ground, and rising or falling. A character
+/// just spawned is off the ground until the next tick lands it, without moving: it stands.
+fn is_airborne(gravity: Gravity) -> bool {
+    !gravity.on_ground() && gravity.speed.abs() > 0.0
+}
+
 /// Plays the steps of the walk, the jumps and the landings of the character, on it.
+///
+/// It runs before the engine animates the sprites: it sees the frame the previous frame showed,
+/// and a step is heard one frame late at most.
 fn play_hero_sounds(
     mut heroes: Query<(Entity, &Animator, &Gravity, &mut Footing)>,
     mut audio: ResMut<Audio>,
@@ -307,17 +328,18 @@ fn play_hero_sounds(
     sounds: Res<Sounds>,
 ) {
     for (hero, animator, gravity, footing) in &mut heroes {
-        let on_ground = gravity.on_ground();
+        let airborne = is_airborne(*gravity);
+        let animation = animator.animation();
         let frame = animator.frame();
-        let sound = if on_ground && !footing.on_ground {
-            Some(sounds.land)
-        } else if !on_ground && footing.on_ground && gravity.speed > 0.0 {
+        let walking = !airborne && animation == art.walk;
+        // A walk that starts puts a foot down at once.
+        let stepped = footing.animation != animation
+            || (frame != footing.frame && STEP_FRAMES.contains(&frame));
+        let sound = if airborne && !footing.airborne && gravity.speed > 0.0 {
             Some(sounds.jump)
-        } else if on_ground
-            && animator.animation() == art.walk
-            && frame != footing.frame
-            && STEP_FRAMES.contains(&frame)
-        {
+        } else if !airborne && footing.airborne {
+            Some(sounds.land)
+        } else if walking && stepped {
             Some(sounds.step)
         } else {
             None
@@ -325,7 +347,11 @@ fn play_hero_sounds(
         if let Some(sound) = sound {
             audio.play(PlaySound::new(sound).on(hero));
         }
-        *footing = Footing { on_ground, frame };
+        *footing = Footing {
+            airborne,
+            animation,
+            frame,
+        };
     }
 }
 
