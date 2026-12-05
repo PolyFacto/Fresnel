@@ -76,6 +76,7 @@ The procedures of the engine, in `docs/engine/procedures/`:
 | [`input.md`](docs/engine/procedures/input.md)               | Declaring, binding or reading the actions of a game    |
 | [`assets.md`](docs/engine/procedures/assets.md)             | Loading or hot reloading assets, or adding a new kind  |
 | [`render.md`](docs/engine/procedures/render.md)             | Drawing sprites, placing the camera, choosing the GPU  |
+| [`anim.md`](docs/engine/procedures/anim.md)                 | Animating sprites, or writing an animation file        |
 | [`spatial.md`](docs/engine/procedures/spatial.md)           | Positioning entities, or finding what is near them     |
 | [`scene.md`](docs/engine/procedures/scene.md)               | Writing, spawning or saving scenes and groups          |
 | [`engine.md`](docs/engine/procedures/engine.md)             | Making a game with the engine, or running the demos    |

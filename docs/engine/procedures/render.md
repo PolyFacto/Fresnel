@@ -1,6 +1,6 @@
 # Render procedure
 
-This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing each frame, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
+This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, drawing each frame, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
 
 ## 1. Start the renderer
 
@@ -49,14 +49,29 @@ world.spawn(Sprite::new(hero, WorldPos::new(3.4, 2.7, 0.0)).with_anchor(Vec2::ne
 | Field         | Use                                                                                                                                     |
 |---------------|-----------------------------------------------------------------------------------------------------------------------------------------|
 | `image`       | The `Handle<Image>` drawn                                                                                                               |
+| `region`      | The part of the image drawn: `None`, the whole image, by default; or `Some(Region)`, a rectangle of it, such as a frame of a sprite sheet |
 | `placement`   | `Placement::Grid { x, y, z }`, the centre of the tile `(x, y)` at the height `z`, in whole tiles; or `Placement::Free(position)`, anywhere |
-| `anchor`      | The point of the image placed on the position, as a fraction of its size: the centre `(0.5, 0.5)` by default, the feet `(0.5, 1.0)`   |
+| `anchor`      | The point of the image, or of its region, placed on the position, as a fraction of its size: the centre `(0.5, 0.5)` by default, the feet `(0.5, 1.0)` |
 | `scale`       | How many reference pixels one pixel of the image covers. `1.0` by default, for images made for the reference resolution                |
 | `orientation` | `Orientation::Upright`, standing, such as a character or a wall, by default; or `Orientation::Flat`, lying on the ground, such as a floor (see section 8) |
 
-`Sprite::new` takes a `Placement`, or a `WorldPos` for a free position. `with_anchor`, `with_scale` and `with_orientation` change the anchor, the scale and the orientation.
+`Sprite::new` takes a `Placement`, or a `WorldPos` for a free position. `with_region`, `with_anchor`, `with_scale` and `with_orientation` change the region, the anchor, the scale and the orientation.
 
 The anchor of an upright sprite is the point where it stands on the ground: the feet of a character, the foot of a wall. Its pixels below the anchor are behind the floor under it, so the anchor of a character is the lowest point of its image.
+
+### A region of an image
+
+A sprite draws a rectangle of its image instead of the whole image with `with_region`. `Region::new(x, y, width, height)` gives the top left pixel of the rectangle, from the top left corner of the image, and its size, in pixels:
+
+```rust
+let sheet = assets.load::<Image>("sprites/hero_walk.png");
+// The third frame of a sheet of frames of 128×192 pixels, on its first row.
+world.spawn(Sprite::new(sheet, position).with_region(Region::new(256, 0, 128, 192)));
+```
+
+The sprite is then the size of the region, times its scale, and its anchor is a fraction of the region. The frames of an animation are regions of one sprite sheet: `fresnel_anim` sets the region of the sprite to the frame shown (see [`anim.md`](anim.md)).
+
+A region that holds no pixel, or does not lie inside the image, is not drawn, and the error is logged once per image. `Region::fits` says whether a region fits an image of a given size.
 
 The camera and the sprites are the presentation, written once per frame: snapshots leave them out (see [`ecs.md`](ecs.md)). The simulation keeps its own position, and the game copies it into the sprite, by a system of the frame schedule for example.
 
@@ -94,6 +109,7 @@ The camera, and the top left corner of each sprite, are rounded to whole pixels 
 The images are filtered: they stay smooth at any factor. They are drawn without mipmaps, so an image is made for the reference resolution, at the size it is drawn, rather than much larger.
 
 - **Edges.** Before an image is uploaded, each fully transparent pixel next to a visible one takes the mean colour of its visible neighbours, and stays transparent. The filtering mixes each pixel with its neighbours: without it, the colour of the transparent pixels, often black or white, would show as a fringe around the sprite.
+- **Regions.** The filtering of a region never reads the pixels around it: the shader keeps it half a pixel inside the edges of the region, so that the frames next to it in a sprite sheet do not bleed into it, at any scale. The edges are prepared over the whole image, though: a fully transparent pixel on the edge of a frame can take the colour of the visible pixel of the frame next to it, and show it faintly when it is filtered with the visible pixels of its own frame. Frames whose visible pixels stay one pixel away from the edges of their cell avoid it.
 - **Size.** An image wider or higher than the largest texture the GPU accepts, 16384 pixels on most of them, is not drawn, and the error is logged.
 - **Hot reload.** When `fresnel_assets` reloads an image (see [`assets.md`](assets.md)), the next `render` uploads it again, and its sprites are drawn in the new version, at its new size.
 
@@ -153,9 +169,9 @@ When profiling is enabled (see [`profile.md`](profile.md)), each call to `render
 cargo test -p fresnel_render
 ```
 
-What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the placements, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images and the shader, which `naga` validates.
+What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images and the shader, which `naga` validates.
 
-The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, and the reload of an image. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
+The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, and the reload of an image. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
 
 ```
 sudo apt-get install mesa-vulkan-drivers
