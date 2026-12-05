@@ -2,6 +2,28 @@
 
 All the versions of Fresnel, newest first. Their format is defined in [`version.md`](.github/conventions/version.md), and each entry is written by a release pull request, following [`release.md`](.github/procedures/release.md).
 
+## 0.3.0 - 2026-12-05
+
+### Breaking changes
+
+- scene: hold handles, sprites, animators and cameras in scenes (#80)
+- engine: add the scenes to the app and the phase 3 demo (#79)
+- debug: add debug drawing (#78)
+- physics: add heights, gravity and jumps (#77)
+- render: draw only the sprites in view (#75)
+- scene: add scenes loaded from files, with groups (#72)
+
+### Features
+
+- physics: add collisions on the ground plane (#76)
+- audio: add audio playback and mixing (#74)
+- anim: add sprite animation, with regions of images (#73)
+- spatial: add the spatial index and move the position into it (#70)
+
+### Documentation
+
+- engine: add PBR materials and post-processing volumes (#69)
+
 ## 0.2.0 - 2026-12-05
 
 ### Features
