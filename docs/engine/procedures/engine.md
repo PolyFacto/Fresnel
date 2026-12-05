@@ -67,13 +67,12 @@ The levels of a game are scenes, loaded from files (see [`scene.md`](scene.md)).
 ```rust
 App::new(config)
     .register_component::<Player>()
-    .register_component::<Look>()
     .setup(|setup| {
         setup.scenes.spawn(setup.assets.load::<Scene>("levels/forest.scene"));
     })
 ```
 
-- `register_component` and `register_resource` panic if the type is not serialised, or if another type is registered under its name. The engine registers its own serialised components: `position`, `include`, `collider`, `velocity`, `gravity` and `sensor`.
+- `register_component` and `register_resource` panic if the type is not serialised, or if another type is registered under its name. The engine registers its own serialised components: `position`, `include`, `collider`, `velocity`, `gravity`, `sensor`, `sprite`, `animator` and `camera`.
 - A serialised type implements the traits of `serde` (see [`ecs.md`](ecs.md)), which the engine re-exports, so that the game depends on `fresnel_engine` only. Its derives name the re-export:
 
   ```rust
@@ -88,9 +87,9 @@ App::new(config)
   ```
 
 - The game loop spawns each scene once its files are loaded, at the start of a frame (see section 6): the setup and the first frames do not see its entities yet.
-- Once the setup is done, a system spawns more scenes with `ResMut<Scenes>` and `ResMut<Assets>`. Despawning a scene and saving the world need the world itself: an exclusive system takes the `Scenes` out of the world with `remove_resource`, calls `despawn(world, id)` or `save(world)`, then inserts them back, or the game loop panics at the next frame.
-- `Sprite` and `Animator` hold the handles of their assets and are not serialised: a scene says what each entity looks like with a component of the game, such as `Look` above, and a system of the game gives it its sprite once the scene is spawned, as the `scene_walk` demo does (see section 10).
-- `app.scene_types()` gives the registered types, so that the tests of a game read its scene files without running it, with `World::read_text` (see [`ecs.md`](ecs.md)).
+- Once the setup is done, a system spawns more scenes with `ResMut<Scenes>` and `ResMut<Assets>`. Despawning a scene needs the world itself: an exclusive system takes the `Scenes` out of the world with `remove_resource`, calls `despawn(world, id)`, then inserts them back, or the game loop panics at the next frame. Saving the world only reads it: an exclusive system calls `save(world, assets)` with the `Scenes` and the `Assets` of the world (see [`scene.md`](scene.md)).
+- A scene gives each entity its `sprite`, and its `animator` when it is animated, their images and animations written as the paths of their files (see [`render.md`](render.md) and [`anim.md`](anim.md)), as the scenes of the `scene_walk` demo do (see section 10).
+- `app.scene_types()` gives the registered types, so that the tests of a game read its scene files without running it, with `World::read_text` (see [`ecs.md`](ecs.md)), within `Assets::reading`, which reads the handles of the sprites and the animators (see [`assets.md`](assets.md)).
 
 ## 4. Add systems
 
@@ -175,7 +174,7 @@ When profiling is enabled (see [`profile.md`](profile.md)), each frame of the ga
 cargo test -p fresnel_engine
 ```
 
-The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the physics that moves the bodies after the systems of the game, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, a scene loaded from its file with every component of the physics, whose bodies the game loop then moves, and a scene of an unknown type, which fails and leaves the world as it was, the debug drawing, hidden at first, shown by its action with the shapes of the physics where the frame draws them and the lines of the ticks, then forgotten at the next frame, and quitting.
+The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the physics that moves the bodies after the systems of the game, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, a scene loaded from its file with every component of the physics, whose bodies the game loop then moves, a scene of sprites, animators and cameras, loaded then saved, and a scene of an unknown type, which fails and leaves the world as it was, the debug drawing, hidden at first, shown by its action with the shapes of the physics where the frame draws them and the lines of the ticks, then forgotten at the next frame, and quitting.
 
 ## 10. Run the demos
 
@@ -188,7 +187,7 @@ examples/<demo>/
 └── assets/
 ```
 
-The CI builds them on every target, with the rest of the workspace, and runs their tests: those of a demo with scenes read its scene files. What only a real window, a real GPU and real devices show is checked by hand with them. Their log file is written to the `fresnel_<demo>` folder of the temporary folder of the system.
+The CI builds them on every target, with the rest of the workspace, and runs their tests: those of a demo with scenes read its scene files, and check that the images and the animations they name exist. What only a real window, a real GPU and real devices show is checked by hand with them. Their log file is written to the `fresnel_<demo>` folder of the temporary folder of the system.
 
 | Demo         | Shows                                                                                                                 | Run                       |
 |--------------|-----------------------------------------------------------------------------------------------------------------------|---------------------------|
@@ -197,4 +196,4 @@ The CI builds them on every target, with the rest of the workspace, and runs the
 
 In both demos, `WASD`, the arrows, the left stick or the D-pad move the character, in the direction they point on the screen, and `Escape`, the start button or the close button quits. In `grid_walk`, the character never leaves the floor.
 
-In `scene_walk`, `Space` or the south button of a gamepad jumps, onto the crates and the stacks of two crates too, and `F1` or the back button shows and hides the shapes of the physics, in the development builds. The room is the scene `levels/room.scene`, made of the groups of `groups/`: the floor, the walls and the crates. The walls and the crates stand on tiles without floor, and the crate at the bottom of a stack has no top, which would hide the bottom of their image (see [`render.md`](render.md)). The front edges of the room are walls without a sprite, which only the debug drawing shows. Steps, jumps and landings are heard on the character, which is the listener. With `cargo run -p scene_walk --features hot_reload`, editing a scene file spawns the room again, and editing an image or an animation shows it at once.
+In `scene_walk`, `Space` or the south button of a gamepad jumps, onto the crates and the stacks of two crates too, and `F1` or the back button shows and hides the shapes of the physics, in the development builds. The room is the scene `levels/room.scene`, made of the groups of `groups/`: the floor, the walls and the crates. Each entity of the scenes holds its sprite, and the character its animator. The walls and the crates stand on tiles without floor, and the crate at the bottom of a stack has no top, which would hide the bottom of their image (see [`render.md`](render.md)). The front edges of the room are walls without a sprite, which only the debug drawing shows. Steps, jumps and landings are heard on the character, which is the listener. With `cargo run -p scene_walk --features hot_reload`, editing a scene file spawns the room again, and editing an image or an animation shows it at once.

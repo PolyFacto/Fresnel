@@ -15,6 +15,7 @@ A level is a scene: a set of entities built by composition of components, and th
         0: {
             "health": (10),
             "position": (2.0, 3.0, 0.0),
+            "sprite": (image: "images/hero.png", anchor: (0.5, 1.0)),
         },
         1: {
             "target": (Some(0)),
@@ -27,6 +28,7 @@ A level is a scene: a set of entities built by composition of components, and th
 - An entity is named by a number, which only matters inside the file: a reference to another entity, such as `target` above, gives its number, or `None`.
 - `resources` can be left out, and so can `entities`.
 - A `position` is written as `(x, y, z)`, in tiles (see [`spatial.md`](spatial.md)).
+- A handle of an asset, such as the image of a `sprite` above, is written as the path of the asset, relative to the root folder of the assets, as an `include` is (see [`assets.md`](assets.md)). Spawning the scene loads it. How the sprites and the cameras are written is described in [`render.md`](render.md), and the animators in [`anim.md`](anim.md).
 
 The types the files are checked against are those registered when the scenes are made (see section 3): a type the registry does not know makes the scene fail when it spawns.
 
@@ -93,7 +95,15 @@ Without the feature, a scene changes only when it is spawned again.
 
 ## 5. Save the world as a scene
 
-`scenes.save(&world)` writes the world as a scene, in the same text format: every resource, and every entity, with its components, whose type is serialised. The entities spawned by code are saved too.
+`scenes.save(&world, &assets)` writes the world as a scene, in the same text format: every resource, and every entity, with its components, whose type is serialised. The entities spawned by code are saved too. Each handle is written as the path of its asset, in the `Assets` that made it, which `save` therefore takes. In a game made with `fresnel_engine`, both are resources of the world:
+
+```rust
+fn save_level(world: &World) -> Result<String, SerialiseError> {
+    let scenes = world.resource::<Scenes>().expect("the engine keeps the scenes in the world");
+    let assets = world.resource::<Assets>().expect("the engine keeps the assets in the world");
+    scenes.save(world, assets)
+}
+```
 
 The entities spawned by a group are left out: the entity that includes the group is saved with its `include`, and spawns the group again from its file when the scene is loaded. The changes made to the entities of a group are therefore not saved, and a reference to one of them, from a component or a resource, is saved as `None`. The text can be written to a `.scene` file, and loaded back as any other.
 
@@ -108,4 +118,4 @@ cargo test -p fresnel_scene
 cargo test -p fresnel_scene --features hot_reload
 ```
 
-The tests write their scene files into a temporary folder. They cover spawning a scene and its resources, groups included several times and inside other groups, the scenes that fail, despawning, and saving then loading back. With the `hot_reload` feature, the tests of the hot reload write the files again and wait for the watcher to report the changes.
+The tests write their scene files into a temporary folder. They cover spawning a scene and its resources, groups included several times and inside other groups, the handles of assets a scene holds, the scenes that fail, despawning, and saving then loading back. With the `hot_reload` feature, the tests of the hot reload write the files again and wait for the watcher to report the changes.

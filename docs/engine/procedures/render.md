@@ -1,6 +1,6 @@
 # Render procedure
 
-This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, drawing each frame and only the sprites in view, drawing lines over the sprites, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
+This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, writing sprites and cameras in scenes, drawing each frame and only the sprites in view, drawing lines over the sprites, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
 
 ## 1. Start the renderer
 
@@ -79,6 +79,23 @@ The sprite is then the size of the region, times its scale, and its anchor is a 
 A region that holds no pixel, or does not lie inside the image, is not drawn, and the error is logged once per image. `Region::fits` says whether a region fits an image of a given size.
 
 The camera and the sprites are the presentation, written once per frame: snapshots leave them out (see [`ecs.md`](ecs.md)). The simulation keeps its own position, the `Position`, which the game loop of `fresnel_engine` copies into the placement of the sprite each frame (see [`engine.md`](engine.md)).
+
+### Sprites and cameras in scenes
+
+A scene and a save hold the sprites under the name `sprite`, and the cameras under the name `camera` (see [`scene.md`](scene.md)). The image of a sprite is written as the path of its file, relative to the root folder of the assets (see [`assets.md`](assets.md)):
+
+```ron
+"sprite": (
+    image: "images/hero_idle.png",
+    region: Some((x: 0, y: 0, width: 96, height: 128)),
+    anchor: (0.5, 0.9375),
+),
+"camera": (position: (8.0, 8.0, 0.0)),
+```
+
+- Only the `image` of a sprite is needed: the fields left out take the values `Sprite::new` gives them, and the `placement` is the origin of the world, until the game loop copies the `Position` of the entity into it. A sprite of a scene is therefore placed by the `position` of its entity.
+- A `placement` is written `Grid(x: 3, y: 2, z: 0)` or `Free((3.4, 2.7, 0.0))`, an `orientation` `Upright` or `Flat`.
+- A save writes every field.
 
 ## 5. Draw each frame
 
@@ -208,7 +225,7 @@ When profiling is enabled (see [`profile.md`](profile.md)), each call to `render
 cargo test -p fresnel_render
 ```
 
-What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images, the projection, the colour and the ends not finite of the lines, and the shaders, which `naga` validates.
+What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the sprites and the cameras written to and read from the formats of the ECS, and the defaults of a sprite read with its image only, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images, the projection, the colour and the ends not finite of the lines, and the shaders, which `naga` validates.
 
 The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, the reload of an image, and the sprites in view: only the sprites of the entities of the index are drawn, a tall wall whose foot is below the screen is still drawn, unless the reach is shorter than the wall, and the index keeps the same sprites as a scan of every sprite, for many positions of the camera and sizes of the screen, and the lines: drawn over the sprites, their width and their ends, blended when semi-transparent, wider on a larger screen, and not drawn without a camera. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
 

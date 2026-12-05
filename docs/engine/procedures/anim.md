@@ -1,6 +1,6 @@
 # Animation procedure
 
-This document describes how the engine animates sprites, through the `fresnel_anim` crate (see [`overview.md`](../design/overview.md)). It covers drawing a sprite sheet, writing an animation file, playing an animation on an entity, switching it and turning the entity, when the engine plays the animations, their hot reload, how to see them in Tracy, and how to test the crate.
+This document describes how the engine animates sprites, through the `fresnel_anim` crate (see [`overview.md`](../design/overview.md)). It covers drawing a sprite sheet, writing an animation file, playing an animation on an entity, writing it in a scene, switching it and turning the entity, when the engine plays the animations, their hot reload, how to see them in Tracy, and how to test the crate.
 
 ## 1. Draw a sprite sheet
 
@@ -77,6 +77,18 @@ Until the animation and its sheet are loaded, its time does not run, and the spr
 
 The animator is part of the presentation, like the sprite: snapshots leave it out (see [`ecs.md`](ecs.md)).
 
+### In a scene
+
+A scene and a save hold the animator under the name `animator`, next to the sprite it plays on (see [`scene.md`](scene.md) and [`render.md`](render.md)). Its animation is written as the path of its file, relative to the root folder of the assets (see [`assets.md`](assets.md)):
+
+```ron
+"sprite": (image: "hero/standing.png", anchor: (0.5, 1.0)),
+"animator": (animation: "hero/idle.anim", speed: 1.0, facing: (0.0, 1.0)),
+```
+
+- The formats hold what the animator plays, its `animation`, its `speed` and its `facing`, and not where it is: an animator read plays its animation from its start.
+- `speed` and `facing` can be left out: they take the values `Animator::new` gives them.
+
 ## 4. Switch the animation and turn the entity
 
 A system switches the animation with `play`, from the tick schedule or from the frame schedule:
@@ -127,4 +139,4 @@ When profiling is enabled (see [`profile.md`](profile.md)), each frame shows an 
 cargo test -p fresnel_anim
 ```
 
-The tests need no window and no GPU. They read animation files, valid and not, and check the frame shown over time, in a loop and once, the region of each frame and direction, and the row chosen for each direction faced. Others write animation files and sheets to a temporary folder, load them through the assets, and play them on sprites: the frames shown over time, the direction kept when turning, switching to another animation, an animation played once that finishes, the speed, a sprite left as it is until its animation and sheet load, and an animation file reloaded with another sheet.
+The tests need no window and no GPU. They read animation files, valid and not, and check the frame shown over time, in a loop and once, the region of each frame and direction, and the row chosen for each direction faced. Others write animation files and sheets to a temporary folder, load them through the assets, and play them on sprites: the frames shown over time, the direction kept when turning, switching to another animation, an animation played once that finishes, the speed, a sprite left as it is until its animation and sheet load, an animation file reloaded with another sheet, and the animators written to and read from the formats of the ECS.
