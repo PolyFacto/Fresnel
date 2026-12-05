@@ -33,7 +33,7 @@ App::new(AppConfig::new("my_game", env!("CARGO_PKG_VERSION"), projection))
 | `render` | The renderer (see [`render.md`](render.md))   | The projection, 1920×1080 of reference, black, vsync |
 | `assets` | The assets (see [`assets.md`](assets.md))     | Read from `assets/`, relative to the working folder  |
 
-`run` starts the logs, the jobs, the window, the renderer and the assets, in this order. It returns an `AppError` if one of them cannot start, and panics if a step of the setup or a system panics.
+`run` starts the logs, the jobs, the window, the renderer and the assets, in this order. It returns an `AppError` if one of them cannot start, and writes it to the log file once the logs are started, and panics if a step of the setup or a system panics.
 
 ## 3. Set up the world
 
@@ -97,8 +97,8 @@ The frame is thus drawn up to one tick behind the simulation. A sprite without a
 
 Each frame, the game loop:
 
-1. reads the events of the window, and updates the actions;
-2. updates the assets (see [`assets.md`](assets.md));
+1. reads the events of the window, and updates the assets (see [`assets.md`](assets.md));
+2. updates the actions;
 3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions;
 4. runs the frame schedule once, after updating `Time` and placing the sprites of the entities that have a `Position`;
 5. draws the world (see [`render.md`](render.md)).

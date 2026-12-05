@@ -160,13 +160,27 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns the [`AppError`] of the first module that could not start.
+    /// Returns the [`AppError`] of the first module that could not start, after writing it to
+    /// the log file when the logs started.
     ///
     /// # Panics
     ///
     /// Resumes the panic of a setup step or of a system, and panics if a system removed a
     /// resource of the engine.
     pub fn run(self) -> Result<(), AppError> {
+        fresnel_log::init(self.config.log.clone())?;
+        let result = self.play();
+        if let Err(error) = &result {
+            fresnel_log::error!("{error}");
+        }
+        // The lines of the log still buffered, which may explain an error.
+        fresnel_log::flush();
+        result
+    }
+
+    /// Starts the modules of the engine once the logs are started, runs the setup, then the
+    /// game loop until the end of the game.
+    fn play(self) -> Result<(), AppError> {
         let Self {
             config,
             mut world,
@@ -174,7 +188,6 @@ impl App {
             tick,
             frame,
         } = self;
-        fresnel_log::init(config.log)?;
         let jobs = Arc::new(JobSystem::new(config.jobs).map_err(AppError::Jobs)?);
         let mut platform = Platform::new()?;
         let window = platform.create_window(&config.window)?;
@@ -200,13 +213,11 @@ impl App {
             previous_frame = now;
             assets.update();
             if game.run_frame(&events, elapsed, &jobs) == Flow::Exit {
-                break;
+                return Ok(());
             }
             renderer.render(game.world_mut(), &assets);
             fresnel_profile::mark_frame();
         }
-        fresnel_log::flush();
-        Ok(())
     }
 }
 

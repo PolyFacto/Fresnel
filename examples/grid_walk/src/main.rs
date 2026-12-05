@@ -22,6 +22,8 @@ const HEIGHT_PX_PER_UNIT: f32 = 64.0;
 const FLOOR_TILES: u8 = 10;
 /// The speed of the character, in tiles per second.
 const WALK_SPEED_TILES_PER_S: f32 = 3.0;
+/// The point of the image of the character placed on its position: the middle of its feet.
+const FEET_ANCHOR: Vec2 = Vec2::new(0.5, 1.0);
 /// sRGB colour of the background.
 const CLEAR_COLOR: [u8; 3] = [24, 28, 36];
 
@@ -105,7 +107,7 @@ fn set_up(setup: &mut Setup<'_>, projection: IsoProjection) {
     setup.world.spawn((
         Character,
         Position::new(centre),
-        Sprite::new(character, centre).with_anchor(Vec2::new(0.5, 1.0)),
+        Sprite::new(character, centre).with_anchor(FEET_ANCHOR),
     ));
 }
 

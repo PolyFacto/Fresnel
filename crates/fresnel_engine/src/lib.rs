@@ -3,8 +3,8 @@
 //! A game depends on this crate only. An [`App`] opens the window, runs the setup of the game,
 //! then the game loop, frame after frame:
 //!
-//! 1. it reads the events of the window and updates the [`Actions`] of the player;
-//! 2. it updates the assets;
+//! 1. it reads the events of the window and updates the assets;
+//! 2. it updates the [`Actions`] of the player;
 //! 3. it runs the tick schedule as many times as the elapsed time requires,
 //!    [`TICK_RATE_HZ`](ecs::TICK_RATE_HZ) times per second: the simulation;
 //! 4. it runs the frame schedule once: the presentation;

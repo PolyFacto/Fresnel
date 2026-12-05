@@ -249,6 +249,15 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_system_that_requests_exit_stops_the_loop() {
+        let jobs = jobs();
+        let mut frame = Schedule::new();
+        frame.add_system(exit_at_once);
+        let mut game = GameLoop::new(World::new(), Input::new(), Schedule::new(), frame);
+        assert_eq!(game.run_frame(&[], TICK_DURATION / 2, &jobs), Flow::Exit);
+    }
+
+    #[test]
     fn sprites_are_drawn_between_the_last_two_ticks() {
         let jobs = jobs();
         let mut assets = Assets::new(
