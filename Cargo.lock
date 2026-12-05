@@ -535,7 +535,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "fresnel_anim"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_assets",
  "fresnel_ecs",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_assets"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_ecs",
  "fresnel_jobs",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_audio"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_assets",
  "fresnel_ecs",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_debug"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_ecs",
  "fresnel_input",
@@ -593,7 +593,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_ecs"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "erased-serde",
  "fresnel_jobs",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_anim",
  "fresnel_assets",
@@ -630,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_input"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_math",
  "fresnel_platform",
@@ -639,14 +639,14 @@ dependencies = [
 
 [[package]]
 name = "fresnel_jobs"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_profile",
 ]
 
 [[package]]
 name = "fresnel_log"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "humantime",
  "log",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_math"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glam",
  "postcard",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_physics"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "fresnel_ecs",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_platform"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_log",
  "raw-window-handle",
@@ -686,14 +686,14 @@ dependencies = [
 
 [[package]]
 name = "fresnel_profile"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tracy-client",
 ]
 
 [[package]]
 name = "fresnel_render"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "criterion",
@@ -716,7 +716,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_scene"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_assets",
  "fresnel_ecs",
@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "fresnel_spatial"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "fresnel_ecs",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "grid_walk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_engine",
 ]
@@ -1735,7 +1735,7 @@ dependencies = [
 
 [[package]]
 name = "scene_walk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fresnel_engine",
 ]
