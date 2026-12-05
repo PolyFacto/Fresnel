@@ -27,6 +27,8 @@ fresnel_spatial = { path = "../fresnel_spatial" }
 raw-window-handle = "0.6.2"
 # Waits for the adapter and the device, which wgpu gives as futures.
 pollster = "1.0.3"
+# The traits the sprites and the cameras implement to be serialised by the ECS, in the scenes.
+serde = { version = "1.0.229", features = ["derive"] }
 # The GPU API. Only the backends of the targets are built: DirectX 12 on Windows, Vulkan on
 # Windows and Linux.
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "dx12", "vulkan"] }

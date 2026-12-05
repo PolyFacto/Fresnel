@@ -1,8 +1,9 @@
 //! Sprites: images drawn at a world position.
 
 use fresnel_assets::{Handle, Image};
-use fresnel_ecs::Component;
+use fresnel_ecs::{Component, SerialiseMode};
 use fresnel_math::{IsoProjection, ScreenPos, Vec2, Vec3, WorldPos};
+use serde::{Deserialize, Serialize};
 
 use crate::batch::SpriteInstance;
 use crate::view::size_to_vec2;
@@ -13,8 +14,16 @@ const TILE_CENTRE: f32 = 0.5;
 /// The anchor of a new sprite: the centre of its image.
 const CENTRE_ANCHOR: Vec2 = Vec2::splat(0.5);
 
+/// The scale of a new sprite: one pixel of its image covers one reference pixel.
+const DEFAULT_SCALE: f32 = 1.0;
+
+/// The placement of a sprite read without one: the origin of the world.
+const DEFAULT_PLACEMENT: Placement = Placement::Free(WorldPos::ZERO);
+
 /// Where a [`Sprite`] is placed in the world.
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// In a scene, it is written `Grid(x: 2, y: 3, z: 0)` or `Free((2.5, 3.0, 0.0))`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Placement {
     /// On the isometric grid: the centre of the tile `(x, y)`, at the height `z`, all in whole
     /// tiles. Fits the ground, the walls and the objects laid out tile by tile.
@@ -69,7 +78,9 @@ impl From<WorldPos> for Placement {
 ///
 /// Its position is the one of its top left pixel, from the top left corner of the image, and its
 /// size is in pixels too. The frames of an animation are regions of one sprite sheet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+///
+/// In a scene, it is written `(x: 0, y: 64, width: 32, height: 64)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Region {
     /// The column of the left edge of the region, in pixels.
     pub x: u32,
@@ -108,7 +119,9 @@ impl Region {
 ///
 /// Of two sprites on the same pixel, the one whose pixel has the greater depth is in front. The
 /// depth of a pixel is computed from the world position of the sprite and its orientation.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub enum Orientation {
     /// Lying on the ground, such as a floor tile: each pixel has the depth of the point under it
     /// on the horizontal plane of the sprite, at the height of its world position. The lower a
@@ -140,30 +153,58 @@ pub enum Orientation {
 ///
 /// In a world that holds a [`SpatialIndex`](fresnel_spatial::SpatialIndex), the renderer finds
 /// the sprites in view through it: a sprite is drawn only when its entity has a `Position`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// The formats of the ECS hold it under the name `sprite`, its image as the path of its asset
+/// (see [`Assets::writing`](fresnel_assets::Assets::writing)). In a scene, only the image is
+/// needed: the other fields left out take the values [`Sprite::new`] gives them, and the
+/// placement is the origin of the world, until the engine copies the `Position` into it.
+///
+/// ```ron
+/// "sprite": (image: "images/wall.png", anchor: (0.5, 0.9)),
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sprite {
     /// The image drawn.
     pub image: Handle<Image>,
     /// The part of the image drawn, or `None`, by default, for the whole image. A region that is
     /// empty or does not lie inside the image is not drawn, and the error is logged.
+    #[serde(default)]
     pub region: Option<Region>,
     /// Where the sprite is placed in the world.
+    #[serde(default = "default_placement")]
     pub placement: Placement,
     /// The point of the image placed on the world position, as a fraction of its size, or of the
     /// size of the region drawn: `(0.0, 0.0)` is its top left corner and `(1.0, 1.0)` its bottom
     /// right corner. The centre by default; the feet of a character are usually at the bottom
     /// centre, `(0.5, 1.0)`.
+    #[serde(default = "default_anchor")]
     pub anchor: Vec2,
     /// How many reference pixels one pixel of the image covers, greater than zero. `1.0` by
     /// default: the image is made for the reference resolution (see
     /// [`RenderConfig::reference_size`](crate::RenderConfig::reference_size)).
+    #[serde(default = "default_scale")]
     pub scale: f32,
     /// How the sprite stands in the world, which sets the depth of each of its pixels.
     /// [`Orientation::Upright`] by default; a floor is [`Orientation::Flat`].
+    #[serde(default)]
     pub orientation: Orientation,
 }
 
-impl Component for Sprite {}
+impl Component for Sprite {
+    const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("sprite");
+}
+
+fn default_placement() -> Placement {
+    DEFAULT_PLACEMENT
+}
+
+fn default_anchor() -> Vec2 {
+    CENTRE_ANCHOR
+}
+
+fn default_scale() -> f32 {
+    DEFAULT_SCALE
+}
 
 impl Sprite {
     /// A sprite of the whole `image`, placed at `placement`, with its anchor at the centre of the
@@ -177,7 +218,7 @@ impl Sprite {
             region: None,
             placement: placement.into(),
             anchor: CENTRE_ANCHOR,
-            scale: 1.0,
+            scale: DEFAULT_SCALE,
             orientation: Orientation::Upright,
         }
     }
@@ -281,7 +322,10 @@ fn depth_slope(projection: &IsoProjection, orientation: Orientation) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use fresnel_ecs::{TypeRegistry, World};
+
     use super::*;
+    use crate::test_support::TestAssets;
 
     fn projection() -> IsoProjection {
         IsoProjection::new(Vec2::new(128.0, 64.0), 64.0)
@@ -494,5 +538,74 @@ mod tests {
     #[test]
     fn sprites_draw_the_whole_image_by_default() {
         assert_eq!(Sprite::new(handle(), WorldPos::ZERO).region, None);
+    }
+
+    fn sprite_types() -> TypeRegistry {
+        let mut types = TypeRegistry::new();
+        types.register_component::<Sprite>();
+        types
+    }
+
+    /// The sprite of the only entity of `world`.
+    fn only_sprite(world: &mut World) -> Sprite {
+        let sprites: Vec<Sprite> = world.query::<&Sprite>().copied().collect();
+        let [sprite] = sprites[..] else {
+            panic!("one sprite is read, not {}", sprites.len());
+        };
+        sprite
+    }
+
+    #[test]
+    fn sprites_go_through_both_formats() {
+        let mut assets = TestAssets::new();
+        let image = assets.assets.load::<Image>("sheets/hero.png");
+        let sprites = [
+            Sprite::new(image, Placement::grid(2, -1, 3))
+                .with_region(Region::new(32, 64, 32, 64))
+                .with_anchor(Vec2::new(0.5, 1.0))
+                .with_scale(2.0)
+                .with_orientation(Orientation::Flat),
+            Sprite::new(image, WorldPos::new(1.5, 2.0, 0.5)),
+        ];
+        for sprite in sprites {
+            let mut world = World::new();
+            world.spawn(sprite);
+
+            let text = assets.assets.writing(|| world.to_text()).unwrap();
+            assert!(text.contains(r#""sprite": ("#), "{text}");
+            assert!(text.contains(r#"image: "sheets/hero.png""#), "{text}");
+            let mut copy = World::new();
+            assets
+                .assets
+                .reading(|| copy.read_text(&text, &sprite_types()))
+                .unwrap();
+            assert_eq!(only_sprite(&mut copy), sprite, "{text}");
+
+            let bytes = assets.assets.writing(|| world.to_binary()).unwrap();
+            let mut copy = World::new();
+            assets
+                .assets
+                .reading(|| copy.read_binary(&bytes, &sprite_types()))
+                .unwrap();
+            assert_eq!(only_sprite(&mut copy), sprite);
+        }
+    }
+
+    #[test]
+    fn a_sprite_read_with_only_its_image_takes_the_defaults() {
+        let mut assets = TestAssets::new();
+        let text = r#"(entities: { 0: { "sprite": (image: "wall.png") } })"#;
+        let mut world = World::new();
+        assets
+            .assets
+            .reading(|| world.read_text(text, &sprite_types()))
+            .unwrap();
+
+        let image = assets.assets.load::<Image>("wall.png");
+        assert_eq!(
+            only_sprite(&mut world),
+            Sprite::new(image, WorldPos::ZERO),
+            "the image read is loaded, and the placement is the origin"
+        );
     }
 }
