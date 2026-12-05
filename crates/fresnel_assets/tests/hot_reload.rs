@@ -27,15 +27,18 @@ const QUIET: Duration = Duration::from_secs(1);
 /// How long a test sleeps between two calls to `update`.
 const FRAME: Duration = Duration::from_millis(1);
 
-/// A folder of assets, removed when the test ends, and the assets loaded from it.
+/// The assets loaded from a folder, and the folder, removed when the test ends.
+///
+/// The assets come first, so that they stop watching the folder before it is removed.
 struct Fixture {
-    folder: TempDir,
     assets: Assets,
+    folder: TempDir,
 }
 
 impl Fixture {
-    /// Writes the files, then starts the assets, so that the watcher does not see the first
-    /// writes.
+    /// Writes the files, then starts the assets, so that the watcher sees the first writes on no
+    /// platform but macOS, whose watcher may report them: the tests wait for the content of the
+    /// new version, not only for a reload.
     fn new(hot_reload: bool, files: &[(&str, &[u8])]) -> Self {
         let folder = tempfile::tempdir().unwrap();
         for (path, bytes) in files {
@@ -47,7 +50,7 @@ impl Fixture {
             ..AssetConfig::new(folder.path())
         };
         let assets = Assets::new(jobs, config).unwrap();
-        Self { folder, assets }
+        Self { assets, folder }
     }
 
     fn write(&self, path: &str, bytes: &[u8]) {
@@ -73,16 +76,25 @@ impl Fixture {
         }
     }
 
-    /// Calls `update` until the asset of `handle` is listed as loaded again.
-    fn wait_for_reload<T: Asset>(&mut self, handle: Handle<T>) {
-        self.update_until(|assets| assets.reloaded::<T>().any(|reloaded| reloaded == handle));
+    /// Calls `update` until the image of `handle` is listed as loaded again with `pixels`.
+    fn wait_for_reload(&mut self, handle: Handle<Image>, pixels: &[u8]) {
+        self.update_until(|assets| {
+            assets
+                .reloaded::<Image>()
+                .any(|reloaded| reloaded == handle)
+                && assets.get(handle).unwrap().pixels() == pixels
+        });
     }
 }
 
+/// Writes a file whole, as editors save: into a temporary file, then renamed onto the file, so
+/// that the watcher never sees it half written.
 fn write(folder: &Path, path: &str, bytes: &[u8]) {
     let path = folder.join(path);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, bytes).unwrap();
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, bytes).unwrap();
+    std::fs::rename(temporary, path).unwrap();
 }
 
 /// A text asset, whose loader records every file it reads.
@@ -145,9 +157,8 @@ fn a_changed_file_is_loaded_again() {
     assert_eq!(fixture.assets.reloaded::<Image>().count(), 0);
 
     fixture.write("sprites/hero.png", &encode_rgba(1, 1, &BLUE));
-    fixture.wait_for_reload(hero);
+    fixture.wait_for_reload(hero, &BLUE);
     assert_eq!(fixture.assets.state(hero), LoadState::Loaded);
-    assert_eq!(fixture.assets.get(hero).unwrap().pixels(), BLUE);
 
     // The reload is listed by the `update` that stored it only.
     fixture.assets.update();
@@ -191,13 +202,11 @@ fn a_failed_asset_loads_once_its_file_is_fixed() {
     assert_eq!(fixture.wait(missing), LoadState::Failed);
 
     fixture.write("hero.png", &encode_rgba(1, 1, &RED));
-    fixture.wait_for_reload(hero);
-    assert_eq!(fixture.assets.get(hero).unwrap().pixels(), RED);
+    fixture.wait_for_reload(hero, &RED);
     assert!(fixture.assets.error(hero).is_none());
 
     fixture.write("missing.png", &encode_rgba(1, 1, &BLUE));
-    fixture.wait_for_reload(missing);
-    assert_eq!(fixture.assets.get(missing).unwrap().pixels(), BLUE);
+    fixture.wait_for_reload(missing, &BLUE);
 }
 
 #[test]

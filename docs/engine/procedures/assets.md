@@ -61,11 +61,12 @@ During development, when the file of an asset changes, the asset is loaded again
 - The reloaded asset is stored by a later `update`, and its state stays `Loaded` meanwhile: the game keeps the previous version until then.
 - A file that fails to load again, because it was removed, cannot be read or is not a valid asset, keeps the previous version, and the error is logged.
 - An asset that failed to load is tried again when its file changes: a file added or fixed then loads. An asset without a loader for its extension is not.
-- The paths are matched as written in `load`: on a file system that ignores case, write them with the case of the files.
+- When the operating system drops changes, for example after many files changed at once, every asset is loaded again, and a warning is logged.
+- The paths are matched as written in `load`: a path that goes up with `..` or is absolute is never reloaded, and on a file system that ignores case, a path is written with the case of its file.
 
 ### Know that an asset changed
 
-`assets.reloaded::<T>()` gives the handles of the assets of type `T` that the last `update` stored loaded again, including those that had failed and now load. A crate that keeps a copy of an asset reads it once per frame, after `update`, and updates its copy:
+`assets.reloaded::<T>()` gives the handles of the assets of type `T` that the last `update` stored loaded again, each once, including those that had failed and now load. A crate that keeps a copy of an asset reads it once per frame, after `update`, and updates its copy:
 
 ```rust
 assets.update();
@@ -126,4 +127,4 @@ cargo test -p fresnel_assets
 cargo test -p fresnel_assets --features hot_reload
 ```
 
-The tests write their PNG files into a temporary folder, encoded with the `png` crate, so the repository holds no image. They cover the loads in the background, the handles, the states and the failures, a kind of asset added by a test, and every PNG colour type and bit depth. With the `hot_reload` feature, the tests of the hot reload write the files again and wait for the watcher to report the changes: each of them takes up to a second.
+The tests write their PNG files into a temporary folder, encoded with the `png` crate, so the repository holds no image. They cover the loads in the background, the handles, the states and the failures, a kind of asset added by a test, and every PNG colour type and bit depth. With the `hot_reload` feature, the tests of the hot reload write the files again, as editors save them, and wait for the watcher to report the changes: each of them takes up to a second.

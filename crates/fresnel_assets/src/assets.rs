@@ -292,7 +292,7 @@ impl Assets {
             match result {
                 Ok(asset) => {
                     *entry = Entry::Loaded(asset);
-                    if reload {
+                    if reload && !self.reloaded.contains(&index) {
                         self.reloaded.push(index);
                     }
                 }
@@ -420,11 +420,14 @@ fn run_loader(
     fresnel_profile::set_thread_name(LOADER_THREAD_NAME);
     while let Ok(first) = requests.recv() {
         // An asset asked for twice in a batch, such as one whose file changed while it was
-        // loading, is read once: the last request wins, so that its asset is the newest.
-        let batch: HashMap<u32, Request> = iter::once(first)
-            .chain(requests.try_iter())
-            .map(|request| (request.index, request))
-            .collect();
+        // loading, is read once. It is a reload only if each request was one, so that the first
+        // load of an asset is never listed as a reload.
+        let mut batch: HashMap<u32, Request> = HashMap::new();
+        for request in iter::once(first).chain(requests.try_iter()) {
+            let reload = request.reload;
+            let merged = batch.entry(request.index).or_insert(request);
+            merged.reload &= reload;
+        }
         let mut files = Vec::new();
         for request in batch.into_values() {
             if stop.load(Ordering::Relaxed) {

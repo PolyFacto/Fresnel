@@ -82,15 +82,20 @@ impl HotReload {
     }
 
     /// The assets whose file changed since the last call, with their loaders.
+    ///
+    /// When the operating system dropped changes, such as after many files changed at once, every
+    /// asset is loaded again, since there is no telling which changed.
     pub(crate) fn changed(&mut self) -> Vec<(u32, Arc<dyn ErasedLoader>)> {
         let watcher = self
             .watcher
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner);
         let mut changed_files = HashSet::new();
+        let mut rescan = false;
         for result in watcher.events.try_iter() {
             match result {
                 Ok(events) => {
+                    rescan |= events.iter().any(|event| event.need_rescan());
                     let paths = events
                         .iter()
                         .filter(|event| !matches!(event.kind, EventKind::Access(_)))
@@ -106,11 +111,20 @@ impl HotReload {
                 }
             }
         }
-        changed_files
-            .iter()
-            .filter_map(|file| self.files.get(file))
-            .flatten()
-            .filter_map(|&index| {
+        let indices: Vec<u32> = if rescan {
+            fresnel_log::warn!("the hot reload dropped changes of files: every asset reloads");
+            (0..).take(self.loaders.len()).collect()
+        } else {
+            changed_files
+                .iter()
+                .filter_map(|file| self.files.get(file))
+                .flatten()
+                .copied()
+                .collect()
+        };
+        indices
+            .into_iter()
+            .filter_map(|index| {
                 let loader = self.loaders[index as usize].as_ref()?;
                 Some((index, Arc::clone(loader)))
             })
