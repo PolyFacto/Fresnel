@@ -65,6 +65,10 @@ pub use fresnel_profile as profile;
 pub use fresnel_render as render;
 pub use fresnel_scene as scene;
 pub use fresnel_spatial as spatial;
+/// The traits a component or a resource implements to be written in scenes and saves, re-exported
+/// so that a game depends on this crate only. Its derives name it with
+/// `#[serde(crate = "fresnel_engine::serde")]` (see `docs/engine/procedures/engine.md`).
+pub use serde;
 
 /// What most games use, to import at once with `use fresnel_engine::prelude::*`.
 pub mod prelude {

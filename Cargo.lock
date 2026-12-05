@@ -623,6 +623,7 @@ dependencies = [
  "fresnel_scene",
  "fresnel_spatial",
  "png",
+ "serde",
  "tempfile",
 ]
 
@@ -1735,7 +1736,6 @@ name = "scene_walk"
 version = "0.2.0"
 dependencies = [
  "fresnel_engine",
- "serde",
 ]
 
 [[package]]

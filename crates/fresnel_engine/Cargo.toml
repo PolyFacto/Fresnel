@@ -43,6 +43,9 @@ fresnel_render = { path = "../fresnel_render" }
 fresnel_scene = { path = "../fresnel_scene" }
 # The positions of the entities, and the index that finds what is near them.
 fresnel_spatial = { path = "../fresnel_spatial" }
+# Re-exported, so that the components and resources a game writes in its scenes derive their
+# traits without a dependency of its own.
+serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
 # The sprite sheet of the test of the animations, written as a PNG file.
