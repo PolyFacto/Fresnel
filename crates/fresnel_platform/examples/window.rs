@@ -10,6 +10,8 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
+/// The pause between two frames: about 60 frames per second, enough to print events.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut platform = Platform::new()?;
@@ -46,6 +48,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(16));
+        std::thread::sleep(FRAME);
     }
 }

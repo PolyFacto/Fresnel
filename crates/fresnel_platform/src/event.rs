@@ -34,7 +34,8 @@ pub enum Event {
         /// The window focused.
         window: WindowId,
     },
-    /// A window lost the focus of the keyboard: the keys held down are released, without an event.
+    /// A window lost the focus of the keyboard. A [`Event::KeyReleased`] follows for every key
+    /// still held down.
     FocusLost {
         /// The window that lost the focus.
         window: WindowId,

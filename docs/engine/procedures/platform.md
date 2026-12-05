@@ -44,7 +44,7 @@ let mut window = platform.create_window(&config)?;
 | `resizable`  | Whether the player can resize the window by dragging its borders. On by default |
 | `fullscreen` | Whether the window covers the whole screen, without borders. Off by default     |
 
-Window coordinates are those of the mouse. On a screen scaled by the operating system, for example to 150 %, they differ from pixels: `window.size()` gives the size in window coordinates, `window.size_in_pixels()` the size of the drawable area in pixels, and `window.pixel_density()` how many pixels one window coordinate covers.
+Window coordinates are those of the mouse. On Windows and X11 they are pixels, whatever the scale set in the system: a window of 1280×720 covers 1280×720 pixels, even on a screen scaled to 200 %. On Wayland, on a scaled screen, they differ from pixels. `window.size()` gives the size in window coordinates, `window.size_in_pixels()` the size of the drawable area in pixels, and `window.pixel_density()` how many pixels one window coordinate covers: always `1.0` on Windows and X11.
 
 `window.set_size()`, `window.set_fullscreen()` and `window.set_title()` change the window. Dropping the window closes it.
 
@@ -66,20 +66,20 @@ loop {
 }
 ```
 
-| Event                                           | When                                                                                    |
-|-------------------------------------------------|-----------------------------------------------------------------------------------------|
-| `Quit`                                          | The system asks the game to quit, or the last window was closed                         |
-| `CloseRequested`                                | The player clicked the close button of a window, or pressed `Alt+F4`: the game drops it |
-| `Resized`                                       | The drawable area of a window changed size, in pixels: the surface is resized to match  |
-| `FocusGained`, `FocusLost`                      | A window gained or lost the keyboard. Keys held down are released without an event      |
-| `KeyPressed`, `KeyReleased`                     | A key was pressed, repeated while held down (`repeat`), or released                     |
-| `MouseMoved`                                    | The mouse moved: its position and its movement, in window coordinates                   |
-| `MouseButtonPressed`, `MouseButtonReleased`     | A button of the mouse was pressed or released, with the position of the mouse           |
-| `MouseWheel`                                    | The wheel turned: `dy` is positive away from the player, whatever the scrolling setting |
-| `GamepadAdded`                                  | A gamepad was plugged in, or was already plugged in at start, with its kind             |
-| `GamepadRemoved`                                | A gamepad was unplugged                                                                 |
-| `GamepadButtonPressed`, `GamepadButtonReleased` | A button of a gamepad was pressed or released                                           |
-| `GamepadAxisMoved`                              | A stick moved, from `-1.0` to `1.0`, or a trigger, from `0.0` to `1.0`                  |
+| Event                                           | When                                                                                        |
+|-------------------------------------------------|---------------------------------------------------------------------------------------------|
+| `Quit`                                          | The system asks the game to quit, or the last window was closed                             |
+| `CloseRequested`                                | The player clicked the close button of a window, or pressed `Alt+F4`: the game drops it     |
+| `Resized`                                       | The drawable area of a window changed size, in pixels: the surface is resized to match      |
+| `FocusGained`, `FocusLost`                      | A window gained or lost the keyboard. On losing it, each key held down gets a `KeyReleased` |
+| `KeyPressed`, `KeyReleased`                     | A key was pressed, repeated while held down (`repeat`), or released                         |
+| `MouseMoved`                                    | The mouse moved: its position and its movement, in window coordinates                       |
+| `MouseButtonPressed`, `MouseButtonReleased`     | A button of the mouse was pressed or released, with the position of the mouse               |
+| `MouseWheel`                                    | The wheel turned: `dy` is positive away from the player, whatever the scrolling setting     |
+| `GamepadAdded`                                  | A gamepad was plugged in, or was already plugged in at start, with its kind                 |
+| `GamepadRemoved`                                | A gamepad was unplugged                                                                     |
+| `GamepadButtonPressed`, `GamepadButtonReleased` | A button of a gamepad was pressed or released                                               |
+| `GamepadAxisMoved`                              | A stick moved, from `-1.0` to `1.0`, or a trigger, from `0.0` to `1.0`                      |
 
 The game rarely reads these events itself: `fresnel_input` turns them into actions (see [`overview.md`](../design/overview.md)).
 
@@ -97,7 +97,7 @@ Every gamepad SDL knows is read natively, without Steam: Xbox 360, Xbox One and 
 
 ## 5. Create a wgpu surface
 
-`Window` implements `HasWindowHandle` and `HasDisplayHandle` of [`raw-window-handle`](https://crates.io/crates/raw-window-handle), which `wgpu` takes to create a surface. A window cannot be sent to another thread, so the surface is created with `wgpu::Instance::create_surface_unsafe`, and is dropped before the window. With a window system that has no native window, such as the offscreen driver of the tests, the handles are not available.
+`Window` implements `HasWindowHandle` and `HasDisplayHandle` of [`raw-window-handle`](https://crates.io/crates/raw-window-handle), which `wgpu` takes to create a surface. A window cannot be sent to another thread, and the surface must be dropped before the window. With a window system that has no native window, such as the offscreen driver of the tests, the handles are not available.
 
 ## 6. Test the crate
 

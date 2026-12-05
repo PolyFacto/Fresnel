@@ -60,7 +60,8 @@ fn sdl_supports_the_target_window_systems(_context: &mut Context) {
     for driver in TARGET_VIDEO_DRIVERS {
         assert!(
             drivers.contains(driver),
-            "SDL is built without the {driver} video driver, only {drivers:?}: install the              packages listed in docs/engine/procedures/platform.md, then run `cargo clean -p              sdl3-sys`"
+            "SDL is built without the {driver} video driver, only {drivers:?}: install the packages of \
+             docs/engine/procedures/platform.md, then run `cargo clean -p sdl3-sys`"
         );
     }
 }

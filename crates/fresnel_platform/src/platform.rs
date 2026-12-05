@@ -69,8 +69,11 @@ impl Platform {
             let event = match event {
                 SdlEvent::GamepadAdded { which, .. } => self.open_gamepad(which),
                 SdlEvent::GamepadRemoved { which, .. } => {
-                    self.close_gamepad(which);
-                    Event::from_sdl(&event)
+                    // A gamepad that could not be opened was never announced: its removal is not
+                    // either.
+                    self.close_gamepad(which)
+                        .then(|| Event::from_sdl(&event))
+                        .flatten()
                 }
                 _ => Event::from_sdl(&event),
             };
@@ -100,9 +103,14 @@ impl Platform {
         }
     }
 
-    /// Closes a gamepad that was unplugged.
-    fn close_gamepad(&mut self, id: JoystickId) {
+    /// Closes a gamepad that was unplugged, and returns whether it was open.
+    fn close_gamepad(&mut self, id: JoystickId) -> bool {
+        let count = self.gamepads.len();
         self.gamepads.retain(|(open, _)| *open != id);
-        fresnel_log::info!("gamepad unplugged");
+        let was_open = self.gamepads.len() < count;
+        if was_open {
+            fresnel_log::info!("gamepad unplugged");
+        }
+        was_open
     }
 }

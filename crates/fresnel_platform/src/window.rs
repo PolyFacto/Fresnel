@@ -57,8 +57,7 @@ impl WindowConfig {
 ///
 /// A window lives on the main thread, like the [`Platform`](crate::Platform) that opened it.
 /// It implements [`HasWindowHandle`] and [`HasDisplayHandle`], which `wgpu` takes to create a
-/// surface on it. Since a window cannot be sent to another thread, the surface is created with
-/// `wgpu::Instance::create_surface_unsafe`, and dropped before the window.
+/// surface on it.
 pub struct Window {
     window: sdl3::video::Window,
 }
@@ -67,8 +66,8 @@ impl Window {
     /// Opens a window with the given settings.
     pub(crate) fn new(video: &sdl3::VideoSubsystem, config: &WindowConfig) -> Result<Self, Error> {
         let mut builder = video.window(&config.title, config.width, config.height);
-        // The surface is drawn in pixels: on a screen with a scale of 150 % or 200 %, the surface
-        // must have the real size of the screen in pixels, not the size in window coordinates.
+        // The surface is drawn in pixels: on Wayland, on a screen scaled to 150 % or 200 %, the
+        // drawable area must have the real size in pixels, not the size in window coordinates.
         builder.high_pixel_density();
         if config.resizable {
             builder.resizable();
@@ -96,8 +95,9 @@ impl Window {
 
     /// The size of the window, `(width, height)`, in window coordinates.
     ///
-    /// Window coordinates are those of the mouse positions. On a screen scaled by the operating
-    /// system, they differ from pixels: see [`Window::size_in_pixels`].
+    /// Window coordinates are those of the mouse positions. On Windows and X11 they are pixels.
+    /// On Wayland, on a screen scaled by the system, they differ from pixels: see
+    /// [`Window::size_in_pixels`].
     #[must_use]
     pub fn size(&self) -> (u32, u32) {
         self.window.size()
@@ -110,8 +110,8 @@ impl Window {
         self.window.size_in_pixels()
     }
 
-    /// How many pixels one window coordinate covers: `1.0` on a screen that is not scaled, `2.0`
-    /// on a screen scaled to 200 %.
+    /// How many pixels one window coordinate covers: always `1.0` on Windows and X11, and `2.0` on
+    /// Wayland on a screen scaled to 200 %.
     #[must_use]
     pub fn pixel_density(&self) -> f32 {
         self.window.pixel_density()
