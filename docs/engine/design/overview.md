@@ -74,20 +74,31 @@ The engine provides a camera component, as in any engine: a game creates a camer
 - Sprites are HD and filtered. The engine has no pixel art.
 - Each game sets its reference resolution, 1920×1080 by default, the screen size its art is made for. It is scaled by the largest factor that fits the screen, and the remaining pixels show more of the world instead of black bars, for example on the 1280×800 screen of the Steam Deck.
 - Sprites are placed on a grid or freely.
-- Sprites can have normal maps.
+- Sprites can have normal maps, and ORM maps that describe their material: ambient occlusion, roughness and metallic, packed in the red, green and blue channels of one texture, as in glTF.
+- The scene is rendered in HDR, then tonemapped to the screen (see [Post-processing](#post-processing)).
 - Opaque pixels use a depth buffer. The depth of each pixel is computed from the world position of the sprite and its orientation:
   - a flat sprite, such as a floor, gives each pixel the depth of the point under it on the plane of the sprite, at the height of the sprite;
   - an upright sprite, such as a character or a wall, gives each pixel a depth that grows with its height above the anchor of the sprite. Sprites are upright by default;
   - HD sprites can add a per-pixel depth map to this depth.
-- Semi-transparent pixels are sorted back to front and drawn in a separate pass.
+- Semi-transparent pixels are sorted back to front and drawn in a separate pass. They are lit with the same model as opaque pixels.
 
 ### Lighting
 
-Dynamic lights and dynamic shadows, using the normal maps and the depth. Shadows are computed in screen space: from each pixel, a ray steps towards the light through the depth buffer, and the pixel is in shadow if something closer to the light is met on the way. Only what is on screen casts shadows.
+- Dynamic lights and dynamic shadows, using the normal maps, the ORM maps and the depth.
+- The lighting uses the metallic-roughness PBR model, as glTF, Unreal and Unity do. A sprite without an ORM map gets default values: no occlusion, rough, not metallic.
+- Each scene has an ambient light, which metallic surfaces reflect, so that they do not look black away from the dynamic lights. The ambient occlusion darkens only the ambient light, not the dynamic lights.
+- Shadows are computed in screen space: from each pixel, a ray steps towards the light through the depth buffer, and the pixel is in shadow if something closer to the light is met on the way. Only what is on screen casts shadows.
+
+### Post-processing
+
+- Post-processing effects run after the lighting: bloom, exposure, colour grading and vignette to start with.
+- Their settings come from post-processing volumes, as in Unity and Unreal: a global volume, and local volumes placed in the world with a shape, a priority and a blend distance.
+- Each frame, the settings of the volumes that contain the ground point at the centre of the camera are blended together.
+- A volume is an ECS component, found through `fresnel_spatial`, saved in the scenes and placed in the editor.
 
 ### Assets
 
-Sprites are pre-rendered from 3D models. One render can give the colour, the normal map and the depth map of a sprite at the same time, which feeds the lighting and the depth buffer. The tool that makes these renders is not chosen yet (see [Open questions](#open-questions)).
+Sprites are pre-rendered from 3D models. One render can give the colour, the normal map, the depth map and the ORM map of a sprite at the same time, which feeds the lighting and the depth buffer. The tool that makes these renders is not chosen yet (see [Open questions](#open-questions)).
 
 ### Physics
 
@@ -159,7 +170,7 @@ Each module is one crate of the Cargo workspace, in `crates/` (see [`rust.md`](.
 | `fresnel_platform`  | Window and devices through SDL3: keyboard, mouse, PlayStation and Xbox controllers                                                                                                                                       |                                        |
 | `fresnel_input`     | Actions and their bindings, rebinding by the player, Steam Input on top                                                                                                                                                  | `platform`, `steam`                    |
 | `fresnel_assets`    | Asset pipeline: import, loading, hot reload                                                                                                                                                                              | `jobs`                                 |
-| `fresnel_render`    | wgpu renderer: camera, sprites, depth buffer, transparency pass, normal maps, depth maps, dynamic lights and shadows                                                                                                     | `platform`, `assets`, `ecs`, `spatial` |
+| `fresnel_render`    | wgpu renderer: camera, sprites, depth buffer, transparency pass, normal maps, depth maps, ORM maps, PBR lighting, dynamic lights and shadows, HDR and tonemapping, post-processing effects and volumes                   | `platform`, `assets`, `ecs`, `spatial` |
 | `fresnel_scene`     | Scenes and reusable groups of entities, saved and loaded with the serialisation of the ECS                                                                                                                               | `ecs`, `assets`                        |
 | `fresnel_spatial`   | Spatial partition: what is near a point or inside an area                                                                                                                                                                | `ecs`                                  |
 | `fresnel_physics`   | 2.5D physics: collisions on the ground plane, height `z`                                                                                                                                                                 | `ecs`, `spatial`                       |
@@ -188,7 +199,7 @@ The modules are built in the order of the phases below. Each phase ends with som
 | 2     | First image        | `fresnel_platform`, `fresnel_input` (actions, bindings), `fresnel_assets`, `fresnel_render` (sprites, depth, sprite orientation, transparency), `fresnel_engine`                  | A sprite moves on an isometric grid, driven by actions                                                                                  |
 | 3     | Gameplay           | `fresnel_scene`, `fresnel_spatial`, `fresnel_physics`, `fresnel_anim`, `fresnel_audio`, `fresnel_debug` (debug drawing)                                                           | An animated character walks, jumps and collides in a scene loaded from a file, with sound                                               |
 | 4     | Networking         | `fresnel_steam` (Steam Networking Sockets, lobbies, matchmaking), `fresnel_net`, headless build of `fresnel_engine`                                                               | Two players join through a Steam lobby and move in the same world, with prediction, on a listen server and on a dedicated server        |
-| 5     | Advanced rendering | `fresnel_render` (normal maps, depth maps, lights, shadows), `fresnel_particles`                                                                                                  | A scene is lit by dynamic lights casting shadows, with particles                                                                        |
+| 5     | Advanced rendering | `fresnel_render` (normal maps, depth maps, ORM maps, PBR lights and shadows, HDR and tonemapping, post-processing effects and volumes), `fresnel_particles`                       | A scene is lit by dynamic lights casting shadows on PBR materials, post-processed through volumes, with particles                       |
 | 6     | Content and tools  | `fresnel_script`, `fresnel_ui`, `fresnel_locale`, `fresnel_debug` (console, statistics), `fresnel_editor` (UI editor and localisation tool included), hot reload of the game code | A level, its UI and its texts in several languages are made in the editor and played, and the game code reloads without a restart       |
 | 7     | Game services      | `fresnel_save`, `fresnel_settings`, `fresnel_input` (Steam Input), `fresnel_steam` (achievements, Steam Cloud), `fresnel_path` when a game needs it                               | A game saves and syncs to Steam Cloud, keeps the player's settings, unlocks achievements and meets the Steam Deck Verified requirements |
 
@@ -196,6 +207,6 @@ Networking comes early because the first game is multiplayer, and because it con
 
 ## Open questions
 
-| Question                                                                                   | Needed by        | Leads                                                                    |
-|--------------------------------------------------------------------------------------------|------------------|--------------------------------------------------------------------------|
-| Which tool renders the sprites, their normal maps and their depth maps from the 3D models? | `fresnel_assets` | A Blender script, or a tool of the engine that renders the models itself |
+| Question                                                                                                   | Needed by        | Leads                                                                    |
+|------------------------------------------------------------------------------------------------------------|------------------|--------------------------------------------------------------------------|
+| Which tool renders the sprites, their normal maps, their depth maps and their ORM maps from the 3D models? | `fresnel_assets` | A Blender script, or a tool of the engine that renders the models itself |
