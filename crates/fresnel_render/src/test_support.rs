@@ -2,7 +2,7 @@
 //! adapter of the system, which draws without a GPU.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use fresnel_assets::{AssetConfig, Assets, Handle, Image, LoadState};
@@ -101,7 +101,18 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    pub(crate) fn new() -> Self {
+    /// The device shared by every test, opened by the first one that asks for it.
+    ///
+    /// One device for all the tests, and not one each: the Vulkan loader of Linux is not safe
+    /// when several instances are used from parallel threads. While one test listed the
+    /// adapters of its instance, the loader closed a library in the middle of a call of another
+    /// test on its device, which crashed the process (#53).
+    pub(crate) fn shared() -> &'static Self {
+        static GPU: OnceLock<Gpu> = OnceLock::new();
+        GPU.get_or_init(Self::new)
+    }
+
+    fn new() -> Self {
         let instance = crate::renderer::new_instance();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             force_fallback_adapter: true,

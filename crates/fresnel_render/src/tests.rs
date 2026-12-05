@@ -38,7 +38,7 @@ fn world(camera: WorldPos) -> World {
 
 #[test]
 fn sprite_is_drawn_at_its_position_through_the_camera() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     let red = assets.load("red.png");
@@ -69,7 +69,7 @@ fn sprite_is_drawn_at_its_position_through_the_camera() {
 
 #[test]
 fn grid_sprite_is_drawn_at_the_centre_of_its_tile() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     let red = assets.load("red.png");
@@ -89,7 +89,7 @@ fn grid_sprite_is_drawn_at_the_centre_of_its_tile() {
 
 #[test]
 fn larger_screen_scales_the_view_and_shows_more_of_the_world() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     let red = assets.load("red.png");
@@ -163,7 +163,7 @@ fn draw_both_orders_at(
 
 #[test]
 fn sprite_in_front_hides_the_one_behind_whatever_the_drawing_order() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     assets.write("blue.png", 4, 4, BLUE);
@@ -173,18 +173,18 @@ fn sprite_in_front_hides_the_one_behind_whatever_the_drawing_order() {
 
     // Each order of the entities, and each order of the images, which the opaque pass draws in.
     assert_eq!(
-        draw_both_orders(&gpu, &mut pass, &assets, red, blue),
+        draw_both_orders(gpu, &mut pass, &assets, red, blue),
         [BLUE; 2]
     );
     assert_eq!(
-        draw_both_orders(&gpu, &mut pass, &assets, blue, red),
+        draw_both_orders(gpu, &mut pass, &assets, blue, red),
         [RED; 2]
     );
 }
 
 #[test]
 fn semi_transparent_pixels_are_blended_over_the_opaque_ones_behind() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     assets.write("glass.png", 4, 4, HALF_BLUE);
@@ -192,7 +192,7 @@ fn semi_transparent_pixels_are_blended_over_the_opaque_ones_behind() {
     let glass = assets.load("glass.png");
     let mut pass = gpu.sprite_pass(config());
 
-    for [red, _, blue, alpha] in draw_both_orders(&gpu, &mut pass, &assets, red, glass) {
+    for [red, _, blue, alpha] in draw_both_orders(gpu, &mut pass, &assets, red, glass) {
         assert!(red > MIXED && blue > MIXED, "red and blue are mixed");
         assert_eq!(alpha, u8::MAX);
     }
@@ -200,7 +200,7 @@ fn semi_transparent_pixels_are_blended_over_the_opaque_ones_behind() {
 
 #[test]
 fn opaque_pixels_hide_the_semi_transparent_ones_behind() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     assets.write("glass.png", 4, 4, HALF_BLUE);
     assets.write("red.png", 4, 4, RED);
@@ -209,14 +209,14 @@ fn opaque_pixels_hide_the_semi_transparent_ones_behind() {
     let mut pass = gpu.sprite_pass(config());
 
     assert_eq!(
-        draw_both_orders(&gpu, &mut pass, &assets, glass, red),
+        draw_both_orders(gpu, &mut pass, &assets, glass, red),
         [RED; 2]
     );
 }
 
 #[test]
 fn semi_transparent_sprites_are_blended_back_to_front() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     assets.write("red_glass.png", 4, 4, HALF_RED);
     assets.write("blue_glass.png", 4, 4, HALF_BLUE);
@@ -225,17 +225,17 @@ fn semi_transparent_sprites_are_blended_back_to_front() {
     let mut pass = gpu.sprite_pass(config());
 
     // The sprite drawn last, in front, covers half of the one behind it.
-    for [r, _, b, _] in draw_both_orders(&gpu, &mut pass, &assets, red, blue) {
+    for [r, _, b, _] in draw_both_orders(gpu, &mut pass, &assets, red, blue) {
         assert!(b > r, "blue is in front");
     }
-    for [r, _, b, _] in draw_both_orders(&gpu, &mut pass, &assets, blue, red) {
+    for [r, _, b, _] in draw_both_orders(gpu, &mut pass, &assets, blue, red) {
         assert!(r > b, "red is in front");
     }
 }
 
 #[test]
 fn sprites_of_equal_depth_keep_one_order_in_both_passes() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
 
     // The image loaded last is in front: the opaque one hides all of the semi-transparent one.
     let mut assets = TestAssets::new();
@@ -246,7 +246,7 @@ fn sprites_of_equal_depth_keep_one_order_in_both_passes() {
     let mut pass = gpu.sprite_pass(config());
     assert_eq!(
         draw_both_orders_at(
-            &gpu,
+            gpu,
             &mut pass,
             &assets,
             Sprite::new(glass, BEHIND),
@@ -263,7 +263,7 @@ fn sprites_of_equal_depth_keep_one_order_in_both_passes() {
     let glass = assets.load("glass.png");
     let mut pass = gpu.sprite_pass(config());
     for [red, _, blue, alpha] in draw_both_orders_at(
-        &gpu,
+        gpu,
         &mut pass,
         &assets,
         Sprite::new(glass, BEHIND),
@@ -276,7 +276,7 @@ fn sprites_of_equal_depth_keep_one_order_in_both_passes() {
 
 #[test]
 fn sprites_are_filtered() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     assets.write_pixels("red_blue.png", 2, 1, &[RED, BLUE].concat());
     let image = assets.load("red_blue.png");
@@ -294,7 +294,7 @@ fn sprites_are_filtered() {
 
 #[test]
 fn nothing_but_the_background_without_camera_or_loaded_image() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     let red = assets.load("red.png");
@@ -317,7 +317,7 @@ fn nothing_but_the_background_without_camera_or_loaded_image() {
 
 #[test]
 fn reloaded_image_is_drawn_in_its_new_version() {
-    let gpu = Gpu::new();
+    let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     assets.write("sprite.png", 4, 4, RED);
     let image = assets.load("sprite.png");

@@ -134,7 +134,7 @@ cargo test -p fresnel_render
 
 What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the placements, the depth of the sprites in the depth buffer, their order and their batches in each pass, the edges of the images and the shader, which `naga` validates.
 
-The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the scaling to a larger screen, the order of the sprites, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, and the reload of an image. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
+The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the scaling to a larger screen, the order of the sprites, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, and the reload of an image. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
 
 ```
 sudo apt-get install mesa-vulkan-drivers
