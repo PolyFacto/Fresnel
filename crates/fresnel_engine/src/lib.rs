@@ -11,7 +11,9 @@
 //! 5. it draws the world.
 //!
 //! The simulation moves the [`Position`] of the entities one tick at a time; each frame draws
-//! their sprites between the last two ticks, so that they move smoothly at any frame rate.
+//! their sprites between the last two ticks, so that they move smoothly at any frame rate. The
+//! [`SpatialIndex`] finds the entities near a point or inside an area: the game loop rebuilds it
+//! from their positions at the start of each tick and of each frame.
 //!
 //! The modules of the engine are re-exported under their own names: [`ecs`], [`input`],
 //! [`render`], and so on. The [`prelude`] holds what most games use.
@@ -20,15 +22,15 @@
 
 mod app;
 mod game_loop;
-mod position;
+mod interpolation;
 mod resources;
 mod step;
 
 pub use crate::app::{
     App, AppConfig, AppError, DEFAULT_ASSET_FOLDER, DEFAULT_LOG_FOLDER, DEFAULT_WINDOW_SIZE, Setup,
 };
-pub use crate::position::Position;
 pub use crate::resources::{Actions, Exit, Time};
+pub use fresnel_spatial::{Position, SpatialIndex};
 
 pub use fresnel_assets as assets;
 pub use fresnel_ecs as ecs;
@@ -39,6 +41,7 @@ pub use fresnel_math as math;
 pub use fresnel_platform as platform;
 pub use fresnel_profile as profile;
 pub use fresnel_render as render;
+pub use fresnel_spatial as spatial;
 
 /// What most games use, to import at once with `use fresnel_engine::prelude::*`.
 pub mod prelude {
@@ -52,5 +55,6 @@ pub mod prelude {
     pub use crate::math::{IsoProjection, Vec2, Vec3, WorldPos};
     pub use crate::platform::{GamepadAxis, GamepadButton, Key, MouseButton};
     pub use crate::render::{Camera, Orientation, Placement, Sprite};
-    pub use crate::{Actions, App, AppConfig, Exit, Position, Setup, Time};
+    pub use crate::spatial::GroundRect;
+    pub use crate::{Actions, App, AppConfig, Exit, Position, Setup, SpatialIndex, Time};
 }

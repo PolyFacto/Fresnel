@@ -25,12 +25,8 @@ fresnel_platform = { path = "../fresnel_platform" }
 fresnel_profile = { path = "../fresnel_profile" }
 # Draws the sprites of the world.
 fresnel_render = { path = "../fresnel_render" }
-# The traits the position implements to be serialised by the ECS.
-serde = { version = "1.0.229", features = ["derive"] }
-
-[dev-dependencies]
-# The text format of the ECS, to check what it writes of a position.
-ron = "0.12.3"
+# The positions of the entities, and the index that finds what is near them.
+fresnel_spatial = { path = "../fresnel_spatial" }
 
 [lints]
 workspace = true

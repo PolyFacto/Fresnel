@@ -6,8 +6,8 @@ use fresnel_ecs::{Schedule, World};
 use fresnel_input::Input;
 use fresnel_jobs::JobSystem;
 use fresnel_platform::Event;
+use fresnel_spatial::keep_previous_positions;
 
-use crate::position::keep_previous_positions;
 use crate::step::FixedStep;
 use crate::{Actions, Exit, Time};
 
@@ -117,9 +117,13 @@ mod tests {
     use fresnel_render::{Placement, Sprite};
     use std::sync::Arc;
 
+    use fresnel_math::Vec2;
+    use fresnel_spatial::{SpatialConfig, SpatialIndex};
+
     use super::*;
     use crate::Position;
-    use crate::position::interpolate_sprites;
+    use crate::app::engine_schedules;
+    use crate::interpolation::interpolate_sprites;
 
     /// What the systems of the tests saw.
     #[derive(Default)]
@@ -293,5 +297,25 @@ mod tests {
             world.get::<Sprite>(tile).unwrap().placement,
             Placement::grid(4, 4, 0)
         );
+    }
+
+    #[test]
+    fn the_spatial_index_finds_the_entities_where_the_ticks_left_them() {
+        let jobs = jobs();
+        let mut world = World::new();
+        world.insert_resource(SpatialIndex::new(SpatialConfig::default()));
+        let walker = world.spawn(Position::new(WorldPos::ZERO));
+        let (mut tick, frame) = engine_schedules();
+        tick.add_system(move_east);
+        let mut game = GameLoop::new(world, Input::new(), tick, frame);
+
+        // Three ticks move the walker from 0 to 3: the frame finds it there.
+        game.run_frame(&[], TICK_DURATION * 3, &jobs);
+        let index = game.world_mut().resource::<SpatialIndex>().unwrap();
+        assert_eq!(
+            index.near(Vec2::new(3.0, 0.0), 0.1).collect::<Vec<_>>(),
+            [walker]
+        );
+        assert_eq!(index.near(Vec2::ZERO, 0.1).count(), 0);
     }
 }

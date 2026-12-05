@@ -1,0 +1,30 @@
+[package]
+name = "fresnel_spatial"
+description = "Spatial partition of the Fresnel engine: the position of the entities, and what is near a point or inside an area."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The entities, their positions, and the resource and the system of the index.
+fresnel_ecs = { path = "../fresnel_ecs" }
+# The world positions of the simulation, and the points and areas of the ground plane.
+fresnel_math = { path = "../fresnel_math" }
+# The traits the position implements to be serialised by the ECS.
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+# Measures the queries of the index against a scan of every entity. Its plots are not needed.
+criterion = { version = "0.8.2", default-features = false }
+# Runs the schedule that rebuilds the index, to check that it follows the entities.
+fresnel_jobs = { path = "../fresnel_jobs" }
+# The text format of the ECS, to check what it writes of a position.
+ron = "0.12.3"
+
+[[bench]]
+name = "queries"
+harness = false
+
+[lints]
+workspace = true

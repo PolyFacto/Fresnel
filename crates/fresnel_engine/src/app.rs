@@ -15,9 +15,10 @@ use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::IsoProjection;
 use fresnel_platform::{Platform, WindowConfig};
 use fresnel_render::{RenderConfig, RenderError, Renderer};
+use fresnel_spatial::{SpatialConfig, SpatialIndex, index_positions};
 
 use crate::game_loop::{Flow, GameLoop};
-use crate::position::interpolate_sprites;
+use crate::interpolation::interpolate_sprites;
 
 /// The size of the window a game opens by default, in pixels.
 pub const DEFAULT_WINDOW_SIZE: (u32, u32) = (1280, 720);
@@ -42,6 +43,8 @@ pub struct AppConfig {
     pub render: RenderConfig,
     /// The assets (see `docs/engine/procedures/assets.md`).
     pub assets: AssetConfig,
+    /// The spatial index (see `docs/engine/procedures/spatial.md`).
+    pub spatial: SpatialConfig,
 }
 
 impl AppConfig {
@@ -59,6 +62,7 @@ impl AppConfig {
             window: WindowConfig::new(name, width, height),
             render: RenderConfig::new(projection),
             assets: AssetConfig::new(PathBuf::from(DEFAULT_ASSET_FOLDER)),
+            spatial: SpatialConfig::default(),
         }
     }
 }
@@ -111,14 +115,12 @@ pub struct App {
 impl App {
     /// A game with the settings `config`, an empty world and no systems.
     pub fn new(config: AppConfig) -> Self {
-        let mut frame = Schedule::new();
-        // Before the systems of the game, so that they see where the frame draws each sprite.
-        frame.add_system(interpolate_sprites);
+        let (tick, frame) = engine_schedules();
         Self {
             config,
             world: World::new(),
             setups: Vec::new(),
-            tick: Schedule::new(),
+            tick,
             frame,
         }
     }
@@ -193,6 +195,7 @@ impl App {
         let window = platform.create_window(&config.window)?;
         let mut renderer = Renderer::new(&window, config.render)?;
         let mut assets = Assets::new(Arc::clone(&jobs), config.assets).map_err(AppError::Assets)?;
+        world.insert_resource(SpatialIndex::new(config.spatial));
 
         let mut input = Input::new();
         for setup in setups {
@@ -219,6 +222,20 @@ impl App {
             fresnel_profile::mark_frame();
         }
     }
+}
+
+/// The tick and the frame schedules of a game, with the systems of the engine that run before
+/// those of the game.
+pub(crate) fn engine_schedules() -> (Schedule, Schedule) {
+    // First, so that the systems of the game find the entities where the last schedule left
+    // them.
+    let mut tick = Schedule::new();
+    tick.add_system(index_positions);
+    let mut frame = Schedule::new();
+    frame.add_system(index_positions);
+    // Before the systems of the game, so that they see where the frame draws each sprite.
+    frame.add_system(interpolate_sprites);
+    (tick, frame)
 }
 
 /// Why an [`App`] could not start.

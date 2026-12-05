@@ -1,26 +1,23 @@
 //! The position of an entity in the simulation, and its interpolation between two ticks.
 
-use fresnel_ecs::{Component, Query, Res, SerialiseMode, SnapshotMode, World};
+use fresnel_ecs::{Component, SerialiseMode, SnapshotMode, World};
 use fresnel_math::WorldPos;
-use fresnel_render::{Placement, Sprite};
 use serde::{Deserialize, Serialize};
-
-use crate::Time;
 
 /// The position of an entity in the simulation, in world space, drawn smoothly between two
 /// ticks.
 ///
 /// The tick schedule moves `current`. Before each tick, the game loop keeps the position of the
-/// previous tick, so that each frame draws the entity between the two: the [`Sprite`] of an
-/// entity that has a `Position` is placed freely, at the position interpolated for the frame,
-/// before the systems of the frame schedule run.
+/// previous tick (see [`keep_previous_positions`]), so that each frame draws the entity between
+/// the two (see [`Position::interpolate`]). The [`SpatialIndex`](crate::SpatialIndex) finds the
+/// entities by their current position.
 ///
 /// Snapshots capture it, and the formats of the ECS write it as its current position, under the
 /// name `position`: the previous one is the current one after a read.
 ///
 /// ```
-/// use fresnel_engine::Position;
-/// use fresnel_engine::math::{Vec3, WorldPos};
+/// use fresnel_math::{Vec3, WorldPos};
+/// use fresnel_spatial::Position;
 ///
 /// let mut position = Position::new(WorldPos::new(2.0, 3.0, 0.0));
 /// position.current += Vec3::X;
@@ -58,7 +55,7 @@ impl Position {
     }
 
     /// The position between the previous tick, for an `alpha` of `0.0`, and the current one, for
-    /// an `alpha` of `1.0`. [`Time::alpha`] gives the one of the frame.
+    /// an `alpha` of `1.0`. The time of the frame in the engine gives its `alpha`.
     #[must_use]
     pub fn interpolate(&self, alpha: f32) -> WorldPos {
         WorldPos(self.previous.0.lerp(self.current.0, alpha))
@@ -83,18 +80,11 @@ impl From<Position> for WorldPos {
 }
 
 /// Keeps the current position of every entity as its previous one, before a tick moves it.
-pub(crate) fn keep_previous_positions(world: &mut World) {
+///
+/// The game loop of the engine calls it before each tick: games do not.
+pub fn keep_previous_positions(world: &mut World) {
     for position in world.query::<&mut Position>() {
         position.previous = position.current;
-    }
-}
-
-/// Places the sprite of each entity that has a position where the frame draws it, between the
-/// previous tick and the current one.
-pub(crate) fn interpolate_sprites(mut sprites: Query<(&Position, &mut Sprite)>, time: Res<Time>) {
-    let alpha = time.alpha();
-    for (position, sprite) in &mut sprites {
-        sprite.placement = Placement::Free(position.interpolate(alpha));
     }
 }
 
