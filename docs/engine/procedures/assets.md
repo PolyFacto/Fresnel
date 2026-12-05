@@ -38,6 +38,7 @@ let hero = assets.load::<Image>("sprites/hero.png");
 | `assets.state(handle)` | `LoadState::Loading`, `LoadState::Loaded` or `LoadState::Failed` |
 | `assets.get(handle)`   | The asset, once it is loaded                                     |
 | `assets.error(handle)` | Why the asset failed to load, if it did                          |
+| `assets.path(handle)`  | The path the asset was loaded from, as given to `load`           |
 
 A load fails when no loader of the type is registered for the extension of the file (at once, in `load`), when the file cannot be read, when its loader rejects its bytes, or when its loader panics. Each failure is logged as an error (see [`log.md`](log.md)).
 
