@@ -79,6 +79,6 @@ The procedures of the engine, in `docs/engine/procedures/`:
 | [`anim.md`](docs/engine/procedures/anim.md)                 | Animating sprites, or writing an animation file        |
 | [`audio.md`](docs/engine/procedures/audio.md)               | Playing sounds, or placing them in the world           |
 | [`spatial.md`](docs/engine/procedures/spatial.md)           | Positioning entities, or finding what is near them     |
-| [`physics.md`](docs/engine/procedures/physics.md)           | Making entities collide, or using sensors              |
+| [`physics.md`](docs/engine/procedures/physics.md)           | Making entities collide, fall or jump, or use sensors  |
 | [`scene.md`](docs/engine/procedures/scene.md)               | Writing, spawning or saving scenes and groups          |
 | [`engine.md`](docs/engine/procedures/engine.md)             | Making a game with the engine, or running the demos    |

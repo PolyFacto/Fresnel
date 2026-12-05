@@ -33,6 +33,7 @@ App::new(AppConfig::new("my_game", env!("CARGO_PKG_VERSION"), projection))
 | `render`  | The renderer (see [`render.md`](render.md))                                                                    | The projection, 1920×1080 of reference, black, vsync |
 | `assets`  | The assets (see [`assets.md`](assets.md))                                                                      | Read from `assets/`, relative to the working folder  |
 | `spatial` | The spatial index and the index of the physics (see [`spatial.md`](spatial.md) and [`physics.md`](physics.md)) | Cells of 4 tiles                                     |
+| `physics` | The gravity of the physics (see [`physics.md`](physics.md))                                                    | 30 tiles per second squared                          |
 | `audio`   | The audio (see [`audio.md`](audio.md))                                                                         | The default audio device                             |
 
 `run` starts the logs, the jobs, the window, the renderer, the assets and the audio, in this order. It returns an `AppError` if one of them cannot start, and writes it to the log file once the logs are started, and panics if a step of the setup or a system panics. The audio never stops the game from starting: without an audio device, it is silent (see [`audio.md`](audio.md)).
@@ -93,7 +94,7 @@ The game loop updates the input and samples it before each tick (see [`input.md`
 
 The simulation runs at 60 ticks per second, and the screen at its own rate. A sprite moved by the ticks alone would stutter: some frames would see no tick, others two. The `Position` component, defined in `fresnel_spatial` and re-exported by the engine (see [`spatial.md`](spatial.md)), smooths it out:
 
-- the systems of the tick schedule move `position.current`, themselves or through a `Velocity` that the physics follows (see [`physics.md`](physics.md));
+- the systems of the tick schedule move `position.current`, themselves or through a `Velocity` and a `Gravity` that the physics follows (see [`physics.md`](physics.md));
 - before each tick, the game loop keeps the current position as the previous one;
 - each frame, before the systems of the frame schedule, the `Sprite` of each entity that has a `Position` is placed freely at the position between the previous tick and the current one, `alpha` of the way.
 
@@ -107,7 +108,7 @@ Each frame, the game loop:
 
 1. reads the events of the window, and updates the assets (see [`assets.md`](assets.md));
 2. updates the actions;
-3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions, starting with the rebuild of the `SpatialIndex`, and ending with the physics, after the systems of the game: it moves the bodies by their velocity and fills the sensors (see [`physics.md`](physics.md));
+3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions, starting with the rebuild of the `SpatialIndex`, and ending with the physics, after the systems of the game: it moves the bodies by their velocity and their gravity, and fills the sensors (see [`physics.md`](physics.md));
 4. runs the frame schedule once, after updating `Time`, starting with the rebuild of the `SpatialIndex` and the placement of the sprites of the entities that have a `Position`, and ending with the animation of the sprites of the entities that have an `Animator` (see [`anim.md`](anim.md)), after the systems of the game;
 5. updates the audio: starts the sounds played by the systems, and moves the listener and the sounds that follow entities (see [`audio.md`](audio.md));
 6. draws the world (see [`render.md`](render.md)).

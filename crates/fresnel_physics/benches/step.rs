@@ -1,15 +1,19 @@
-//! Measures a step of the physics, the moving bodies then the sensors, in worlds of growing size.
+//! Measures a step of the physics, the moving bodies then the sensors, in worlds of growing size:
+//! on the ground plane only, then with a ground under the bodies, which gravity pulls down.
 //!
 //! Run with `cargo bench -p fresnel_physics`.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::measurement::WallTime;
+use criterion::{BenchmarkGroup, BenchmarkId, Criterion, criterion_group, criterion_main};
 use fresnel_ecs::{Schedule, World};
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::{Vec2, WorldPos};
-use fresnel_physics::{Collider, Physics, Sensor, Shape, Velocity, move_bodies, update_sensors};
+use fresnel_physics::{
+    Collider, Gravity, Physics, PhysicsConfig, Sensor, Shape, Velocity, move_bodies, update_sensors,
+};
 use fresnel_spatial::{Position, SpatialConfig};
 
 /// The numbers of bodies of the worlds measured.
@@ -31,6 +35,18 @@ const WALL_THICKNESS: f32 = 1.0;
 /// The fastest a body moves, in tiles per second: about a running character.
 const TOP_SPEED: f32 = 6.0;
 
+/// How high the bodies rise, in tiles, in the worlds with a ground.
+const BODY_HEIGHT: f32 = 1.5;
+
+/// How thick the ground is, in tiles.
+const GROUND_THICKNESS: f32 = 1.0;
+
+/// One moving body in this many jumps at each step, in the worlds with a ground.
+const JUMP_EVERY: usize = 30;
+
+/// The speed of a jump, in tiles per second.
+const JUMP_SPEED: f32 = 8.0;
+
 /// A small generator of pseudo-random numbers, so that each run measures the same world.
 struct Lcg(u64);
 
@@ -50,7 +66,11 @@ impl Lcg {
 /// A world of `count` bodies on a square grid, one per square of ground: rectangles for the
 /// static ones, circles moving in random directions for the others, some of them sensors. Four
 /// long walls close the grid, larger than a cell of the index.
-fn crowded_world(count: usize) -> World {
+///
+/// With `ground`, the bodies rise `BODY_HEIGHT` from a ground, larger than a cell of the index,
+/// and gravity pulls the moving ones down: they stand on the ground, and one in `JUMP_EVERY` is in
+/// the air, at the top of a jump.
+fn crowded_world(count: usize, ground: bool) -> World {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -59,7 +79,10 @@ fn crowded_world(count: usize) -> World {
     )]
     let columns = (count as f32).sqrt().ceil() as usize;
     let mut world = World::new();
-    world.insert_resource(Physics::new(SpatialConfig::default()));
+    world.insert_resource(Physics::new(
+        SpatialConfig::default(),
+        PhysicsConfig::default(),
+    ));
     let mut random = Lcg(7);
     for body in 0..count {
         #[expect(
@@ -74,10 +97,14 @@ fn crowded_world(count: usize) -> World {
                 random.between(-quarter, quarter),
                 random.between(-quarter, quarter),
             );
+        let height = if ground { BODY_HEIGHT } else { f32::INFINITY };
         let position = Position::new(WorldPos(point.extend(0.0)));
         if body % STATIC_EVERY == 0 {
             let size = Vec2::new(random.between(0.2, 1.0), random.between(0.2, 1.0));
-            world.spawn((position, Collider::new(Shape::rect(size))));
+            world.spawn((
+                position,
+                Collider::new(Shape::rect(size)).with_height(height),
+            ));
             continue;
         }
         let shape = Shape::circle(random.between(0.1, quarter));
@@ -85,9 +112,12 @@ fn crowded_world(count: usize) -> World {
             random.between(-TOP_SPEED, TOP_SPEED),
             random.between(-TOP_SPEED, TOP_SPEED),
         ));
-        let entity = world.spawn((position, Collider::new(shape), velocity));
+        let entity = world.spawn((position, Collider::new(shape).with_height(height), velocity));
         if body % SENSOR_EVERY == 1 {
             world.insert(entity, Sensor::new(Shape::circle(SQUARE_SIDE * 2.0)));
+        }
+        if ground {
+            world.insert(entity, Gravity::default());
         }
     }
     #[expect(
@@ -119,34 +149,68 @@ fn crowded_world(count: usize) -> World {
             Collider::new(Shape::rect(size)),
         ));
     }
+    if ground {
+        world.spawn((
+            Position::new(WorldPos::new(middle, middle, -GROUND_THICKNESS)),
+            Collider::new(Shape::rect(Vec2::splat(length))).with_height(GROUND_THICKNESS),
+        ));
+    }
     world
 }
 
-/// Measures one step of the physics, each from the same world.
+/// Makes one moving body in `JUMP_EVERY` of `world` jump, once they stand on the ground.
+fn jump(world: &mut World) {
+    for (index, (gravity,)) in world.query::<(&mut Gravity,)>().enumerate() {
+        if index % JUMP_EVERY == 0 {
+            gravity.jump(JUMP_SPEED);
+        }
+    }
+}
+
+/// Measures one step of the physics, each from the same world: on the ground plane only in the
+/// group `step`, with a ground and gravity in the group `step_ground`.
 fn step(criterion: &mut Criterion) {
     let jobs = JobSystem::new(JobConfig::default()).unwrap();
     let mut schedule = Schedule::new();
     schedule.add_system(move_bodies).add_system(update_sensors);
-    let mut group = criterion.benchmark_group("step");
-    for count in BODY_COUNTS {
-        let mut world = crowded_world(count);
-        // A first step, so that the buffers of the physics are allocated as in a running game.
-        schedule.run(&mut world, &jobs);
-        let start = world.snapshot();
-        group.bench_with_input(BenchmarkId::from_parameter(count), &count, |bench, _| {
-            bench.iter_custom(|iterations| {
-                let mut total = Duration::ZERO;
-                for _ in 0..iterations {
-                    world.restore(&start);
-                    let begin = Instant::now();
-                    schedule.run(black_box(&mut world), &jobs);
-                    total += begin.elapsed();
-                }
-                total
-            });
-        });
+    for (name, ground) in [("step", false), ("step_ground", true)] {
+        let mut group = criterion.benchmark_group(name);
+        for count in BODY_COUNTS {
+            measure(&mut group, &mut schedule, &jobs, count, ground);
+        }
+        group.finish();
     }
-    group.finish();
+}
+
+/// Measures one step of the physics in the world of `count` bodies, with or without a ground.
+fn measure(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    schedule: &mut Schedule,
+    jobs: &JobSystem,
+    count: usize,
+    ground: bool,
+) {
+    let mut world = crowded_world(count, ground);
+    // A first step, so that the buffers of the physics are allocated as in a running game, and
+    // the bodies stand on the ground; then jumps, so that some are in the air.
+    schedule.run(&mut world, jobs);
+    if ground {
+        jump(&mut world);
+        schedule.run(&mut world, jobs);
+    }
+    let start = world.snapshot();
+    group.bench_with_input(BenchmarkId::from_parameter(count), &count, |bench, _| {
+        bench.iter_custom(|iterations| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iterations {
+                world.restore(&start);
+                let begin = Instant::now();
+                schedule.run(black_box(&mut world), jobs);
+                total += begin.elapsed();
+            }
+            total
+        });
+    });
 }
 
 criterion_group!(benches, step);

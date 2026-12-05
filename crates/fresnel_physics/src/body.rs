@@ -1,4 +1,5 @@
-//! The components of the physics: the shape of an entity, its velocity, and the sensors.
+//! The components of the physics: the shape and the height of an entity, its velocity, the
+//! gravity that pulls it down, and the sensors.
 
 use fresnel_ecs::{Component, Entity, SerialiseMode, SnapshotMode};
 use fresnel_math::Vec2;
@@ -6,34 +7,55 @@ use serde::{Deserialize, Serialize};
 
 use crate::Shape;
 
-/// The shape of an entity on the ground plane, which the moving entities cannot go through.
+/// The shape of an entity on the ground plane, and its height, which the moving entities cannot
+/// go through.
 ///
 /// An entity with a collider and a [`Position`](fresnel_spatial::Position) is a body. Without a
-/// [`Velocity`], it is static: the physics never moves it. With one, it moves, and stops against
-/// the other bodies, static or moving, sliding along them.
+/// [`Velocity`] or a [`Gravity`], it is static: the physics never moves it. With one, it moves,
+/// and stops against the other bodies, static or moving, sliding along them.
 ///
-/// Snapshots capture it, and the formats of the ECS write it as its shape, under the name
-/// `collider`.
+/// The body rises `height` tiles from the height `z` of its position: two bodies whose heights
+/// do not overlap do not collide, so that one walks on a bridge and another under it. A body of
+/// infinite height, the default, covers every height, above and below its position, as a wall
+/// does.
+///
+/// Snapshots capture it, and the formats of the ECS write it under the name `collider`, as
+/// `(shape: Circle(radius: 0.3), height: 1.8)`. A scene may leave out the height, for a body that
+/// covers every height.
 ///
 /// ```
 /// use fresnel_math::Vec2;
 /// use fresnel_physics::{Collider, Shape};
 ///
 /// let wall = Collider::new(Shape::rect(Vec2::new(4.0, 1.0)));
-/// assert_eq!(wall.shape, Shape::rect(Vec2::new(4.0, 1.0)));
+/// assert_eq!(wall.height, f32::INFINITY);
+/// let character = Collider::new(Shape::circle(0.3)).with_height(1.8);
+/// assert_eq!(character.height, 1.8);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
 pub struct Collider {
     /// The shape of the entity, centred on its position.
     pub shape: Shape,
+    /// How high the body rises from the height of its position, in tiles: infinite for a body
+    /// that covers every height. A negative or NaN height counts as `0.0`.
+    #[serde(default = "every_height")]
+    pub height: f32,
 }
 
 impl Collider {
-    /// A collider of shape `shape`.
+    /// A collider of shape `shape`, which covers every height.
     #[must_use]
     pub fn new(shape: Shape) -> Self {
-        Self { shape }
+        Self {
+            shape,
+            height: every_height(),
+        }
+    }
+
+    /// The collider, rising `height` tiles from the height of its position.
+    #[must_use]
+    pub fn with_height(self, height: f32) -> Self {
+        Self { height, ..self }
     }
 }
 
@@ -47,7 +69,8 @@ impl Component for Collider {
 ///
 /// An entity with a [`Collider`] stops against the other bodies and slides along them; one
 /// without moves freely, through everything. The physics never changes the velocity: the game
-/// sets it, for example from the actions of the player each tick.
+/// sets it, for example from the actions of the player each tick. The height is moved by a
+/// [`Gravity`].
 ///
 /// Snapshots capture it, and the formats of the ECS write it under the name `velocity`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -58,21 +81,88 @@ impl Component for Velocity {
     const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("velocity");
 }
 
+/// Gravity pulls the entity down, and the speed at which it rises or falls: the physics moves
+/// the height `z` of its [`Position`](fresnel_spatial::Position) by it each tick.
+///
+/// Each tick, the speed loses the gravity of the [`PhysicsConfig`](crate::PhysicsConfig), then
+/// the entity rises or falls by it. An entity with a [`Collider`] lands on the top of the body
+/// under it, and stops under the body over it: its speed is then `0.0`. Standing on a body, it
+/// is on the ground, and [`Gravity::jump`] launches it. One without a collider falls through
+/// everything, and so does one whose collider covers every height: it needs a height to land.
+///
+/// Snapshots capture it, and the formats of the ECS write it under the name `gravity`. A scene
+/// may give it as `"gravity": ()`, for an entity that does not move up or down yet.
+///
+/// ```
+/// use fresnel_physics::Gravity;
+///
+/// let mut gravity = Gravity::default();
+/// // Off the ground until a step of the physics lands it.
+/// assert!(!gravity.jump(8.0));
+/// assert_eq!(gravity.speed, 0.0);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gravity {
+    /// The vertical speed of the entity, in tiles per second, positive up.
+    pub speed: f32,
+    /// Whether the entity stood on a body at the last step of the physics.
+    on_ground: bool,
+}
+
+impl Gravity {
+    /// Whether the entity stood on a body at the last step of the physics.
+    #[must_use]
+    pub fn on_ground(&self) -> bool {
+        self.on_ground
+    }
+
+    /// Launches the entity up at `speed` tiles per second, if it is on the ground, and returns
+    /// whether it did. It leaves the ground at once: a second jump before the next step of the
+    /// physics does nothing.
+    ///
+    /// Jumping at `speed` raises the entity by about `speed² / (2 × gravity)` tiles.
+    pub fn jump(&mut self, speed: f32) -> bool {
+        if !self.on_ground {
+            return false;
+        }
+        self.speed = speed;
+        self.on_ground = false;
+        true
+    }
+
+    /// Sets the speed and whether the entity is on the ground, after a step of the physics.
+    pub(crate) fn set(&mut self, speed: f32, on_ground: bool) {
+        self.speed = speed;
+        self.on_ground = on_ground;
+    }
+}
+
+impl Component for Gravity {
+    const SNAPSHOT: SnapshotMode<Self> = SnapshotMode::CLONE;
+    const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("gravity");
+}
+
 /// An area of the ground plane, centred on the position of its entity, that detects the bodies
 /// entering and leaving it without stopping them: a trap, a door that opens, a zone that starts a
 /// dialogue.
 ///
 /// Each tick, the physics finds the entities with a [`Collider`] whose shape overlaps the area,
-/// its own entity left out, after moving them. The sensor has its own shape: an entity can be a
-/// body and a sensor at once, such as a character that picks up what comes near it.
+/// and whose height overlaps the height of the area, its own entity left out, after moving them.
+/// The sensor has its own shape: an entity can be a body and a sensor at once, such as a
+/// character that picks up what comes near it. As a collider, it covers every height by default.
 ///
 /// Snapshots capture it, and the formats of the ECS write it under the name `sensor`. A scene
-/// gives its shape only, as in `"sensor": (shape: Circle(radius: 2.0))`: it starts with nothing
-/// inside.
+/// gives its shape and its height only, as in `"sensor": (shape: Circle(radius: 2.0))` or
+/// `"sensor": (shape: Circle(radius: 2.0), height: 0.5)`: it starts with nothing inside.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sensor {
     /// The shape of the area, centred on the position of the entity.
     pub shape: Shape,
+    /// How high the area rises from the height of its position, in tiles: infinite for an area
+    /// that covers every height. A negative or NaN height counts as `0.0`.
+    #[serde(default = "every_height")]
+    pub height: f32,
     /// The entities inside, sorted.
     #[serde(default)]
     inside: Vec<Entity>,
@@ -85,15 +175,22 @@ pub struct Sensor {
 }
 
 impl Sensor {
-    /// A sensor of shape `shape`, with nothing inside.
+    /// A sensor of shape `shape`, which covers every height, with nothing inside.
     #[must_use]
     pub fn new(shape: Shape) -> Self {
         Self {
             shape,
+            height: every_height(),
             inside: Vec::new(),
             entered: Vec::new(),
             left: Vec::new(),
         }
+    }
+
+    /// The sensor, rising `height` tiles from the height of its position.
+    #[must_use]
+    pub fn with_height(self, height: f32) -> Self {
+        Self { height, ..self }
     }
 
     /// The entities inside the area at the last step of the physics, sorted.
@@ -152,6 +249,11 @@ impl Sensor {
 impl Component for Sensor {
     const SNAPSHOT: SnapshotMode<Self> = SnapshotMode::CLONE;
     const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("sensor");
+}
+
+/// The height of a collider or a sensor that covers every height.
+fn every_height() -> f32 {
+    f32::INFINITY
 }
 
 #[cfg(test)]

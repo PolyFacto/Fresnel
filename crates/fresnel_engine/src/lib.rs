@@ -18,8 +18,8 @@
 //! their sprites between the last two ticks, so that they move smoothly at any frame rate. The
 //! [`SpatialIndex`] finds the entities near a point or inside an area: the game loop rebuilds it
 //! from their positions at the start of each tick and of each frame. At the end of each tick,
-//! the [`physics`] moves the bodies by their velocity, stops them against each other, and fills
-//! the sensors. The [`Assets`](assets::Assets)
+//! the [`physics`] moves the bodies by their velocity and their gravity, stops them against each
+//! other, lands them on the bodies under them, and fills the sensors. The [`Assets`](assets::Assets)
 //! are a resource of the world, which the systems read and load from, and so is the
 //! [`Audio`](audio::Audio), which the systems of the frame schedule play sounds from.
 //!
@@ -68,7 +68,7 @@ pub mod prelude {
         Axis2dAction, Axis2dBinding, AxisAction, AxisBinding, ButtonAction, ButtonBinding, Stick,
     };
     pub use crate::math::{IsoProjection, Vec2, Vec3, WorldPos};
-    pub use crate::physics::{Collider, Sensor, Shape, Velocity};
+    pub use crate::physics::{Collider, Gravity, Sensor, Shape, Velocity};
     pub use crate::platform::{GamepadAxis, GamepadButton, Key, MouseButton};
     pub use crate::render::{Camera, Orientation, Placement, Region, Sprite};
     pub use crate::spatial::GroundRect;

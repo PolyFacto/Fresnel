@@ -118,7 +118,7 @@ mod tests {
     use std::sync::Arc;
 
     use fresnel_math::Vec2;
-    use fresnel_physics::{Collider, Physics, Sensor, Shape, Velocity};
+    use fresnel_physics::{Collider, Physics, PhysicsConfig, Sensor, Shape, Velocity};
     use fresnel_spatial::{SpatialConfig, SpatialIndex};
 
     use super::*;
@@ -435,7 +435,10 @@ mod tests {
         let jobs = jobs();
         let mut world = World::new();
         world.insert_resource(SpatialIndex::new(SpatialConfig::default()));
-        world.insert_resource(Physics::new(SpatialConfig::default()));
+        world.insert_resource(Physics::new(
+            SpatialConfig::default(),
+            PhysicsConfig::default(),
+        ));
         let walker = world.spawn((
             Position::new(WorldPos::ZERO),
             Collider::new(Shape::circle(0.5)),

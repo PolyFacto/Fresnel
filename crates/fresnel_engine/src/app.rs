@@ -15,7 +15,7 @@ use fresnel_ecs::{IntoSystem, Schedule, World};
 use fresnel_input::Input;
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::IsoProjection;
-use fresnel_physics::{Physics, move_bodies, update_sensors};
+use fresnel_physics::{Physics, PhysicsConfig, move_bodies, update_sensors};
 use fresnel_platform::{Platform, WindowConfig};
 use fresnel_render::{RenderConfig, RenderError, Renderer};
 use fresnel_spatial::{SpatialConfig, SpatialIndex, index_positions};
@@ -51,6 +51,8 @@ pub struct AppConfig {
     /// The spatial index, and the index of the physics (see `docs/engine/procedures/spatial.md`
     /// and `docs/engine/procedures/physics.md`).
     pub spatial: SpatialConfig,
+    /// The physics: its gravity (see `docs/engine/procedures/physics.md`).
+    pub physics: PhysicsConfig,
     /// The audio (see `docs/engine/procedures/audio.md`).
     pub audio: AudioConfig,
 }
@@ -71,6 +73,7 @@ impl AppConfig {
             render: RenderConfig::new(projection),
             assets: AssetConfig::new(PathBuf::from(DEFAULT_ASSET_FOLDER)),
             spatial: SpatialConfig::default(),
+            physics: PhysicsConfig::default(),
             audio: AudioConfig::default(),
         }
     }
@@ -214,7 +217,7 @@ impl App {
         assets.register_loader(StreamedSoundLoader);
         let mut audio = Audio::new(config.audio);
         world.insert_resource(SpatialIndex::new(config.spatial));
-        world.insert_resource(Physics::new(config.spatial));
+        world.insert_resource(Physics::new(config.spatial, config.physics));
 
         let mut input = Input::new();
         for setup in setups {
