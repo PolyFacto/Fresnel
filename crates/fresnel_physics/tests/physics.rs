@@ -1,0 +1,539 @@
+//! Tests of the physics: how the moving bodies stop and slide against static and moving bodies,
+//! what the sensors find, and that a tick gives the same result when it is replayed, whatever the
+//! size of the cells of the index and the order the ECS stores the bodies in.
+
+use fresnel_ecs::{Component, Entity, Schedule, Snapshot, World};
+use fresnel_jobs::{JobConfig, JobSystem};
+use fresnel_math::{Vec2, WorldPos};
+use fresnel_physics::{Collider, Physics, Sensor, Shape, Velocity, move_bodies, update_sensors};
+use fresnel_spatial::{Position, SpatialConfig};
+
+/// One tenth of a tile per tick, at 60 ticks per second.
+const SPEED: f32 = 6.0;
+
+/// How close a body stops to what it meets, at most.
+const CONTACT: f32 = 0.01;
+
+/// A world, and the schedule that runs the physics on it, one tick at a time.
+struct Sim {
+    world: World,
+    schedule: Schedule,
+    jobs: JobSystem,
+}
+
+impl Sim {
+    /// A world with the physics, whose index has cells of the default size.
+    fn new() -> Self {
+        Self::with_config(SpatialConfig::default())
+    }
+
+    /// A world with the physics, whose index has cells of `cell_size` tiles.
+    fn with_cell_size(cell_size: f32) -> Self {
+        Self::with_config(SpatialConfig { cell_size })
+    }
+
+    fn with_config(config: SpatialConfig) -> Self {
+        let mut world = World::new();
+        world.insert_resource(Physics::new(config));
+        let mut schedule = Schedule::new();
+        schedule.add_system(move_bodies).add_system(update_sensors);
+        Self {
+            world,
+            schedule,
+            jobs: JobSystem::new(JobConfig::default()).unwrap(),
+        }
+    }
+
+    /// Runs `count` ticks.
+    fn run(&mut self, count: usize) {
+        for _ in 0..count {
+            self.schedule.run(&mut self.world, &self.jobs);
+        }
+    }
+
+    /// A static body of shape `shape` at `point`.
+    fn wall(&mut self, point: Vec2, shape: Shape) -> Entity {
+        self.world
+            .spawn((Position::new(at(point)), Collider::new(shape)))
+    }
+
+    /// A moving body of shape `shape` at `point`, at `velocity` tiles per second.
+    fn mover(&mut self, point: Vec2, shape: Shape, velocity: Vec2) -> Entity {
+        self.world.spawn((
+            Position::new(at(point)),
+            Collider::new(shape),
+            Velocity(velocity),
+        ))
+    }
+
+    /// A sensor of shape `shape` at `point`, which is not a body.
+    fn sensor(&mut self, point: Vec2, shape: Shape) -> Entity {
+        self.world
+            .spawn((Position::new(at(point)), Sensor::new(shape)))
+    }
+
+    /// The point of `entity` on the ground plane.
+    fn point(&self, entity: Entity) -> Vec2 {
+        self.world
+            .get::<Position>(entity)
+            .unwrap()
+            .current
+            .0
+            .truncate()
+    }
+
+    /// The sensor of `entity`.
+    fn sensed(&self, entity: Entity) -> &Sensor {
+        self.world.get::<Sensor>(entity).unwrap()
+    }
+
+    /// The point of every body, sorted by entity.
+    fn points(&mut self) -> Vec<(Entity, Vec2)> {
+        let mut points: Vec<_> = self
+            .world
+            .query::<(Entity, &Position, &Collider)>()
+            .map(|(entity, position, _)| (entity, position.current.0.truncate()))
+            .collect();
+        points.sort_unstable_by_key(|&(entity, _)| entity);
+        points
+    }
+
+    /// The shape of every body, sorted by entity.
+    fn shapes(&mut self) -> Vec<Shape> {
+        let mut shapes: Vec<_> = self
+            .world
+            .query::<(Entity, &Collider)>()
+            .map(|(entity, collider)| (entity, collider.shape))
+            .collect();
+        shapes.sort_unstable_by_key(|&(entity, _)| entity);
+        shapes.into_iter().map(|(_, shape)| shape).collect()
+    }
+}
+
+/// The world position of `point`, on the ground.
+fn at(point: Vec2) -> WorldPos {
+    WorldPos(point.extend(0.0))
+}
+
+/// A small generator of pseudo-random numbers, so that each run tests the same worlds.
+struct Lcg(u64);
+
+impl Lcg {
+    /// A number between `low` and `high`.
+    fn between(&mut self, low: f32, high: f32) -> f32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        #[expect(clippy::cast_precision_loss, reason = "24 bits fit in an f32")]
+        let unit = (self.0 >> 40) as f32 / (1u64 << 24) as f32;
+        low + unit * (high - low)
+    }
+}
+
+/// How far the shapes `a` at `a_point` and `b` at `b_point` are apart: negative when they
+/// overlap. Written apart from the crate, as a check of it.
+fn gap(a: Shape, a_point: Vec2, b: Shape, b_point: Vec2) -> f32 {
+    let parts = |shape| match shape {
+        Shape::Circle { radius } => (Vec2::ZERO, radius),
+        Shape::Rect { half_size } => (half_size, 0.0),
+    };
+    let ((a_half, a_radius), (b_half, b_radius)) = (parts(a), parts(b));
+    let excess = (a_point - b_point).abs() - (a_half + b_half);
+    let outside = excess.max(Vec2::ZERO).length();
+    let inside = excess.x.max(excess.y).min(0.0);
+    outside + inside - (a_radius + b_radius)
+}
+
+fn character() -> Shape {
+    Shape::circle(0.5)
+}
+
+/// A wall one tile thick and 20 long, along `y`.
+fn wall_along_y() -> Shape {
+    Shape::rect(Vec2::new(1.0, 20.0))
+}
+
+#[test]
+fn a_body_stops_against_a_wall() {
+    let mut sim = Sim::new();
+    sim.wall(Vec2::new(3.0, 0.0), wall_along_y());
+    let body = sim.mover(Vec2::ZERO, character(), Vec2::new(SPEED, 0.0));
+    sim.run(60);
+    let point = sim.point(body);
+    assert!(point.x <= 2.0 && point.x > 2.0 - CONTACT, "{point}");
+    assert_eq!(point.y, 0.0);
+}
+
+#[test]
+fn a_body_slides_along_a_wall() {
+    let mut sim = Sim::new();
+    sim.wall(Vec2::new(3.0, 0.0), wall_along_y());
+    let body = sim.mover(Vec2::ZERO, character(), Vec2::new(SPEED, SPEED));
+    sim.run(60);
+    let point = sim.point(body);
+    assert!(point.x <= 2.0 && point.x > 2.0 - CONTACT, "{point}");
+    assert!(point.y > 6.0 - CONTACT && point.y <= 6.0, "{point}");
+}
+
+#[test]
+fn a_body_slides_around_a_round_body() {
+    let mut sim = Sim::new();
+    sim.wall(Vec2::new(3.0, 0.1), Shape::circle(1.0));
+    let body = sim.mover(Vec2::ZERO, character(), Vec2::new(SPEED, 0.0));
+    sim.run(120);
+    let point = sim.point(body);
+    // Pushed aside by the curve of the circle, the body goes round it.
+    assert!(point.y < -1.0, "{point}");
+    assert!(point.x > 3.0, "{point}");
+}
+
+#[test]
+fn a_body_stops_in_a_corner() {
+    let mut sim = Sim::new();
+    sim.wall(Vec2::new(3.0, 0.0), wall_along_y());
+    sim.wall(Vec2::new(0.0, 3.0), Shape::rect(Vec2::new(20.0, 1.0)));
+    let body = sim.mover(Vec2::ZERO, character(), Vec2::new(SPEED, SPEED * 2.0));
+    sim.run(60);
+    let point = sim.point(body);
+    assert!(point.x <= 2.0 && point.x > 2.0 - CONTACT, "{point}");
+    assert!(point.y <= 2.0 && point.y > 2.0 - CONTACT, "{point}");
+}
+
+#[test]
+fn a_fast_body_does_not_go_through_a_thin_wall() {
+    let mut sim = Sim::new();
+    sim.wall(Vec2::new(50.0, 0.0), Shape::rect(Vec2::new(0.1, 20.0)));
+    // 100 tiles per tick.
+    let body = sim.mover(Vec2::ZERO, character(), Vec2::new(6_000.0, 0.0));
+    sim.run(2);
+    let point = sim.point(body);
+    assert!(point.x <= 49.45 && point.x > 49.45 - CONTACT, "{point}");
+}
+
+#[test]
+fn moving_bodies_stop_each_other() {
+    let mut sim = Sim::new();
+    let left = sim.mover(Vec2::ZERO, character(), Vec2::new(SPEED, 0.0));
+    let right = sim.mover(Vec2::new(5.0, 0.0), character(), Vec2::new(-SPEED, 0.0));
+    sim.run(60);
+    let (left, right) = (sim.point(left), sim.point(right));
+    // The motions of 0.1 tile added up give 2.0 give or take a rounding.
+    assert!(left.x <= 2.0 + 1.0e-5 && left.x > 2.0 - CONTACT, "{left}");
+    assert!(right.x >= 3.0 && right.x < 3.0 + CONTACT, "{right}");
+}
+
+#[test]
+fn a_moving_body_does_not_push_another() {
+    let mut sim = Sim::new();
+    let pusher = sim.mover(Vec2::ZERO, character(), Vec2::new(SPEED, 0.0));
+    let still = sim.mover(Vec2::new(3.0, 0.0), character(), Vec2::ZERO);
+    sim.run(60);
+    assert_eq!(sim.point(still), Vec2::new(3.0, 0.0));
+    let point = sim.point(pusher);
+    assert!(point.x <= 2.0 && point.x > 2.0 - CONTACT, "{point}");
+}
+
+#[test]
+fn a_body_that_starts_inside_another_is_pushed_out() {
+    let mut sim = Sim::new();
+    sim.wall(Vec2::new(0.2, 0.0), Shape::rect(Vec2::ONE));
+    let body = sim.mover(Vec2::ZERO, character(), Vec2::ZERO);
+    sim.run(1);
+    let point = sim.point(body);
+    assert!(point.x <= -0.8 && point.x > -0.8 - CONTACT, "{point}");
+    assert_eq!(point.y, 0.0);
+}
+
+#[test]
+fn static_bodies_never_move() {
+    let mut sim = Sim::new();
+    let a = sim.wall(Vec2::ZERO, Shape::rect(Vec2::ONE));
+    let b = sim.wall(Vec2::new(0.5, 0.0), Shape::rect(Vec2::ONE));
+    sim.run(10);
+    assert_eq!(sim.point(a), Vec2::ZERO);
+    assert_eq!(sim.point(b), Vec2::new(0.5, 0.0));
+}
+
+#[test]
+fn an_entity_without_a_collider_moves_through_walls() {
+    let mut sim = Sim::new();
+    sim.wall(Vec2::new(3.0, 0.0), wall_along_y());
+    let ghost = sim.world.spawn((
+        Position::new(WorldPos::ZERO),
+        Velocity(Vec2::new(SPEED, 0.0)),
+    ));
+    sim.run(60);
+    let point = sim.point(ghost);
+    assert!((point.x - 6.0).abs() < 1.0e-4, "{point}");
+}
+
+#[test]
+fn the_height_and_the_velocity_stay_as_they_are() {
+    let mut sim = Sim::new();
+    sim.wall(Vec2::new(3.0, 0.0), wall_along_y());
+    let body = sim.world.spawn((
+        Position::new(WorldPos::new(0.0, 0.0, 2.5)),
+        Collider::new(character()),
+        Velocity(Vec2::new(SPEED, 0.0)),
+    ));
+    sim.run(60);
+    let position = sim.world.get::<Position>(body).unwrap();
+    assert_eq!(position.current.0.z, 2.5);
+    assert_eq!(
+        sim.world.get::<Velocity>(body),
+        Some(&Velocity(Vec2::new(SPEED, 0.0)))
+    );
+}
+
+#[test]
+fn a_collider_without_a_position_is_ignored() {
+    let mut sim = Sim::new();
+    sim.world.spawn(Collider::new(wall_along_y()));
+    let body = sim.mover(Vec2::ZERO, character(), Vec2::new(SPEED, 0.0));
+    sim.run(60);
+    assert!((sim.point(body).x - 6.0).abs() < 1.0e-4);
+}
+
+#[test]
+fn bodies_added_and_removed_between_ticks_are_followed() {
+    let mut sim = Sim::new();
+    let body = sim.mover(Vec2::ZERO, character(), Vec2::new(SPEED, 0.0));
+    sim.run(10);
+    let wall = sim.wall(Vec2::new(3.0, 0.0), wall_along_y());
+    sim.run(30);
+    assert!(sim.point(body).x <= 2.0);
+    sim.world.despawn(wall);
+    sim.run(30);
+    assert!(sim.point(body).x > 4.0);
+    sim.world.remove::<Velocity>(body);
+    let stopped = sim.point(body);
+    sim.run(10);
+    assert_eq!(sim.point(body), stopped);
+}
+
+/// One moving body in this many of a crowd is fast.
+const FAST_EVERY: usize = 10;
+
+/// How much faster the fast bodies of a crowd are: up to 10 tiles per tick.
+const FAST_FACTOR: f32 = 50.0;
+
+/// Fills the world of `sim` with `movers` moving circles of random sizes and velocities among
+/// `walls` random rectangles, none of them overlapping, over a square of `half` tiles each side
+/// of the origin.
+fn crowd(sim: &mut Sim, seed: u64, movers: usize, walls: usize, half: f32) {
+    let mut random = Lcg(seed);
+    let mut placed: Vec<(Shape, Vec2)> = Vec::new();
+    let fits = |shape: Shape, point: Vec2, placed: &mut Vec<(Shape, Vec2)>| {
+        let free = placed
+            .iter()
+            .all(|&(other, other_point)| gap(shape, point, other, other_point) > 0.0);
+        if free {
+            placed.push((shape, point));
+        }
+        free
+    };
+    while placed.len() < walls {
+        let size = Vec2::new(random.between(0.2, 4.0), random.between(0.2, 4.0));
+        let point = Vec2::new(random.between(-half, half), random.between(-half, half));
+        if fits(Shape::rect(size), point, &mut placed) {
+            sim.wall(point, Shape::rect(size));
+        }
+    }
+    while placed.len() < walls + movers {
+        let shape = Shape::circle(random.between(0.1, 0.8));
+        let point = Vec2::new(random.between(-half, half), random.between(-half, half));
+        let mut velocity = Vec2::new(random.between(-12.0, 12.0), random.between(-12.0, 12.0));
+        // A few bodies cross several cells in one tick.
+        if (placed.len() - walls).is_multiple_of(FAST_EVERY) {
+            velocity *= FAST_FACTOR;
+        }
+        if fits(shape, point, &mut placed) {
+            sim.mover(point, shape, velocity);
+        }
+    }
+}
+
+#[test]
+fn bodies_never_overlap_in_a_crowd() {
+    for seed in 0..8 {
+        let mut sim = Sim::new();
+        crowd(&mut sim, seed, 150, 30, 20.0);
+        let shapes = sim.shapes();
+        for _ in 0..60 {
+            sim.run(1);
+            let points = sim.points();
+            for (i, &(_, a)) in points.iter().enumerate() {
+                for (j, &(_, b)) in points.iter().enumerate().skip(i + 1) {
+                    let gap = gap(shapes[i], a, shapes[j], b);
+                    assert!(
+                        gap > -1.0e-4,
+                        "seed {seed}: bodies {i} and {j} overlap by {gap}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_size_of_the_cells_does_not_change_the_result() {
+    for seed in 0..8 {
+        let mut results = Vec::new();
+        // With cells of 2 tiles, most rectangles are larger than half a cell, and the fast bodies
+        // move farther: they are looked at apart from the index. A cell of 10,000 tiles holds
+        // the whole world: the index then finds every body.
+        for cell_size in [2.0, 4.0, 10_000.0] {
+            let mut sim = Sim::with_cell_size(cell_size);
+            crowd(&mut sim, seed, 150, 30, 20.0);
+            sim.run(30);
+            results.push(sim.points());
+        }
+        assert_eq!(results[0], results[1], "seed {seed}");
+        assert_eq!(results[0], results[2], "seed {seed}");
+    }
+}
+
+#[test]
+fn a_replayed_tick_gives_the_same_result() {
+    let mut sim = Sim::new();
+    crowd(&mut sim, 3, 150, 30, 20.0);
+    sim.run(10);
+    let snapshot: Snapshot = sim.world.snapshot();
+    sim.run(30);
+    let first = sim.points();
+    sim.world.restore(&snapshot);
+    sim.run(30);
+    assert_eq!(sim.points(), first);
+}
+
+/// A component that moves the entities it is added to to another archetype.
+struct Marker;
+impl Component for Marker {}
+
+#[test]
+fn the_order_the_bodies_are_stored_in_does_not_change_the_result() {
+    let mut first = Sim::new();
+    crowd(&mut first, 5, 100, 20, 15.0);
+    // The same bodies, with the same entities, stored in another order.
+    let mut second = Sim::new();
+    crowd(&mut second, 5, 100, 20, 15.0);
+    let movers: Vec<_> = second
+        .world
+        .query::<(Entity, &Velocity)>()
+        .map(|(entity, _)| entity)
+        .collect();
+    for entity in movers.into_iter().step_by(2) {
+        second.world.insert(entity, Marker);
+    }
+    first.run(60);
+    second.run(60);
+    assert_eq!(first.points(), second.points());
+}
+
+#[test]
+fn a_sensor_finds_what_enters_stays_and_leaves() {
+    let mut sim = Sim::new();
+    let sensor = sim.sensor(Vec2::ZERO, Shape::circle(1.0));
+    let body = sim.mover(Vec2::new(-3.0, 0.0), character(), Vec2::new(SPEED, 0.0));
+    let (mut entered, mut left, mut inside_ticks) = (Vec::new(), Vec::new(), 0);
+    for tick in 0..60 {
+        sim.run(1);
+        let sensed = sim.sensed(sensor);
+        if !sensed.entered().is_empty() {
+            entered.push((tick, sensed.entered().to_vec()));
+        }
+        if !sensed.left().is_empty() {
+            left.push((tick, sensed.left().to_vec()));
+        }
+        if sensed.inside() == [body] {
+            inside_ticks += 1;
+        }
+    }
+    // It overlaps the sensor from x > -1.5 to x < 1.5: from tick 15 to tick 44.
+    assert_eq!(entered, [(15, vec![body])]);
+    assert_eq!(left, [(45, vec![body])]);
+    assert_eq!(inside_ticks, 30);
+    // The sensor does not stop it.
+    assert!((sim.point(body).x - 3.0).abs() < 1.0e-4);
+}
+
+#[test]
+fn a_sensor_finds_the_bodies_already_inside_at_the_first_step() {
+    let mut sim = Sim::new();
+    let sensor = sim.sensor(Vec2::ZERO, Shape::rect(Vec2::splat(4.0)));
+    let a = sim.wall(Vec2::new(1.0, 1.0), Shape::rect(Vec2::ONE));
+    let b = sim.wall(Vec2::new(-2.4, 0.0), Shape::circle(0.5));
+    sim.wall(Vec2::new(-2.6, 0.0), Shape::circle(0.5));
+    sim.run(1);
+    assert_eq!(sim.sensed(sensor).entered(), [a, b]);
+    assert_eq!(sim.sensed(sensor).inside(), [a, b]);
+    sim.run(1);
+    assert_eq!(sim.sensed(sensor).entered(), []);
+    assert_eq!(sim.sensed(sensor).inside(), [a, b]);
+}
+
+#[test]
+fn a_sensor_ignores_its_own_body_and_what_has_no_collider() {
+    let mut sim = Sim::new();
+    let character = sim.mover(Vec2::ZERO, character(), Vec2::ZERO);
+    sim.world.insert(character, Sensor::new(Shape::circle(2.0)));
+    sim.world.spawn(Position::new(at(Vec2::new(1.0, 0.0))));
+    let coin = sim.wall(Vec2::new(0.0, 1.0), Shape::circle(0.2));
+    sim.run(1);
+    assert_eq!(sim.sensed(character).inside(), [coin]);
+}
+
+#[test]
+fn a_sensor_reports_a_despawned_body_as_left() {
+    let mut sim = Sim::new();
+    let sensor = sim.sensor(Vec2::ZERO, Shape::circle(1.0));
+    let body = sim.wall(Vec2::ZERO, Shape::circle(0.5));
+    sim.run(1);
+    sim.world.despawn(body);
+    sim.run(1);
+    assert_eq!(sim.sensed(sensor).left(), [body]);
+    assert_eq!(sim.sensed(sensor).inside(), []);
+    sim.run(1);
+    assert_eq!(sim.sensed(sensor).left(), []);
+}
+
+#[test]
+fn a_moving_sensor_goes_through_walls_and_finds_them() {
+    let mut sim = Sim::new();
+    let wall = sim.wall(Vec2::new(3.0, 0.0), wall_along_y());
+    let sensor = sim.world.spawn((
+        Position::new(WorldPos::ZERO),
+        Velocity(Vec2::new(SPEED, 0.0)),
+        Sensor::new(Shape::circle(0.5)),
+    ));
+    sim.run(30);
+    assert_eq!(sim.sensed(sensor).inside(), [wall]);
+    sim.run(30);
+    assert!((sim.point(sensor).x - 6.0).abs() < 1.0e-4);
+    assert_eq!(sim.sensed(sensor).inside(), []);
+}
+
+#[test]
+fn a_sensor_finds_the_bodies_where_they_moved_during_the_step() {
+    let mut sim = Sim::new();
+    let sensor = sim.sensor(Vec2::new(30.0, 0.0), Shape::circle(1.0));
+    // 30 tiles in one tick: far beyond where the index found it at the start of the step.
+    let body = sim.mover(Vec2::ZERO, character(), Vec2::new(1_800.0, 0.0));
+    sim.run(1);
+    assert_eq!(sim.sensed(sensor).inside(), [body]);
+}
+
+#[test]
+fn the_formats_write_the_shapes_the_velocity_and_the_sensor() {
+    let collider: Collider = ron::from_str("Circle(radius: 0.5)").unwrap();
+    assert_eq!(collider, Collider::new(Shape::circle(0.5)));
+    let collider: Collider = ron::from_str("Rect(half_size: (2.0, 0.5))").unwrap();
+    assert_eq!(collider, Collider::new(Shape::rect(Vec2::new(4.0, 1.0))));
+    let text = ron::to_string(&collider).unwrap();
+    assert_eq!(ron::from_str::<Collider>(&text).unwrap(), collider);
+    let velocity: Velocity = ron::from_str("((1.0, -2.0))").unwrap();
+    assert_eq!(velocity, Velocity(Vec2::new(1.0, -2.0)));
+    let sensor: Sensor = ron::from_str("(shape: Circle(radius: 2.0))").unwrap();
+    assert_eq!(sensor, Sensor::new(Shape::circle(2.0)));
+}
