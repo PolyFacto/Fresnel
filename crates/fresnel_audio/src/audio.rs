@@ -10,9 +10,9 @@ use fresnel_math::{Vec3, WorldPos};
 use fresnel_spatial::Position;
 use kira::listener::ListenerHandle;
 use kira::sound::FromFileError;
-use kira::sound::PlaybackState;
 use kira::sound::static_sound::StaticSoundHandle;
 use kira::sound::streaming::StreamingSoundHandle;
+use kira::sound::{PlaybackState, SoundData};
 use kira::track::{SpatialTrackBuilder, SpatialTrackHandle, TrackHandle};
 use kira::{Decibels, Tween};
 
@@ -24,6 +24,15 @@ const SILENT_AMPLITUDE: f32 = 0.001;
 
 /// The factor from the base-10 logarithm of an amplitude to decibels.
 const DECIBELS_PER_DECADE: f32 = 20.0;
+
+/// How high above its entity the listener hears from, in tiles, looking down at the ground.
+///
+/// kira gives each ear of the listener the sounds in front of it, and few of those behind it.
+/// Heard from the ground, a sound on the listener's entity would be behind both ears, and a
+/// sound down the screen behind the listener: both much quieter. Heard from above, looking down
+/// like the camera, the sounds of the ground are in front of the listener. The height stays
+/// below the near distance by default, so that the sounds of its entity keep their full volume.
+pub const LISTENER_HEIGHT: f32 = 1.0;
 
 /// How the audio of a game is set up, given to [`Audio::new`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -164,8 +173,7 @@ impl Audio {
             AudioOutput::Device => Output::device(),
             AudioOutput::Silent => Output::silent(),
         };
-        let listener =
-            output.add_listener(to_mint(audio_space(WorldPos::ZERO)), listener_orientation());
+        let listener = output.add_listener(listening_point(WorldPos::ZERO), listener_orientation());
         let ungrouped = output.add_track();
         Self {
             output,
@@ -224,6 +232,10 @@ impl Audio {
     }
 
     /// The volume of `group`: `0.0` is silent, `1.0` unchanged.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `group` was not created by this audio.
     #[must_use]
     pub fn volume(&self, group: Group) -> f32 {
         self.group_track(group).volume
@@ -234,7 +246,8 @@ impl Audio {
     ///
     /// # Panics
     ///
-    /// Panics if `volume` is negative or not finite.
+    /// Panics if `volume` is negative or not finite, or if `group` was not created by this
+    /// audio.
     pub fn set_volume(&mut self, group: Group, volume: f32) {
         check_volume(volume);
         let group = &mut self.groups[group_index(group)];
@@ -346,7 +359,7 @@ impl Audio {
         };
         if let Some(position) = self.listener_entity.and_then(position_of) {
             self.listener
-                .set_position(to_mint(audio_space(position)), Tween::default());
+                .set_position(listening_point(position), Tween::default());
         }
         for index in 0..self.slots.len() {
             let Some(active) = self.slots[index].sound.take() else {
@@ -393,7 +406,16 @@ impl Audio {
         let position = match play.place {
             Place::Everywhere => None,
             Place::At(position) => Some(position),
-            Place::On(entity) => Some(position_of(entity)?),
+            Place::On(entity) => {
+                let Some(position) = position_of(entity) else {
+                    fresnel_log::warn!(
+                        "a sound on the entity {entity:?} does not play: the entity has no \
+                         position"
+                    );
+                    return None;
+                };
+                Some(position)
+            }
         };
         let listener = self.listener.id();
         let group = match play.group {
@@ -424,13 +446,7 @@ impl Audio {
                 if play.looped {
                     data = data.loop_region(..);
                 }
-                let played = match &mut track {
-                    Some(track) => track.play(data),
-                    None => group.play(data),
-                };
-                played
-                    .map(PlayingHandle::Decoded)
-                    .map_err(|error| error.to_string())
+                play_on(data, track.as_mut(), group).map(PlayingHandle::Decoded)
             }
             SoundSource::Streamed(sound) => {
                 let sound = assets.get(sound)?;
@@ -444,13 +460,7 @@ impl Audio {
                 if play.looped {
                     data = data.loop_region(..);
                 }
-                let played = match &mut track {
-                    Some(track) => track.play(data),
-                    None => group.play(data),
-                };
-                played
-                    .map(PlayingHandle::Streamed)
-                    .map_err(|error| error.to_string())
+                play_on(data, track.as_mut(), group).map(PlayingHandle::Streamed)
             }
         };
         match handle {
@@ -524,6 +534,20 @@ fn follow(
     }
 }
 
+/// Plays `data` on the track that places it in the world if it has one, or else on the track of
+/// its group. The error says why it cannot play.
+fn play_on<D: SoundData>(
+    data: D,
+    spatial: Option<&mut SpatialTrackHandle>,
+    group: &mut TrackHandle,
+) -> Result<D::Handle, String> {
+    let played = match spatial {
+        Some(track) => track.play(data),
+        None => group.play(data),
+    };
+    played.map_err(|error| error.to_string())
+}
+
 /// Stops a sound that plays. Its track lives until the end of the fade.
 fn stop(mut playing: Box<Playing>) {
     playing.handle.stop();
@@ -576,16 +600,22 @@ fn to_mint(vector: Vec3) -> mint::Vector3<f32> {
     }
 }
 
-/// The orientation of the listener in the space of kira: its right ear towards the right of the
-/// screen, its head up, and its face into the screen.
+/// Where the listener of an entity at `position` hears from, in the space of kira:
+/// [`LISTENER_HEIGHT`] above it.
+fn listening_point(position: WorldPos) -> mint::Vector3<f32> {
+    to_mint(audio_space(position + Vec3::Z * LISTENER_HEIGHT))
+}
+
+/// The orientation of the listener in the space of kira: looking down at the ground, its right
+/// ear towards the right of the screen, and the top of its head towards the top of the screen.
 ///
-/// kira puts the right ear of the listener on its `+x` axis, its head on `+y`, and its face
-/// towards `-z`.
+/// kira puts the right ear of the listener on its `+x` axis, the top of its head on `+y`, and
+/// its face towards `-z`.
 fn listener_orientation() -> mint::Quaternion<f32> {
     let right = audio_space(WorldPos::new(1.0, -1.0, 0.0)).normalize();
-    let up = audio_space(WorldPos::new(0.0, 0.0, 1.0));
-    let back = right.cross(up);
-    let rotation = Quat::from_mat3(&Mat3::from_cols(right, up, back));
+    let head = audio_space(WorldPos::new(-1.0, -1.0, 0.0)).normalize();
+    let back = right.cross(head);
+    let rotation = Quat::from_mat3(&Mat3::from_cols(right, head, back));
     mint::Quaternion {
         v: to_mint(rotation.xyz()),
         s: rotation.w,
@@ -602,21 +632,60 @@ mod tests {
         Quat::from_xyzw(v.x, v.y, v.z, s) * vector
     }
 
+    /// The gains of the left and the right ears for a sound at `sound`, heard by the listener of
+    /// an entity at `entity`, as kira 0.12 computes them with its default spatialisation
+    /// strength: each ear is 0.1 from the head, turned 22.5° forward, and hears
+    /// `0.25 + 0.75 × (1 + cos θ) / 2`, θ the angle between the ear and the sound.
+    fn ear_gains(entity: WorldPos, sound: WorldPos) -> (f32, f32) {
+        const EAR_DISTANCE: f32 = 0.1;
+        const STRENGTH: f32 = 0.75;
+        let head = Vec3::from(listening_point(entity));
+        let sound = audio_space(sound);
+        let gain = |side: f32| {
+            let ear = head + listener_axis(Vec3::X * side * EAR_DISTANCE);
+            let facing = listener_axis(
+                Quat::from_rotation_y(side * std::f32::consts::FRAC_PI_8) * Vec3::X * side,
+            );
+            let towards_sound = (sound - ear).normalize_or_zero();
+            1.0 - STRENGTH + STRENGTH * (facing.dot(towards_sound) + 1.0) / 2.0
+        };
+        (gain(-1.0), gain(1.0))
+    }
+
     #[test]
     fn the_right_ear_of_the_listener_hears_the_right_of_the_screen() {
         // `+x` goes down and to the right on the screen, `+y` down and to the left: their
         // difference goes to the right.
         let screen_right = audio_space(WorldPos::new(1.0, -1.0, 0.0)).normalize();
         assert!(listener_axis(Vec3::X).abs_diff_eq(screen_right, 1e-6));
+        let (left, right) = ear_gains(WorldPos::ZERO, WorldPos::new(3.0, -3.0, 0.0));
+        assert!(right > 0.9 && left < 0.4, "left {left}, right {right}");
     }
 
     #[test]
-    fn the_listener_stands_up_and_faces_into_the_screen() {
-        let up = audio_space(WorldPos::new(0.0, 0.0, 1.0));
-        assert!(listener_axis(Vec3::Y).abs_diff_eq(up, 1e-6));
-        // Up the screen is away from the camera: `-x` and `-y`.
-        let into_screen = audio_space(WorldPos::new(-1.0, -1.0, 0.0)).normalize();
-        assert!(listener_axis(Vec3::NEG_Z).abs_diff_eq(into_screen, 1e-6));
+    fn the_listener_looks_down_with_its_head_up_the_screen() {
+        let up_the_screen = audio_space(WorldPos::new(-1.0, -1.0, 0.0)).normalize();
+        assert!(listener_axis(Vec3::Y).abs_diff_eq(up_the_screen, 1e-6));
+        let down = audio_space(WorldPos::new(0.0, 0.0, -1.0));
+        assert!(listener_axis(Vec3::NEG_Z).abs_diff_eq(down, 1e-6));
+    }
+
+    #[test]
+    fn a_sound_on_the_listener_is_heard_in_both_ears() {
+        let entity = WorldPos::new(5.0, 2.0, 0.0);
+        let (left, right) = ear_gains(entity, entity);
+        assert!((left - right).abs() < 1e-4, "left {left}, right {right}");
+        // Close to the gain of a sound straight in front, `0.25 + 0.75 × (1 + sin 22.5°) / 2`.
+        assert!(left > 0.7, "left {left}");
+    }
+
+    #[test]
+    fn sounds_up_and_down_the_screen_are_heard_alike() {
+        let entity = WorldPos::ZERO;
+        let up = ear_gains(entity, WorldPos::new(-2.0, -2.0, 0.0));
+        let down = ear_gains(entity, WorldPos::new(2.0, 2.0, 0.0));
+        assert!((up.0 - down.0).abs() < 1e-4 && (up.1 - down.1).abs() < 1e-4);
+        assert!((up.0 - up.1).abs() < 1e-4);
     }
 
     #[test]

@@ -92,9 +92,11 @@ setup.audio.set_listener(Some(hero));
 
 While no listener is set, or while it has no `Position`, the listener stays where it was last, at the origin of the world at first. The listener and the sounds that follow entities are placed where the frame draws them, between their two last ticks (see [`engine.md`](engine.md)).
 
-A sound is heard at its full volume within `near` tiles of the listener, then fades down to silence at `far` tiles, both measured in three dimensions. `distances(near, far)` changes them for one play; `DEFAULT_NEAR_DISTANCE` and `DEFAULT_FAR_DISTANCE` give the defaults, 2 and 30 tiles.
+The listener hears from `LISTENER_HEIGHT` above its entity, 1 tile, looking down at the ground like the camera: its ears along the horizontal of the screen, the top of its head towards the top of the screen. The sounds of the ground are thus in front of it, whether they are up or down the screen.
 
-The listener stands up, its ears along the horizontal of the screen, facing into the screen. A sound on the side of the screen is heard in that ear mostly; a sound straight up or down the screen, in both.
+A sound is not lowered by its distance within `near` tiles of where the listener hears from, then fades down to silence at `far` tiles, both measured in three dimensions. `distances(near, far)` changes them for one play; `DEFAULT_NEAR_DISTANCE` and `DEFAULT_FAR_DISTANCE` give the defaults, 2 and 30 tiles. A `near` below `LISTENER_HEIGHT` lowers the sounds of the listener's own entity.
+
+The side of the screen a sound is on splits it between the ears. A sound on the right of the screen is heard in the right ear mostly; a sound in the middle of the screen, such as one on the listener's entity or straight up or down the screen from it, is heard the same in both ears, at about 0.75 of its volume each (−2.5 dB), as a centred sound is in a stereo mix. A sound up the screen and one down the screen at the same distance are heard alike.
 
 ## 5. When the audio is updated
 
@@ -114,10 +116,10 @@ audio.update(&world, &assets, delta, alpha);
 
 `AudioConfig::output` chooses where the mix goes:
 
-| Output             | Use                                                                                     |
-|--------------------|-----------------------------------------------------------------------------------------|
-| `Device` (default) | The default audio device of the system                                                  |
-| `Silent`           | Nowhere: the sounds advance at the pace of the game, as if played, and are never heard  |
+| Output             | Use                                                                                         |
+|--------------------|---------------------------------------------------------------------------------------------|
+| `Device` (default) | The default audio device of the system                                                      |
+| `Silent`           | Nowhere: the sounds advance at the pace of the game, by steps of 16 ms, and are never heard |
 
 When the device cannot be opened, such as on a machine without one, a warning is logged and the audio is silent: the game runs the same. `is_silent()` tells whether it is. `Audio::silent()` makes a silent audio directly, for the tests.
 
@@ -133,4 +135,4 @@ When profiling is enabled (see [`profile.md`](profile.md)), each frame shows an 
 cargo test -p fresnel_audio
 ```
 
-The tests need no audio device: they play on the silent output, which advances the sounds as a device would. They write WAV files to a temporary folder, and load them through the assets, as sounds and as streamed sounds, valid and not. They check that a sound plays once and stops after its duration, that a looped sound plays until it is stopped, that a sound waits for its asset and never plays if it fails, that a stopped identifier never names another sound, the groups and their volumes, a sound placed at a point, and a sound on an entity, which stops once the entity is despawned and never plays without a position. Others check that the listener hears the right of the screen in its right ear, and the volumes in decibels.
+The tests need no audio device: they play on the silent output, which advances the sounds as a device would. They write WAV files to a temporary folder, and load them through the assets, as sounds and as streamed sounds, valid and not. They check that a sound plays once and stops after its duration, that a looped sound plays until it is stopped, that a sound waits for its asset and never plays if it fails, that a stopped identifier never names another sound, the groups and their volumes, a sound placed at a point, and a sound on an entity, which stops once the entity is despawned and never plays without a position. Others check the axes of the listener, and, with the model of the ears of kira, that the right of the screen is heard in the right ear, a sound on the listener's entity in both ears near its full volume, and the sounds up and down the screen alike; and the volumes in decibels.

@@ -11,6 +11,10 @@ use kira::{AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Tween};
 /// of the game mixes few samples.
 const SILENT_SAMPLE_RATE_HZ: u32 = 1_000;
 
+/// The frames of a buffer of the silent output: 16 ms, about a frame of the game, the step at
+/// which its sounds advance.
+const SILENT_BUFFER_FRAMES: usize = 16;
+
 /// The mixer of kira, and the output it mixes for.
 #[expect(
     clippy::large_enum_variant,
@@ -49,6 +53,7 @@ impl Output {
             backend_settings: MockBackendSettings {
                 sample_rate: SILENT_SAMPLE_RATE_HZ,
             },
+            internal_buffer_size: SILENT_BUFFER_FRAMES,
             ..AudioManagerSettings::default()
         };
         let buffer_frames = u32::try_from(settings.internal_buffer_size)

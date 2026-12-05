@@ -54,7 +54,9 @@ mod output;
 mod play;
 mod sound;
 
-pub use crate::audio::{Audio, AudioConfig, AudioOutput, Group, SoundId, SoundState};
+pub use crate::audio::{
+    Audio, AudioConfig, AudioOutput, Group, LISTENER_HEIGHT, SoundId, SoundState,
+};
 pub use crate::play::{DEFAULT_FAR_DISTANCE, DEFAULT_NEAR_DISTANCE, PlaySound, SoundSource};
 pub use crate::sound::{
     SOUND_EXTENSIONS, Sound, SoundError, SoundLoader, StreamedSound, StreamedSoundLoader,

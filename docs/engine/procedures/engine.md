@@ -35,7 +35,7 @@ App::new(AppConfig::new("my_game", env!("CARGO_PKG_VERSION"), projection))
 | `spatial` | The spatial index (see [`spatial.md`](spatial.md)) | Cells of 4 tiles                                     |
 | `audio`   | The audio (see [`audio.md`](audio.md))             | The default audio device                             |
 
-`run` starts the logs, the jobs, the window, the renderer, the assets and the audio, in this order. It returns an `AppError` if one of them cannot start, and writes it to the log file once the logs are started, and panics if a step of the setup or a system panics.
+`run` starts the logs, the jobs, the window, the renderer, the assets and the audio, in this order. It returns an `AppError` if one of them cannot start, and writes it to the log file once the logs are started, and panics if a step of the setup or a system panics. The audio never stops the game from starting: without an audio device, it is silent (see [`audio.md`](audio.md)).
 
 ## 3. Set up the world
 

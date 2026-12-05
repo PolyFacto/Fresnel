@@ -36,7 +36,7 @@ fresnel_spatial = { path = "../fresnel_spatial" }
 [dev-dependencies]
 # The sprite sheet of the test of the animations, written as a PNG file.
 png = "0.18.1"
-# The folder of assets of the test of the animations.
+# The folders of assets of the tests of the animations and of the audio.
 tempfile = "3.27.0"
 
 [lints]
