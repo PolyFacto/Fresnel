@@ -10,6 +10,7 @@ use crate::component::{Component, ComponentId, Components};
 use crate::entity::{Entities, Entity, Location};
 use crate::raw::{QueryData, QueryIter, query_world};
 use crate::resource::{Resource, Resources};
+use crate::serialise::{SerialiseError, TypeRegistry};
 use crate::snapshot::{Restorer, Snapshot};
 
 /// The identifier of the next world made, so that a snapshot knows the world it captured.
@@ -21,7 +22,8 @@ static NEXT_WORLD_ID: AtomicU64 = AtomicU64::new(0);
 /// component in its own contiguous array. Adding a component to an entity or removing one moves
 /// the entity to another archetype.
 ///
-/// Its state can be captured in a [`Snapshot`] and restored later.
+/// Its state can be captured in a [`Snapshot`] and restored later, and written to and read from
+/// a binary or a text format (see [`to_binary`](Self::to_binary) and [`to_text`](Self::to_text)).
 pub struct World {
     /// Tells this world apart from the others, for snapshots.
     id: u64,
@@ -77,8 +79,9 @@ impl World {
     ///
     /// # Panics
     ///
-    /// Panics if `bundle` holds a component type twice, or if the world already holds 2^32 - 1
-    /// entities.
+    /// Panics if `bundle` holds a component type twice, if the world already holds 2^32 - 1
+    /// entities, or if a component type of `bundle` is serialised under the same name as another
+    /// component type of the world (see [`SerialiseMode`](crate::SerialiseMode)).
     pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Entity {
         self.bundle_ids.clear();
         B::register(&mut self.components, &mut self.bundle_ids);
@@ -129,8 +132,9 @@ impl World {
     ///
     /// # Panics
     ///
-    /// Panics if `entity` is not alive, or if 2^32 - 1 entities already have the same components
-    /// as `entity` and `component`.
+    /// Panics if `entity` is not alive, if 2^32 - 1 entities already have the same components as
+    /// `entity` and `component`, or if `C` is serialised under the same name as another component
+    /// type of the world (see [`SerialiseMode`](crate::SerialiseMode)).
     pub fn insert<C: Component>(&mut self, entity: Entity, component: C) -> Option<C> {
         let location = self
             .entities
@@ -213,6 +217,11 @@ impl World {
 
     /// Inserts the resource `value`, and returns the resource of the same type it replaces, if
     /// any.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `R` is serialised under the same name as another resource type inserted in the
+    /// world (see [`SerialiseMode`](crate::SerialiseMode)).
     pub fn insert_resource<R: Resource>(&mut self, value: R) -> Option<R> {
         self.resources.insert(value)
     }
@@ -305,6 +314,127 @@ impl World {
             self.entities.free_all();
             resume_unwind(payload);
         }
+    }
+
+    /// Writes the state of the world to the compact binary format, for the network and the saves.
+    ///
+    /// The state holds every living entity, with its components whose type is serialised, and
+    /// the resources whose type is serialised (see [`SerialiseMode`](crate::SerialiseMode)).
+    /// [`read_binary`](Self::read_binary) reads it back.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a component or a resource fails to write itself.
+    pub fn to_binary(&self) -> Result<Vec<u8>, SerialiseError> {
+        let mut bytes = Vec::new();
+        self.write_binary(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Writes the state of the world to the compact binary format in `bytes`, replacing what it
+    /// held and reusing its memory, as [`to_binary`](Self::to_binary) does.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a component or a resource fails to write itself.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a component or a resource writes or reads the state of a world while it writes
+    /// itself.
+    pub fn write_binary(&self, bytes: &mut Vec<u8>) -> Result<(), SerialiseError> {
+        crate::serialise::write_binary(
+            bytes,
+            &self.entities,
+            &self.components,
+            &self.archetypes,
+            &self.resources,
+        )
+    }
+
+    /// Reads a state written by [`to_binary`](Self::to_binary) or
+    /// [`write_binary`](Self::write_binary), and adds it to the world.
+    ///
+    /// Each entity of the state is spawned, with its components, and each resource of the state
+    /// replaces the resource of the same type, if any. `types` finds each component and resource
+    /// type by its name. The references between the entities of the state, through [`Entity`]
+    /// values in their components or in the resources, name the new entities; a reference to an
+    /// entity that was not alive when the state was written gives a handle that is never alive.
+    ///
+    /// Read into an empty world, a state whose entities had the indices `0` to `n - 1` gives them
+    /// the same indices.
+    ///
+    /// # Errors
+    ///
+    /// Fails if `bytes` does not hold such a state, or if it holds a type that `types` does not
+    /// know. The world is then left as it was.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a component or a resource writes or reads the state of a world while it reads
+    /// itself, or if a type of the state is serialised under the same name as another type of the
+    /// world. Resumes the panic of the drop of a replaced resource, if one panics, once every
+    /// entity and resource is added.
+    pub fn read_binary(
+        &mut self,
+        bytes: &[u8],
+        types: &TypeRegistry,
+    ) -> Result<(), SerialiseError> {
+        crate::serialise::read_binary(
+            bytes,
+            types,
+            &mut self.entities,
+            &mut self.components,
+            &mut self.archetypes,
+            &mut self.resources,
+        )
+    }
+
+    /// Writes the state of the world to the text format, for the scenes: easy to read and to
+    /// compare in Git.
+    ///
+    /// The state holds what [`to_binary`](Self::to_binary) writes: the resources sorted by name,
+    /// then the entities sorted by index, each with its components sorted by name.
+    /// [`read_text`](Self::read_text) reads it back.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a component or a resource fails to write itself.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a component or a resource writes or reads the state of a world while it writes
+    /// itself.
+    pub fn to_text(&self) -> Result<String, SerialiseError> {
+        crate::serialise::write_text(
+            &self.entities,
+            &self.components,
+            &self.archetypes,
+            &self.resources,
+        )
+    }
+
+    /// Reads a state written by [`to_text`](Self::to_text), and adds it to the world, as
+    /// [`read_binary`](Self::read_binary) does.
+    ///
+    /// # Errors
+    ///
+    /// Fails if `text` does not hold such a state, or if it holds a type that `types` does not
+    /// know. The message of the error gives the line and the column of the mistake. The world is
+    /// then left as it was.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [`read_binary`](Self::read_binary) does.
+    pub fn read_text(&mut self, text: &str, types: &TypeRegistry) -> Result<(), SerialiseError> {
+        crate::serialise::read_text(
+            text,
+            types,
+            &mut self.entities,
+            &mut self.components,
+            &mut self.archetypes,
+            &mut self.resources,
+        )
     }
 
     /// Every archetype, for queries.

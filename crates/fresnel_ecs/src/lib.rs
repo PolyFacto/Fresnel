@@ -1,6 +1,7 @@
 //! Entity Component System of the Fresnel engine: the entities of a game, their components
 //! stored as Structure of Arrays, its resources, the queries that iterate over them, the
-//! schedules that run its systems one tick at a time, and the snapshots of its state.
+//! schedules that run its systems one tick at a time, and the snapshots and the serialisation of
+//! its state.
 //!
 //! A [`World`] holds the whole state of a game:
 //!
@@ -19,6 +20,12 @@
 //! A [`Snapshot`] captures the state of a world, which the world can be restored to later: the
 //! networking rolls the simulation back to a past tick to replay it. Each component and resource
 //! type says whether snapshots capture it (see [`SnapshotMode`]).
+//!
+//! The state of a world is also written to and read from a compact binary format, for the network
+//! and the saves, and a text format, for the scenes (see [`World::to_binary`] and
+//! [`World::to_text`]). Each component and resource type says whether the formats hold it, and
+//! under which name (see [`SerialiseMode`]); reading finds the types by name in a
+//! [`TypeRegistry`].
 //!
 //! How to use the ECS from engine and game code is described in
 //! `docs/engine/procedures/ecs.md`.
@@ -57,6 +64,7 @@ mod entity;
 )]
 mod raw;
 mod resource;
+mod serialise;
 mod snapshot;
 mod tick;
 mod world;
@@ -66,6 +74,7 @@ pub use crate::component::Component;
 pub use crate::entity::Entity;
 pub use crate::raw::{IntoSystem, Query, QueryData, QueryIter, Res, ResMut, Schedule};
 pub use crate::resource::Resource;
+pub use crate::serialise::{SerialiseError, SerialiseMode, TypeRegistry};
 pub use crate::snapshot::{Snapshot, SnapshotMode};
 pub use crate::tick::{TICK_DURATION, TICK_RATE_HZ};
 pub use crate::world::World;

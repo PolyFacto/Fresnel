@@ -16,6 +16,15 @@ pub struct Entity {
 }
 
 impl Entity {
+    /// A handle that is never alive in any world: no entity is ever given its index.
+    ///
+    /// Reading the state of a world gives it to the references to entities that were not alive
+    /// when the state was written.
+    pub(crate) const DANGLING: Self = Self {
+        index: DANGLING_INDEX,
+        generation: 0,
+    };
+
     /// The index of the entity, reused by a later entity once this one is despawned.
     #[must_use]
     pub fn index(self) -> u32 {
@@ -29,6 +38,9 @@ impl Entity {
         self.generation
     }
 }
+
+/// The index of [`Entity::DANGLING`], which no entity is ever given.
+const DANGLING_INDEX: u32 = u32::MAX;
 
 /// Where the components of an entity are stored: a row of an archetype.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,7 +97,8 @@ impl Entities {
                 generation: slot.generation,
             }
         } else {
-            let index = to_u32(self.slots.len());
+            let index =
+                new_index(self.slots.len()).expect("a world holds fewer than 2^32 - 1 entities");
             self.slots.push(Slot {
                 generation: 0,
                 location: Some(location),
@@ -141,6 +154,38 @@ impl Entities {
         self.slots.len()
     }
 
+    /// Makes `handles` hold the handles that the next `count` calls to [`alloc`](Self::alloc) will
+    /// give, in order, and returns whether the world can hold that many more entities.
+    pub(crate) fn next_handles(&self, count: usize, handles: &mut Vec<Entity>) -> bool {
+        handles.clear();
+        handles.extend(self.free.iter().rev().take(count).map(|&index| Entity {
+            index,
+            generation: self.slots[index as usize].generation,
+        }));
+        let first = self.slots.len();
+        let fresh = count - handles.len();
+        if fresh > 0 && new_index(first + fresh - 1).is_none() {
+            return false;
+        }
+        handles.extend((first..first + fresh).map(|index| Entity {
+            index: to_u32(index),
+            generation: 0,
+        }));
+        true
+    }
+
+    /// Iterates over the living entities, in the order of their indices, with where each of them
+    /// is stored.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (Entity, Location)> {
+        self.slots.iter().enumerate().filter_map(|(index, slot)| {
+            let entity = Entity {
+                index: to_u32(index),
+                generation: slot.generation,
+            };
+            slot.location.map(|location| (entity, location))
+        })
+    }
+
     /// Makes `self` a copy of `src`, reusing the memory of `self`.
     pub(crate) fn copy_from(&mut self, src: &Self) {
         self.slots.clone_from(&src.slots);
@@ -156,6 +201,13 @@ impl Entities {
             }
         }
     }
+}
+
+/// The index of the slot at `position`, or `None` if no entity can be given it.
+fn new_index(position: usize) -> Option<u32> {
+    u32::try_from(position)
+        .ok()
+        .filter(|&index| index != DANGLING_INDEX)
 }
 
 /// Converts an index of the storage to the `u32` that holds it.

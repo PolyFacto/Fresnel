@@ -145,6 +145,21 @@ impl Archetype {
         self.entities().get(row).copied()
     }
 
+    /// Moves every row to the end of `dst`, in order, and leaves `self` empty.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dst` does not have the same components as `self`.
+    pub(crate) fn append_to(&mut self, dst: &mut Self) {
+        assert_eq!(
+            self.components, dst.components,
+            "rows are only appended to an archetype with the same components"
+        );
+        for (column, dst) in self.columns.iter_mut().zip(&mut dst.columns) {
+            column.get_mut().append_to(&mut **dst.get_mut());
+        }
+    }
+
     /// Drops every row, even if a drop panics, after a panic that left the columns out of line.
     ///
     /// The panics of the drops are swallowed: the caller resumes the panic it is recovering from.

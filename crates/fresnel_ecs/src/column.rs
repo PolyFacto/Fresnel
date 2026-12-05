@@ -23,6 +23,13 @@ pub trait Column: Any + Send + Sync {
     /// Panics if `dst` does not hold the same type as `self`.
     fn move_row(&mut self, row: usize, dst: &mut dyn Column);
 
+    /// Moves every value to the end of `dst`, in order, and leaves `self` empty.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dst` does not hold the same type as `self`.
+    fn append_to(&mut self, dst: &mut dyn Column);
+
     /// Drops every value.
     fn clear(&mut self);
 
@@ -38,6 +45,10 @@ impl<T: Send + Sync + 'static> Column for Vec<T> {
     fn move_row(&mut self, row: usize, dst: &mut dyn Column) {
         let value = Vec::swap_remove(self, row);
         typed_mut::<T>(dst).push(value);
+    }
+
+    fn append_to(&mut self, dst: &mut dyn Column) {
+        typed_mut::<T>(dst).append(self);
     }
 
     fn clear(&mut self) {

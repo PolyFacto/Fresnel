@@ -1,9 +1,10 @@
 //! Resources: the data a world holds once, outside of any entity.
 
-use std::any::{Any, TypeId};
+use std::any::{Any, TypeId, type_name};
 use std::collections::HashMap;
 
 use crate::raw::SyncCell;
+use crate::serialise::{SerialiseFns, SerialiseMode};
 use crate::snapshot::{CloneFns, SnapshotMode};
 
 /// Data a world holds once, outside of any entity, such as the time or the state of the input.
@@ -36,6 +37,10 @@ pub trait Resource: Send + Sync + 'static {
     /// Whether the snapshots of a world capture this resource, and how (see
     /// [`Snapshot`](crate::Snapshot)). By default, they do not.
     const SNAPSHOT: SnapshotMode<Self> = SnapshotMode::NONE;
+
+    /// Whether the state of a world written to the binary or the text format holds this
+    /// resource, and under which name (see [`SerialiseMode`]). By default, it does not.
+    const SERIALISE: SerialiseMode<Self> = SerialiseMode::NONE;
 }
 
 /// A resource in a cell, so that the system that writes it can borrow it through a shared world.
@@ -50,17 +55,67 @@ pub(crate) struct Resources {
     values: HashMap<TypeId, ResourceCell>,
     /// How snapshots copy each resource type they capture that was ever inserted.
     snapshotted: HashMap<TypeId, CloneFns>,
+    /// How the formats write each serialised resource type that was ever inserted.
+    serialised: HashMap<TypeId, SerialiseFns>,
+    /// The serialised resource types that were ever inserted, by name, with the name of the type.
+    names: HashMap<&'static str, (TypeId, &'static str)>,
 }
 
 impl Resources {
     /// Inserts `value`, and returns the value it replaces, if any.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `R` is serialised under the same name as another resource type.
     pub(crate) fn insert<R: Resource>(&mut self, value: R) -> Option<R> {
+        if let Some(fns) = R::SERIALISE.fns() {
+            let type_id = TypeId::of::<R>();
+            let (other, other_name) = *self
+                .names
+                .entry(fns.name)
+                .or_insert((type_id, type_name::<R>()));
+            assert!(
+                other == type_id,
+                "`{other_name}` and `{}` are both serialised as `{}`",
+                type_name::<R>(),
+                fns.name
+            );
+            self.serialised.insert(type_id, fns);
+        }
         if let Some(fns) = R::SNAPSHOT.clone_fns() {
             self.snapshotted.insert(TypeId::of::<R>(), fns);
         }
         self.values
             .insert(TypeId::of::<R>(), ResourceCell::new(Box::new(value)))
             .map(|cell| downcast(cell.into_inner()))
+    }
+
+    /// Inserts `value`, an `R`, and returns the value it replaces, if any.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `value` is not an `R`, or if `R` is serialised under the same name as another
+    /// resource type.
+    pub(crate) fn insert_boxed<R: Resource>(
+        &mut self,
+        value: Box<dyn Any + Send + Sync>,
+    ) -> Option<Box<dyn Any + Send>> {
+        let replaced = self.insert(downcast::<R>(value))?;
+        Some(Box::new(replaced))
+    }
+
+    /// The name and the value of each serialised resource, sorted by name.
+    pub(crate) fn serialised(&self) -> Vec<(&'static str, &dyn erased_serde::Serialize)> {
+        let mut values: Vec<_> = self
+            .serialised
+            .iter()
+            .filter_map(|(type_id, fns)| {
+                let value: &dyn Any = &**self.values.get(type_id)?.get();
+                Some((fns.name, (fns.value)(value)))
+            })
+            .collect();
+        values.sort_unstable_by_key(|&(name, _)| name);
+        values
     }
 
     /// Removes the `R`, and returns it, if any.
