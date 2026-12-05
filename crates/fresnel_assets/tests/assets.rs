@@ -473,8 +473,9 @@ fn handles_are_only_written_and_read_by_an_assets() {
 }
 
 #[test]
-fn a_handle_of_another_assets_is_not_written() {
+fn a_handle_out_of_the_assets_writing_is_not_written() {
     let mut fixture = Fixture::new(1);
+    // Another `Assets`, which holds no asset at the indices of the handles.
     let other = Fixture::new(1);
     let mut world = World::new();
     world.spawn(Look {

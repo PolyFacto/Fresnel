@@ -1,5 +1,6 @@
 //! Tests of the scenes: loading and spawning them, their groups, the handles of assets they hold,
-//! despawning and saving them, and spawning them again when their files change, with the `hot_reload` feature.
+//! despawning and saving them, and spawning them again when their files change, with the
+//! `hot_reload` feature.
 
 use std::path::Path;
 use std::sync::Arc;

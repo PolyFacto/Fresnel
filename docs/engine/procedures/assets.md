@@ -47,7 +47,7 @@ let entities = assets.reading(|| copy.read_text(&text, &types))?;
 "sprite": (image: "images/hero.png"),
 ```
 
-- Outside of these calls, writing or reading a handle fails, and so does the whole write or read. A handle made by another `Assets` fails to write.
+- Outside of these calls, writing or reading a handle fails, and so does the whole write or read. A handle is an index, which does not say which `Assets` made it: one made by another `Assets` fails to write if no asset has its index, and otherwise writes the path of the asset at its index.
 - The paths read are loaded even if the read fails afterwards. The same path as the same type gives the same handle as `load`.
 - Only one `Assets` writes or reads its handles at a time on a thread: calling `writing` or `reading` inside another such call panics.
 - The scenes read and save their files this way (see [`scene.md`](scene.md)): the components of the engine that hold handles, such as the sprites and the animators, are written in scenes by the paths of their assets.

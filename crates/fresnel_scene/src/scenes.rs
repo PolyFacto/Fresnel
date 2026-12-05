@@ -277,8 +277,8 @@ impl Scenes {
     ///
     /// # Errors
     ///
-    /// Fails if a component or a resource fails to write itself, such as a handle that `assets`
-    /// did not make.
+    /// Fails if a component or a resource fails to write itself, such as a handle whose index
+    /// `assets` holds no asset at.
     ///
     /// # Panics
     ///

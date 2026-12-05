@@ -13,8 +13,9 @@
 //! The room is the scene `levels/room.scene` of the `assets` folder of the demo, which includes
 //! the groups of `groups/`: the floor, the walls and the crates. The scene holds what the
 //! simulation needs, the positions and the bodies of the physics, and what each entity looks
-//! like, its sprite, and the animator of the character. With the `hot_reload` feature, editing a scene file spawns the room again. The log file is written to
-//! the `fresnel_scene_walk` folder of the temporary folder of the system.
+//! like, its sprite, and the animator of the character. With the `hot_reload` feature, editing a
+//! scene file spawns the room again. The log file is written to the `fresnel_scene_walk` folder
+//! of the temporary folder of the system.
 
 use fresnel_engine::math::ScreenPos;
 use fresnel_engine::prelude::*;
@@ -194,8 +195,8 @@ fn move_hero(
 fn equip_hero(world: &mut World) {
     // Counted first, so that the frames with nothing to equip, all of them but those that spawn
     // the scene, allocate nothing.
-    let heroes = world.query::<&Hero>().count();
-    let equipped = world.query::<(&Hero, &Footing)>().count();
+    let heroes = world.query::<(&Hero, &Animator)>().count();
+    let equipped = world.query::<(&Hero, &Animator, &Footing)>().count();
     if heroes == equipped {
         return;
     }

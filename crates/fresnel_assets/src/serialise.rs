@@ -136,8 +136,10 @@ impl<T> Serialize for Handle<T> {
     ///
     /// # Errors
     ///
-    /// Fails if no `Assets` is writing its handles on the current thread, if the handle was not
-    /// made by it, or if the path is not valid UTF-8.
+    /// Fails if no `Assets` is writing its handles on the current thread, if it holds no asset at
+    /// the index of the handle, or if the path is not valid UTF-8. A handle is an index, which
+    /// does not say which `Assets` made it: a handle made by another `Assets` writes the path of
+    /// the asset at its index, if any.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let index = self.index();
         let path = CONTEXT.with_borrow(|context| {

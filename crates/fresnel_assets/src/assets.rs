@@ -446,8 +446,8 @@ impl Assets {
         write()
     }
 
-    /// Runs `read`, in which each [`Handle`] that a format of the ECS reads is read from the path of
-    /// its asset, and loaded through this `Assets`, as [`load`](Self::load) does.
+    /// Runs `read`, in which each [`Handle`] that a format of the ECS reads is read from the path
+    /// of its asset, and loaded through this `Assets`, as [`load`](Self::load) does.
     ///
     /// The assets read are loaded even if the read fails afterwards. The scenes read their files
     /// within `reading`.
