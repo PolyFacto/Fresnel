@@ -52,7 +52,7 @@ The index cuts the ground plane into square cells, `spatial.cell_size` tiles wid
 
 ## 5. How it works, and what it costs
 
-The index is a spatial hash. Each cell is hashed into one of a number of buckets, one per entity rounded up to a power of two, so the index stays small whatever the size of the world, and needs no bounds. A rebuild sorts the entities by bucket, in one linear pass, into contiguous arrays; a query visits the bucket of each cell it covers and skips the entities of the other cells that share it. When a query covers more cells than there are buckets, it goes through every entity once instead.
+The index is a spatial hash. Each cell is hashed into one of a number of buckets, one per entity rounded up to a power of two, so the index stays small whatever the size of the world, and needs no bounds. A rebuild sorts the entities by bucket, in one linear pass, into contiguous arrays; a query visits the bucket of each cell it covers and skips the entities of the other cells that share it. When a query covers at least as many cells as there are buckets, it goes through every entity once instead.
 
 The rebuild starts again from the positions each time, rather than following each change: the ECS does not report which entities moved, and the rebuild costs one linear pass. It allocates only when the world holds more entities than at any rebuild before.
 
@@ -65,6 +65,8 @@ Measured on a desktop CPU, with one entity per 4 square tiles, 64 queries each t
 | 100,000  | 1.9 ms   | 8.4 µs                    | 9.1 ms  | 184 µs                          | 27 ms   |
 
 The scan goes through every entity of the world with a query of the ECS. The cost of the index grows with the number of entities it finds, the scan with the number of entities in the world.
+
+The index is rebuilt at the start of each tick and of each frame, so about twice per frame at 60 frames per second: about 0.25 ms per frame with 10,000 entities, and 4 ms with 100,000.
 
 ## 6. Benchmark the index
 

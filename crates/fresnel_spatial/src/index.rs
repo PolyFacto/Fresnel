@@ -21,6 +21,10 @@ const HASH_X: u32 = 73_856_093;
 /// See [`HASH_X`].
 const HASH_Y: u32 = 19_349_663;
 
+/// 2^64 divided by the golden ratio: multiplying by it carries every bit of a hash into the high
+/// half of the product, which picks the bucket (Knuth's multiplicative hashing).
+const GOLDEN_RATIO_64: u64 = 0x9E37_79B9_7F4A_7C15;
+
 /// An axis-aligned rectangle of the ground plane, in world space: `x` and `y` lie on the ground,
 /// whatever the height.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,6 +105,8 @@ pub struct SpatialIndex {
     /// The entities of bucket `b` are at `starts[b]..starts[b + 1]`; there is one bucket per
     /// entity, rounded up to a power of two.
     starts: Vec<usize>,
+    /// The number of buckets minus one: the bits of a hash that pick a bucket.
+    bucket_mask: usize,
     /// The smallest cell that holds an entity, on each axis.
     min_cell: [i32; 2],
     /// The largest cell that holds an entity, on each axis.
@@ -144,7 +150,9 @@ impl SpatialIndex {
             entities: Vec::new(),
             points: Vec::new(),
             cells: Vec::new(),
-            starts: vec![0; 2],
+            // One empty bucket: its start and its end.
+            starts: vec![0, 0],
+            bucket_mask: 0,
             min_cell: [i32::MAX; 2],
             max_cell: [i32::MIN; 2],
             scratch: Scratch::default(),
@@ -190,6 +198,7 @@ impl SpatialIndex {
         // start of each bucket, then place each entity at the next free place of its bucket.
         let bucket_count = scratch.entities.len().next_power_of_two();
         let mask = bucket_count - 1;
+        self.bucket_mask = mask;
         scratch.buckets.clear();
         scratch
             .buckets
@@ -227,14 +236,10 @@ impl SpatialIndex {
     }
 
     /// The entities whose point on the ground plane is at most `distance` tiles away from
-    /// `point`, in no particular order. A negative distance finds none.
+    /// `point`, in no particular order. A negative or NaN distance finds none.
     pub fn near(&self, point: Vec2, distance: f32) -> impl Iterator<Item = Entity> + '_ {
         let reach = Vec2::splat(distance);
-        // Built from its corners as they are, so that a negative distance covers no cell.
-        let bounds = GroundRect {
-            min: point - reach,
-            max: point + reach,
-        };
+        let bounds = (distance >= 0.0).then(|| GroundRect::new(point - reach, point + reach));
         let distance_squared = distance * distance;
         self.hits(bounds, move |candidate| {
             candidate.distance_squared(point) <= distance_squared
@@ -244,32 +249,32 @@ impl SpatialIndex {
     /// The entities whose point on the ground plane lies in `area`, its edges included, in no
     /// particular order.
     pub fn within(&self, area: GroundRect) -> impl Iterator<Item = Entity> + '_ {
-        self.hits(area, move |candidate| area.contains(candidate))
+        self.hits(Some(area), move |candidate| area.contains(candidate))
     }
 
-    /// The entities of the cells that `bounds` covers whose point passes `test`.
-    fn hits<F: Fn(Vec2) -> bool>(&self, bounds: GroundRect, test: F) -> Hits<'_, F> {
+    /// The entities of the cells that `bounds` covers whose point passes `test`: none without
+    /// bounds.
+    fn hits<F: Fn(Vec2) -> bool>(&self, bounds: Option<GroundRect>, test: F) -> Hits<'_, F> {
+        let Some(bounds) = bounds else {
+            return Hits::done(self, test);
+        };
         let low = cell_of(bounds.min, self.cells_per_tile);
         let high = cell_of(bounds.max, self.cells_per_tile);
         let low = [low[0].max(self.min_cell[0]), low[1].max(self.min_cell[1])];
         let high = [high[0].min(self.max_cell[0]), high[1].min(self.max_cell[1])];
+        if low[0] > high[0] || low[1] > high[1] {
+            return Hits::done(self, test);
+        }
         let mut hits = Hits {
-            index: self,
-            test,
-            walk: Walk::Done,
             low_x: low[0],
             high,
             cell: low,
-            next: 0,
-            end: 0,
+            ..Hits::done(self, test)
         };
-        if low[0] > high[0] || low[1] > high[1] {
-            return hits;
-        }
         // Saturates for the areas that cover cells as far apart as the cast of `cell_of` allows.
         let cell_count = (i64::from(high[0]) - i64::from(low[0]) + 1)
             .saturating_mul(i64::from(high[1]) - i64::from(low[1]) + 1);
-        let bucket_count = self.bucket_mask() + 1;
+        let bucket_count = self.bucket_mask + 1;
         // When the area covers at least as many cells as there are buckets, visiting each cell
         // reads every bucket at least once: one pass over every entity costs less.
         if usize::try_from(cell_count).is_ok_and(|count| count < bucket_count) {
@@ -280,12 +285,6 @@ impl SpatialIndex {
             hits.end = self.entities.len();
         }
         hits
-    }
-
-    /// The mask that keeps the bits of a hash that pick a bucket: the number of buckets, a power
-    /// of two, minus one.
-    fn bucket_mask(&self) -> usize {
-        self.starts.len() - 2
     }
 }
 
@@ -320,10 +319,24 @@ struct Hits<'a, F> {
     end: usize,
 }
 
-impl<F> Hits<'_, F> {
+impl<'a, F> Hits<'a, F> {
+    /// A query of `index` that finds nothing.
+    fn done(index: &'a SpatialIndex, test: F) -> Self {
+        Self {
+            index,
+            test,
+            walk: Walk::Done,
+            low_x: 0,
+            high: [0; 2],
+            cell: [0; 2],
+            next: 0,
+            end: 0,
+        }
+    }
+
     /// Gets ready to look at the entities of the bucket of the cell visited.
     fn enter_cell(&mut self) {
-        let bucket = bucket_of(self.cell, self.index.bucket_mask());
+        let bucket = bucket_of(self.cell, self.index.bucket_mask);
         self.next = self.index.starts[bucket];
         self.end = self.index.starts[bucket + 1];
     }
@@ -350,22 +363,35 @@ impl<F: Fn(Vec2) -> bool> Iterator for Hits<'_, F> {
     type Item = Entity;
 
     fn next(&mut self) -> Option<Entity> {
-        // The bucket of a cell may hold entities of other cells, which another cell of the query
-        // may share: only the entities of the cell visited count, so that none is found twice.
-        let check_cell = self.walk == Walk::Cells;
-        loop {
-            while self.next < self.end {
-                let entity = self.next;
-                self.next += 1;
-                if (!check_cell || self.index.cells[entity] == self.cell)
-                    && (self.test)(self.index.points[entity])
-                {
-                    return Some(self.index.entities[entity]);
+        let index = self.index;
+        match self.walk {
+            Walk::Cells => loop {
+                // The bucket of a cell may hold entities of other cells, which another cell of
+                // the query may share: only the entities of the cell visited count, so that none
+                // is found twice.
+                while self.next < self.end {
+                    let entity = self.next;
+                    self.next += 1;
+                    if index.cells[entity] == self.cell && (self.test)(index.points[entity]) {
+                        return Some(index.entities[entity]);
+                    }
                 }
+                if !self.next_cell() {
+                    return None;
+                }
+            },
+            Walk::All => {
+                while self.next < self.end {
+                    let entity = self.next;
+                    self.next += 1;
+                    if (self.test)(index.points[entity]) {
+                        return Some(index.entities[entity]);
+                    }
+                }
+                self.walk = Walk::Done;
+                None
             }
-            if !self.next_cell() {
-                return None;
-            }
+            Walk::Done => None,
         }
     }
 }
@@ -384,7 +410,10 @@ fn cell_of(point: Vec2, cells_per_tile: f32) -> [i32; 2] {
 fn bucket_of(cell: [i32; 2], mask: usize) -> usize {
     let hash =
         cell[0].cast_unsigned().wrapping_mul(HASH_X) ^ cell[1].cast_unsigned().wrapping_mul(HASH_Y);
-    hash as usize & mask
+    // The low bits of `hash` depend only on the low bits of the cell: the high half of the mixed
+    // hash depends on all of them, so that the cells spread over every bucket.
+    let mixed = (u64::from(hash).wrapping_mul(GOLDEN_RATIO_64) >> 32) as usize;
+    mixed & mask
 }
 
 /// Rebuilds the [`SpatialIndex`] from the [`Position`] of every entity.
@@ -465,7 +494,8 @@ mod tests {
             let point = Vec2::new(random.between(-40.0, 40.0), random.between(-40.0, 40.0));
             let distance = random.between(0.0, 12.0);
             let expected = sorted(positions.iter().filter_map(|&(entity, position)| {
-                (position.0.truncate().distance(point) <= distance).then_some(entity)
+                (position.0.truncate().distance_squared(point) <= distance * distance)
+                    .then_some(entity)
             }));
             assert_eq!(sorted(index.near(point, distance)), expected);
         }
@@ -513,11 +543,17 @@ mod tests {
     }
 
     #[test]
-    fn a_negative_distance_finds_nothing() {
+    fn a_negative_or_nan_distance_finds_nothing() {
         let mut world = scattered_world(10, 4.0);
         let mut index = SpatialIndex::new(SpatialConfig::default());
         index.rebuild(positions(&mut world));
         assert_eq!(index.near(Vec2::ZERO, -1.0).count(), 0);
+        // Inside one cell, where both corners of a reversed square would fall in the same cell.
+        let entity = world.spawn(Position::new(WorldPos::new(2.0, 2.0, 0.0)));
+        index.rebuild(positions(&mut world));
+        assert_eq!(sorted(index.near(Vec2::splat(2.0), 0.0)), [entity]);
+        assert_eq!(index.near(Vec2::splat(2.0), -1.0).count(), 0);
+        assert_eq!(index.near(Vec2::splat(2.0), f32::NAN).count(), 0);
     }
 
     #[test]
