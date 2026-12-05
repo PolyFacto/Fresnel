@@ -1,0 +1,44 @@
+[package]
+name = "fresnel_audio"
+description = "Audio of the Fresnel engine: sounds played once or in a loop, mixed in groups, and placed in the world."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Loads the sound files, on the job system.
+fresnel_assets = { path = "../fresnel_assets" }
+# The audio is a resource, and the entities give the positions of the listener and of the sounds
+# that follow them.
+fresnel_ecs = { path = "../fresnel_ecs" }
+# Reports the sounds that cannot play, and an output without a device.
+fresnel_log = { path = "../fresnel_log" }
+# The world positions of the sounds, and the axes of the listener.
+fresnel_math = { path = "../fresnel_math" }
+# Shows the update of the audio in Tracy.
+fresnel_profile = { path = "../fresnel_profile" }
+# The positions of the entities, drawn between two ticks.
+fresnel_spatial = { path = "../fresnel_spatial" }
+# Plays and mixes the sounds. Only the formats the engine reads are built: WAV and its PCM
+# samples, Ogg Vorbis and FLAC. The audio thread runs at a real-time priority.
+kira = { version = "0.12.6", default-features = false, features = [
+    "cpal",
+    "cpal-realtime",
+    "wav",
+    "pcm",
+    "ogg",
+    "vorbis",
+    "flac",
+] }
+# The vectors and the rotation kira takes the positions and the axes of the listener in.
+mint = "0.5.9"
+
+[dev-dependencies]
+# The tests load sounds written to a folder.
+fresnel_jobs = { path = "../fresnel_jobs" }
+# The folders of sounds the tests write.
+tempfile = "3.27.0"
+
+[lints]
+workspace = true
