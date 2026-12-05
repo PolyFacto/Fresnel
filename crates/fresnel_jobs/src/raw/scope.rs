@@ -4,7 +4,7 @@
 use std::any::Any;
 use std::hint;
 use std::marker::PhantomData;
-use std::mem;
+use std::mem::{self, MaybeUninit};
 use std::panic::{self, AssertUnwindSafe};
 use std::process;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -99,7 +99,15 @@ impl<'scope> Scope<'scope, '_> {
         // zero while it waits in a queue.
         self.state.pending.fetch_add(1, Ordering::Relaxed);
         let state = Arc::clone(&self.state);
+        // The wrapper is a function argument while it runs, and so are the references it
+        // captures: the compiler may assume they stay valid until it returns, after
+        // `complete_one`, when the scope may already be gone. A `MaybeUninit` hides the
+        // references of the job from that assumption, as `MaybeDangling` does for the closures
+        // of `std::thread::spawn`. They are then valid only while the job itself runs.
+        let job = MaybeUninit::new(job);
         let wrapper = move || {
+            // SAFETY: `job` was initialised above, and is read only here, once.
+            let job = unsafe { job.assume_init() };
             let result = panic::catch_unwind(AssertUnwindSafe(job));
             let guard = AbortOnUnwind;
             if let Err(payload) = result {
