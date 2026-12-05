@@ -1,10 +1,13 @@
-//! Draws an isometric floor of tiles and a character walking around it, through a camera.
+//! Draws an isometric floor of tiles and a character walking around it, through a camera, and
+//! the outline of the floor over them.
 //!
 //! Checks the renderer by hand on a real display: run it with
 //! `cargo run -p fresnel_render --example sprites`, as described in
 //! `docs/engine/procedures/render.md`, then:
 //!
 //! - the floor never hides the character, which stands on it, wherever it walks;
+//! - the yellow outline of the floor is drawn over the tiles and over the character, as thick at
+//!   every size of the window;
 //! - resize the window: the reference resolution stays fitted, and the other dimension shows
 //!   more of the floor;
 //! - edit `tile.png` or `character.png`, in the folder the example prints: the sprites are drawn
@@ -24,7 +27,7 @@ use fresnel_ecs::World;
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::{IsoProjection, Vec2, WorldPos};
 use fresnel_platform::{Event, Key, Platform, WindowConfig};
-use fresnel_render::{Camera, Orientation, Placement, RenderConfig, Renderer, Sprite};
+use fresnel_render::{Camera, Line, Orientation, Placement, RenderConfig, Renderer, Sprite};
 
 // The sizes are `u16` and `i16`, which convert to `f32` exactly.
 const WINDOW_WIDTH: u32 = 1280;
@@ -49,6 +52,7 @@ const TILE_COLOR: [u8; 4] = [86, 140, 74, 255];
 const TILE_EDGE_COLOR: [u8; 4] = [58, 99, 50, 255];
 const CHARACTER_COLOR: [u8; 4] = [201, 72, 58, 255];
 const CLEAR_COLOR: [u8; 3] = [24, 28, 36];
+const OUTLINE_COLOR: [u8; 4] = [240, 200, 60, 255];
 const TRANSPARENT: [u8; 4] = [0, 0, 0, 0];
 /// How far from the edge of a tile its darker border goes, as a fraction of the half diagonal.
 const TILE_EDGE: f32 = 0.92;
@@ -105,6 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_anchor(Vec2::new(0.5, 1.0)),
     );
 
+    let outline = floor_outline();
     let start = Instant::now();
     let mut events = Vec::new();
     loop {
@@ -130,8 +135,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(sprite) = world.get_mut::<Sprite>(character) {
             sprite.placement = Placement::Free(position);
         }
-        renderer.render(&mut world, &assets);
+        renderer.render(&mut world, &assets, &outline);
     }
+}
+
+/// The lines around the floor, on the ground.
+fn floor_outline() -> [Line; 4] {
+    let side = f32::from(FLOOR_TILES);
+    let corners = [
+        WorldPos::ZERO,
+        WorldPos::new(side, 0.0, 0.0),
+        WorldPos::new(side, side, 0.0),
+        WorldPos::new(0.0, side, 0.0),
+    ];
+    std::array::from_fn(|index| {
+        let next = corners[(index + 1) % corners.len()];
+        Line::new(corners[index], next, OUTLINE_COLOR)
+    })
 }
 
 /// Draws a tile: a diamond as wide and as high as a tile, with a darker border.

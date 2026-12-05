@@ -7,7 +7,7 @@ use fresnel_math::{IsoProjection, Vec2, WorldPos};
 use fresnel_spatial::{Position, SpatialIndex};
 
 use crate::test_support::{Gpu, TestAssets, index_positions};
-use crate::{Camera, Orientation, Placement, Region, RenderConfig, Sprite};
+use crate::{Camera, Line, Orientation, Placement, Region, RenderConfig, Sprite};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
@@ -599,4 +599,103 @@ fn the_index_keeps_the_sprites_a_scan_of_every_sprite_keeps() {
             assert!(!scanned.is_empty(), "camera at {centre:?}");
         }
     }
+}
+
+/// A line from the camera at the origin to the right on the screen, 16 reference pixels long: one
+/// tile along `x`, one back along `y`.
+fn line_to_the_right(color: [u8; 4]) -> Line {
+    Line::new(WorldPos::ZERO, WorldPos::new(1.0, -1.0, 0.0), color)
+}
+
+#[test]
+fn line_is_drawn_over_the_sprites() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    assets.write("red.png", 4, 4, RED);
+    let red = assets.load("red.png");
+    let mut pass = gpu.sprite_pass(config());
+    let mut lines = gpu.line_pass(&pass, &config());
+
+    // The sprite covers the pixels (30, 14) to (33, 17). The line goes from (32, 16) to (48, 16),
+    // 2 pixels wide, and 1 pixel further at each end: the pixels (31, 15) to (48, 16).
+    let mut world = world(WorldPos::ZERO);
+    world.spawn(Sprite::new(red, WorldPos::ZERO));
+    let line = [line_to_the_right(BLUE)];
+    let pixels = gpu.draw_with_lines(
+        &mut pass,
+        Some((&mut lines, &line)),
+        &mut world,
+        &assets.assets,
+        REFERENCE,
+    );
+    assert_eq!(pixels.row(15, 29..34), [BACKGROUND, RED, BLUE, BLUE, BLUE]);
+    assert_eq!(pixels.row(16, 47..50), [BLUE, BLUE, BACKGROUND]);
+    assert_eq!(pixels.at(40, 14), BACKGROUND);
+    assert_eq!(pixels.at(40, 17), BACKGROUND);
+    assert_eq!(pixels.at(33, 14), RED);
+    assert_eq!(pixels.at(33, 17), RED);
+}
+
+#[test]
+fn semi_transparent_line_is_blended_over_the_sprites() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    assets.write("red.png", 4, 4, RED);
+    let red = assets.load("red.png");
+    let mut pass = gpu.sprite_pass(config());
+    let mut lines = gpu.line_pass(&pass, &config());
+
+    let mut world = world(WorldPos::ZERO);
+    world.spawn(Sprite::new(red, WorldPos::ZERO));
+    let line = [line_to_the_right(HALF_BLUE)];
+    let pixels = gpu.draw_with_lines(
+        &mut pass,
+        Some((&mut lines, &line)),
+        &mut world,
+        &assets.assets,
+        REFERENCE,
+    );
+    let [r, g, b, _] = pixels.at(33, 15);
+    assert!(r > MIXED && b > MIXED && g == 0, "{:?}", pixels.at(33, 15));
+}
+
+#[test]
+fn line_width_follows_the_scale_of_the_screen() {
+    let gpu = Gpu::shared();
+    let assets = TestAssets::new();
+    let mut pass = gpu.sprite_pass(config());
+    let mut lines = gpu.line_pass(&pass, &config());
+
+    // Twice the reference resolution: the line goes from (64, 32) to (96, 32), 4 pixels wide.
+    let mut world = world(WorldPos::ZERO);
+    let line = [line_to_the_right(BLUE)];
+    let pixels = gpu.draw_with_lines(
+        &mut pass,
+        Some((&mut lines, &line)),
+        &mut world,
+        &assets.assets,
+        (128, 64),
+    );
+    let column: Vec<_> = (29..35).map(|y| pixels.at(80, y)).collect();
+    assert_eq!(column, [BACKGROUND, BLUE, BLUE, BLUE, BLUE, BACKGROUND]);
+}
+
+#[test]
+fn without_a_camera_no_line_is_drawn() {
+    let gpu = Gpu::shared();
+    let assets = TestAssets::new();
+    let mut pass = gpu.sprite_pass(config());
+    let mut lines = gpu.line_pass(&pass, &config());
+
+    let mut world = World::new();
+    let line = [line_to_the_right(BLUE)];
+    let pixels = gpu.draw_with_lines(
+        &mut pass,
+        Some((&mut lines, &line)),
+        &mut world,
+        &assets.assets,
+        REFERENCE,
+    );
+    assert_eq!(pixels.at(40, 15), BACKGROUND);
+    assert_eq!(pixels.at(40, 16), BACKGROUND);
 }

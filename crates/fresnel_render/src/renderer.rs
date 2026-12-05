@@ -1,11 +1,12 @@
-//! The renderer: draws the sprites of a world into a window.
+//! The renderer: draws the sprites of a world, and lines over them, into a window.
 
 use fresnel_assets::Assets;
 use fresnel_ecs::World;
 use fresnel_platform::Window;
 
+use crate::lines::LinePass;
 use crate::pass::SpritePass;
-use crate::{RenderConfig, RenderError, raw};
+use crate::{Line, RenderConfig, RenderError, raw};
 
 /// How many frames the CPU may prepare ahead of the GPU: the usual trade between a steady frame
 /// rate and the latency of the input.
@@ -25,6 +26,7 @@ pub struct Renderer<'window> {
     queue: wgpu::Queue,
     surface_config: wgpu::SurfaceConfiguration,
     sprites: SpritePass,
+    lines: LinePass,
     /// Whether the surface could not be created again after it was lost, so that it is logged
     /// once.
     surface_lost_logged: bool,
@@ -110,7 +112,9 @@ impl<'window> Renderer<'window> {
             view_formats: Vec::new(),
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
+        let projection = config.projection;
         let sprites = SpritePass::new(&device, format, config);
+        let lines = LinePass::new(&device, format, projection, sprites.view_layout());
         let renderer = Self {
             window,
             instance,
@@ -119,14 +123,15 @@ impl<'window> Renderer<'window> {
             queue,
             surface_config,
             sprites,
+            lines,
             surface_lost_logged: false,
         };
         renderer.configure();
         Ok(renderer)
     }
 
-    /// Draws the sprites of `world` through its camera, with the images of `assets`, and shows
-    /// the frame in the window.
+    /// Draws the sprites of `world` through its camera, with the images of `assets`, then
+    /// `lines` over them, and shows the frame in the window.
     ///
     /// Only the sprites whose image covers part of the screen are drawn. When `world` holds a
     /// [`SpatialIndex`](fresnel_spatial::SpatialIndex), they are found through it, and only the
@@ -136,9 +141,12 @@ impl<'window> Renderer<'window> {
     /// [`Assets::update`] is drawn in its new version. Without a camera, only the background
     /// is drawn. When the window is minimised, or the frame cannot be shown, nothing is drawn.
     ///
+    /// The lines are drawn over the sprites, in their order, without depth (see [`Line`]). A
+    /// line with an end that is not finite is not drawn; without a camera, no line is.
+    ///
     /// It follows the size of the window: the view keeps the reference resolution scaled to
     /// fit, and shows more of the world in the other dimension.
-    pub fn render(&mut self, world: &mut World, assets: &Assets) {
+    pub fn render(&mut self, world: &mut World, assets: &Assets, lines: &[Line]) {
         fresnel_profile::zone!("render");
         // Before any frame is skipped: the next update of the assets forgets the reloads.
         self.sprites.forget_reloaded(assets);
@@ -172,6 +180,7 @@ impl<'window> Renderer<'window> {
         let target_size = (self.surface_config.width, self.surface_config.height);
         self.sprites
             .prepare(&self.device, &self.queue, world, assets, target_size);
+        self.lines.prepare(&self.device, &self.queue, lines);
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -181,6 +190,9 @@ impl<'window> Renderer<'window> {
                 label: Some("frame"),
             });
         self.sprites.encode(&mut encoder, &view);
+        if let Some(camera_view) = self.sprites.view() {
+            self.lines.encode(&mut encoder, &view, camera_view);
+        }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
         if suboptimal {

@@ -252,7 +252,7 @@ impl App {
             let assets = world
                 .remove_resource::<Assets>()
                 .expect("the systems of the game do not remove the `Assets` of the engine");
-            renderer.render(world, &assets);
+            renderer.render(world, &assets, &[]);
             world.insert_resource(assets);
             fresnel_profile::mark_frame();
         }
