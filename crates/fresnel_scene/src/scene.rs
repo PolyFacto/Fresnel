@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use fresnel_assets::{Asset, AssetLoader};
 use serde::de::{IgnoredAny, MapAccess, Visitor};
@@ -19,8 +20,9 @@ pub const SCENE_EXTENSION: &str = "scene";
 /// A scene spawns its entities into a world through [`Scenes`](crate::Scenes). A reusable group
 /// of entities is a scene too, which other scenes include (see [`Include`](crate::Include)).
 pub struct Scene {
-    /// The state of the world the scene spawns, in the text format of the ECS.
-    text: String,
+    /// The state of the world the scene spawns, in the text format of the ECS. Shared, so that the
+    /// scene is read through its [`Assets`](fresnel_assets::Assets) while they load its handles.
+    text: Arc<str>,
     /// The paths of the groups its entities include, sorted, each once.
     includes: Vec<String>,
 }
@@ -45,12 +47,15 @@ impl Scene {
             .collect();
         includes.sort_unstable();
         includes.dedup();
-        Ok(Self { text, includes })
+        Ok(Self {
+            text: text.into(),
+            includes,
+        })
     }
 
     /// The state of the world the scene spawns, in the text format of the ECS.
-    pub(crate) fn text(&self) -> &str {
-        &self.text
+    pub(crate) fn text(&self) -> Arc<str> {
+        Arc::clone(&self.text)
     }
 
     /// The paths of the groups the entities of the scene include, sorted, each once.

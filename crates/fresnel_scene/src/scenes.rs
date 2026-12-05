@@ -186,11 +186,15 @@ impl Scenes {
     /// A scene that fails is logged, and leaves the world as it was: every file of the scene is
     /// read apart from the world before any of it is spawned.
     ///
+    /// The handles the scenes hold are read from the paths of their assets, which are loaded
+    /// through `assets`.
+    ///
     /// # Panics
     ///
-    /// Panics if a scene was spawned from a handle made by another [`Assets`], or as
-    /// [`World::read_text`] does: if the world holds another type under the name of a type of a
-    /// scene, or if the drop of a resource that a scene replaces panics.
+    /// Panics if a scene was spawned from a handle made by another [`Assets`], if an `Assets` is
+    /// already writing or reading its handles on the current thread, or as [`World::read_text`]
+    /// does: if the world holds another type under the name of a type of a scene, or if the drop of
+    /// a resource that a scene replaces panics.
     pub fn update(&mut self, world: &mut World, assets: &mut Assets) {
         fresnel_profile::zone!("scenes update");
         let reloaded: Vec<Handle<Scene>> = assets.reloaded::<Scene>().collect();
@@ -263,6 +267,9 @@ impl Scenes {
     /// Writes the world as a scene: its resources, and its entities in the text format of the ECS,
     /// with their components whose type is serialised.
     ///
+    /// The handles the components and the resources hold are written as the paths of their assets,
+    /// in `assets`, which made them.
+    ///
     /// The entities spawned by a group are left out: the entity that includes the group is
     /// written, with its [`Include`], and spawns them again when the scene is loaded. The changes
     /// made to them since they were spawned are not saved, and a reference to one of them, from
@@ -270,18 +277,19 @@ impl Scenes {
     ///
     /// # Errors
     ///
-    /// Fails if a component or a resource fails to write itself.
+    /// Fails if a component or a resource fails to write itself, such as a handle that `assets`
+    /// did not make.
     ///
     /// # Panics
     ///
     /// Panics if a component or a resource writes or reads the state of a world while it writes
-    /// itself.
-    pub fn save(&self, world: &World) -> Result<String, SerialiseError> {
+    /// itself, or if an `Assets` is already writing or reading its handles on the current thread.
+    pub fn save(&self, world: &World, assets: &Assets) -> Result<String, SerialiseError> {
         let groups: HashSet<Entity> = self
             .instances()
             .flat_map(|instance| instance.entities[instance.own..].iter().copied())
             .collect();
-        world.to_text_filtered(|entity| !groups.contains(&entity))
+        assets.writing(|| world.to_text_filtered(|entity| !groups.contains(&entity)))
     }
 
     fn instance(&self, id: SceneId) -> Option<&Instance> {
@@ -421,10 +429,11 @@ fn visit(
 fn check_readable(
     file: Handle<Scene>,
     types: &TypeRegistry,
-    assets: &Assets,
+    assets: &mut Assets,
 ) -> Result<(), SceneError> {
-    World::new()
-        .read_text(loaded_scene(assets, file).text(), types)
+    let text = loaded_scene(assets, file).text();
+    assets
+        .reading(|| World::new().read_text(&text, types))
         .map(drop)
         .map_err(|error| read_error(file, assets, &error))
 }
@@ -459,10 +468,11 @@ impl Spawner<'_> {
     ///
     /// Fails if the scene does not hold the state of a world whose types are registered.
     fn spawn(&mut self, file: Handle<Scene>, offset: Vec3) -> Result<usize, SceneError> {
-        let scene = loaded_scene(self.assets, file);
+        let text = loaded_scene(self.assets, file).text();
+        let (world, types) = (&mut *self.world, self.types);
         let spawned = self
-            .world
-            .read_text(scene.text(), self.types)
+            .assets
+            .reading(|| world.read_text(&text, types))
             .map_err(|error| read_error(file, self.assets, &error))?;
         self.entities.extend_from_slice(&spawned);
         if offset != Vec3::ZERO {
