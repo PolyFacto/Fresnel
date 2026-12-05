@@ -42,7 +42,7 @@ Home-made, lock-free, with work stealing. Every module that runs work in paralle
 
 ### Scenes
 
-A level is a scene: a set of entities built by composition of components. A scene is saved and loaded with the serialisation of the ECS, and is made in the editor.
+A level is a scene: a set of entities built by composition of components. A scene is saved and loaded with the serialisation of the ECS, and is made in the editor. A scene can include reusable groups of entities, each placed where it is included.
 
 ### Window and input
 
@@ -171,7 +171,7 @@ Each module is one crate of the Cargo workspace, in `crates/` (see [`rust.md`](.
 | `fresnel_input`     | Actions and their bindings, rebinding by the player, Steam Input on top                                                                                                                                                  | `platform`, `steam`                    |
 | `fresnel_assets`    | Asset pipeline: import, loading, hot reload                                                                                                                                                                              | `jobs`                                 |
 | `fresnel_render`    | wgpu renderer: camera, sprites, depth buffer, transparency pass, normal maps, depth maps, ORM maps, PBR lighting, dynamic lights and shadows, HDR and tonemapping, post-processing effects and volumes                   | `platform`, `assets`, `ecs`, `spatial` |
-| `fresnel_scene`     | Scenes and reusable groups of entities, saved and loaded with the serialisation of the ECS                                                                                                                               | `ecs`, `assets`                        |
+| `fresnel_scene`     | Scenes and reusable groups of entities, saved and loaded with the serialisation of the ECS                                                                                                                               | `ecs`, `assets`, `spatial`             |
 | `fresnel_spatial`   | The position of the entities, and the spatial partition: what is near a point or inside an area                                                                                                                          | `ecs`                                  |
 | `fresnel_physics`   | 2.5D physics: collisions on the ground plane, height `z`                                                                                                                                                                 | `ecs`, `spatial`                       |
 | `fresnel_anim`      | Sprite animation                                                                                                                                                                                                         | `ecs`, `assets`, `render`              |

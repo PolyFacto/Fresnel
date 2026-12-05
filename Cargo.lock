@@ -517,6 +517,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "fresnel_scene"
+version = "0.2.0"
+dependencies = [
+ "fresnel_assets",
+ "fresnel_ecs",
+ "fresnel_jobs",
+ "fresnel_log",
+ "fresnel_math",
+ "fresnel_profile",
+ "fresnel_spatial",
+ "ron",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "fresnel_spatial"
 version = "0.2.0"
 dependencies = [
