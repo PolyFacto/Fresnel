@@ -32,6 +32,17 @@ jobs:
       # rustup installs the toolchain pinned in rust-toolchain.toml on first use.
       - name: Install toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      # SDL3 is built from its sources: on Linux, it needs the headers of the window systems and
+      # of the devices, listed in docs/engine/procedures/platform.md.
+      - name: Install SDL3 build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libdecor-0-dev \
+            libdrm-dev libgbm-dev libegl-dev libgl-dev libgles-dev libudev-dev libdbus-1-dev \
+            libibus-1.0-dev libusb-1.0-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all --check
