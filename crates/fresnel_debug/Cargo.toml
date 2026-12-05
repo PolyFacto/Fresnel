@@ -1,0 +1,24 @@
+[package]
+name = "fresnel_debug"
+description = "Debug tools of the Fresnel engine, during development only: lines, boxes and circles drawn in the world, and the shapes of the physics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The resource the systems draw with.
+fresnel_ecs = { path = "../fresnel_ecs" }
+# The action that shows and hides the debug drawing.
+fresnel_input = { path = "../fresnel_input" }
+# The world positions of the lines.
+fresnel_math = { path = "../fresnel_math" }
+# The shapes of the colliders and of the sensors, drawn as they collide.
+fresnel_physics = { path = "../fresnel_physics" }
+# The key the action is bound to by default.
+fresnel_platform = { path = "../fresnel_platform" }
+# The lines, which the renderer draws over the sprites.
+fresnel_render = { path = "../fresnel_render" }
+
+[lints]
+workspace = true
