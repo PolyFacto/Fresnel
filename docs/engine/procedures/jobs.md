@@ -53,3 +53,13 @@ The job system holds `unsafe` code, tested under [Miri](https://github.com/rust-
 rustup toolchain install nightly --component miri,rust-src
 cargo +nightly miri test -p fresnel_jobs
 ```
+
+Miri runs the threads in one order, set by its seed. A concurrency bug may show up under a few orders only: after a change to how jobs run or complete, also run the tests that cover it over several seeds, for example the tests of the scopes:
+
+```
+MIRIFLAGS="-Zmiri-many-seeds=0..16" cargo +nightly miri test -p fresnel_jobs --test scope
+```
+
+In PowerShell, set the variable first: `$env:MIRIFLAGS = "-Zmiri-many-seeds=0..16"`.
+
+The full suite over many seeds is slow, so the CI runs it every night rather than on each pull request (see [`rust.md`](../../../.github/conventions/rust.md)).
