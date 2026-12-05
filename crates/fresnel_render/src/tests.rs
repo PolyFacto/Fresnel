@@ -133,9 +133,25 @@ fn draw_both_orders(
     behind: Handle<Image>,
     in_front: Handle<Image>,
 ) -> [[u8; 4]; 2] {
-    let back = Sprite::new(behind, BEHIND);
-    let front = Sprite::new(in_front, IN_FRONT);
-    [[back, front], [front, back]].map(|sprites| {
+    draw_both_orders_at(
+        gpu,
+        pass,
+        assets,
+        Sprite::new(behind, BEHIND),
+        Sprite::new(in_front, IN_FRONT),
+    )
+}
+
+/// Draws a world holding the sprites `first` and `second`, once with each order of the entities,
+/// and returns the pixel (32, 24) each time.
+fn draw_both_orders_at(
+    gpu: &Gpu,
+    pass: &mut crate::pass::SpritePass,
+    assets: &TestAssets,
+    first: Sprite,
+    second: Sprite,
+) -> [[u8; 4]; 2] {
+    [[first, second], [second, first]].map(|sprites| {
         let mut world = world(WorldPos::ZERO);
         for sprite in sprites {
             world.spawn(sprite);
@@ -214,6 +230,47 @@ fn semi_transparent_sprites_are_blended_back_to_front() {
     }
     for [r, _, b, _] in draw_both_orders(&gpu, &mut pass, &assets, blue, red) {
         assert!(r > b, "red is in front");
+    }
+}
+
+#[test]
+fn sprites_of_equal_depth_keep_one_order_in_both_passes() {
+    let gpu = Gpu::new();
+
+    // The image loaded last is in front: the opaque one hides all of the semi-transparent one.
+    let mut assets = TestAssets::new();
+    assets.write("glass.png", 4, 4, HALF_BLUE);
+    assets.write("red.png", 4, 4, RED);
+    let glass = assets.load("glass.png");
+    let red = assets.load("red.png");
+    let mut pass = gpu.sprite_pass(config());
+    assert_eq!(
+        draw_both_orders_at(
+            &gpu,
+            &mut pass,
+            &assets,
+            Sprite::new(glass, BEHIND),
+            Sprite::new(red, BEHIND)
+        ),
+        [RED; 2]
+    );
+
+    // The semi-transparent one, loaded last, is blended over the opaque one.
+    let mut assets = TestAssets::new();
+    assets.write("red.png", 4, 4, RED);
+    assets.write("glass.png", 4, 4, HALF_BLUE);
+    let red = assets.load("red.png");
+    let glass = assets.load("glass.png");
+    let mut pass = gpu.sprite_pass(config());
+    for [red, _, blue, alpha] in draw_both_orders_at(
+        &gpu,
+        &mut pass,
+        &assets,
+        Sprite::new(glass, BEHIND),
+        Sprite::new(red, BEHIND),
+    ) {
+        assert!(red > MIXED && blue > MIXED, "red and blue are mixed");
+        assert_eq!(alpha, u8::MAX);
     }
 }
 

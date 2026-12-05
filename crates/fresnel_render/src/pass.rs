@@ -4,7 +4,7 @@
 use std::num::NonZero;
 
 use fresnel_assets::Assets;
-use fresnel_ecs::World;
+use fresnel_ecs::{Entity, World};
 use fresnel_math::WorldPos;
 
 use crate::batch::{Batch, SpriteBatches, SpriteInstance};
@@ -153,7 +153,7 @@ impl SpritePass {
             return;
         };
         let projection = self.config.projection;
-        for sprite in world.query::<&Sprite>() {
+        for (entity, sprite) in world.query::<(Entity, &Sprite)>() {
             let Some(image) = self
                 .textures
                 .get_or_upload(device, queue, assets, sprite.image)
@@ -161,7 +161,8 @@ impl SpritePass {
                 continue;
             };
             let (depth, instance) = sprite.layout(&projection, image.size);
-            self.batches.push(depth, sprite.image.index(), instance);
+            self.batches
+                .push(depth, sprite.image.index(), entity, instance);
         }
         self.batches.build();
 
@@ -322,8 +323,8 @@ fn create_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(settings.depth_write),
-            // The depth grows towards the camera. Of two pixels of equal depth, the one drawn
-            // last is in front.
+            // The depth grows towards the camera. No two sprites share a depth: an equal depth is
+            // the pixel of the background.
             depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
