@@ -327,19 +327,21 @@ fn a_group_that_cannot_be_read_spawns_nothing() {
         false,
     );
     let outside = fixture.world.spawn(Health(99));
+    fixture.world.insert_resource(Ambient(9.0));
     let id = fixture.spawn("forest.scene");
     assert_eq!(fixture.wait(id), SceneState::Failed);
+    assert_eq!(
+        fixture.world.resource::<Ambient>(),
+        Some(&Ambient(9.0)),
+        "the resources of the scene, read before its group, are not spawned"
+    );
     let error = fixture.scenes.error(id).unwrap().to_string();
     assert!(
         error.contains("`groups/tree.scene` could not be read"),
         "{error}"
     );
     assert!(error.contains("mana"), "{error}");
-    assert_eq!(
-        fixture.world.len(),
-        1,
-        "the entities spawned before are despawned"
-    );
+    assert_eq!(fixture.world.len(), 1, "nothing of the scene is spawned");
     assert!(fixture.world.contains(outside));
     assert_eq!(fixture.scenes.entities(id), []);
 }

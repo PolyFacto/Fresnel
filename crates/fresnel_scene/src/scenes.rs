@@ -119,6 +119,10 @@ impl Scenes {
     ///
     /// `types` holds every component and resource type the scenes of the game hold. [`Include`]
     /// and [`Position`] are added to it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `types` holds another component type under the name `include` or `position`.
     #[must_use]
     pub fn new(mut types: TypeRegistry) -> Self {
         types
@@ -172,7 +176,16 @@ impl Scenes {
     /// Called once per frame, after [`Assets::update`]. A scene whose file, or the file of a group
     /// it includes, is loaded again by the hot reload of the assets is despawned, then spawned
     /// again from the new version: its entities get new handles, and lose the changes made to
-    /// them since they were spawned. A scene that fails is logged, and despawned.
+    /// them since they were spawned.
+    ///
+    /// A scene that fails is logged, and leaves the world as it was: every file of the scene is
+    /// read apart from the world before any of it is spawned.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a scene was spawned from a handle made by another [`Assets`], or as
+    /// [`World::read_text`] does: if the world holds another type under the name of a type of a
+    /// scene, or if the drop of a resource that a scene replaces panics.
     pub fn update(&mut self, world: &mut World, assets: &mut Assets) {
         fresnel_profile::zone!("scenes update");
         let reloaded: Vec<Handle<Scene>> = assets.reloaded::<Scene>().collect();
@@ -193,7 +206,7 @@ impl Scenes {
     }
 
     /// Despawns the scene `id`, with every entity it spawned that is still alive, and returns
-    /// whether it was spawned. A scene still loading is never spawned.
+    /// whether `id` named a scene. A scene despawned while it is loading never spawns.
     pub fn despawn(&mut self, world: &mut World, id: SceneId) -> bool {
         let Some(slot) = self.slots.get_mut(id.index as usize) else {
             return false;
@@ -247,7 +260,8 @@ impl Scenes {
     ///
     /// The entities spawned by a group are left out: the entity that includes the group is
     /// written, with its [`Include`], and spawns them again when the scene is loaded. The changes
-    /// made to them since they were spawned are not saved.
+    /// made to them since they were spawned are not saved, and a reference to one of them, from
+    /// a component or a resource, is saved as none.
     ///
     /// # Errors
     ///
@@ -295,6 +309,11 @@ fn spawn_when_loaded(
     let spawned = checked.and_then(|loaded| {
         if !loaded {
             return Ok(false);
+        }
+        // Each file is spawned with a read of its own: if a group could not be read after the
+        // scene was, the resources of the scene would already have replaced those of the world.
+        for &file in &instance.files {
+            check_readable(file, types, assets)?;
         }
         let mut spawner = Spawner {
             world: &mut *world,
@@ -388,6 +407,31 @@ fn visit(
     Ok(())
 }
 
+/// Reads the scene `file`, which is loaded, into a world of its own, to find out whether it
+/// spawns.
+///
+/// # Errors
+///
+/// Fails if the scene does not hold the state of a world whose types are registered.
+fn check_readable(
+    file: Handle<Scene>,
+    types: &TypeRegistry,
+    assets: &Assets,
+) -> Result<(), SceneError> {
+    World::new()
+        .read_text(loaded_scene(assets, file).text(), types)
+        .map(drop)
+        .map_err(|error| read_error(file, assets, &error))
+}
+
+/// The error of a scene `file` that could not be read.
+fn read_error(file: Handle<Scene>, assets: &Assets, error: &SerialiseError) -> SceneError {
+    SceneError::new(format_args!(
+        "`{}` could not be read: {error}",
+        assets.path(file).display()
+    ))
+}
+
 /// The scene of `file`, which is loaded.
 fn loaded_scene(assets: &Assets, file: Handle<Scene>) -> &Scene {
     assets.get(file).expect("the scene is loaded")
@@ -414,12 +458,7 @@ impl Spawner<'_> {
         let spawned = self
             .world
             .read_text(scene.text(), self.types)
-            .map_err(|error| {
-                SceneError::new(format_args!(
-                    "`{}` could not be read: {error}",
-                    self.assets.path(file).display()
-                ))
-            })?;
+            .map_err(|error| read_error(file, self.assets, &error))?;
         self.entities.extend_from_slice(&spawned);
         if offset != Vec3::ZERO {
             for &entity in &spawned {

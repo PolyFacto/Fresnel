@@ -57,7 +57,7 @@ A reusable group of entities, such as a tree or a house, is a scene file of its 
 
 ## 3. Spawn and despawn scenes
 
-A game registers the loader of the scenes once, and makes one `Scenes` with every component and resource type its scenes hold. `Scenes` adds `Include` and `Position` to them itself:
+A game registers the loader of the scenes once, and makes one `Scenes` with every component and resource type its scenes hold. `Scenes` adds `Include` and `Position` to them itself: the names `include` and `position` are therefore taken.
 
 ```rust
 assets.register_loader(SceneLoader);
@@ -79,7 +79,7 @@ let forest = scenes.spawn(assets.load::<Scene>("levels/forest.scene"));
 
 - Spawning a scene reads its file into the world: its entities are added to those of the world, and its resources replace those of the same type. Despawning it leaves the resources.
 - The same scene can be spawned several times: each spawn has its own entities.
-- A scene fails when its file or the file of a group fails to load, when a group includes itself, or when a file holds a type that is not registered or a value of the wrong type. Nothing of it is spawned, and the error is logged.
+- A scene fails when its file or the file of a group fails to load, when a group includes itself, or when a file holds a type that is not registered or a value of the wrong type. Every file of a scene is read apart from the world before any of it is spawned: a scene that fails leaves the world as it was, its entities and its resources, and the error is logged.
 - A scene despawned while it is loading never spawns. Once despawned, its `SceneId` stays harmless, even after a new scene reuses its index.
 
 ## 4. Spawn a scene again when its files change
@@ -95,7 +95,7 @@ Without the feature, a scene changes only when it is spawned again.
 
 `scenes.save(&world)` writes the world as a scene, in the same text format: every resource, and every entity, with its components, whose type is serialised. The entities spawned by code are saved too.
 
-The entities spawned by a group are left out: the entity that includes the group is saved with its `include`, and spawns the group again from its file when the scene is loaded. The changes made to the entities of a group are therefore not saved. The text can be written to a `.scene` file, and loaded back as any other.
+The entities spawned by a group are left out: the entity that includes the group is saved with its `include`, and spawns the group again from its file when the scene is loaded. The changes made to the entities of a group are therefore not saved, and a reference to one of them, from a component or a resource, is saved as `None`. The text can be written to a `.scene` file, and loaded back as any other.
 
 ## 6. See the spawns in Tracy
 
