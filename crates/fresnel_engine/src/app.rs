@@ -188,6 +188,14 @@ impl App {
         self
     }
 
+    /// The types the scenes of the game may hold, those of the engine included: to read its scene
+    /// files without running it, as its tests do with
+    /// [`World::read_text`](fresnel_ecs::World::read_text).
+    #[must_use]
+    pub fn scene_types(&self) -> &TypeRegistry {
+        &self.scene_types
+    }
+
     /// Adds a system to the tick schedule, after those already added: the simulation, run
     /// [`TICK_RATE_HZ`](fresnel_ecs::TICK_RATE_HZ) times per second.
     ///
