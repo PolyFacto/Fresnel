@@ -709,6 +709,7 @@ dependencies = [
  "png",
  "pollster",
  "raw-window-handle",
+ "serde",
  "tempfile",
  "wgpu",
 ]
