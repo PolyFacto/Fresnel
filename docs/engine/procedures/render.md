@@ -94,9 +94,18 @@ The images are filtered: they stay smooth at any factor. They are drawn without 
 
 ## 8. Draw order
 
-The sprites are drawn back to front, by the depth of their world position given by the isometric projection: of two sprites on the same pixel, the one with the greater depth, lower on the screen or higher, is in front, whatever the order of the entities.
+Each sprite has the depth of its world position, given by the isometric projection: of two sprites on the same pixel, the one with the greater depth, lower on the screen or higher, is in front, whatever the order of the entities. The whole sprite has that depth: the per-pixel depth maps of the HD sprites come with the renders of the 3D models (see [`overview.md`](../design/overview.md)).
 
-They are drawn in batches: the consecutive sprites, in this order, that share an image are drawn by one draw call. The sprites of equal depth are grouped by image, so that they share batches.
+The sprites are drawn in two passes:
+
+| Pass         | Pixels drawn                                                                   | Order of the sprites    | Depth buffer                                       |
+|--------------|--------------------------------------------------------------------------------|-------------------------|----------------------------------------------------|
+| Opaque       | Those of alpha 255, after the filtering                                        | Grouped by image        | Written: it puts the pixels in front of each other |
+| Transparency | Those of an alpha between 0 and 255, such as the filtered edges of the sprites | Back to front, by depth | Read only: an opaque pixel in front hides them     |
+
+A pixel of alpha 0 is drawn by neither. A semi-transparent pixel is blended over what is behind it: the opaque pixels, then the semi-transparent pixels of the sprites behind it. Each frame maps the depths of its sprites to the range of the depth buffer, so the buffer keeps its precision whatever the size of the world.
+
+The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image are drawn by one draw call. The sprites of equal depth are grouped by image, so that they share batches: of two pixels of equal depth, the one in front depends on the order in which their images were first loaded, not on the order of the entities.
 
 ## 9. Choose the GPU
 
@@ -113,7 +122,7 @@ On DirectX 12, the shaders are compiled by FXC, which every Windows ships. wgpu 
 
 ## 10. See the frames in Tracy
 
-When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, an `upload image` zone for each image uploaded, and an `encode sprites` zone.
+When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, an `upload image` zone for each image uploaded, and an `encode sprites` zone, which records the opaque pass and the transparency pass.
 
 ## 11. Test the crate
 
@@ -121,9 +130,9 @@ When profiling is enabled (see [`profile.md`](profile.md)), each call to `render
 cargo test -p fresnel_render
 ```
 
-What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the placements, the order and the batches of the sprites, the edges of the images and the shader, which `naga` validates.
+What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the placements, the depth of the sprites in the depth buffer, their order and their batches in each pass, the edges of the images and the shader, which `naga` validates.
 
-The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the scaling to a larger screen, the order of the sprites, the filtering, and the reload of an image. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
+The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the scaling to a larger screen, the order of the sprites, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, and the reload of an image. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
 
 ```
 sudo apt-get install mesa-vulkan-drivers

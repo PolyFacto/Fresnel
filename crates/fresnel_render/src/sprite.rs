@@ -133,6 +133,9 @@ impl Sprite {
             SpriteInstance {
                 origin: origin.to_array(),
                 size: size.to_array(),
+                // Mapped to the depth buffer once the depths of all the sprites of the frame are
+                // known.
+                depth: 0.0,
             },
         )
     }

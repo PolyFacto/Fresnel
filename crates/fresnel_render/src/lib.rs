@@ -11,8 +11,12 @@
 //!   reloaded.
 //! - The reference resolution, 1920×1080 by default, is scaled by the largest factor that fits
 //!   the screen, and the remaining pixels show more of the world instead of black bars.
-//! - The sprites are drawn back to front, in batches: the consecutive sprites that share an
-//!   image are drawn by one draw call.
+//! - The opaque pixels of the sprites are drawn with a depth buffer, the depth of each sprite
+//!   being the one of its world position: the sprite in front hides the one behind it, whatever
+//!   the order they are drawn in. The semi-transparent pixels are then drawn in a second pass,
+//!   back to front, blended over what is behind them.
+//! - The sprites are drawn in batches: the consecutive sprites that share an image are drawn by
+//!   one draw call.
 //!
 //! How to draw from engine and game code is described in `docs/engine/procedures/render.md`.
 //!

@@ -1,6 +1,7 @@
 //! Tests that draw into a target and read its pixels back, on the software adapter of the
 //! system: WARP on Windows, lavapipe on Linux.
 
+use fresnel_assets::{Handle, Image};
 use fresnel_ecs::World;
 use fresnel_math::{IsoProjection, Vec2, WorldPos};
 
@@ -10,6 +11,11 @@ use crate::{Camera, Placement, RenderConfig, Sprite};
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 const BACKGROUND: [u8; 4] = [0, 0, 0, 255];
+const HALF_RED: [u8; 4] = [255, 0, 0, 128];
+const HALF_BLUE: [u8; 4] = [0, 0, 255, 128];
+/// A channel of an opaque colour half covered by another one is brighter than this, the blending
+/// being linear and the target sRGB.
+const MIXED: u8 = 150;
 
 /// A small reference resolution, so that the targets stay small.
 const REFERENCE: (u32, u32) = (64, 32);
@@ -113,8 +119,34 @@ fn larger_screen_scales_the_view_and_shows_more_of_the_world() {
     assert_eq!(pixels.at(32, 31), BACKGROUND);
 }
 
+/// Two world positions that project to the same screen position, (0, 8), the target pixel
+/// (32, 24): `BEHIND`, and `IN_FRONT`, one tile closer to the camera.
+const BEHIND: WorldPos = WorldPos::new(1.0, 1.0, 0.0);
+const IN_FRONT: WorldPos = WorldPos::new(2.0, 2.0, 1.0);
+
+/// Draws a world holding a sprite of `behind` at `BEHIND` and a sprite of `in_front` at
+/// `IN_FRONT`, once with each order of the entities, and returns the pixel they share each time.
+fn draw_both_orders(
+    gpu: &Gpu,
+    pass: &mut crate::pass::SpritePass,
+    assets: &TestAssets,
+    behind: Handle<Image>,
+    in_front: Handle<Image>,
+) -> [[u8; 4]; 2] {
+    let back = Sprite::new(behind, BEHIND);
+    let front = Sprite::new(in_front, IN_FRONT);
+    [[back, front], [front, back]].map(|sprites| {
+        let mut world = world(WorldPos::ZERO);
+        for sprite in sprites {
+            world.spawn(sprite);
+        }
+        gpu.draw(pass, &mut world, &assets.assets, REFERENCE)
+            .at(32, 24)
+    })
+}
+
 #[test]
-fn sprite_in_front_is_drawn_last_whatever_the_order_of_the_entities() {
+fn sprite_in_front_hides_the_one_behind_whatever_the_drawing_order() {
     let gpu = Gpu::new();
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
@@ -123,15 +155,65 @@ fn sprite_in_front_is_drawn_last_whatever_the_order_of_the_entities() {
     let blue = assets.load("blue.png");
     let mut pass = gpu.sprite_pass(config());
 
-    // Both project to (0, 8); the second one is one tile closer to the camera.
-    let back = WorldPos::new(1.0, 1.0, 0.0);
-    let front = WorldPos::new(2.0, 2.0, 1.0);
-    for (first, second) in [((red, back), (blue, front)), ((blue, front), (red, back))] {
-        let mut world = world(WorldPos::ZERO);
-        world.spawn(Sprite::new(first.0, first.1));
-        world.spawn(Sprite::new(second.0, second.1));
-        let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
-        assert_eq!(pixels.at(32, 24), BLUE);
+    // Each order of the entities, and each order of the images, which the opaque pass draws in.
+    assert_eq!(
+        draw_both_orders(&gpu, &mut pass, &assets, red, blue),
+        [BLUE; 2]
+    );
+    assert_eq!(
+        draw_both_orders(&gpu, &mut pass, &assets, blue, red),
+        [RED; 2]
+    );
+}
+
+#[test]
+fn semi_transparent_pixels_are_blended_over_the_opaque_ones_behind() {
+    let gpu = Gpu::new();
+    let mut assets = TestAssets::new();
+    assets.write("red.png", 4, 4, RED);
+    assets.write("glass.png", 4, 4, HALF_BLUE);
+    let red = assets.load("red.png");
+    let glass = assets.load("glass.png");
+    let mut pass = gpu.sprite_pass(config());
+
+    for [red, _, blue, alpha] in draw_both_orders(&gpu, &mut pass, &assets, red, glass) {
+        assert!(red > MIXED && blue > MIXED, "red and blue are mixed");
+        assert_eq!(alpha, u8::MAX);
+    }
+}
+
+#[test]
+fn opaque_pixels_hide_the_semi_transparent_ones_behind() {
+    let gpu = Gpu::new();
+    let mut assets = TestAssets::new();
+    assets.write("glass.png", 4, 4, HALF_BLUE);
+    assets.write("red.png", 4, 4, RED);
+    let glass = assets.load("glass.png");
+    let red = assets.load("red.png");
+    let mut pass = gpu.sprite_pass(config());
+
+    assert_eq!(
+        draw_both_orders(&gpu, &mut pass, &assets, glass, red),
+        [RED; 2]
+    );
+}
+
+#[test]
+fn semi_transparent_sprites_are_blended_back_to_front() {
+    let gpu = Gpu::new();
+    let mut assets = TestAssets::new();
+    assets.write("red_glass.png", 4, 4, HALF_RED);
+    assets.write("blue_glass.png", 4, 4, HALF_BLUE);
+    let red = assets.load("red_glass.png");
+    let blue = assets.load("blue_glass.png");
+    let mut pass = gpu.sprite_pass(config());
+
+    // The sprite drawn last, in front, covers half of the one behind it.
+    for [r, _, b, _] in draw_both_orders(&gpu, &mut pass, &assets, red, blue) {
+        assert!(b > r, "blue is in front");
+    }
+    for [r, _, b, _] in draw_both_orders(&gpu, &mut pass, &assets, blue, red) {
+        assert!(r > b, "red is in front");
     }
 }
 
