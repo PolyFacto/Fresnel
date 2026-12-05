@@ -37,9 +37,13 @@ impl ButtonState {
         self.0 & Self::JUST_RELEASED != 0
     }
 
-    /// The state with its presses and releases forgotten, as the next read starts.
-    pub(crate) fn without_edges(self) -> Self {
-        Self(self.0 & !Self::EDGES)
+    /// Sets whether the action is held, without recording a press or a release.
+    pub(crate) fn set_pressed(&mut self, pressed: bool) {
+        if pressed {
+            self.0 |= Self::PRESSED;
+        } else {
+            self.0 &= !Self::PRESSED;
+        }
     }
 
     /// The presses and releases of `self`, with whether the action is held from `held`.
@@ -143,7 +147,6 @@ mod tests {
         assert!(!state.pressed());
         assert!(state.just_pressed());
         assert!(state.just_released());
-        assert_eq!(state.without_edges(), ButtonState::default());
     }
 
     #[test]

@@ -141,6 +141,29 @@ fn mouse_buttons_and_gamepad_axes_press_buttons() {
 }
 
 #[test]
+fn an_axis_near_the_threshold_does_not_flicker() {
+    let mut input = Input::new();
+    let aim = input.add_button("aim");
+    input.bind(
+        aim,
+        ButtonBinding::GamepadAxis(GamepadAxis::LeftTrigger, AxisDirection::Positive),
+    );
+
+    input.update(&[pad_axis(PAD, GamepadAxis::LeftTrigger, 0.51)]);
+    assert!(input.frame().just_pressed(aim));
+    input.update(&[
+        pad_axis(PAD, GamepadAxis::LeftTrigger, 0.49),
+        pad_axis(PAD, GamepadAxis::LeftTrigger, 0.51),
+        pad_axis(PAD, GamepadAxis::LeftTrigger, 0.45),
+    ]);
+    let frame = input.frame();
+    assert!(frame.pressed(aim) && !frame.just_pressed(aim) && !frame.just_released(aim));
+
+    input.update(&[pad_axis(PAD, GamepadAxis::LeftTrigger, 0.3)]);
+    assert!(input.frame().just_released(aim));
+}
+
+#[test]
 fn a_press_between_two_ticks_is_never_lost() {
     let (mut input, jump) = input_with_jump();
     input.sample_tick();
@@ -283,12 +306,26 @@ fn rebinding_while_held_presses_and_releases_the_action() {
 
     input.bind(jump, Key::Enter);
     assert!(input.frame().pressed(jump));
+    input.update(&[]);
     assert!(input.frame().just_pressed(jump));
 
     assert!(input.unbind(jump, Key::Enter));
     assert!(!input.frame().pressed(jump));
     assert!(input.sample_tick().just_released(jump));
     assert!(!input.unbind(jump, Key::Enter));
+}
+
+#[test]
+fn a_rebind_after_the_frame_was_read_shows_in_the_next_frame() {
+    let (mut input, jump) = input_with_jump();
+    input.update(&[press(Key::Space)]);
+    input.update(&[]);
+    assert!(!input.frame().just_released(jump));
+
+    input.unbind(jump, Key::Space);
+    input.update(&[]);
+    assert!(!input.frame().pressed(jump));
+    assert!(input.frame().just_released(jump));
 }
 
 #[test]

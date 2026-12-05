@@ -44,8 +44,12 @@ use crate::{Action, ActionState, Axis2dAction, AxisAction, ButtonAction, ButtonS
 pub struct Input {
     actions: ActionSets,
     devices: Devices,
-    /// The state of the current frame, kept from one update to the next.
+    /// The state of the current frame, kept from one update to the next. Between two updates,
+    /// whether each button is held follows the bindings at once, while its presses and releases
+    /// wait in `frame_edges`.
     frame: ActionState,
+    /// The presses and releases of each button action since the last update.
+    frame_edges: Vec<ButtonState>,
     /// The last sample of a tick.
     tick: ActionState,
     /// The presses and releases of each button action since the last sample of a tick.
@@ -67,6 +71,7 @@ impl Input {
     pub fn add_button(&mut self, name: &str) -> ButtonAction {
         let action = self.add(name);
         self.frame.buttons.push(ButtonState::default());
+        self.frame_edges.push(ButtonState::default());
         self.tick.buttons.push(ButtonState::default());
         self.tick_edges.push(ButtonState::default());
         action
@@ -136,7 +141,8 @@ impl Input {
     /// same input does nothing.
     ///
     /// The bindings can change while the game runs: an action held through a binding that is
-    /// removed is released, and one bound to an input already held is pressed.
+    /// removed is released, and one bound to an input already held is pressed. Whether it is
+    /// held changes at once; the press or the release shows in the next frame and the next tick.
     ///
     /// # Panics
     ///
@@ -176,20 +182,21 @@ impl Input {
         self.refresh();
     }
 
-    /// Starts a new frame: forgets the presses and releases of the previous one, then applies
-    /// the events of the platform received since.
+    /// Starts a new frame: applies the events of the platform received since the previous one.
     ///
     /// The events are applied one by one, so that a press and a release in the same frame are
-    /// both seen.
+    /// both seen. The presses and releases of the new frame are those since the previous update,
+    /// changes of the bindings made in between included.
     pub fn update(&mut self, events: &[Event]) {
         fresnel_profile::zone!("input::update");
-        for state in &mut self.frame.buttons {
-            *state = state.without_edges();
-        }
         for event in events {
             if self.devices.apply(event) {
                 self.update_buttons();
             }
+        }
+        for (state, edges) in self.frame.buttons.iter_mut().zip(&mut self.frame_edges) {
+            *state = edges.with_held(*state);
+            *edges = ButtonState::default();
         }
         self.update_axes();
     }
@@ -234,14 +241,17 @@ impl Input {
     /// Records the presses and releases of the button actions, from the state of the devices.
     fn update_buttons(&mut self) {
         let bindings = &self.actions.buttons.bindings;
-        let states = self.frame.buttons.iter_mut().zip(&mut self.tick_edges);
-        for (bindings, (state, edges)) in bindings.iter().zip(states) {
+        let edges = self.frame_edges.iter_mut().zip(&mut self.tick_edges);
+        let states = self.frame.buttons.iter_mut().zip(edges);
+        for (bindings, (state, (frame_edges, tick_edges))) in bindings.iter().zip(states) {
+            let was_held = state.pressed();
             let held = bindings
                 .iter()
-                .any(|binding| self.devices.is_held(*binding));
-            if held != state.pressed() {
-                state.record(held);
-                edges.record(held);
+                .any(|binding| self.devices.is_held(*binding, was_held));
+            if held != was_held {
+                state.set_pressed(held);
+                frame_edges.record(held);
+                tick_edges.record(held);
             }
         }
     }

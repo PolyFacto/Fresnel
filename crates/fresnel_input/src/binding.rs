@@ -3,7 +3,8 @@
 use fresnel_platform::{GamepadAxis, GamepadButton, Key, MouseButton};
 
 /// An input that presses a [`ButtonAction`](crate::ButtonAction): a key, a mouse button, a
-/// gamepad button, or a gamepad axis pushed past half of its course.
+/// gamepad button, or a gamepad axis pushed past half of its course. The axis releases the
+/// action once back below `0.4`, so that it does not flicker while it rests near `0.5`.
 ///
 /// Keys, mouse buttons and gamepad buttons convert into it, so that
 /// [`Input::bind`](crate::Input::bind) takes them directly.
@@ -15,8 +16,8 @@ pub enum ButtonBinding {
     Mouse(MouseButton),
     /// A button of any gamepad.
     Gamepad(GamepadButton),
-    /// An axis of any gamepad, pushed in the given direction past half of its course: a trigger
-    /// used as a button, for example.
+    /// An axis of any gamepad, pushed in the given direction past half of its course, and
+    /// released below `0.4`: a trigger used as a button, for example.
     GamepadAxis(GamepadAxis, AxisDirection),
 }
 

@@ -13,6 +13,11 @@ const DEAD_ZONE: f32 = 0.15;
 /// How far a gamepad axis must be pushed to press a [`ButtonBinding::GamepadAxis`].
 const AXIS_PRESS_THRESHOLD: f32 = 0.5;
 
+/// Below how far a gamepad axis must come back to release a [`ButtonBinding::GamepadAxis`].
+/// Lower than [`AXIS_PRESS_THRESHOLD`], so that an axis resting near the threshold does not
+/// press and release the button at each small movement.
+const AXIS_RELEASE_THRESHOLD: f32 = 0.4;
+
 /// How many axes a gamepad has (see [`axis_index`]).
 const AXIS_COUNT: usize = 6;
 
@@ -85,8 +90,9 @@ impl Devices {
         &mut self.gamepads[last]
     }
 
-    /// Whether a button binding is held.
-    pub(crate) fn is_held(&self, binding: ButtonBinding) -> bool {
+    /// Whether a button binding is held. `was_held` says whether its action was held before, to
+    /// release a gamepad axis below a lower threshold than the one that pressed it.
+    pub(crate) fn is_held(&self, binding: ButtonBinding, was_held: bool) -> bool {
         match binding {
             ButtonBinding::Key(key) => self.keys.contains(&key),
             ButtonBinding::Mouse(button) => self.mouse_buttons.contains(&button),
@@ -99,9 +105,14 @@ impl Devices {
                     AxisDirection::Negative => -1.0,
                     AxisDirection::Positive => 1.0,
                 };
+                let threshold = if was_held {
+                    AXIS_RELEASE_THRESHOLD
+                } else {
+                    AXIS_PRESS_THRESHOLD
+                };
                 self.gamepads
                     .iter()
-                    .any(|gamepad| gamepad.axes[axis_index(axis)] * sign >= AXIS_PRESS_THRESHOLD)
+                    .any(|gamepad| gamepad.axes[axis_index(axis)] * sign >= threshold)
             }
         }
     }
@@ -153,7 +164,11 @@ impl Devices {
 
     /// `1.0` while a button binding is held, `0.0` otherwise.
     fn button_value(&self, binding: ButtonBinding) -> f32 {
-        if self.is_held(binding) { 1.0 } else { 0.0 }
+        if self.is_held(binding, false) {
+            1.0
+        } else {
+            0.0
+        }
     }
 }
 

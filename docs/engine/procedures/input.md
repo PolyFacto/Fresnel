@@ -41,7 +41,8 @@ input.bind(zoom, GamepadAxis::RightY);
 
 Keys, mouse buttons, gamepad buttons, gamepad axes and sticks convert into the bindings that take them alone, so `bind` takes them directly. Keys are positions on the keyboard: `Key::W` is `Z` on a French AZERTY keyboard (see [`platform.md`](platform.md)).
 
-- Sticks and triggers read `0.0` near their centre, inside a dead zone, then are rescaled to still reach `1.0`. The dead zone of a stick is round, so that its direction is kept.
+- Sticks read `0.0` near their centre, and triggers near their rest position, inside a dead zone; beyond it, the value is rescaled to still reach `1.0`. The dead zone of a stick is round, so that its direction is kept.
+- A gamepad axis bound to a button presses it past half of its course, and releases it once back below `0.4`, so that an axis resting near the middle does not press and release it again and again.
 - Four buttons held two at a time give a diagonal of length `1.0`: moving diagonally is not faster.
 - Every keyboard, mouse and gamepad drives the same actions: there is one player per machine.
 
@@ -56,7 +57,7 @@ The bindings can change at any time, for example from a menu where the player re
 | `input.unbind(action, binding)` | Removes a binding, and returns whether the action had it    |
 | `input.clear_bindings(action)`  | Removes every binding of an action                          |
 
-The state of the actions follows at once: an action held through a binding that is removed is released, and an action bound to an input already held is pressed.
+The state of the actions follows: an action held through a binding that is removed is released, and an action bound to an input already held is pressed. Whether it is held changes at once; the press or the release shows in the next frame and in the next tick, so that neither clock misses it.
 
 ## 4. Update the input every frame
 
