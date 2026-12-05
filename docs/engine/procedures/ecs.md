@@ -126,7 +126,7 @@ A game has two schedules:
 | Tick     | Once per fixed tick, `TICK_RATE_HZ` (60) times per second | The simulation: gameplay, physics, networking. Each tick advances it by `TICK_DURATION` |
 | Frame    | Once per frame, whatever the rate of the screen           | The presentation: animation, particles, camera, what rendering reads                    |
 
-The game loop runs the tick schedule as many times as the elapsed time requires, then the frame schedule once.
+The game loop runs the tick schedule as many times as the elapsed time requires, then the frame schedule once (see [`engine.md`](engine.md)).
 
 ## 8. Snapshot and restore the world
 

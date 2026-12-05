@@ -1,0 +1,151 @@
+# Engine procedure
+
+This document describes how a game uses the engine, through the `fresnel_engine` crate (see [`overview.md`](../design/overview.md)). It covers depending on the engine, setting up an app, its world and its systems, moving entities between two ticks, what the game loop does each frame, quitting, seeing the frames in Tracy, and how to test the crate and run the demos.
+
+## 1. Depend on the engine
+
+A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::assets`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
+
+```rust
+use fresnel_engine::prelude::*;
+```
+
+## 2. Set up an app
+
+An `App` is a game: its settings, its setup and its systems. `run` starts it, on the main thread, and returns once the game ends:
+
+```rust
+let projection = IsoProjection::new(Vec2::new(128.0, 64.0), 64.0);
+App::new(AppConfig::new("my_game", env!("CARGO_PKG_VERSION"), projection))
+    .setup(set_up)
+    .add_tick_system(move_player)
+    .add_frame_system(follow_player)
+    .run()?;
+```
+
+`AppConfig::new` takes the name of the game, its version and the isometric projection of its art. It holds the settings of each module the app starts, which the game can change before `run`:
+
+| Field    | Settings                                      | Default                                              |
+|----------|-----------------------------------------------|------------------------------------------------------|
+| `log`    | The log file (see [`log.md`](log.md))         | `logs/<name>.log`, relative to the working folder    |
+| `jobs`   | The job system (see [`jobs.md`](jobs.md))     | One worker per logical core but one                  |
+| `window` | The window (see [`platform.md`](platform.md)) | Titled with the name, 1280×720, resizable            |
+| `render` | The renderer (see [`render.md`](render.md))   | The projection, 1920×1080 of reference, black, vsync |
+| `assets` | The assets (see [`assets.md`](assets.md))     | Read from `assets/`, relative to the working folder  |
+
+`run` starts the logs, the jobs, the window, the renderer and the assets, in this order. It returns an `AppError` if one of them cannot start, and panics if a step of the setup or a system panics.
+
+## 3. Set up the world
+
+Each step given to `setup` runs once, in order, before the first frame. It gets a `Setup`, which gives the world, the assets and the input:
+
+```rust
+fn set_up(setup: &mut Setup<'_>) {
+    let movement = setup.input.add_axis_2d("move");
+    setup.input.bind(movement, Axis2dBinding::WASD);
+    setup.world.insert_resource(Controls { movement });
+
+    let hero = setup.assets.load::<Image>("hero.png");
+    setup.world.spawn(Camera::new(WorldPos::ZERO));
+    setup.world.spawn((Player, Position::new(WorldPos::ZERO), Sprite::new(hero, WorldPos::ZERO)));
+}
+```
+
+The actions are declared and bound as described in [`input.md`](input.md). The game keeps their handles in a resource of its own, here `Controls`, for its systems to read.
+
+## 4. Add systems
+
+The systems of the game run in two schedules (see [`ecs.md`](ecs.md)):
+
+| Method             | Schedule | Runs                                       | Reads the actions with |
+|--------------------|----------|--------------------------------------------|------------------------|
+| `add_tick_system`  | Tick     | `TICK_RATE_HZ` (60) times per second       | `actions.tick()`       |
+| `add_frame_system` | Frame    | Once per frame, whatever the screen's rate | `actions.frame()`      |
+
+The engine keeps three resources in the world, which the systems read:
+
+| Resource  | Use                                                                                                     |
+|-----------|---------------------------------------------------------------------------------------------------------|
+| `Actions` | The state of the actions for the tick and for the frame, and the input, to rebind them while running    |
+| `Time`    | The time elapsed since the previous frame, `delta`, and how far the frame is between two ticks, `alpha` |
+| `Exit`    | Whether a system asked to exit (see section 7)                                                          |
+
+```rust
+fn move_player(mut players: Query<(&mut Position, &Player)>, actions: Res<Actions>, controls: Res<Controls>) {
+    let direction = actions.tick().axis_2d(controls.movement);
+    for (position, _) in &mut players {
+        position.current += Vec3::new(direction.x, direction.y, 0.0) * TICK_DURATION.as_secs_f32();
+    }
+}
+```
+
+The game loop updates the input and samples it before each tick (see [`input.md`](input.md)): the game never calls `update` nor `sample_tick` itself. Removing a resource of the engine makes the game loop panic.
+
+## 5. Move entities between two ticks
+
+The simulation runs at 60 ticks per second, and the screen at its own rate. A sprite moved by the ticks alone would stutter: some frames would see no tick, others two. The `Position` component smooths it out:
+
+- the systems of the tick schedule move `position.current`;
+- before each tick, the game loop keeps the current position as the previous one;
+- each frame, before the systems of the frame schedule, the `Sprite` of each entity that has a `Position` is placed freely at the position between the previous tick and the current one, `alpha` of the way.
+
+The frame is thus drawn up to one tick behind the simulation. A sprite without a `Position`, such as a tile of the floor, keeps the placement the game gives it. `position.teleport(p)` moves an entity at once, without drawing it on the way; `position.interpolate(time.alpha())` gives where the frame draws it, for a camera that follows it for example.
+
+`Position` is part of the simulation: snapshots capture it, and the binary and text formats write its current position, under the name `position` (see [`ecs.md`](ecs.md)).
+
+## 6. The game loop
+
+Each frame, the game loop:
+
+1. reads the events of the window, and updates the actions;
+2. updates the assets (see [`assets.md`](assets.md));
+3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions;
+4. runs the frame schedule once, after updating `Time` and placing the sprites of the entities that have a `Position`;
+5. draws the world (see [`render.md`](render.md)).
+
+The time that does not make a whole tick waits for the next frames, so that the simulation runs 60 ticks per second over time. A frame adds at most 250 ms to the simulation, 15 ticks: after a longer one, such as a pause in a debugger, the game slows down instead of running many ticks to catch up, which would make the next frame longer still.
+
+## 7. Quit
+
+The game ends when the player closes the window, or when a system asks for it:
+
+```rust
+fn quit_on_request(actions: Res<Actions>, controls: Res<Controls>, mut exit: ResMut<Exit>) {
+    if actions.frame().just_pressed(controls.quit) {
+        exit.request();
+    }
+}
+```
+
+The game loop stops at the end of the tick or of the frame that asked for it, without drawing it, then writes the log lines still buffered to the log file.
+
+## 8. See the frames in Tracy
+
+When profiling is enabled (see [`profile.md`](profile.md)), each frame of the game loop is marked in Tracy, which shows the time each frame takes and the zones of the modules inside it.
+
+## 9. Test the crate
+
+```
+cargo test -p fresnel_engine
+```
+
+The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, and quitting.
+
+## 10. Run the demos
+
+The demos are small games made with the engine only. Each one is a package of the workspace, in its own folder of `examples/`, with its images next to it:
+
+```
+examples/<demo>/
+├── Cargo.toml
+├── src/main.rs
+└── assets/
+```
+
+The CI builds them on every target, with the rest of the workspace. What only a real window, a real GPU and real devices show is checked by hand with them.
+
+| Demo        | Shows                                                                    | Run                      |
+|-------------|--------------------------------------------------------------------------|--------------------------|
+| `grid_walk` | A character walking on an isometric grid, with the keyboard or a gamepad | `cargo run -p grid_walk` |
+
+In `grid_walk`, `WASD`, the arrows, the left stick or the D-pad move the character, in the direction they point on the screen, without leaving the floor. `Escape`, the start button or the close button quits. The log file is written to the `fresnel_grid_walk` folder of the temporary folder of the system.
