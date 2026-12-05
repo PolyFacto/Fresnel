@@ -81,7 +81,7 @@ loop {
 | `GamepadButtonPressed`, `GamepadButtonReleased` | A button of a gamepad was pressed or released                                               |
 | `GamepadAxisMoved`                              | A stick moved, from `-1.0` to `1.0`, or a trigger, from `0.0` to `1.0`                      |
 
-The game rarely reads these events itself: `fresnel_input` turns them into actions (see [`overview.md`](../design/overview.md)).
+The game rarely reads these events itself: `fresnel_input` turns them into actions (see [`input.md`](input.md)).
 
 ### Keys
 
@@ -93,7 +93,7 @@ Every gamepad SDL knows is read natively, without Steam: Xbox 360, Xbox One and 
 
 - The face buttons are named after their position: `South` is `A` on Xbox and `Cross` on PlayStation, `East` is `B` and `Circle`, `West` is `X` and `Square`, `North` is `Y` and `Triangle`.
 - `GamepadAdded` gives the `GamepadKind` of the gamepad, `Xbox`, `PlayStation` or `Other`, to show the right button names and icons.
-- A `GamepadId` names a gamepad while it stays plugged in: once unplugged and plugged in again, it gets a new one.
+- A `GamepadId` names a gamepad while it stays plugged in: once unplugged and plugged in again, it gets a new one. `GamepadId::from_raw` builds one without a device, to make gamepad events in tests.
 
 ## 5. Create a wgpu surface
 
