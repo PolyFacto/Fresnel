@@ -7,8 +7,16 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Vectors and matrices. Only the f32 types are used, so the other types are not built.
-glam = { version = "0.34.3", default-features = false, features = ["std"] }
+# Vectors and matrices. Only the f32 types are used, so the other types are not built. `serde`
+# lets the components that hold them be serialised by the ECS.
+glam = { version = "0.34.3", default-features = false, features = ["std", "serde"] }
+# The traits the positions implement to be serialised.
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+# The binary and text formats of the ECS, to check that the math types go through them.
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+ron = "0.12.3"
 
 [lints]
 workspace = true
