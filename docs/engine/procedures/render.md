@@ -1,6 +1,6 @@
 # Render procedure
 
-This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, drawing each frame and only the sprites in view, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
+This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, drawing each frame and only the sprites in view, drawing lines over the sprites, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
 
 ## 1. Start the renderer
 
@@ -88,10 +88,10 @@ Once per frame, after the events, the update of the assets and the frame schedul
 platform.poll_events(&mut events);
 assets.update();
 frame.run(&mut world, &jobs);
-renderer.render(&mut world, &assets);
+renderer.render(&mut world, &assets, &lines);
 ```
 
-The game loop of `fresnel_engine` makes these calls itself (see [`engine.md`](engine.md)).
+The game loop of `fresnel_engine` makes these calls itself (see [`engine.md`](engine.md)), with the lines of the debug drawing (see [`debug.md`](debug.md)).
 
 `render` reads the camera and the sprites in view, uploads to the GPU the images loaded since the last frame, draws, and shows the frame in the window. A sprite whose image is still loading, or failed to load, is not drawn. When the frame cannot be shown, because the window is hidden or its surface changed or was lost, the frame is skipped, and the next one draws again. An image reloaded meanwhile is still drawn in its new version once the frames are shown again.
 
@@ -117,6 +117,17 @@ Measured on the software adapter of Windows, which prepares on the CPU like a GP
 | 1,000,000 | 142 ms               | 18.0 ms              | 410 µs | 160 µs                     |
 
 "Before" is the preparation of the frame without the selection, which laid out, sorted and uploaded every sprite of the world. The scan is the selection without an index: it looks at every sprite, and draws only those in view. With the index, the cost follows what the screen shows, not the size of the level. The rebuild of the index is not counted: the engine makes it at the start of each frame anyway, for every system that queries it, and it costs one linear pass over the positions (see [`spatial.md`](spatial.md)). Each entity found costs more than one met by a scan, which reads the sprites in the order of the world: below about 17,000 sprites with the default reach, the scan would be faster.
+
+### Lines over the sprites
+
+The last argument of `render` is a list of `Line`s, drawn over the sprites, such as the shapes of the physics drawn by the debug tools (see [`debug.md`](debug.md)). An empty list, `&[]`, draws none:
+
+```rust
+let outline = Line::new(WorldPos::ZERO, WorldPos::new(4.0, 0.0, 0.0), [240, 200, 60, 255]);
+renderer.render(&mut world, &assets, &[outline]);
+```
+
+A line goes from one world position, `from`, to another, `to`, projected by the isometric projection as the sprites are. Its `color` is in sRGB, as in an image, followed by its opacity, and is blended over what is behind it. The lines have no depth: they are drawn over every sprite, in their order, after the transparency pass. Each one is 2 reference pixels wide, scaled to the screen as the sprites are, and never thinner than one pixel of the screen; it goes one width past each of its ends, so that two lines that meet at a corner leave no notch in it. A line with an end that is not finite is not drawn, and without a camera no line is.
 
 ## 6. Scale to the screen
 
@@ -189,7 +200,7 @@ On DirectX 12, the shaders are compiled by FXC, which every Windows ships. wgpu 
 
 ## 10. See the frames in Tracy
 
-When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, which selects the sprites in view, an `upload image` zone for each image uploaded, and an `encode sprites` zone, which records the opaque pass and the transparency pass.
+When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, which selects the sprites in view, an `upload image` zone for each image uploaded, an `encode sprites` zone, which records the opaque pass and the transparency pass, and, when there are lines, a `prepare lines` and an `encode lines` zone.
 
 ## 11. Test the crate
 
@@ -197,9 +208,9 @@ When profiling is enabled (see [`profile.md`](profile.md)), each call to `render
 cargo test -p fresnel_render
 ```
 
-What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images and the shader, which `naga` validates.
+What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images, the projection, the colour and the ends not finite of the lines, and the shaders, which `naga` validates.
 
-The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, the reload of an image, and the sprites in view: only the sprites of the entities of the index are drawn, a tall wall whose foot is below the screen is still drawn, unless the reach is shorter than the wall, and the index keeps the same sprites as a scan of every sprite, for many positions of the camera and sizes of the screen. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
+The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, the reload of an image, and the sprites in view: only the sprites of the entities of the index are drawn, a tall wall whose foot is below the screen is still drawn, unless the reach is shorter than the wall, and the index keeps the same sprites as a scan of every sprite, for many positions of the camera and sizes of the screen, and the lines: drawn over the sprites, their width and their ends, blended when semi-transparent, wider on a larger screen, and not drawn without a camera. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
 
 ```
 sudo apt-get install mesa-vulkan-drivers
@@ -215,10 +226,10 @@ cargo test -p fresnel_render --release -- --ignored --nocapture prepare_sprites_
 
 It measures levels of 10,000, 100,000 and 1,000,000 tiles, through the index and by a scan, with [`criterion`](https://crates.io/crates/criterion). A change to the preparation of the sprites shows its numbers before and after, as [`rust.md`](../../../.github/conventions/rust.md) requires.
 
-What only a real window and a real GPU show is checked by hand with the example, which draws a flat floor of tiles and an upright character walking around it:
+What only a real window and a real GPU show is checked by hand with the example, which draws a flat floor of tiles and an upright character walking around it, and the outline of the floor over them:
 
 ```
 cargo run -p fresnel_render --example sprites
 ```
 
-The floor never hides the character. Resizing the window keeps the art fitted and shows more of the floor. The example writes its images, and its log file, to the `fresnel_render_example` folder of the temporary folder of the system, and prints it: editing an image there redraws its sprites in the new version. `Escape` or the close button quits.
+The floor never hides the character, and the yellow outline of the floor is drawn over the tiles and over the character, as thick at every size of the window. Resizing the window keeps the art fitted and shows more of the floor. The example writes its images, and its log file, to the `fresnel_render_example` folder of the temporary folder of the system, and prints it: editing an image there redraws its sprites in the new version. `Escape` or the close button quits.

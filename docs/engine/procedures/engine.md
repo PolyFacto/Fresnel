@@ -4,7 +4,7 @@ This document describes how a game uses the engine, through the `fresnel_engine`
 
 ## 1. Depend on the engine
 
-A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::anim`, `::audio`, `::assets`, `::spatial`, `::physics`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
+A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::anim`, `::audio`, `::debug`, `::assets`, `::spatial`, `::physics`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
 
 ```rust
 use fresnel_engine::prelude::*;
@@ -54,7 +54,7 @@ fn set_up(setup: &mut Setup<'_>) {
 }
 ```
 
-The actions are declared and bound as described in [`input.md`](input.md). The game keeps their handles in a resource of its own, here `Controls`, for its systems to read.
+The actions are declared and bound as described in [`input.md`](input.md). The game keeps their handles in a resource of its own, here `Controls`, for its systems to read. In the development builds, the input already holds the `debug_draw` action, which shows and hides the debug drawing (see [`debug.md`](debug.md)).
 
 The app registers the loaders of the animation files (see [`anim.md`](anim.md)) and of the sounds (see [`audio.md`](audio.md)) before the setup. Once the setup is done, it moves the assets and the audio into the world, where the systems find them as the `Assets` and the `Audio` resources: the world given to the setup does not hold them yet. The setup creates the groups of sounds, sets the listener and starts the music with `setup.audio`.
 
@@ -67,7 +67,7 @@ The systems of the game run in two schedules (see [`ecs.md`](ecs.md)):
 | `add_tick_system`  | Tick     | `TICK_RATE_HZ` (60) times per second       | `actions.tick()`       |
 | `add_frame_system` | Frame    | Once per frame, whatever the screen's rate | `actions.frame()`      |
 
-The engine keeps seven resources in the world, which the systems read:
+The engine keeps eight resources in the world, which the systems read:
 
 | Resource       | Use                                                                                                     |
 |----------------|---------------------------------------------------------------------------------------------------------|
@@ -78,6 +78,7 @@ The engine keeps seven resources in the world, which the systems read:
 | `Physics`      | The state of the physics between its systems: games do not use it (see [`physics.md`](physics.md))      |
 | `Assets`       | The assets: `Res<Assets>` reads them, `ResMut<Assets>` loads more (see [`assets.md`](assets.md))        |
 | `Audio`        | The audio: `ResMut<Audio>` plays sounds, from the frame schedule only (see [`audio.md`](audio.md))      |
+| `DebugDraw`    | Lines drawn in the world for debugging, during development only (see [`debug.md`](debug.md))            |
 
 ```rust
 fn move_player(mut players: Query<(&mut Position, &Player)>, actions: Res<Actions>, controls: Res<Controls>) {
@@ -107,11 +108,11 @@ The frame is thus drawn up to one tick behind the simulation. The renderer finds
 Each frame, the game loop:
 
 1. reads the events of the window, and updates the assets (see [`assets.md`](assets.md));
-2. updates the actions;
+2. updates the actions, and starts the frame of the `DebugDraw`, which forgets the lines of the previous frame and shows or hides them when the `debug_draw` action was just pressed (see [`debug.md`](debug.md));
 3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions, starting with the rebuild of the `SpatialIndex`, and ending with the physics, after the systems of the game: it moves the bodies by their velocity and their gravity, and fills the sensors (see [`physics.md`](physics.md));
-4. runs the frame schedule once, after updating `Time`, starting with the rebuild of the `SpatialIndex` and the placement of the sprites of the entities that have a `Position`, and ending with the animation of the sprites of the entities that have an `Animator` (see [`anim.md`](anim.md)), after the systems of the game;
+4. runs the frame schedule once, after updating `Time`, starting with the rebuild of the `SpatialIndex` and the placement of the sprites of the entities that have a `Position`, and ending with the animation of the sprites of the entities that have an `Animator` (see [`anim.md`](anim.md)), after the systems of the game, then, in the development builds, the debug drawing of the shapes of the physics, when it is shown;
 5. updates the audio: starts the sounds played by the systems, and moves the listener and the sounds that follow entities (see [`audio.md`](audio.md));
-6. draws the world (see [`render.md`](render.md)).
+6. draws the world, and the lines of the debug drawing over it (see [`render.md`](render.md)).
 
 The time that does not make a whole tick waits for the next frames, so that the simulation runs 60 ticks per second over time. A frame adds at most 250 ms to the simulation, 15 ticks: after a longer one, such as a pause in a debugger, the game slows down instead of running many ticks to catch up, which would make the next frame longer still.
 
@@ -139,7 +140,7 @@ When profiling is enabled (see [`profile.md`](profile.md)), each frame of the ga
 cargo test -p fresnel_engine
 ```
 
-The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the physics that moves the bodies after the systems of the game, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, and quitting.
+The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the physics that moves the bodies after the systems of the game, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, the debug drawing, hidden at first, shown by its action with the shapes of the physics where the frame draws them and the lines of the ticks, then forgotten at the next frame, and quitting.
 
 ## 10. Run the demos
 
