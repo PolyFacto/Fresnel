@@ -1,5 +1,8 @@
 //! The world: the entities, their components and the resources of a game.
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::archetype::{Archetype, Archetypes, ColumnKey};
 use crate::bundle::Bundle;
 use crate::column::{typed, typed_mut};
@@ -7,13 +10,21 @@ use crate::component::{Component, ComponentId, Components};
 use crate::entity::{Entities, Entity, Location};
 use crate::raw::{QueryData, QueryIter, query_world};
 use crate::resource::{Resource, Resources};
+use crate::snapshot::{Restorer, Snapshot};
+
+/// The identifier of the next world made, so that a snapshot knows the world it captured.
+static NEXT_WORLD_ID: AtomicU64 = AtomicU64::new(0);
 
 /// The state of a game: its entities, their components and its resources.
 ///
 /// The entities that have the same set of components share an archetype, which stores each
 /// component in its own contiguous array. Adding a component to an entity or removing one moves
 /// the entity to another archetype.
+///
+/// Its state can be captured in a [`Snapshot`] and restored later.
 pub struct World {
+    /// Tells this world apart from the others, for snapshots.
+    id: u64,
     entities: Entities,
     components: Components,
     archetypes: Archetypes,
@@ -23,6 +34,8 @@ pub struct World {
     bundle_ids: Vec<ComponentId>,
     /// The same components, sorted, reused between spawns.
     sorted_ids: Vec<ComponentId>,
+    /// What restoring a snapshot needs, reused between restores.
+    restorer: Restorer,
 }
 
 impl Default for World {
@@ -37,8 +50,10 @@ impl World {
     pub fn new() -> Self {
         let components = Components::default();
         Self {
+            id: NEXT_WORLD_ID.fetch_add(1, Ordering::Relaxed),
             entities: Entities::default(),
             archetypes: Archetypes::new(&components),
+            restorer: Restorer::new(&components),
             components,
             resources: Resources::default(),
             bundle_ids: Vec::new(),
@@ -216,6 +231,80 @@ impl World {
     /// The resource `R`, mutably, if any.
     pub fn resource_mut<R: Resource>(&mut self) -> Option<&mut R> {
         self.resources.get_mut()
+    }
+
+    /// Captures the state of the world in a new snapshot (see [`Snapshot`]).
+    ///
+    /// # Panics
+    ///
+    /// Resumes the panic of the clone of a component or a resource, if one panics.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        let mut snapshot = Snapshot::new();
+        self.snapshot_to(&mut snapshot);
+        snapshot
+    }
+
+    /// Captures the state of the world in `snapshot`, replacing what it held, and reusing its
+    /// memory: capturing every tick into the same snapshots allocates only when the world grows.
+    ///
+    /// # Panics
+    ///
+    /// Resumes the panic of the clone of a component or a resource, if one panics. The world is
+    /// left as it was, and `snapshot` can no longer be restored until it captures again.
+    pub fn snapshot_to(&self, snapshot: &mut Snapshot) {
+        snapshot.capture(
+            self.id,
+            &self.entities,
+            &self.components,
+            &self.archetypes,
+            &self.resources,
+        );
+    }
+
+    /// Restores the state the world had when it captured `snapshot`.
+    ///
+    /// - The entities are those of the snapshot, with the same handles: the entities spawned since
+    ///   are despawned, and the entities despawned since come back. The entities spawned next get
+    ///   the same handles as after the capture.
+    /// - The components and resources that snapshots capture (see
+    ///   [`SnapshotMode`](crate::SnapshotMode)) are those of the snapshot, with its values.
+    /// - The components that snapshots leave out stay, with their current values, on the entities
+    ///   alive both now and in the snapshot. The entities that come back do not have any. The
+    ///   resources that snapshots leave out stay as they are.
+    ///
+    /// The archetypes whose entities did not change since the capture get their values back at
+    /// once, column by column; the entities of the other archetypes are rebuilt one by one.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `snapshot` was not captured from this world, or if its last capture panicked.
+    ///
+    /// Resumes the panic of the clone or the drop of a component or a resource, if one panics. The
+    /// world then holds no entity: every entity is despawned and its components dropped, so that
+    /// the world stays consistent. The resources that snapshots capture may be restored or not.
+    pub fn restore(&mut self, snapshot: &Snapshot) {
+        assert!(
+            snapshot.captures(self.id),
+            "a snapshot is only restored on the world that captured it, and once captured in full"
+        );
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            self.restorer.restore(
+                snapshot,
+                &mut self.entities,
+                &self.components,
+                &mut self.archetypes,
+                &mut self.resources,
+            );
+        }));
+        if let Err(payload) = result {
+            for archetype in self.archetypes.as_mut_slice() {
+                archetype.clear();
+            }
+            self.restorer.clear();
+            self.entities.free_all();
+            resume_unwind(payload);
+        }
     }
 
     /// Every archetype, for queries.

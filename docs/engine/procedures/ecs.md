@@ -1,6 +1,6 @@
 # ECS procedure
 
-This document describes how to use the Entity Component System of the engine, through the `fresnel_ecs` crate (see [`overview.md`](../design/overview.md)). It covers declaring components and resources, spawning and despawning entities, adding and removing components, querying them, and what each of these costs, then running systems one tick at a time with schedules, seeing them in Tracy and testing the crate.
+This document describes how to use the Entity Component System of the engine, through the `fresnel_ecs` crate (see [`overview.md`](../design/overview.md)). It covers declaring components and resources, spawning and despawning entities, adding and removing components, querying them, and what each of these costs, then running systems one tick at a time with schedules, snapshotting and restoring the state of a world, seeing the systems in Tracy and testing the crate.
 
 ## 1. Declare components and resources
 
@@ -19,6 +19,8 @@ impl Resource for Time {}
 ```
 
 An entity holds at most one value of each component type, and a world at most one value of each resource type.
+
+Each component and resource type also says whether the snapshots of a world capture it, through the `SNAPSHOT` constant of its trait (see section 8).
 
 ## 2. Spawn and despawn entities
 
@@ -126,7 +128,67 @@ A game has two schedules:
 
 The game loop runs the tick schedule as many times as the elapsed time requires, then the frame schedule once.
 
-## 8. See the systems in Tracy
+## 8. Snapshot and restore the world
+
+A `Snapshot` captures the state of a world, which the world can be restored to later: the networking restores a past tick to replay the ticks since, and checks hits against a past state.
+
+### Choose what snapshots capture
+
+Each component and resource type sets the `SNAPSHOT` constant of its trait:
+
+| Value                 | Snapshots                                              | Fits                                                                          |
+|-----------------------|--------------------------------------------------------|-------------------------------------------------------------------------------|
+| `SnapshotMode::NONE`  | Leave the type out. It is the default                  | The presentation, updated by the frame schedule: animation, particles, camera |
+| `SnapshotMode::CLONE` | Capture the type with `Clone`, which it must implement | The simulation, updated by the tick schedule                                  |
+
+```rust
+use fresnel_ecs::{Component, SnapshotMode};
+
+#[derive(Clone)]
+struct Position(Vec3);
+impl Component for Position {
+    const SNAPSHOT: SnapshotMode<Self> = SnapshotMode::CLONE;
+}
+
+struct Sparkle {
+    age: f32,
+}
+impl Component for Sparkle {}
+```
+
+The state of the simulation, everything the tick schedule reads and writes, uses `SnapshotMode::CLONE`: what a snapshot leaves out is not rolled back, so a replayed tick would not give the same result.
+
+### Capture and restore
+
+| Method                | Use                                                                |
+|-----------------------|--------------------------------------------------------------------|
+| `snapshot()`          | Captures the state of the world in a new `Snapshot`                |
+| `snapshot_to(&mut s)` | Captures it in `s`, replacing what `s` held and reusing its memory |
+| `restore(&s)`         | Gives the world back the state `s` captured                        |
+
+```rust
+let mut history: Vec<Snapshot> = (0..HISTORY_TICKS).map(|_| Snapshot::new()).collect();
+world.snapshot_to(&mut history[tick % HISTORY_TICKS]);
+// Later, to replay from `past`:
+world.restore(&history[past % HISTORY_TICKS]);
+```
+
+A snapshot holds no tick number: the code that takes snapshots keeps the tick of each of them, and as many as it needs. Capturing every tick into the same snapshots allocates only when the world grows.
+
+Restoring a snapshot gives back:
+
+- **the entities**: those of the snapshot, with the same handles. The entities spawned since are despawned, and the entities despawned since come back. The entities spawned next get the same handles as after the capture, so a replayed tick spawns the same handles as the first time;
+- **the components and resources that snapshots capture**: those of the snapshot, with its values. A component added since is removed, a component removed since comes back, and likewise for the resources;
+- **nothing else**: the components that snapshots leave out stay, with their current values, on the entities alive both now and in the snapshot; the entities that come back do not have any. The resources that snapshots leave out stay as they are.
+
+A snapshot is only restored on the world that captured it, or `restore` panics. If the clone of a value panics while capturing, the panic goes on and the snapshot cannot be restored until it captures again. If the clone or the drop of a value panics while restoring, the world is left without any entity, so that it stays consistent, then the panic goes on; the resources that snapshots capture may be restored or not.
+
+### What it costs
+
+- **Capturing** copies each column that snapshots capture, archetype by archetype, in one pass: a `memcpy` for a `Copy` type. The columns of the components left out are not read.
+- **Restoring** copies the columns back the same way in each archetype whose entities did not change since the capture: the usual case over the few ticks networking rolls back. In the other archetypes, the ones where an entity was spawned, despawned, or got or lost a component, the entities are rebuilt one by one, each component costing a dynamic call.
+
+## 9. See the systems in Tracy
 
 When profiling is enabled (see [`profile.md`](profile.md)), each run of a schedule shows up as a `schedule` zone, and each system as a zone named after its function, on the thread that ran it. When the logs run at the `Debug` level (see [`log.md`](log.md)), a schedule logs its plan at its first run after a system was added: the number of systems, of exclusive systems and of dependencies between the others.
 
@@ -138,7 +200,7 @@ cargo run -p fresnel_ecs --example tick --features fresnel_profile/tracy
 
 Its log file is written to the `fresnel_ecs_example` folder of the temporary folder of the system.
 
-## 9. Test the ECS
+## 10. Test the ECS
 
 The systems that run at the same time share the world, and borrow from it the columns and the resources they write: this needs `unsafe` code, isolated in the `raw` module of the crate and tested under [Miri](https://github.com/rust-lang/miri) as [`rust.md`](../../../.github/conventions/rust.md) requires. After a change to the crate, run its tests, then run them under Miri too:
 
@@ -148,7 +210,7 @@ rustup toolchain install nightly --component miri,rust-src
 cargo +nightly miri test -p fresnel_ecs
 ```
 
-The tests include a test that applies random changes to a world and checks it against a plain model after each one: a change to the storage keeps it passing.
+The tests include a test that applies random changes to a world and checks it against a plain model after each one, and another that also captures and restores snapshots at random: a change to the storage or to the snapshots keeps them passing.
 
 After a change to how a schedule runs its systems, also run its tests over several Miri seeds, as described in [`jobs.md`](jobs.md):
 
