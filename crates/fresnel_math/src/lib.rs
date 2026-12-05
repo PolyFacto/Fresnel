@@ -17,6 +17,13 @@
 //! [`IsoProjection`] maps one space to the other: `+x` goes down and to the right on the screen,
 //! `+y` down and to the left, and `+z` up.
 //!
+//! # Serialisation
+//!
+//! [`Vec2`], [`Vec3`], [`WorldPos`] and [`ScreenPos`] implement `Serialize` and `Deserialize` of
+//! [`serde`](https://crates.io/crates/serde), so that the components and resources that hold
+//! them can be written by the ECS. A vector is written as the tuple of its coordinates, and a
+//! position as its vector: `WorldPos::new(1.0, 2.0, 3.0)` is `(1.0,2.0,3.0)` in the text format.
+//!
 //! # Examples
 //!
 //! ```

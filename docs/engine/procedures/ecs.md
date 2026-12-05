@@ -223,6 +223,7 @@ impl Component for Position {
 - The name is what the formats write instead of the Rust path of the type: it stays the same when the type is renamed or moved, so that the saves and the scenes written before can still be read. Changing it breaks them.
 - A world holds at most one component type and one resource type under each name: spawning or inserting a second type under a name taken panics.
 - What the formats hold and what snapshots capture are set apart: a scene holds the sprite of an entity, which the rollback does not need.
+- The vectors and positions of `fresnel_math` (`Vec2`, `Vec3`, `WorldPos` and `ScreenPos`) implement `Serialize` and `Deserialize`: a serialised type can hold them.
 - The binary format does not describe itself: a serialised type must not rely on a format that does, as `#[serde(untagged)]`, `#[serde(flatten)]` or `skip_serializing_if` do.
 
 ### Write and read

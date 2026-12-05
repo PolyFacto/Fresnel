@@ -3,6 +3,7 @@
 use std::ops::{Add, AddAssign, Sub, SubAssign};
 
 use glam::{Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// A position in world space: `x` and `y` on the ground plane, `z` the height above it, in
 /// tiles.
@@ -10,7 +11,8 @@ use glam::{Vec2, Vec3};
 /// It is kept apart from [`ScreenPos`] so that the two spaces cannot be mixed up. A displacement
 /// is a plain [`Vec3`]: adding one to a position gives a position, and the difference of two
 /// positions is a displacement.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct WorldPos(pub Vec3);
 
 impl WorldPos {
@@ -71,7 +73,8 @@ impl Sub for WorldPos {
 ///
 /// It is given by [`IsoProjection::to_screen`](crate::IsoProjection::to_screen), before the
 /// camera is applied.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct ScreenPos(pub Vec2);
 
 impl ScreenPos {
@@ -103,5 +106,35 @@ mod tests {
         let to = WorldPos::new(4.0, 0.0, 1.0);
         assert_eq!(to - from, Vec3::new(3.0, -2.0, 1.0));
         assert_eq!(from + (to - from), to);
+    }
+
+    /// Writes `value` to the binary and text formats of the ECS, checks the text, and reads both
+    /// back.
+    fn assert_round_trip<T>(value: &T, text: &str)
+    where
+        T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug,
+    {
+        let bytes = postcard::to_stdvec(value).unwrap();
+        assert_eq!(&postcard::from_bytes::<T>(&bytes).unwrap(), value);
+        assert_eq!(ron::to_string(value).unwrap(), text);
+        assert_eq!(&ron::from_str::<T>(text).unwrap(), value);
+    }
+
+    #[test]
+    fn vectors_round_trip() {
+        assert_round_trip(&Vec2::new(1.5, -2.0), "(1.5,-2.0)");
+        assert_round_trip(&Vec3::new(1.5, -2.0, 3.0), "(1.5,-2.0,3.0)");
+    }
+
+    #[test]
+    fn positions_round_trip_as_their_vector() {
+        assert_round_trip(&WorldPos::new(1.5, -2.0, 3.0), "(1.5,-2.0,3.0)");
+        assert_round_trip(&ScreenPos::new(16.0, -8.5), "(16.0,-8.5)");
+    }
+
+    #[test]
+    fn position_takes_the_binary_size_of_its_coordinates() {
+        let bytes = postcard::to_stdvec(&WorldPos::new(1.0, 2.0, 3.0)).unwrap();
+        assert_eq!(bytes.len(), 3 * size_of::<f32>());
     }
 }
