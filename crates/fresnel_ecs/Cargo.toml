@@ -7,12 +7,20 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Writes and reads the components and resources whose types are not known to the crate.
+erased-serde = "0.4.11"
 # Runs the systems that do not conflict in parallel.
 fresnel_jobs = { path = "../fresnel_jobs" }
 # Logs the plan of each schedule.
 fresnel_log = { path = "../fresnel_log" }
 # Shows each system in Tracy.
 fresnel_profile = { path = "../fresnel_profile" }
+# The compact binary format of the state, for the network and the saves.
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+# The text format of the state, for the scenes.
+ron = "0.12.3"
+# The traits the components and resources implement to be serialised.
+serde = { version = "1.0.229", features = ["derive"] }
 
 [lints]
 workspace = true

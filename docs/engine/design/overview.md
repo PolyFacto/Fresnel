@@ -37,7 +37,7 @@ Home-made, lock-free, with work stealing. Every module that runs work in paralle
 - Designed from the start for a fixed tick, and for snapshotting, restoring and serialising its state, which networking, saves and the editor need.
 - The fixed tick runs at 60 Hz.
 - Systems run in two schedules: the tick schedule, once per fixed tick, holds the simulation (gameplay, physics, networking); the frame schedule, once per frame, holds the presentation (animation, particles, camera). The systems of a schedule that do not access the same data run in parallel on the job system.
-- The state is serialised in a compact binary format for the network and the saves, and in a text format for the scenes, which are easier to read and to compare in Git.
+- The state is serialised in a compact binary format for the network and the saves, and in a text format for the scenes, which are easier to read and to compare in Git. The types implement the traits of [`serde`](https://crates.io/crates/serde); the binary format is [`postcard`](https://crates.io/crates/postcard), the text format [RON](https://github.com/ron-rs/ron). Each serialised type has a stable name, which the formats use instead of its Rust path.
 - The simulation does not need to give the same results on every machine: the server has authority, and each client only replays its own inputs. It uses floating point numbers.
 
 ### Scenes

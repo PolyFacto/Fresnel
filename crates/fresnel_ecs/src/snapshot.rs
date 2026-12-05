@@ -9,7 +9,7 @@
 use std::any::Any;
 use std::marker::PhantomData;
 
-use crate::archetype::{Archetype, Archetypes, ColumnKey};
+use crate::archetype::{Archetype, Archetypes};
 use crate::column::{Column, typed, typed_mut};
 use crate::component::{ComponentId, Components};
 use crate::entity::{Entities, Entity, Location};
@@ -238,9 +238,7 @@ impl Table {
                 let clone_fns = components.snapshot(component)?;
                 Some(CopiedColumn {
                     component,
-                    index: archetype
-                        .column_index(ColumnKey::Component(component))
-                        .expect("the archetype has its own components"),
+                    index: archetype.component_column_index(component),
                     clone_fns,
                     values: components.new_column(component),
                 })

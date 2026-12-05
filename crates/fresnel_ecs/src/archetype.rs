@@ -99,15 +99,23 @@ impl Archetype {
         &mut **self.columns[index].get_mut()
     }
 
+    /// The index of the column of the component `id`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the archetype does not have the component `id`.
+    pub(crate) fn component_column_index(&self, id: ComponentId) -> usize {
+        self.column_index(ColumnKey::Component(id))
+            .expect("the archetype has the component")
+    }
+
     /// The column of the component `id`, mutably.
     ///
     /// # Panics
     ///
     /// Panics if the archetype does not have the component `id`.
     pub(crate) fn component_column_mut(&mut self, id: ComponentId) -> &mut dyn Column {
-        let index = self
-            .column_index(ColumnKey::Component(id))
-            .expect("the archetype has the component");
+        let index = self.component_column_index(id);
         self.column_mut(index)
     }
 
@@ -143,6 +151,21 @@ impl Archetype {
             }
         }
         self.entities().get(row).copied()
+    }
+
+    /// Moves every row to the end of `dst`, in order, and leaves `self` empty.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dst` does not have the same components as `self`.
+    pub(crate) fn append_to(&mut self, dst: &mut Self) {
+        assert_eq!(
+            self.components, dst.components,
+            "rows are only appended to an archetype with the same components"
+        );
+        for (column, dst) in self.columns.iter_mut().zip(&mut dst.columns) {
+            column.get_mut().append_to(&mut **dst.get_mut());
+        }
     }
 
     /// Drops every row, even if a drop panics, after a panic that left the columns out of line.
