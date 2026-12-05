@@ -149,3 +149,9 @@ cargo +nightly miri test -p fresnel_ecs
 ```
 
 The tests include a test that applies random changes to a world and checks it against a plain model after each one: a change to the storage keeps it passing.
+
+After a change to how a schedule runs its systems, also run its tests over several Miri seeds, as described in [`jobs.md`](jobs.md):
+
+```
+MIRIFLAGS="-Zmiri-many-seeds=0..16" cargo +nightly miri test -p fresnel_ecs --test schedule
+```
