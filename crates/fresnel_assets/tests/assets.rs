@@ -311,3 +311,15 @@ fn assets_and_handles_are_shared_between_threads() {
     assert_send_sync::<Assets>();
     assert_send_sync::<Handle<Image>>();
 }
+
+#[test]
+#[cfg(not(feature = "hot_reload"))]
+fn without_the_feature_nothing_is_reloaded() {
+    let mut fixture = Fixture::new(1);
+    fixture.write("hero.png", &encode_rgba(1, 1, &RED));
+
+    let hero = fixture.assets.load::<Image>("hero.png");
+    assert_eq!(fixture.wait(hero), LoadState::Loaded);
+    assert!(!fixture.assets.hot_reload());
+    assert_eq!(fixture.assets.reloaded::<Image>().count(), 0);
+}

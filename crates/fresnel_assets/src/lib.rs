@@ -10,6 +10,11 @@
 //! The first kind of asset is the [`Image`], read from PNG files by the [`ImageLoader`]. Other
 //! crates add their own kinds with the [`Asset`] and [`AssetLoader`] traits.
 //!
+//! With the `hot_reload` feature, during development, an asset whose file changes is loaded
+//! again, and its handles give the new version: [`Assets::reloaded`] lists the assets loaded
+//! again, so that the crates that keep a copy of one can update it. Shipped builds leave the
+//! feature off, and [`AssetConfig::hot_reload`] turns it off at run time.
+//!
 //! The reads and the decodes show up in Tracy through `fresnel_profile`, and the failures are
 //! logged through `fresnel_log`. How to use the assets from engine code is described in
 //! `docs/engine/procedures/assets.md`.
@@ -37,6 +42,8 @@
 
 mod assets;
 mod handle;
+#[cfg(feature = "hot_reload")]
+mod hot_reload;
 mod image;
 mod loader;
 
