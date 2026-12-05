@@ -666,6 +666,7 @@ name = "fresnel_render"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
+ "criterion",
  "fresnel_assets",
  "fresnel_ecs",
  "fresnel_jobs",
@@ -673,6 +674,7 @@ dependencies = [
  "fresnel_math",
  "fresnel_platform",
  "fresnel_profile",
+ "fresnel_spatial",
  "naga",
  "png",
  "pollster",

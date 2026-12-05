@@ -19,6 +19,10 @@
 //!   pixels are then drawn in a second pass, back to front, blended over what is behind them.
 //! - The sprites are drawn in batches: the consecutive sprites that share an image are drawn by
 //!   one draw call.
+//! - Only the sprites whose image covers part of the screen are drawn. When the world holds a
+//!   `SpatialIndex` of `fresnel_spatial`, they are found through it, near the screen, without
+//!   going through every sprite of the world: a sprite is then drawn only when its entity has a
+//!   `Position`. [`RenderConfig::sprite_reach`] says how far an image may reach from its position.
 //!
 //! How to draw from engine and game code is described in `docs/engine/procedures/render.md`.
 //!
@@ -60,6 +64,8 @@
 //! ```
 
 mod batch;
+#[cfg(test)]
+mod bench;
 mod camera;
 mod config;
 mod error;
@@ -78,9 +84,10 @@ mod test_support;
 mod tests;
 mod textures;
 mod view;
+mod visible;
 
 pub use crate::camera::Camera;
-pub use crate::config::{DEFAULT_REFERENCE_SIZE, RenderConfig};
+pub use crate::config::{DEFAULT_REFERENCE_SIZE, DEFAULT_SPRITE_REACH, RenderConfig};
 pub use crate::error::RenderError;
 pub use crate::renderer::Renderer;
 pub use crate::sprite::{Orientation, Placement, Region, Sprite};

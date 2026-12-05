@@ -95,11 +95,15 @@ fn set_up(setup: &mut Setup<'_>, projection: IsoProjection) {
     let centre = floor_centre();
     setup.world.spawn(Camera::new(centre));
     let tile = setup.assets.load::<Image>("tile.png");
+    // Each tile has a position, so that the renderer finds it through the spatial index when it
+    // is in view.
     for x in 0..i32::from(FLOOR_TILES) {
         for y in 0..i32::from(FLOOR_TILES) {
-            setup.world.spawn(
-                Sprite::new(tile, Placement::grid(x, y, 0)).with_orientation(Orientation::Flat),
-            );
+            let placement = Placement::grid(x, y, 0);
+            setup.world.spawn((
+                Position::new(placement.position()),
+                Sprite::new(tile, placement).with_orientation(Orientation::Flat),
+            ));
         }
     }
     // The character stands on its feet; its sprite follows its position, between two ticks.

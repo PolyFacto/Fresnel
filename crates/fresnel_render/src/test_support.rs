@@ -6,8 +6,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use fresnel_assets::{AssetConfig, Assets, Handle, Image, LoadState};
-use fresnel_ecs::World;
+use fresnel_ecs::{Entity, World};
 use fresnel_jobs::{JobConfig, JobSystem};
+use fresnel_spatial::{Position, SpatialConfig, SpatialIndex};
 use tempfile::TempDir;
 
 use crate::RenderConfig;
@@ -76,6 +77,18 @@ impl TestAssets {
     }
 }
 
+/// Inserts in `world` a spatial index of the positions of its entities, as the engine does at
+/// the start of each frame.
+pub(crate) fn index_positions(world: &mut World) {
+    let positions: Vec<_> = world
+        .query::<(Entity, &Position)>()
+        .map(|(entity, position)| (entity, position.current))
+        .collect();
+    let mut index = SpatialIndex::new(SpatialConfig::default());
+    index.rebuild(positions);
+    world.insert_resource(index);
+}
+
 /// Encodes an 8-bit RGBA PNG file.
 pub(crate) fn write_png(path: &Path, width: u32, height: u32, pixels: &[u8]) {
     let mut bytes = Vec::new();
@@ -132,6 +145,28 @@ impl Gpu {
         SpritePass::new(&self.device, TARGET_FORMAT, config)
     }
 
+    /// Prepares the sprites of `world` with `pass` for a target of `target_size` pixels, without
+    /// drawing them.
+    pub(crate) fn prepare(
+        &self,
+        pass: &mut SpritePass,
+        world: &mut World,
+        assets: &Assets,
+        target_size: (u32, u32),
+    ) {
+        pass.forget_reloaded(assets);
+        pass.prepare(&self.device, &self.queue, world, assets, target_size);
+    }
+
+    /// Sends the writes of the buffers prepared to the device and waits for them, so that the
+    /// memory they were staged in is freed.
+    pub(crate) fn flush(&self) {
+        self.queue.submit([]);
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+    }
+
     /// Draws `world` with `pass` into a target of `width` by `height` pixels, and reads it back.
     pub(crate) fn draw(
         &self,
@@ -164,8 +199,7 @@ impl Gpu {
             mapped_at_creation: false,
         });
 
-        pass.forget_reloaded(assets);
-        pass.prepare(&self.device, &self.queue, world, assets, (width, height));
+        self.prepare(pass, world, assets, (width, height));
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

@@ -96,7 +96,7 @@ The simulation runs at 60 ticks per second, and the screen at its own rate. A sp
 - before each tick, the game loop keeps the current position as the previous one;
 - each frame, before the systems of the frame schedule, the `Sprite` of each entity that has a `Position` is placed freely at the position between the previous tick and the current one, `alpha` of the way.
 
-The frame is thus drawn up to one tick behind the simulation. A sprite without a `Position`, such as a tile of the floor, keeps the placement the game gives it. `position.teleport(p)` moves an entity at once, without drawing it on the way; `position.interpolate(time.alpha())` gives where the frame draws it, for a camera that follows it for example.
+The frame is thus drawn up to one tick behind the simulation. The renderer finds the sprites in view through the `SpatialIndex`, which holds only the entities that have a `Position`: every sprite the game draws has one, a tile of the floor included, which never moves (see [`render.md`](render.md)). `position.teleport(p)` moves an entity at once, without drawing it on the way; `position.interpolate(time.alpha())` gives where the frame draws it, for a camera that follows it for example.
 
 `Position` is part of the simulation: snapshots capture it, and the binary and text formats write its current position, under the name `position` (see [`ecs.md`](ecs.md)).
 

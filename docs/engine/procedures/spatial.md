@@ -6,7 +6,7 @@ This document describes how the engine finds the entities near a point or inside
 
 The `Position` component is the position of an entity in the simulation, in world space. It is defined in `fresnel_spatial`, so that the crates of the simulation, such as `fresnel_physics`, can use it without depending on `fresnel_engine`, which re-exports it in its prelude. How the game loop draws it between two ticks is described in [`engine.md`](engine.md).
 
-The index finds the entities that have a `Position`, and only them.
+The index finds the entities that have a `Position`, and only them. The renderer finds the sprites in view through it, so an entity whose sprite is drawn has a `Position` (see [`render.md`](render.md)).
 
 ## 2. Query the index
 
