@@ -7,8 +7,8 @@
 //! Each entity of the data gets its handle before any value is read, so that a value that refers
 //! to an entity reads the handle of that entity (see [`entity`](super::entity)). The handles are
 //! the ones the world gives next, in the order of the indices of the entities in the data: read
-//! into an empty world, data whose entities have the indices `0` to `n - 1` gives them the same
-//! indices.
+//! into a new world, which never held an entity, data whose entities have the indices `0` to
+//! `n - 1` gives them the same indices.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -26,7 +26,11 @@ use crate::serialise::{SerialiseError, SerialiseFns};
 /// The state of a world being read, staged apart from the world.
 pub(crate) struct Reader<'a> {
     types: &'a TypeRegistry,
+    /// The world the state is read into, which the reader changes only in `finish`.
+    entities: &'a mut Entities,
     components: &'a mut Components,
+    archetypes: &'a mut Archetypes,
+    world_resources: &'a mut Resources,
     scope: ReadScope,
     /// The entities read, by set of components: these tables are not archetypes of the world.
     staging: Archetypes,
@@ -43,8 +47,8 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// Starts reading data whose entities have the indices `ids`, into the world whose entities
-    /// are `entities` and whose component types are `components`.
+    /// Starts reading data whose entities have the indices `ids`, into the world made of the
+    /// other arguments.
     ///
     /// # Errors
     ///
@@ -56,8 +60,10 @@ impl<'a> Reader<'a> {
     pub(crate) fn new(
         mut ids: Vec<u32>,
         types: &'a TypeRegistry,
-        entities: &Entities,
+        entities: &'a mut Entities,
         components: &'a mut Components,
+        archetypes: &'a mut Archetypes,
+        resources: &'a mut Resources,
     ) -> Result<Self, SerialiseError> {
         ids.sort_unstable();
         if let Some(id) = ids
@@ -78,7 +84,10 @@ impl<'a> Reader<'a> {
         Ok(Self {
             types,
             staging: Archetypes::new(components),
+            entities,
             components,
+            archetypes,
+            world_resources: resources,
             scope: ReadScope::new(ids, handles),
             staged: vec![None; count],
             resources: HashMap::new(),
@@ -111,6 +120,10 @@ impl<'a> Reader<'a> {
     ///
     /// Fails if the registry has no resource type named `name`, if the data already held it, or
     /// if its value cannot be read.
+    ///
+    /// # Panics
+    ///
+    /// Panics if another resource type of the world is serialised as `name`.
     pub(crate) fn read_resource(
         &mut self,
         name: &str,
@@ -121,6 +134,10 @@ impl<'a> Reader<'a> {
                 "no resource type is registered as `{name}`"
             )));
         };
+        // Checked before the world changes, so that inserting the resource in `finish` does not
+        // panic halfway.
+        self.world_resources
+            .check_name(name, resource.type_id, resource.type_name);
         let Entry::Vacant(entry) = self.resources.entry(resource.fns.name) else {
             return Err(SerialiseError::new(format_args!(
                 "the resource `{name}` is in the data twice"
@@ -155,7 +172,7 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     ///
-    /// Fails if the values cannot be read, or if there are not `count` of them.
+    /// Fails if the values cannot be read, or if the data does not hold exactly `count` of them.
     pub(crate) fn read_column(
         &mut self,
         table: usize,
@@ -165,15 +182,9 @@ impl<'a> Reader<'a> {
         deserializer: &mut dyn erased_serde::Deserializer<'_>,
     ) -> Result<(), SerialiseError> {
         let column = self.staging.get_mut(table).component_column_mut(id);
-        let before = column.len();
-        (fns.extend)(deserializer, column).map_err(SerialiseError::new)?;
-        if column.len() - before != count {
-            return Err(SerialiseError::new(format_args!(
-                "the data does not hold one `{}` per entity",
-                fns.name
-            )));
-        }
-        Ok(())
+        (fns.extend)(deserializer, column, count).map_err(|error| {
+            SerialiseError::new(format_args!("the values of `{}`: {error}", fns.name))
+        })
     }
 
     /// Starts reading the entity `id` of the data, component by component.
@@ -263,50 +274,58 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// Adds what was read to the world made of the arguments, whose component types the reader
-    /// registered in: every entity, with its components, and every resource, which replaces the
-    /// resource of the same type, if any.
+    /// Adds what was read to the world: every entity, with its components, and every resource,
+    /// which replaces the resource of the same type, if any.
     ///
     /// # Panics
     ///
-    /// Resumes the panic of the drop of a replaced resource, if one panics, once every resource is
-    /// inserted.
-    pub(crate) fn finish(
-        mut self,
-        entities: &mut Entities,
-        archetypes: &mut Archetypes,
-        resources: &mut Resources,
-    ) {
+    /// Panics if the drop of a replaced resource panics, once every entity and resource is added.
+    pub(crate) fn finish(self) {
         debug_assert_eq!(self.staged.len(), self.scope.len());
+        let Self {
+            components,
+            entities,
+            archetypes,
+            world_resources,
+            scope,
+            mut staging,
+            staged,
+            resources,
+            ..
+        } = self;
         // Where the entities of each staged table go: an archetype of the world, after its rows.
-        let destinations: Vec<(usize, usize)> = self
-            .staging
+        // An empty table, which the data may name without any entity, adds no archetype.
+        let destinations: Vec<Option<(usize, usize)>> = staging
             .as_slice()
             .iter()
             .map(|table| {
-                let archetype = archetypes.get_or_create(table.components(), self.components);
-                (archetype, archetypes.get(archetype).len())
+                (table.len() > 0).then(|| {
+                    let archetype = archetypes.get_or_create(table.components(), components);
+                    (archetype, archetypes.get(archetype).len())
+                })
             })
             .collect();
         // In the order of the indices in the data, so that each entity gets the handle it was
         // given when the data was read.
-        for (position, staged) in self.staged.iter().enumerate() {
+        for (position, staged) in staged.iter().enumerate() {
             let staged = staged.expect("the formats stage every entity of the data");
-            let (archetype, first_row) = destinations[staged.archetype()];
+            let (archetype, first_row) =
+                destinations[staged.archetype()].expect("a table with an entity has a destination");
             let entity = entities.alloc(Location::new(archetype, first_row + staged.row()));
             assert_eq!(
                 entity,
-                self.scope.handle(position),
+                scope.handle(position),
                 "the world gives the handles it announced"
             );
         }
-        for (table, &(archetype, _)) in self.staging.as_mut_slice().iter_mut().zip(&destinations) {
-            table.append_to(archetypes.get_mut(archetype));
+        for (table, destination) in staging.as_mut_slice().iter_mut().zip(&destinations) {
+            if let Some((archetype, _)) = *destination {
+                table.append_to(archetypes.get_mut(archetype));
+            }
         }
-        let replaced: Vec<_> = self
-            .resources
+        let replaced: Vec<_> = resources
             .into_values()
-            .filter_map(|(resource, value)| (resource.insert)(resources, value))
+            .filter_map(|(resource, value)| (resource.insert)(world_resources, value))
             .collect();
         drop(replaced);
     }

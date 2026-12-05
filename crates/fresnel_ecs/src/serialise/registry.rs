@@ -64,7 +64,9 @@ type InsertResource = fn(&mut Resources, Box<dyn Any + Send + Sync>) -> Option<B
 /// What reading needs to know about a resource type.
 #[derive(Clone, Copy)]
 pub(crate) struct ResourceType {
-    type_id: TypeId,
+    pub(crate) type_id: TypeId,
+    /// The name of the type, for panic messages.
+    pub(crate) type_name: &'static str,
     /// Inserts a resource of the type in a world.
     pub(crate) insert: InsertResource,
     pub(crate) fns: SerialiseFns,
@@ -108,6 +110,7 @@ impl TypeRegistry {
         let fns = serialised::<R>(R::SERIALISE.fns());
         let entry = ResourceType {
             type_id: TypeId::of::<R>(),
+            type_name: type_name::<R>(),
             insert: Resources::insert_boxed::<R>,
             fns,
         };

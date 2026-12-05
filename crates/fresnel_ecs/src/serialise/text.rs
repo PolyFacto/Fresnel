@@ -7,15 +7,23 @@
 //! ```ron
 //! (
 //!     resources: {
-//!         "time": (tick: 42),
+//!         "time": (
+//!             tick: 42,
+//!         ),
 //!     },
 //!     entities: {
 //!         0: {
-//!             "position": (x: 1.0, y: 2.0),
-//!             "target": Some(1),
+//!             "position": (
+//!                 x: 1.0,
+//!                 y: 2.0,
+//!             ),
+//!             "target": (Some(1)),
 //!         },
 //!         1: {
-//!             "position": (x: 3.0, y: 0.0),
+//!             "position": (
+//!                 x: 3.0,
+//!                 y: 0.0,
+//!             ),
 //!         },
 //!     },
 //! )
@@ -31,7 +39,7 @@ use serde::de::{DeserializeSeed, Error as _, IgnoredAny, MapAccess, Visitor};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::archetype::{Archetype, Archetypes, ColumnKey};
+use crate::archetype::{Archetype, Archetypes};
 use crate::component::Components;
 use crate::entity::Entities;
 use crate::resource::Resources;
@@ -43,8 +51,17 @@ use crate::serialise::{SerialiseError, SerialiseFns};
 /// The name of the struct that holds the state, which the text does not show.
 const STATE: &str = "World";
 
+/// The field of the state that holds the resources.
+const RESOURCES: &str = "resources";
+
+/// The field of the state that holds the entities.
+const ENTITIES: &str = "entities";
+
 /// The fields of the state, in the order they are written.
-const FIELDS: &[&str] = &["resources", "entities"];
+const FIELDS: &[&str] = &[RESOURCES, ENTITIES];
+
+/// What the map of the entities holds, for the error messages.
+const ENTITIES_EXPECTING: &str = "a map of the entities by index";
 
 /// The serialised components of an archetype, sorted by name: the name, the index of the column,
 /// and the functions of the type.
@@ -55,6 +72,10 @@ type Layout = Vec<(&'static str, usize, SerialiseFns)>;
 /// # Errors
 ///
 /// Fails if a component or a resource fails to write itself.
+///
+/// # Panics
+///
+/// Panics if a world is already being written or read on the current thread.
 pub(crate) fn write_text(
     entities: &Entities,
     components: &Components,
@@ -71,10 +92,7 @@ pub(crate) fn write_text(
                 .iter()
                 .filter_map(|&id| {
                     let fns = components.serialise(id)?;
-                    let index = archetype
-                        .column_index(ColumnKey::Component(id))
-                        .expect("the archetype has its own components");
-                    Some((fns.name, index, fns))
+                    Some((fns.name, archetype.component_column_index(id), fns))
                 })
                 .collect();
             layout.sort_unstable_by_key(|&(name, _, _)| name);
@@ -103,8 +121,8 @@ struct State<'a> {
 impl Serialize for State<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut state = serializer.serialize_struct(STATE, FIELDS.len())?;
-        state.serialize_field(FIELDS[0], &ResourcesText(&self.resources))?;
-        state.serialize_field(FIELDS[1], &self.entities)?;
+        state.serialize_field(RESOURCES, &ResourcesText(&self.resources))?;
+        state.serialize_field(ENTITIES, &self.entities)?;
         state.end()
     }
 }
@@ -162,6 +180,10 @@ impl Serialize for EntityText<'_> {
 ///
 /// Fails if `text` does not hold a state of a world whose types `types` knows. The world is then
 /// left as it was.
+///
+/// # Panics
+///
+/// Panics as [`World::read_text`](crate::World::read_text) does.
 pub(crate) fn read_text(
     text: &str,
     types: &TypeRegistry,
@@ -172,9 +194,9 @@ pub(crate) fn read_text(
 ) -> Result<(), SerialiseError> {
     let mut ids = Vec::new();
     parse(text, &mut CollectIds(&mut ids))?;
-    let mut reader = Reader::new(ids, types, entities, components)?;
+    let mut reader = Reader::new(ids, types, entities, components, archetypes, resources)?;
     parse(text, &mut ReadValues(&mut reader))?;
-    reader.finish(entities, archetypes, resources);
+    reader.finish();
     Ok(())
 }
 
@@ -218,8 +240,8 @@ impl<'de, P: Pass> Visitor<'de> for StateVisitor<'_, P> {
         let (mut resources, mut entities) = (false, false);
         while let Some(field) = map.next_key::<Field>()? {
             let (seen, name) = match field {
-                Field::Resources => (&mut resources, FIELDS[0]),
-                Field::Entities => (&mut entities, FIELDS[1]),
+                Field::Resources => (&mut resources, RESOURCES),
+                Field::Entities => (&mut entities, ENTITIES),
             };
             if std::mem::replace(seen, true) {
                 return Err(A::Error::duplicate_field(name));
@@ -295,7 +317,7 @@ impl<'de, E: Entries> Visitor<'de> for MapSeed<E> {
 }
 
 impl Entries for &mut Vec<u32> {
-    const EXPECTING: &'static str = "a map of the entities by index";
+    const EXPECTING: &'static str = ENTITIES_EXPECTING;
 
     fn entry<'de, A: MapAccess<'de>>(&mut self, map: &mut A) -> Result<bool, A::Error> {
         let Some(id) = map.next_key::<u32>()? else {
@@ -330,7 +352,7 @@ impl Entries for ResourceValues<'_, '_> {
 struct EntityValues<'r, 'a>(&'r mut Reader<'a>);
 
 impl Entries for EntityValues<'_, '_> {
-    const EXPECTING: &'static str = "a map of the entities by index";
+    const EXPECTING: &'static str = ENTITIES_EXPECTING;
 
     fn entry<'de, A: MapAccess<'de>>(&mut self, map: &mut A) -> Result<bool, A::Error> {
         let Some(id) = map.next_key::<u32>()? else {

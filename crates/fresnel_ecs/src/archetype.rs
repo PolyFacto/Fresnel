@@ -99,15 +99,23 @@ impl Archetype {
         &mut **self.columns[index].get_mut()
     }
 
+    /// The index of the column of the component `id`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the archetype does not have the component `id`.
+    pub(crate) fn component_column_index(&self, id: ComponentId) -> usize {
+        self.column_index(ColumnKey::Component(id))
+            .expect("the archetype has the component")
+    }
+
     /// The column of the component `id`, mutably.
     ///
     /// # Panics
     ///
     /// Panics if the archetype does not have the component `id`.
     pub(crate) fn component_column_mut(&mut self, id: ComponentId) -> &mut dyn Column {
-        let index = self
-            .column_index(ColumnKey::Component(id))
-            .expect("the archetype has the component");
+        let index = self.component_column_index(id);
         self.column_mut(index)
     }
 

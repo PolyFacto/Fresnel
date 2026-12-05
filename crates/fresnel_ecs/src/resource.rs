@@ -70,16 +70,8 @@ impl Resources {
     pub(crate) fn insert<R: Resource>(&mut self, value: R) -> Option<R> {
         if let Some(fns) = R::SERIALISE.fns() {
             let type_id = TypeId::of::<R>();
-            let (other, other_name) = *self
-                .names
-                .entry(fns.name)
-                .or_insert((type_id, type_name::<R>()));
-            assert!(
-                other == type_id,
-                "`{other_name}` and `{}` are both serialised as `{}`",
-                type_name::<R>(),
-                fns.name
-            );
+            self.check_name(fns.name, type_id, type_name::<R>());
+            self.names.insert(fns.name, (type_id, type_name::<R>()));
             self.serialised.insert(type_id, fns);
         }
         if let Some(fns) = R::SNAPSHOT.clone_fns() {
@@ -88,6 +80,21 @@ impl Resources {
         self.values
             .insert(TypeId::of::<R>(), ResourceCell::new(Box::new(value)))
             .map(|cell| downcast(cell.into_inner()))
+    }
+
+    /// Checks that no resource type other than the one `type_id` names, whose name is
+    /// `type_name`, is serialised as `name`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if another resource type inserted in the world is serialised as `name`.
+    pub(crate) fn check_name(&self, name: &str, type_id: TypeId, type_name: &str) {
+        if let Some(&(other, other_name)) = self.names.get(name) {
+            assert!(
+                other == type_id,
+                "`{other_name}` and `{type_name}` are both serialised as `{name}`"
+            );
+        }
     }
 
     /// Inserts `value`, an `R`, and returns the value it replaces, if any.

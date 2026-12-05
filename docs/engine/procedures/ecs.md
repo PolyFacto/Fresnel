@@ -243,7 +243,7 @@ copy.read_binary(&bytes, &types)?;
 
 Reading adds the state to the world, which may already hold entities:
 
-- **the entities** of the state are spawned, with their components. Read into an empty world, a state whose entities had the indices `0` to `n - 1` gives them the same indices;
+- **the entities** of the state are spawned, with their components. Read into a new world, which never held an entity, a state whose entities had the indices `0` to `n - 1` gives them the same indices;
 - **the resources** of the state replace the resources of the same type, if any;
 - **the references between entities**, through `Entity` values in components or resources, name the new entities. A reference to an entity that was not alive when the state was written gives a handle that is never alive.
 

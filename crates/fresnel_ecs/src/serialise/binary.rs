@@ -14,8 +14,8 @@
 
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::archetype::{Archetype, Archetypes, ColumnKey};
-use crate::component::{ComponentId, Components};
+use crate::archetype::{Archetype, Archetypes};
+use crate::component::Components;
 use crate::entity::Entities;
 use crate::resource::Resources;
 use crate::serialise::entity::WriteScope;
@@ -30,7 +30,11 @@ type BytesDeserializer<'de> = postcard::Deserializer<'de, postcard::de_flavors::
 ///
 /// # Errors
 ///
-/// Fails if a component or a resource fails to write itself.
+/// Fails if a component or a resource fails to write itself. `out` then holds part of the state.
+///
+/// # Panics
+///
+/// Panics if a world is already being written or read on the current thread.
 pub(crate) fn write_binary(
     out: &mut Vec<u8>,
     entities: &Entities,
@@ -58,7 +62,7 @@ pub(crate) fn write_binary(
                     names.push(fns.name);
                     names.len() - 1
                 });
-            columns.push((to_u32(name), column_index(archetype, id), fns));
+            columns.push((to_u32(name), archetype.component_column_index(id), fns));
         }
         groups.push(Group { archetype, columns });
     }
@@ -86,6 +90,10 @@ pub(crate) fn write_binary(
 ///
 /// Fails if `bytes` does not hold a state of a world whose types `types` knows. The world is then
 /// left as it was.
+///
+/// # Panics
+///
+/// Panics as [`World::read_binary`](crate::World::read_binary) does.
 pub(crate) fn read_binary(
     bytes: &[u8],
     types: &TypeRegistry,
@@ -98,7 +106,7 @@ pub(crate) fn read_binary(
     let names: Vec<&str> = take(&mut de)?;
     let groups: Vec<(Vec<u32>, Vec<u32>)> = take(&mut de)?;
     let ids = groups.iter().flat_map(|(_, ids)| ids).copied().collect();
-    let mut reader = Reader::new(ids, types, entities, components)?;
+    let mut reader = Reader::new(ids, types, entities, components, archetypes, resources)?;
 
     // The components of each group, in the order of the data, and the table they are staged in.
     let mut tables = Vec::with_capacity(groups.len());
@@ -136,7 +144,7 @@ pub(crate) fn read_binary(
             "the data goes on after the state of the world",
         ));
     }
-    reader.finish(entities, archetypes, resources);
+    reader.finish();
     Ok(())
 }
 
@@ -170,13 +178,6 @@ impl<I: ExactSizeIterator<Item: Serialize> + Clone> Serialize for Iter<I> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(self.0.clone())
     }
-}
-
-/// The index of the column of the component `id` of `archetype`, which has it.
-fn column_index(archetype: &Archetype, id: ComponentId) -> usize {
-    archetype
-        .column_index(ColumnKey::Component(id))
-        .expect("the archetype has its own components")
 }
 
 /// Appends `value` to `out`.

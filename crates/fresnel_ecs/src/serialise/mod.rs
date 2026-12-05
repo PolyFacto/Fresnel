@@ -16,7 +16,7 @@ use std::any::Any;
 use std::fmt;
 use std::marker::PhantomData;
 
-use serde::de::{DeserializeOwned, DeserializeSeed, SeqAccess, Visitor};
+use serde::de::{DeserializeOwned, DeserializeSeed, Error as _, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::column::{Column, typed, typed_mut};
@@ -111,9 +111,10 @@ pub(crate) struct SerialiseFns {
     /// Reads a value and pushes it to the end of a column of the type.
     pub(crate) push:
         fn(&mut dyn erased_serde::Deserializer<'_>, &mut dyn Column) -> ErasedResult<()>,
-    /// Reads a sequence of values and pushes them to the end of a column of the type.
+    /// Reads a sequence of exactly the given number of values and pushes them to the end of a
+    /// column of the type.
     pub(crate) extend:
-        fn(&mut dyn erased_serde::Deserializer<'_>, &mut dyn Column) -> ErasedResult<()>,
+        fn(&mut dyn erased_serde::Deserializer<'_>, &mut dyn Column, usize) -> ErasedResult<()>,
     /// Reads a resource of the type.
     pub(crate) boxed:
         fn(&mut dyn erased_serde::Deserializer<'_>) -> ErasedResult<Box<dyn Any + Send + Sync>>,
@@ -147,8 +148,10 @@ fn push<T: DeserializeOwned + 'static>(
 fn extend<T: DeserializeOwned + 'static>(
     deserializer: &mut dyn erased_serde::Deserializer<'_>,
     column: &mut dyn Column,
+    count: usize,
 ) -> ErasedResult<()> {
-    Extend(typed_mut::<T>(column)).deserialize(deserializer)
+    let values = typed_mut::<T>(column);
+    Extend { values, count }.deserialize(deserializer)
 }
 
 fn boxed<T: DeserializeOwned + Send + Sync + 'static>(
@@ -157,8 +160,14 @@ fn boxed<T: DeserializeOwned + Send + Sync + 'static>(
     Ok(Box::new(erased_serde::deserialize::<T>(deserializer)?))
 }
 
-/// Reads a sequence of values to the end of a vector, without a vector in between.
-struct Extend<'a, T>(&'a mut Vec<T>);
+/// Reads a sequence of exactly `count` values to the end of a vector, without a vector in between.
+///
+/// The length of the sequence comes from the data: it is checked before each value is read, so
+/// that data that claims too many values fails at once, even for a type that takes no byte.
+struct Extend<'a, T> {
+    values: &'a mut Vec<T>,
+    count: usize,
+}
 
 impl<'de, T: Deserialize<'de>> DeserializeSeed<'de> for Extend<'_, T> {
     type Value = ();
@@ -172,12 +181,27 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Extend<'_, T> {
     type Value = ();
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a sequence of values")
+        write!(formatter, "a sequence of {} values", self.count)
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        while let Some(value) = seq.next_element()? {
-            self.0.push(value);
+        if let Some(length) = seq.size_hint()
+            && length != self.count
+        {
+            return Err(A::Error::invalid_length(length, &self));
+        }
+        let before = self.values.len();
+        for read in 0..self.count {
+            let Some(value) = seq.next_element()? else {
+                return Err(A::Error::invalid_length(read, &self));
+            };
+            self.values.push(value);
+        }
+        if seq.next_element::<IgnoredAny>()?.is_some() {
+            return Err(A::Error::invalid_length(
+                self.values.len() - before + 1,
+                &self,
+            ));
         }
         Ok(())
     }

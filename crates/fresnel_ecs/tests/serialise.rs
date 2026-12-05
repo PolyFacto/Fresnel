@@ -518,3 +518,47 @@ fn check(read: &mut World, model: &[(Entity, Expected)], format: &str) {
         assert!(read.get::<Sparkle>(entity).is_none(), "{format}: left out");
     }
 }
+
+/// A component that takes no byte in the binary format.
+#[derive(Serialize, Deserialize)]
+struct Frozen;
+impl Component for Frozen {
+    const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("frozen");
+}
+
+#[test]
+fn a_column_longer_than_its_entities_fails_before_it_is_read() {
+    let mut world = World::new();
+    world.spawn(Frozen);
+    let mut bytes = world.to_binary().unwrap();
+    // The last byte is the length of the column of `Frozen`, 1: claim 2^32 - 1 values instead,
+    // which would take minutes to read for a type that takes no byte.
+    assert_eq!(bytes.pop(), Some(1));
+    bytes.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]);
+    let mut types = TypeRegistry::new();
+    types.register_component::<Frozen>();
+    let mut read = World::new();
+    let error = read.read_binary(&bytes, &types).unwrap_err();
+    assert!(error.to_string().contains("frozen"), "{error}");
+    assert!(read.is_empty());
+}
+
+/// A resource serialised under the name of `Time`.
+#[derive(Serialize, Deserialize)]
+struct Clock;
+impl Resource for Clock {
+    const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("time");
+}
+
+#[test]
+fn a_resource_named_as_another_of_the_world_panics_and_leaves_the_world_as_it_was() {
+    let (world, _) = small_world();
+    let bytes = world.to_binary().unwrap();
+    let mut read = World::new();
+    read.insert_resource(Clock);
+    let result = catch_unwind(AssertUnwindSafe(|| read.read_binary(&bytes, &types())));
+    assert!(result.is_err());
+    assert!(read.is_empty());
+    assert!(read.resource::<Clock>().is_some());
+    assert!(read.resource::<Leader>().is_none());
+}

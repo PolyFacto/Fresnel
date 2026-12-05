@@ -325,6 +325,11 @@ impl World {
     /// # Errors
     ///
     /// Fails if a component or a resource fails to write itself.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a component or a resource writes or reads the state of a world while it writes
+    /// itself.
     pub fn to_binary(&self) -> Result<Vec<u8>, SerialiseError> {
         let mut bytes = Vec::new();
         self.write_binary(&mut bytes)?;
@@ -336,7 +341,8 @@ impl World {
     ///
     /// # Errors
     ///
-    /// Fails if a component or a resource fails to write itself.
+    /// Fails if a component or a resource fails to write itself. `bytes` then holds part of the
+    /// state.
     ///
     /// # Panics
     ///
@@ -361,8 +367,8 @@ impl World {
     /// values in their components or in the resources, name the new entities; a reference to an
     /// entity that was not alive when the state was written gives a handle that is never alive.
     ///
-    /// Read into an empty world, a state whose entities had the indices `0` to `n - 1` gives them
-    /// the same indices.
+    /// Read into a new world, which never held an entity, a state whose entities had the indices
+    /// `0` to `n - 1` gives them the same indices.
     ///
     /// # Errors
     ///
@@ -373,8 +379,8 @@ impl World {
     ///
     /// Panics if a component or a resource writes or reads the state of a world while it reads
     /// itself, or if a type of the state is serialised under the same name as another type of the
-    /// world. Resumes the panic of the drop of a replaced resource, if one panics, once every
-    /// entity and resource is added.
+    /// world: the world is then left as it was. Panics if the drop of a replaced resource panics,
+    /// once every entity and resource is added.
     pub fn read_binary(
         &mut self,
         bytes: &[u8],
