@@ -76,7 +76,7 @@ The engine provides a camera component, as in any engine: a game creates a camer
 - Sprites are placed on a grid or freely.
 - Sprites can have normal maps.
 - Opaque pixels use a depth buffer. The depth of each pixel is computed from the world position of the sprite and its orientation:
-  - a flat sprite, such as a floor, gives each pixel the depth of the ground point under it;
+  - a flat sprite, such as a floor, gives each pixel the depth of the point under it on the plane of the sprite, at the height of the sprite;
   - an upright sprite, such as a character or a wall, gives each pixel a depth that grows with its height above the anchor of the sprite. Sprites are upright by default;
   - HD sprites can add a per-pixel depth map to this depth.
 - Semi-transparent pixels are sorted back to front and drawn in a separate pass.
