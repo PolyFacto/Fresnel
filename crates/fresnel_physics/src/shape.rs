@@ -185,8 +185,10 @@ fn cast_rect(origin: Vec2, motion: Vec2, half: Vec2) -> Option<Hit> {
         }
         exit = exit.min(far);
     }
+    // Entering and leaving at once is crossing a rectangle of no thickness, which stops the point
+    // as a thick one does.
     let time = enter.max(0.0);
-    (time < exit && time <= 1.0).then_some(Hit { time, normal })
+    (time <= exit && time <= 1.0).then_some(Hit { time, normal })
 }
 
 /// Where a point going from `origin` by `motion` enters the circle of radius `radius` centred on
@@ -315,6 +317,22 @@ mod tests {
         assert_eq!(shape.cast(Vec2::new(-5.0, 0.0), Vec2::new(2.0, 0.0)), None);
         assert_eq!(shape.cast(Vec2::new(-5.0, 3.0), Vec2::new(10.0, 0.0)), None);
         assert_eq!(shape.cast(Vec2::new(5.0, 0.0), Vec2::new(2.0, 0.0)), None);
+    }
+
+    #[test]
+    fn a_cast_meets_a_rect_of_no_thickness() {
+        let wall = rect(Vec2::new(2.0, 0.0));
+        let hit = wall
+            .cast(Vec2::new(0.5, -1.0), Vec2::new(0.0, 2.0))
+            .unwrap();
+        assert!(close(hit.time, 0.5));
+        assert_eq!(hit.normal, -Vec2::Y);
+        let hit = wall
+            .sum(rect(Vec2::new(0.5, 0.0)))
+            .cast(Vec2::new(2.2, 1.0), Vec2::new(0.0, -2.0))
+            .unwrap();
+        assert!(close(hit.time, 0.5));
+        assert_eq!(hit.normal, Vec2::Y);
     }
 
     #[test]

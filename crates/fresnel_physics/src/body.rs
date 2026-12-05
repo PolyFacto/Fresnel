@@ -118,6 +118,9 @@ impl Sensor {
     /// Replaces the entities inside with `now`, sorted, and sets those that entered and left.
     /// `now` gets the memory of the entities that were inside, to reuse.
     pub(crate) fn replace_inside(&mut self, now: &mut Vec<Entity>) {
+        // Reading a world gives its entities new handles, which may not keep their order.
+        self.inside.sort_unstable();
+        self.inside.dedup();
         self.entered.clear();
         self.left.clear();
         let (mut before, mut after) = (self.inside.iter().peekable(), now.iter().peekable());
@@ -149,4 +152,24 @@ impl Sensor {
 impl Component for Sensor {
     const SNAPSHOT: SnapshotMode<Self> = SnapshotMode::CLONE;
     const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("sensor");
+}
+
+#[cfg(test)]
+mod tests {
+    use fresnel_ecs::World;
+
+    use super::*;
+
+    #[test]
+    fn the_entities_inside_need_not_be_sorted_before_a_step() {
+        let mut world = World::new();
+        let [a, b, c] = [(), (), ()].map(|()| world.spawn(()));
+        let mut sensor = Sensor::new(Shape::circle(1.0));
+        sensor.inside = vec![c, a];
+        let mut now = vec![a, b, c];
+        sensor.replace_inside(&mut now);
+        assert_eq!(sensor.entered(), [b]);
+        assert_eq!(sensor.left(), []);
+        assert_eq!(sensor.inside(), [a, b, c]);
+    }
 }

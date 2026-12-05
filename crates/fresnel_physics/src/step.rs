@@ -178,8 +178,9 @@ impl Physics {
         self.slots_mut(entity).mover = slot;
         self.movers.push(Mover {
             entity,
-            // A velocity that is not finite would spread NaN through the positions.
-            motion: if motion.is_finite() {
+            // A motion that is not finite, or so large that its length is not, would spread NaN
+            // through the positions.
+            motion: if motion.length().is_finite() {
                 motion
             } else {
                 Vec2::ZERO
@@ -268,10 +269,16 @@ impl Physics {
     /// overlaps first, then until it meets something, sliding along it. Returns where it ends.
     fn move_body(&mut self, entity: Entity, body: usize, start: Vec2, motion: Vec2) -> Vec2 {
         let shape = self.shapes[body];
-        self.find_candidates(entity, shape, start, motion.length());
-        let point = self.push_out(shape, start);
-        if point != start {
-            self.find_candidates(entity, shape, point, motion.length());
+        let distance = motion.length();
+        let mut point = start;
+        self.find_candidates(entity, shape, point, distance);
+        for _ in 0..MAX_PUSHES {
+            let Some(push) = self.push_out(shape, point) else {
+                break;
+            };
+            // A push may go farther than the motion: the search starts again from there.
+            point += push;
+            self.find_candidates(entity, shape, point, distance);
         }
         self.slide(shape, point, motion)
     }
@@ -305,24 +312,18 @@ impl Physics {
         self.candidates.dedup_by_key(|&mut (found, _)| found);
     }
 
-    /// Pushes a body of shape `shape` at `point` out of the candidates it overlaps, the deepest
-    /// first, and returns where it ends.
-    fn push_out(&self, shape: Rounded, mut point: Vec2) -> Vec2 {
-        for _ in 0..MAX_PUSHES {
-            let mut deepest: Option<(f32, Vec2)> = None;
-            for &(_, other) in &self.candidates {
-                let sum = shape.sum(self.shapes[other]);
-                let (distance, normal) = sum.distance(point - self.points[other]);
-                if distance < 0.0 && deepest.is_none_or(|(depth, _)| distance < depth) {
-                    deepest = Some((distance, normal));
-                }
+    /// The push that takes a body of shape `shape` at `point` out of the candidate it overlaps
+    /// most, if it overlaps one.
+    fn push_out(&self, shape: Rounded, point: Vec2) -> Option<Vec2> {
+        let mut deepest: Option<(f32, Vec2)> = None;
+        for &(_, other) in &self.candidates {
+            let sum = shape.sum(self.shapes[other]);
+            let (distance, normal) = sum.distance(point - self.points[other]);
+            if distance < 0.0 && deepest.is_none_or(|(depth, _)| distance < depth) {
+                deepest = Some((distance, normal));
             }
-            let Some((distance, normal)) = deepest else {
-                break;
-            };
-            point += normal * (SKIN - distance);
         }
-        point
+        deepest.map(|(distance, normal)| normal * (SKIN - distance))
     }
 
     /// Moves a body of shape `shape` from `point` by `motion`, until it meets a candidate, then

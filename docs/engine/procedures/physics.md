@@ -46,7 +46,7 @@ Each tick, each moving body goes by its velocity until it meets another body, th
 - it slides along what it meets, keeping its speed along the surface, and goes round a round body;
 - in a corner between two bodies, it stops;
 - however fast it goes, it never goes through a body: its whole way is tested, not only where it ends;
-- it keeps a gap of `0.001` tiles from what it stops against;
+- it stops `0.001` tiles before what it meets, along its way: a gap that keeps its next move from starting inside it;
 - a moving body that starts the tick overlapping other bodies is first pushed out of them, by the shortest way. Static bodies may overlap each other.
 
 The moving bodies move one after the other, in the order of their `Entity`: a body that moves later sees where the earlier ones ended.
@@ -67,16 +67,16 @@ fn spring_traps(mut traps: Query<(&Sensor, &Trap)>) {
 }
 ```
 
-| Method      | Gives the bodies                                                                             |
-|-------------|----------------------------------------------------------------------------------------------|
-| `inside()`  | Whose shape overlaps the area, at the last tick                                              |
-| `entered()` | That are inside, and were not at the tick before                                             |
-| `left()`    | That were inside at the tick before, and are not: moved out, despawned or without a collider |
+| Method      | Gives the bodies                                                                                            |
+|-------------|-------------------------------------------------------------------------------------------------------------|
+| `inside()`  | Whose shape overlaps the area, at the last tick                                                             |
+| `entered()` | That are inside, and were not at the tick before                                                            |
+| `left()`    | That were inside at the tick before, and are not: moved out, despawned, or without a collider or a position |
 
 - They give the entities sorted, and only those that have a `Collider` and a `Position`, the entity of the sensor left out.
 - The sensor has its own shape: an entity can be a body and a sensor at once, such as a character that picks up what comes near it.
 - A body that only touches the edge of the area is not inside it.
-- A sensor with a `Velocity` moves freely, as an entity without a collider does.
+- A sensor with a `Velocity` moves like any entity: freely without a `Collider`, as a body with one.
 
 ## 5. When the physics runs
 
@@ -127,9 +127,9 @@ Measured on a desktop CPU, with one body per 4 square tiles, 4 in 5 of them movi
 
 | Bodies  | Tick   |
 |---------|--------|
-| 1,000   | 173 µs |
+| 1,000   | 180 µs |
 | 10,000  | 1.4 ms |
-| 100,000 | 18 ms  |
+| 100,000 | 21 ms  |
 
 Most of the time goes to the searches of the index, one per moving body. Keeping the long walls out of the index matters: with them in it, each search covers the whole world, and a tick of 1,000 bodies takes 28 ms.
 
@@ -147,4 +147,4 @@ The benchmark measures one tick of the physics, the bodies then the sensors, in 
 cargo test -p fresnel_physics
 ```
 
-The tests check the distances and the ray casts of the shapes, then the bodies: stopping against a wall, sliding along it and round a circle, stopping in a corner, a fast body against a thin wall, moving bodies stopping each other without pushing, a body pushed out of an overlap, the height and the velocity left as they are, and the bodies added and removed between ticks. In crowds of random bodies, some of them fast, they check that no two bodies ever overlap, and that a tick gives the same result when it is replayed, whatever the size of the cells of the index and the order the ECS stores the bodies in. They also check what the sensors find, and the formats of the components.
+The tests check the distances and the ray casts of the shapes, rectangles of no thickness included, then the bodies: stopping against a wall, sliding along it and round a circle, stopping in a corner, a fast body against a thin wall, moving bodies stopping each other without pushing, a body pushed out of an overlap, the height and the velocity left as they are, and the bodies added and removed between ticks. In crowds of random bodies, some of them fast, they check that no two bodies ever overlap, and that a tick gives the same result when it is replayed, whatever the size of the cells of the index and the order the ECS stores the bodies in. With bodies spawned overlapping, they check that the size of the cells does not change how they are pushed out either. They also check what the sensors find, their entities in any order after a world is read, and the formats of the components.

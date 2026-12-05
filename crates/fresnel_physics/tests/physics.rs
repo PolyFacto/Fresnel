@@ -395,6 +395,34 @@ fn the_size_of_the_cells_does_not_change_the_result() {
 }
 
 #[test]
+fn the_size_of_the_cells_does_not_change_how_overlapping_bodies_are_pushed_out() {
+    for seed in 0..8 {
+        let mut results = Vec::new();
+        for cell_size in [2.0, 4.0, 10_000.0] {
+            let mut sim = Sim::with_cell_size(cell_size);
+            let mut random = Lcg(seed);
+            // Bodies spawned anywhere, most of them overlapping, and barely moving: their pushes
+            // go much farther than their motion.
+            for _ in 0..20 {
+                let size = Vec2::new(random.between(0.2, 6.0), random.between(0.2, 6.0));
+                let point = Vec2::new(random.between(-8.0, 8.0), random.between(-8.0, 8.0));
+                sim.wall(point, Shape::rect(size));
+            }
+            for _ in 0..60 {
+                let shape = Shape::circle(random.between(0.1, 1.5));
+                let point = Vec2::new(random.between(-8.0, 8.0), random.between(-8.0, 8.0));
+                let velocity = Vec2::new(random.between(-0.1, 0.1), random.between(-0.1, 0.1));
+                sim.mover(point, shape, velocity);
+            }
+            sim.run(10);
+            results.push(sim.points());
+        }
+        assert_eq!(results[0], results[1], "seed {seed}");
+        assert_eq!(results[0], results[2], "seed {seed}");
+    }
+}
+
+#[test]
 fn a_replayed_tick_gives_the_same_result() {
     let mut sim = Sim::new();
     crowd(&mut sim, 3, 150, 30, 20.0);
