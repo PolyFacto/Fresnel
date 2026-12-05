@@ -4,13 +4,14 @@ This document describes the layout of the repository: what each top-level folder
 
 ## Top-level folders
 
-| Folder     | Purpose                                                                                                            |
-|------------|--------------------------------------------------------------------------------------------------------------------|
-| `.claude/` | Claude Code project settings, shared by everyone who works on the project with Claude                              |
-| `.github/` | GitHub configuration and the rules of the whole project                                                            |
-| `crates/`  | The Rust crates of the Cargo workspace, one `fresnel_<module>` folder per engine module (see [`rust.md`](rust.md)) |
-| `docs/`    | Documentation specific to a part of the project, organised as described in [`documentation.md`](documentation.md)  |
-| `target/`  | Local build output of Cargo. It is never committed: `.gitignore` lists it                                          |
+| Folder      | Purpose                                                                                                                                             |
+|-------------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
+| `.claude/`  | Claude Code project settings, shared by everyone who works on the project with Claude                                                               |
+| `.github/`  | GitHub configuration and the rules of the whole project                                                                                             |
+| `crates/`   | The Rust crates of the Cargo workspace, one `fresnel_<module>` folder per engine module (see [`rust.md`](rust.md))                                  |
+| `docs/`     | Documentation specific to a part of the project, organised as described in [`documentation.md`](documentation.md)                                   |
+| `examples/` | The demos of the engine, one package of the Cargo workspace per folder, with its assets (see [`engine.md`](../../docs/engine/procedures/engine.md)) |
+| `target/`   | Local build output of Cargo. It is never committed: `.gitignore` lists it                                                                           |
 
 The other top-level folders are specific to the project, for example the source code or the local build output. Each one is added to this table along with its purpose, following the "Who decides" rules in [`task.md`](../procedures/task.md).
 
@@ -54,6 +55,7 @@ The Rust toolchain also expects these files at the root:
 - A step-by-step procedure that applies to the whole project goes in `.github/procedures/`.
 - Documentation about one part of the project goes in `docs/`, following [`documentation.md`](documentation.md).
 - Rust code goes in its crate in `crates/`.
+- A demo of the engine goes in its own folder of `examples/`, with its assets.
 - GitHub configuration goes in `.github/`.
 - Claude Code configuration shared by the project goes in `.claude/`.
 - Generated files (builds, caches) are never committed: they are listed in `.gitignore`.

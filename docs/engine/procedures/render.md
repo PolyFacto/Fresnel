@@ -68,6 +68,8 @@ frame.run(&mut world, &jobs);
 renderer.render(&mut world, &assets);
 ```
 
+The game loop of `fresnel_engine` makes these calls itself (see [`engine.md`](engine.md)).
+
 `render` reads the camera and the sprites, uploads to the GPU the images loaded since the last frame, draws, and shows the frame in the window. A sprite whose image is still loading, or failed to load, is not drawn. When the frame cannot be shown, because the window is hidden or its surface changed or was lost, the frame is skipped, and the next one draws again. An image reloaded meanwhile is still drawn in its new version once the frames are shown again.
 
 ## 6. Scale to the screen

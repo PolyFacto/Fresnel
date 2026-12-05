@@ -70,6 +70,8 @@ input.update(&events);
 
 The events are applied one by one: a key pressed and released within the same frame is still seen. Repeats of a key held down are not presses.
 
+The game loop of `fresnel_engine` updates the input and samples its ticks itself, and its systems read the actions through the `Actions` resource (see [`engine.md`](engine.md)).
+
 ## 5. Read the actions
 
 The actions are read on two clocks.
@@ -94,6 +96,8 @@ The sample of a tick holds the presses and releases since the previous sample, s
 - when no tick runs during a frame, at a high frame rate, the presses and releases wait for the next tick;
 - when several ticks run during one frame, to catch up, only the first sees them;
 - whether a button is held, and the value of each axis, are those of the current frame.
+
+`input.tick()` reads the last sample again, without taking a new one: the systems of a tick read it as many times as they need.
 
 A button pressed and released between two reads is both "just pressed" and "just released", and not "pressed". The sample is a plain value, indexed by action: one byte per button, an `f32` per axis, two per 2D axis, so that the inputs of each tick can be sent over the network.
 

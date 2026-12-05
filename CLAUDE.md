@@ -76,3 +76,4 @@ The procedures of the engine, in `docs/engine/procedures/`:
 | [`input.md`](docs/engine/procedures/input.md)               | Declaring, binding or reading the actions of a game    |
 | [`assets.md`](docs/engine/procedures/assets.md)             | Loading or hot reloading assets, or adding a new kind  |
 | [`render.md`](docs/engine/procedures/render.md)             | Drawing sprites, placing the camera, choosing the GPU  |
+| [`engine.md`](docs/engine/procedures/engine.md)             | Making a game with the engine, or running the demos    |
