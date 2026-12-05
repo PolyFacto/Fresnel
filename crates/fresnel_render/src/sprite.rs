@@ -5,6 +5,7 @@ use fresnel_ecs::Component;
 use fresnel_math::{IsoProjection, ScreenPos, Vec2, Vec3, WorldPos};
 
 use crate::batch::SpriteInstance;
+use crate::view::size_to_vec2;
 
 /// Offset from the corner of a tile to its centre, along `x` and along `y`, in tiles.
 const TILE_CENTRE: f32 = 0.5;
@@ -64,6 +65,45 @@ impl From<WorldPos> for Placement {
     }
 }
 
+/// A rectangle of the pixels of an image, which a [`Sprite`] draws instead of the whole image.
+///
+/// Its position is the one of its top left pixel, from the top left corner of the image, and its
+/// size is in pixels too. The frames of an animation are regions of one sprite sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Region {
+    /// The column of the left edge of the region, in pixels.
+    pub x: u32,
+    /// The row of the top edge of the region, in pixels.
+    pub y: u32,
+    /// The width of the region, in pixels.
+    pub width: u32,
+    /// The height of the region, in pixels.
+    pub height: u32,
+}
+
+impl Region {
+    /// The region of `width` by `height` pixels whose top left pixel is `(x, y)`.
+    #[must_use]
+    pub fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Whether the region holds at least one pixel and lies inside an image of `image_size`
+    /// pixels.
+    #[must_use]
+    pub fn fits(self, image_size: (u32, u32)) -> bool {
+        let fits_in = |start: u32, length: u32, image: u32| {
+            length > 0 && start.checked_add(length).is_some_and(|end| end <= image)
+        };
+        fits_in(self.x, self.width, image_size.0) && fits_in(self.y, self.height, image_size.1)
+    }
+}
+
 /// How a [`Sprite`] stands in the world, which sets the depth of each of its pixels.
 ///
 /// Of two sprites on the same pixel, the one whose pixel has the greater depth is in front. The
@@ -89,6 +129,10 @@ pub enum Orientation {
 /// not loaded yet, or failed to load, is not drawn. When the image is reloaded, the sprite is
 /// drawn with the new version.
 ///
+/// A sprite draws the whole image, or only a [`Region`] of it, such as a frame of a sprite sheet.
+/// The filtering never reads the pixels around the region, so the frames next to it do not
+/// bleed into it.
+///
 /// The placement is what is drawn: like the [`Camera`](crate::Camera), the sprite is part of the
 /// presentation, written once per frame, and snapshots leave it out. The simulation keeps its
 /// own position, which the game copies into the sprite.
@@ -96,11 +140,15 @@ pub enum Orientation {
 pub struct Sprite {
     /// The image drawn.
     pub image: Handle<Image>,
+    /// The part of the image drawn, or `None`, by default, for the whole image. A region that is
+    /// empty or does not lie inside the image is not drawn, and the error is logged.
+    pub region: Option<Region>,
     /// Where the sprite is placed in the world.
     pub placement: Placement,
-    /// The point of the image placed on the world position, as a fraction of its size: `(0.0,
-    /// 0.0)` is its top left corner and `(1.0, 1.0)` its bottom right corner. The centre by
-    /// default; the feet of a character are usually at the bottom centre, `(0.5, 1.0)`.
+    /// The point of the image placed on the world position, as a fraction of its size, or of the
+    /// size of the region drawn: `(0.0, 0.0)` is its top left corner and `(1.0, 1.0)` its bottom
+    /// right corner. The centre by default; the feet of a character are usually at the bottom
+    /// centre, `(0.5, 1.0)`.
     pub anchor: Vec2,
     /// How many reference pixels one pixel of the image covers, greater than zero. `1.0` by
     /// default: the image is made for the reference resolution (see
@@ -114,18 +162,28 @@ pub struct Sprite {
 impl Component for Sprite {}
 
 impl Sprite {
-    /// A sprite of `image`, placed at `placement`, with its anchor at the centre of the image, a
-    /// scale of `1.0`, and upright.
+    /// A sprite of the whole `image`, placed at `placement`, with its anchor at the centre of the
+    /// image, a scale of `1.0`, and upright.
     ///
     /// The placement is a [`Placement`], or a [`WorldPos`] for a free position.
     #[must_use]
     pub fn new(image: Handle<Image>, placement: impl Into<Placement>) -> Self {
         Self {
             image,
+            region: None,
             placement: placement.into(),
             anchor: CENTRE_ANCHOR,
             scale: 1.0,
             orientation: Orientation::Upright,
+        }
+    }
+
+    /// The same sprite, drawing only the `region` of its image.
+    #[must_use]
+    pub fn with_region(self, region: Region) -> Self {
+        Self {
+            region: Some(region),
+            ..self
         }
     }
 
@@ -153,21 +211,35 @@ impl Sprite {
     /// The depth of the world position of the sprite, and the instance the shader draws it from,
     /// for an image of `image_size` pixels seen by a camera at `camera`.
     ///
+    /// Returns `None` when the region of the sprite does not fit in the image (see
+    /// [`Region::fits`]).
+    ///
     /// The depths of the instance are measured from the depth of the camera, which keeps the
     /// precision of an `f32` around it, wherever the camera is in the world.
     pub(crate) fn layout(
         &self,
         projection: &IsoProjection,
         camera: WorldPos,
-        image_size: Vec2,
-    ) -> (f32, SpriteInstance) {
+        image_size: (u32, u32),
+    ) -> Option<(f32, SpriteInstance)> {
+        let image_size_px = size_to_vec2(image_size);
+        let (region_origin, region_size) = match self.region {
+            None => (Vec2::ZERO, image_size_px),
+            Some(region) if region.fits(image_size) => (
+                size_to_vec2((region.x, region.y)),
+                size_to_vec2((region.width, region.height)),
+            ),
+            Some(_) => return None,
+        };
         let position = self.placement.position();
-        let size = image_size * self.scale;
+        let size = region_size * self.scale;
         let anchor_px = self.anchor * size;
         let origin = projection.to_screen(position).0 - anchor_px;
         let slope = depth_slope(projection, self.orientation);
         let anchor_depth = projection.depth(WorldPos(position.0 - camera.0));
-        (
+        let uv_min = region_origin / image_size_px;
+        let uv_max = (region_origin + region_size) / image_size_px;
+        Some((
             projection.depth(position),
             SpriteInstance {
                 origin: origin.to_array(),
@@ -176,8 +248,9 @@ impl Sprite {
                 // Moved towards the camera to break the ties between sprites once the depths of
                 // all the sprites of the frame are known.
                 depth: [anchor_depth - slope * anchor_px.y, slope],
+                uv: [uv_min.x, uv_min.y, uv_max.x, uv_max.y],
             },
-        )
+        ))
     }
 }
 
@@ -216,7 +289,9 @@ mod tests {
 
     /// The layout of `sprite` for an image of 100×40 pixels, through a camera at the origin.
     fn layout(sprite: Sprite) -> (f32, SpriteInstance) {
-        sprite.layout(&projection(), WorldPos::ZERO, Vec2::new(100.0, 40.0))
+        sprite
+            .layout(&projection(), WorldPos::ZERO, (100, 40))
+            .unwrap()
     }
 
     /// The depth the instance gives to the pixels of the screen row `screen_y`.
@@ -277,7 +352,7 @@ mod tests {
         let tile = Placement::grid(3, 4, 1);
         for orientation in [Orientation::Flat, Orientation::Upright] {
             let sprite = Sprite::new(handle(), tile).with_orientation(orientation);
-            let (depth, _) = sprite.layout(&projection, WorldPos::ZERO, Vec2::ONE);
+            let (depth, _) = sprite.layout(&projection, WorldPos::ZERO, (1, 1)).unwrap();
             assert_eq!(depth, projection.depth(tile.position()));
         }
     }
@@ -352,11 +427,68 @@ mod tests {
         let position = WorldPos::new(1.0, 2.0, 0.5);
         let camera = WorldPos::new(-3.0, 4.0, 1.0);
         let sprite = Sprite::new(handle(), position).with_anchor(Vec2::new(0.5, 1.0));
-        let (_, instance) = sprite.layout(&projection, camera, Vec2::new(100.0, 40.0));
+        let (_, instance) = sprite.layout(&projection, camera, (100, 40)).unwrap();
         let anchor_y = projection.to_screen(position).0.y;
         assert_close(
             depth_at(&instance, anchor_y),
             projection.depth(position) - projection.depth(camera),
         );
+    }
+
+    #[test]
+    fn whole_image_covers_all_of_its_texture() {
+        let (_, instance) = layout(Sprite::new(handle(), WorldPos::ZERO));
+        assert_eq!(instance.uv, [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn region_sets_the_size_and_the_texture_coordinates() {
+        // The second of 4 frames of 25×40 pixels, in a row.
+        let sprite = Sprite::new(handle(), WorldPos::ZERO).with_region(Region::new(25, 0, 25, 40));
+        let (_, instance) = layout(sprite);
+        assert_eq!(instance.size, [25.0, 40.0]);
+        assert_eq!(instance.origin, [-12.5, -20.0]);
+        assert_eq!(instance.uv, [0.25, 0.0, 0.5, 1.0]);
+
+        let scaled = sprite.with_scale(2.0);
+        let (_, instance) = layout(scaled);
+        assert_eq!(instance.size, [50.0, 80.0]);
+        assert_eq!(instance.uv, [0.25, 0.0, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn anchor_is_a_fraction_of_the_region() {
+        let sprite = Sprite::new(handle(), WorldPos::new(1.0, 0.0, 0.0))
+            .with_region(Region::new(50, 10, 20, 30))
+            .with_anchor(Vec2::new(0.5, 1.0));
+        let (_, instance) = layout(sprite);
+        // The world position projects to (64, 32): the bottom centre of the region is there.
+        assert_eq!(instance.origin, [54.0, 2.0]);
+    }
+
+    #[test]
+    fn region_out_of_the_image_is_not_drawn() {
+        let sprite = Sprite::new(handle(), WorldPos::ZERO);
+        let projection = projection();
+        for region in [
+            Region::new(0, 0, 0, 40),
+            Region::new(0, 0, 100, 0),
+            Region::new(90, 0, 11, 40),
+            Region::new(0, 1, 100, 40),
+            Region::new(u32::MAX, 0, 2, 40),
+        ] {
+            assert!(!region.fits((100, 40)), "{region:?}");
+            let layout = sprite
+                .with_region(region)
+                .layout(&projection, WorldPos::ZERO, (100, 40));
+            assert!(layout.is_none(), "{region:?}");
+        }
+        assert!(Region::new(0, 0, 100, 40).fits((100, 40)));
+        assert!(Region::new(99, 39, 1, 1).fits((100, 40)));
+    }
+
+    #[test]
+    fn sprites_draw_the_whole_image_by_default() {
+        assert_eq!(Sprite::new(handle(), WorldPos::ZERO).region, None);
     }
 }

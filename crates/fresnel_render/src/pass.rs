@@ -1,6 +1,7 @@
 //! The passes that draw the sprites through the camera into a target: the opaque pass, with a
 //! depth buffer, then the transparency pass.
 
+use std::collections::HashSet;
 use std::num::NonZero;
 
 use fresnel_assets::Assets;
@@ -54,6 +55,9 @@ pub(crate) struct SpritePass {
     clear_color: wgpu::Color,
     /// Whether a world with several cameras was already reported, so that it is logged once.
     warned_cameras: bool,
+    /// The images whose sprites drew a region out of them, by the index of their handle, so that
+    /// each one is logged once.
+    warned_regions: HashSet<u32>,
 }
 
 impl SpritePass {
@@ -124,6 +128,7 @@ impl SpritePass {
                 a: 1.0,
             },
             warned_cameras: false,
+            warned_regions: HashSet::new(),
         }
     }
 
@@ -160,7 +165,10 @@ impl SpritePass {
             else {
                 continue;
             };
-            let (depth, instance) = sprite.layout(&projection, camera, image.size);
+            let Some((depth, instance)) = sprite.layout(&projection, camera, image.size) else {
+                self.report_region(assets, sprite);
+                continue;
+            };
             self.batches.push(
                 depth,
                 sprite.orientation,
@@ -254,6 +262,18 @@ impl SpritePass {
         }
     }
 
+    /// Logs that `sprite` draws a region that does not fit in its image, once per image.
+    fn report_region(&mut self, assets: &Assets, sprite: &Sprite) {
+        if self.warned_regions.insert(sprite.image.index()) {
+            fresnel_log::error!(
+                "a sprite of {} draws the region {:?}, which is empty or out of the image: it is \
+                 not drawn",
+                assets.path(sprite.image).display(),
+                sprite.region,
+            );
+        }
+    }
+
     /// The position of the camera of `world`, if it has one.
     fn camera(&mut self, world: &mut World) -> Option<WorldPos> {
         let mut cameras = world.query::<&Camera>();
@@ -317,7 +337,8 @@ fn create_pipeline(
                 attributes: &wgpu::vertex_attr_array![
                     0 => Float32x2,
                     1 => Float32x2,
-                    2 => Float32x2
+                    2 => Float32x2,
+                    3 => Float32x4
                 ],
             })],
         },

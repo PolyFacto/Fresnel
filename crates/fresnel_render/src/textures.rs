@@ -2,9 +2,6 @@
 //! reloaded.
 
 use fresnel_assets::{Assets, Handle, Image};
-use fresnel_math::Vec2;
-
-use crate::view::size_to_vec2;
 
 /// Bytes of one pixel of an [`Image`]: red, green, blue and alpha.
 const RGBA_BYTES: u32 = 4;
@@ -14,7 +11,7 @@ const ALPHA: usize = 3;
 /// An image uploaded to the GPU.
 pub(crate) struct GpuImage {
     /// The size of the image, in pixels.
-    pub(crate) size: Vec2,
+    pub(crate) size: (u32, u32),
     /// The texture of the image and its sampler, as the sprite shader binds them.
     pub(crate) bind_group: wgpu::BindGroup,
 }
@@ -199,7 +196,7 @@ impl Textures {
             ],
         });
         Slot::Ready(GpuImage {
-            size: size_to_vec2((width, height)),
+            size: (width, height),
             bind_group,
         })
     }

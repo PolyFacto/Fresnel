@@ -8,7 +8,8 @@
 //! - A sprite draws an image of `fresnel_assets` at a world position, projected by the
 //!   isometric projection of `fresnel_math`. It is placed on the grid, on a tile, or freely (see
 //!   [`Placement`]). Its image is filtered, and drawn again in its new version when it is
-//!   reloaded.
+//!   reloaded. It draws the whole image, or a [`Region`] of it, such as a frame of a sprite sheet,
+//!   without the pixels around the region bleeding into it.
 //! - The reference resolution, 1920×1080 by default, is scaled by the largest factor that fits
 //!   the screen, and the remaining pixels show more of the world instead of black bars.
 //! - The opaque pixels of the sprites are drawn with a depth buffer: the pixel in front hides the
@@ -82,4 +83,4 @@ pub use crate::camera::Camera;
 pub use crate::config::{DEFAULT_REFERENCE_SIZE, RenderConfig};
 pub use crate::error::RenderError;
 pub use crate::renderer::Renderer;
-pub use crate::sprite::{Orientation, Placement, Sprite};
+pub use crate::sprite::{Orientation, Placement, Region, Sprite};

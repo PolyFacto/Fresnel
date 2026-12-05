@@ -15,7 +15,7 @@ use crate::Orientation;
 const TIE_DEPTH_TILES: f32 = 1.0e-3;
 
 /// A sprite as the shader reads it from the instance buffer: the rectangle it covers on the
-/// screen, in reference pixels, and the depth of its pixels.
+/// screen, in reference pixels, the depth of its pixels, and the part of its image it draws.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct SpriteInstance {
@@ -27,6 +27,9 @@ pub(crate) struct SpriteInstance {
     /// from the depth of the camera: the depth of the top edge of the image, then how much it
     /// grows from one reference pixel to the one below it on the screen.
     pub(crate) depth: [f32; 2],
+    /// The part of the image drawn, in texture coordinates, from `0.0` to `1.0`: its top left
+    /// corner, then its bottom right corner.
+    pub(crate) uv: [f32; 4],
 }
 
 /// A sprite to draw this frame, before sorting.
@@ -196,6 +199,7 @@ mod tests {
             origin: [x, 0.0],
             size: [1.0, 1.0],
             depth: [0.0, 0.0],
+            uv: [0.0, 0.0, 1.0, 1.0],
         }
     }
 
@@ -414,6 +418,6 @@ mod tests {
 
     #[test]
     fn instance_matches_the_layout_of_the_shader() {
-        assert_eq!(size_of::<SpriteInstance>(), 24);
+        assert_eq!(size_of::<SpriteInstance>(), 40);
     }
 }
