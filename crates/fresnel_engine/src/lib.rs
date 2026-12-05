@@ -6,7 +6,8 @@
 //! 1. it reads the events of the window and updates the assets;
 //! 2. it updates the [`Actions`] of the player;
 //! 3. it runs the tick schedule as many times as the elapsed time requires,
-//!    [`TICK_RATE_HZ`](ecs::TICK_RATE_HZ) times per second: the simulation;
+//!    [`TICK_RATE_HZ`](ecs::TICK_RATE_HZ) times per second: the simulation, which ends with the
+//!    physics;
 //! 4. it runs the frame schedule once: the presentation, which ends with the animation of the
 //!    sprites;
 //! 5. it updates the [`Audio`](audio::Audio): it starts the sounds the systems played, and
@@ -16,7 +17,9 @@
 //! The simulation moves the [`Position`] of the entities one tick at a time; each frame draws
 //! their sprites between the last two ticks, so that they move smoothly at any frame rate. The
 //! [`SpatialIndex`] finds the entities near a point or inside an area: the game loop rebuilds it
-//! from their positions at the start of each tick and of each frame. The [`Assets`](assets::Assets)
+//! from their positions at the start of each tick and of each frame. At the end of each tick,
+//! the [`physics`] moves the bodies by their velocity, stops them against each other, and fills
+//! the sensors. The [`Assets`](assets::Assets)
 //! are a resource of the world, which the systems read and load from, and so is the
 //! [`Audio`](audio::Audio), which the systems of the frame schedule play sounds from.
 //!
@@ -47,6 +50,7 @@ pub use fresnel_input as input;
 pub use fresnel_jobs as jobs;
 pub use fresnel_log as log;
 pub use fresnel_math as math;
+pub use fresnel_physics as physics;
 pub use fresnel_platform as platform;
 pub use fresnel_profile as profile;
 pub use fresnel_render as render;
@@ -64,6 +68,7 @@ pub mod prelude {
         Axis2dAction, Axis2dBinding, AxisAction, AxisBinding, ButtonAction, ButtonBinding, Stick,
     };
     pub use crate::math::{IsoProjection, Vec2, Vec3, WorldPos};
+    pub use crate::physics::{Collider, Sensor, Shape, Velocity};
     pub use crate::platform::{GamepadAxis, GamepadButton, Key, MouseButton};
     pub use crate::render::{Camera, Orientation, Placement, Region, Sprite};
     pub use crate::spatial::GroundRect;

@@ -48,7 +48,7 @@ A tool that runs schedules of its own, outside of `fresnel_engine`, inserts a `S
 
 ## 4. Choose the size of the cells
 
-The index cuts the ground plane into square cells, `spatial.cell_size` tiles wide in the `AppConfig` of the game, `DEFAULT_CELL_SIZE` (4 tiles) by default. A cell about as wide as the usual distance of the `near` queries is the fastest: smaller cells make each query visit more of them, larger ones make it look at more entities that are too far. Measure before changing it (see section 6).
+The index cuts the ground plane into square cells, `spatial.cell_size` tiles wide in the `AppConfig` of the game, `DEFAULT_CELL_SIZE` (4 tiles) by default. A cell about as wide as the usual distance of the `near` queries is the fastest: smaller cells make each query visit more of them, larger ones make it look at more entities that are too far. Measure before changing it (see section 6). The physics builds its own index with the same cells, and looks at the bodies larger than half a cell apart from it (see [`physics.md`](physics.md)).
 
 ## 5. How it works, and what it costs
 

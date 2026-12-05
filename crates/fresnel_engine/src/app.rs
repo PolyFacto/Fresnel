@@ -15,6 +15,7 @@ use fresnel_ecs::{IntoSystem, Schedule, World};
 use fresnel_input::Input;
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::IsoProjection;
+use fresnel_physics::{Physics, move_bodies, update_sensors};
 use fresnel_platform::{Platform, WindowConfig};
 use fresnel_render::{RenderConfig, RenderError, Renderer};
 use fresnel_spatial::{SpatialConfig, SpatialIndex, index_positions};
@@ -47,7 +48,8 @@ pub struct AppConfig {
     pub render: RenderConfig,
     /// The assets (see `docs/engine/procedures/assets.md`).
     pub assets: AssetConfig,
-    /// The spatial index (see `docs/engine/procedures/spatial.md`).
+    /// The spatial index, and the index of the physics (see `docs/engine/procedures/spatial.md`
+    /// and `docs/engine/procedures/physics.md`).
     pub spatial: SpatialConfig,
     /// The audio (see `docs/engine/procedures/audio.md`).
     pub audio: AudioConfig,
@@ -199,7 +201,7 @@ impl App {
             config,
             mut world,
             setups,
-            tick,
+            mut tick,
             mut frame,
         } = self;
         let jobs = Arc::new(JobSystem::new(config.jobs).map_err(AppError::Jobs)?);
@@ -212,6 +214,7 @@ impl App {
         assets.register_loader(StreamedSoundLoader);
         let mut audio = Audio::new(config.audio);
         world.insert_resource(SpatialIndex::new(config.spatial));
+        world.insert_resource(Physics::new(config.spatial));
 
         let mut input = Input::new();
         for setup in setups {
@@ -224,6 +227,7 @@ impl App {
         }
         world.insert_resource(assets);
         world.insert_resource(audio);
+        add_engine_tick_end(&mut tick);
         add_engine_frame_end(&mut frame);
         let mut game = GameLoop::new(world, input, tick, frame);
 
@@ -264,6 +268,13 @@ pub(crate) fn engine_schedules() -> (Schedule, Schedule) {
     // Before the systems of the game, so that they see where the frame draws each sprite.
     frame.add_system(interpolate_sprites);
     (tick, frame)
+}
+
+/// Adds the systems of the engine that run after those of the game to the tick schedule.
+pub(crate) fn add_engine_tick_end(tick: &mut Schedule) {
+    // After the systems of the game, so that the velocities they set move the bodies in this
+    // tick, and the sensors see where the bodies end it.
+    tick.add_system(move_bodies).add_system(update_sensors);
 }
 
 /// Adds the systems of the engine that run after those of the game to the frame schedule.

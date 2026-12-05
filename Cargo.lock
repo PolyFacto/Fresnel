@@ -603,6 +603,7 @@ dependencies = [
  "fresnel_jobs",
  "fresnel_log",
  "fresnel_math",
+ "fresnel_physics",
  "fresnel_platform",
  "fresnel_profile",
  "fresnel_render",
@@ -641,6 +642,19 @@ version = "0.2.0"
 dependencies = [
  "glam",
  "postcard",
+ "ron",
+ "serde",
+]
+
+[[package]]
+name = "fresnel_physics"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "fresnel_ecs",
+ "fresnel_jobs",
+ "fresnel_math",
+ "fresnel_spatial",
  "ron",
  "serde",
 ]

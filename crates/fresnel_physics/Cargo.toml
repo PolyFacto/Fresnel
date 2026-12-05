@@ -1,0 +1,32 @@
+[package]
+name = "fresnel_physics"
+description = "Physics of the Fresnel engine: collisions on the ground plane, between static and moving entities, and sensors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The components and the resource of the physics, and the systems that run it each tick.
+fresnel_ecs = { path = "../fresnel_ecs" }
+# The vectors of the ground plane.
+fresnel_math = { path = "../fresnel_math" }
+# The positions the physics moves, and the index that finds what can collide.
+fresnel_spatial = { path = "../fresnel_spatial" }
+# The traits the components implement to be serialised by the ECS.
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+# Measures a step of the physics in worlds of growing size. Its plots are not needed.
+criterion = { version = "0.8.2", default-features = false }
+# Runs the schedule of the physics in the tests and the benchmarks.
+fresnel_jobs = { path = "../fresnel_jobs" }
+# The text format of the ECS, to check what it writes of the components.
+ron = "0.12.3"
+
+[[bench]]
+name = "step"
+harness = false
+
+[lints]
+workspace = true

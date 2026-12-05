@@ -28,6 +28,8 @@ fresnel_math = { path = "../fresnel_math" }
 fresnel_platform = { path = "../fresnel_platform" }
 # Marks each frame in Tracy.
 fresnel_profile = { path = "../fresnel_profile" }
+# Moves the bodies of the world each tick, and stops them against each other.
+fresnel_physics = { path = "../fresnel_physics" }
 # Draws the sprites of the world.
 fresnel_render = { path = "../fresnel_render" }
 # The positions of the entities, and the index that finds what is near them.

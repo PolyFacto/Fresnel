@@ -109,7 +109,7 @@ impl GameLoop {
 #[cfg(test)]
 mod tests {
     use fresnel_assets::{AssetConfig, Assets, Image};
-    use fresnel_ecs::{Res, ResMut, Resource, TICK_DURATION};
+    use fresnel_ecs::{Query, Res, ResMut, Resource, TICK_DURATION, TICK_RATE_HZ};
     use fresnel_input::ButtonAction;
     use fresnel_jobs::JobConfig;
     use fresnel_math::WorldPos;
@@ -118,11 +118,12 @@ mod tests {
     use std::sync::Arc;
 
     use fresnel_math::Vec2;
+    use fresnel_physics::{Collider, Physics, Sensor, Shape, Velocity};
     use fresnel_spatial::{SpatialConfig, SpatialIndex};
 
     use super::*;
     use crate::Position;
-    use crate::app::{add_engine_frame_end, engine_schedules};
+    use crate::app::{add_engine_frame_end, add_engine_tick_end, engine_schedules};
     use crate::interpolation::interpolate_sprites;
 
     /// What the systems of the tests saw.
@@ -413,5 +414,62 @@ mod tests {
             [walker]
         );
         assert_eq!(index.near(Vec2::ZERO, 0.1).count(), 0);
+    }
+
+    /// Sets the velocity of the walkers, as a game does from the actions of the player.
+    fn walk_east(mut walkers: Query<&mut Velocity>) {
+        for velocity in &mut walkers {
+            velocity.0 = Vec2::new(TILES_PER_SECOND_EAST, 0.0);
+        }
+    }
+
+    /// The speed `walk_east` gives, in tiles per second: one tile per tick.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the rate of the ticks fits in an f32"
+    )]
+    const TILES_PER_SECOND_EAST: f32 = TICK_RATE_HZ as f32;
+
+    #[test]
+    fn the_physics_moves_the_bodies_after_the_systems_of_the_game() {
+        let jobs = jobs();
+        let mut world = World::new();
+        world.insert_resource(SpatialIndex::new(SpatialConfig::default()));
+        world.insert_resource(Physics::new(SpatialConfig::default()));
+        let walker = world.spawn((
+            Position::new(WorldPos::ZERO),
+            Collider::new(Shape::circle(0.5)),
+            Velocity::default(),
+        ));
+        world.spawn((
+            Position::new(WorldPos::new(4.0, 0.0, 0.0)),
+            Collider::new(Shape::rect(Vec2::ONE)),
+        ));
+        let door = world.spawn((
+            Position::new(WorldPos::new(1.5, 0.0, 0.0)),
+            Sensor::new(Shape::circle(0.5)),
+        ));
+        let (mut tick, frame) = engine_schedules();
+        tick.add_system(walk_east);
+        add_engine_tick_end(&mut tick);
+        let mut game = GameLoop::new(world, Input::new(), tick, frame);
+
+        // The velocity set by the game moves the walker in the same tick: one tile.
+        game.run_frame(&[], TICK_DURATION, &jobs);
+        let world = game.world_mut();
+        let x = world.get::<Position>(walker).unwrap().current.0.x;
+        assert!((x - 1.0).abs() < 1.0e-5, "{x}");
+        assert_eq!(world.get::<Sensor>(door).unwrap().entered(), [walker]);
+
+        // Then the wall stops it, half a tile before its side.
+        game.run_frame(&[], TICK_DURATION * 3, &jobs);
+        let x = game
+            .world_mut()
+            .get::<Position>(walker)
+            .unwrap()
+            .current
+            .0
+            .x;
+        assert!(x <= 3.0 && x > 2.99, "{x}");
     }
 }
