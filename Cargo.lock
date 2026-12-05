@@ -304,6 +304,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "fresnel_engine"
+version = "0.1.0"
+dependencies = [
+ "fresnel_assets",
+ "fresnel_ecs",
+ "fresnel_input",
+ "fresnel_jobs",
+ "fresnel_log",
+ "fresnel_math",
+ "fresnel_platform",
+ "fresnel_profile",
+ "fresnel_render",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "fresnel_input"
 version = "0.1.0"
 dependencies = [
@@ -429,6 +446,13 @@ dependencies = [
  "presser",
  "thiserror",
  "windows",
+]
+
+[[package]]
+name = "grid_walk"
+version = "0.1.0"
+dependencies = [
+ "fresnel_engine",
 ]
 
 [[package]]

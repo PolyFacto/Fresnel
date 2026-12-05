@@ -1,0 +1,36 @@
+[package]
+name = "fresnel_engine"
+description = "The Fresnel engine, as games use it: the game loop and the public API of its modules."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Loads the images of the sprites, and updates them once per frame.
+fresnel_assets = { path = "../fresnel_assets" }
+# Holds the state of the game, and runs its tick and frame schedules.
+fresnel_ecs = { path = "../fresnel_ecs" }
+# Reads the actions of the player, once per frame and once per tick.
+fresnel_input = { path = "../fresnel_input" }
+# Runs the systems and the loads of the assets in parallel.
+fresnel_jobs = { path = "../fresnel_jobs" }
+# Writes the log file and the crash reports of the game.
+fresnel_log = { path = "../fresnel_log" }
+# The world positions of the simulation.
+fresnel_math = { path = "../fresnel_math" }
+# Opens the window and reads its events.
+fresnel_platform = { path = "../fresnel_platform" }
+# Marks each frame in Tracy.
+fresnel_profile = { path = "../fresnel_profile" }
+# Draws the sprites of the world.
+fresnel_render = { path = "../fresnel_render" }
+# The traits the position implements to be serialised by the ECS.
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+# The text format of the ECS, to check what it writes of a position.
+ron = "0.12.3"
+
+[lints]
+workspace = true

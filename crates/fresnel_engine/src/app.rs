@@ -1,0 +1,268 @@
+//! The application of a game: its settings, its setup, its systems, and the game loop that runs
+//! them in a window.
+
+use std::error::Error;
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use fresnel_assets::{AssetConfig, Assets};
+use fresnel_ecs::{IntoSystem, Schedule, World};
+use fresnel_input::Input;
+use fresnel_jobs::{JobConfig, JobSystem};
+use fresnel_math::IsoProjection;
+use fresnel_platform::{Platform, WindowConfig};
+use fresnel_render::{RenderConfig, RenderError, Renderer};
+
+use crate::game_loop::{Flow, GameLoop};
+use crate::position::interpolate_sprites;
+
+/// The size of the window a game opens by default, in pixels.
+pub const DEFAULT_WINDOW_SIZE: (u32, u32) = (1280, 720);
+
+/// The folder of the log files and of the crash reports by default, relative to the working
+/// folder.
+pub const DEFAULT_LOG_FOLDER: &str = "logs";
+
+/// The folder of the assets by default, relative to the working folder.
+pub const DEFAULT_ASSET_FOLDER: &str = "assets";
+
+/// The settings of an [`App`]: those of each module the game loop starts.
+#[derive(Clone, Debug)]
+pub struct AppConfig {
+    /// The log file and the crash reports (see `docs/engine/procedures/log.md`).
+    pub log: fresnel_log::Config,
+    /// The jobs that run the systems and load the assets (see `docs/engine/procedures/jobs.md`).
+    pub jobs: JobConfig,
+    /// The window (see `docs/engine/procedures/platform.md`).
+    pub window: WindowConfig,
+    /// The renderer (see `docs/engine/procedures/render.md`).
+    pub render: RenderConfig,
+    /// The assets (see `docs/engine/procedures/assets.md`).
+    pub assets: AssetConfig,
+}
+
+impl AppConfig {
+    /// The settings of the game `name`, of version `version`, whose art uses `projection`.
+    ///
+    /// The window is titled `name`, of [`DEFAULT_WINDOW_SIZE`], and resizable. The logs are
+    /// written to `logs/<name>.log`, and the assets read from `assets/`, both relative to the
+    /// working folder. The other settings are those of each module by default.
+    #[must_use]
+    pub fn new(name: &str, version: &str, projection: IsoProjection) -> Self {
+        let (width, height) = DEFAULT_WINDOW_SIZE;
+        Self {
+            log: fresnel_log::Config::new(DEFAULT_LOG_FOLDER, name, version),
+            jobs: JobConfig::default(),
+            window: WindowConfig::new(name, width, height),
+            render: RenderConfig::new(projection),
+            assets: AssetConfig::new(PathBuf::from(DEFAULT_ASSET_FOLDER)),
+        }
+    }
+}
+
+/// What a game gets to set up its world before the first frame.
+pub struct Setup<'a> {
+    /// The world of the game, empty but for what the setups before this one put in it.
+    pub world: &'a mut World,
+    /// The assets, to load the images of the sprites.
+    pub assets: &'a mut Assets,
+    /// The input, to declare the actions and bind them. The systems read them through the
+    /// [`Actions`](crate::Actions) resource.
+    pub input: &'a mut Input,
+}
+
+/// A step of the setup of a game.
+type SetupFn = Box<dyn FnOnce(&mut Setup<'_>)>;
+
+/// A game: its settings, its setup and its systems, run by the game loop.
+///
+/// ```no_run
+/// use fresnel_engine::prelude::*;
+///
+/// fn walk(mut positions: Query<&mut Position>) {
+///     for position in &mut positions {
+///         position.current += Vec3::X * TICK_DURATION.as_secs_f32();
+///     }
+/// }
+///
+/// let projection = IsoProjection::new(Vec2::new(128.0, 64.0), 64.0);
+/// App::new(AppConfig::new("my_game", "0.1.0", projection))
+///     .setup(|setup| {
+///         let hero = setup.assets.load::<Image>("hero.png");
+///         setup.world.spawn(Camera::new(WorldPos::ZERO));
+///         setup.world.spawn((Position::new(WorldPos::ZERO), Sprite::new(hero, WorldPos::ZERO)));
+///     })
+///     .add_tick_system(walk)
+///     .run()
+///     .expect("the game should start");
+/// ```
+#[must_use = "an app does nothing until it runs"]
+pub struct App {
+    config: AppConfig,
+    world: World,
+    setups: Vec<SetupFn>,
+    tick: Schedule,
+    frame: Schedule,
+}
+
+impl App {
+    /// A game with the settings `config`, an empty world and no systems.
+    pub fn new(config: AppConfig) -> Self {
+        let mut frame = Schedule::new();
+        // Before the systems of the game, so that they see where the frame draws each sprite.
+        frame.add_system(interpolate_sprites);
+        Self {
+            config,
+            world: World::new(),
+            setups: Vec::new(),
+            tick: Schedule::new(),
+            frame,
+        }
+    }
+
+    /// Adds a step to the setup of the game, after those already added. The steps run in order
+    /// when the game starts, before the first frame.
+    pub fn setup(mut self, setup: impl FnOnce(&mut Setup<'_>) + 'static) -> Self {
+        self.setups.push(Box::new(setup));
+        self
+    }
+
+    /// Adds a system to the tick schedule, after those already added: the simulation, run
+    /// [`TICK_RATE_HZ`](fresnel_ecs::TICK_RATE_HZ) times per second.
+    ///
+    /// # Panics
+    ///
+    /// Panics if two parameters of `system` conflict (see `docs/engine/procedures/ecs.md`).
+    pub fn add_tick_system<Marker>(mut self, system: impl IntoSystem<Marker>) -> Self {
+        self.tick.add_system(system);
+        self
+    }
+
+    /// Adds a system to the frame schedule, after those already added: the presentation, run
+    /// once per frame.
+    ///
+    /// # Panics
+    ///
+    /// Panics if two parameters of `system` conflict (see `docs/engine/procedures/ecs.md`).
+    pub fn add_frame_system<Marker>(mut self, system: impl IntoSystem<Marker>) -> Self {
+        self.frame.add_system(system);
+        self
+    }
+
+    /// Starts the game, and runs it until its window is closed or a system asks to exit.
+    ///
+    /// It starts the logs, the jobs, the window, the renderer and the assets, runs the setup,
+    /// then the game loop, until the end of the game. Called once, on the main thread, which the
+    /// window needs.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`AppError`] of the first module that could not start.
+    ///
+    /// # Panics
+    ///
+    /// Resumes the panic of a setup step or of a system, and panics if a system removed a
+    /// resource of the engine.
+    pub fn run(self) -> Result<(), AppError> {
+        let Self {
+            config,
+            mut world,
+            setups,
+            tick,
+            frame,
+        } = self;
+        fresnel_log::init(config.log)?;
+        let jobs = Arc::new(JobSystem::new(config.jobs).map_err(AppError::Jobs)?);
+        let mut platform = Platform::new()?;
+        let window = platform.create_window(&config.window)?;
+        let mut renderer = Renderer::new(&window, config.render)?;
+        let mut assets = Assets::new(Arc::clone(&jobs), config.assets).map_err(AppError::Assets)?;
+
+        let mut input = Input::new();
+        for setup in setups {
+            setup(&mut Setup {
+                world: &mut world,
+                assets: &mut assets,
+                input: &mut input,
+            });
+        }
+        let mut game = GameLoop::new(world, input, tick, frame);
+
+        let mut events = Vec::new();
+        let mut previous_frame = Instant::now();
+        loop {
+            platform.poll_events(&mut events);
+            let now = Instant::now();
+            let elapsed = now - previous_frame;
+            previous_frame = now;
+            assets.update();
+            if game.run_frame(&events, elapsed, &jobs) == Flow::Exit {
+                break;
+            }
+            renderer.render(game.world_mut(), &assets);
+            fresnel_profile::mark_frame();
+        }
+        fresnel_log::flush();
+        Ok(())
+    }
+}
+
+/// Why an [`App`] could not start.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum AppError {
+    /// The logs could not start.
+    Log(fresnel_log::InitError),
+    /// The worker threads of the jobs could not start.
+    Jobs(io::Error),
+    /// SDL, or the window, could not start.
+    Platform(fresnel_platform::Error),
+    /// The renderer could not start.
+    Render(RenderError),
+    /// The loader thread of the assets, or the watcher of their files, could not start.
+    Assets(io::Error),
+}
+
+impl fmt::Display for AppError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Log(error) => write!(formatter, "the logs could not start: {error}"),
+            Self::Jobs(error) => write!(formatter, "the jobs could not start: {error}"),
+            Self::Platform(error) => write!(formatter, "the window could not open: {error}"),
+            Self::Render(error) => write!(formatter, "the renderer could not start: {error}"),
+            Self::Assets(error) => write!(formatter, "the assets could not start: {error}"),
+        }
+    }
+}
+
+impl Error for AppError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Log(error) => Some(error),
+            Self::Jobs(error) | Self::Assets(error) => Some(error),
+            Self::Platform(error) => Some(error),
+            Self::Render(error) => Some(error),
+        }
+    }
+}
+
+impl From<fresnel_log::InitError> for AppError {
+    fn from(error: fresnel_log::InitError) -> Self {
+        Self::Log(error)
+    }
+}
+
+impl From<fresnel_platform::Error> for AppError {
+    fn from(error: fresnel_platform::Error) -> Self {
+        Self::Platform(error)
+    }
+}
+
+impl From<RenderError> for AppError {
+    fn from(error: RenderError) -> Self {
+        Self::Render(error)
+    }
+}

@@ -1,0 +1,56 @@
+//! The Fresnel engine, as games use it: the game loop, and the public API of its modules.
+//!
+//! A game depends on this crate only. An [`App`] opens the window, runs the setup of the game,
+//! then the game loop, frame after frame:
+//!
+//! 1. it reads the events of the window and updates the [`Actions`] of the player;
+//! 2. it updates the assets;
+//! 3. it runs the tick schedule as many times as the elapsed time requires,
+//!    [`TICK_RATE_HZ`](ecs::TICK_RATE_HZ) times per second: the simulation;
+//! 4. it runs the frame schedule once: the presentation;
+//! 5. it draws the world.
+//!
+//! The simulation moves the [`Position`] of the entities one tick at a time; each frame draws
+//! their sprites between the last two ticks, so that they move smoothly at any frame rate.
+//!
+//! The modules of the engine are re-exported under their own names: [`ecs`], [`input`],
+//! [`render`], and so on. The [`prelude`] holds what most games use.
+//!
+//! How to make a game with the engine is described in `docs/engine/procedures/engine.md`.
+
+mod app;
+mod game_loop;
+mod position;
+mod resources;
+mod step;
+
+pub use crate::app::{
+    App, AppConfig, AppError, DEFAULT_ASSET_FOLDER, DEFAULT_LOG_FOLDER, DEFAULT_WINDOW_SIZE, Setup,
+};
+pub use crate::position::Position;
+pub use crate::resources::{Actions, Exit, Time};
+
+pub use fresnel_assets as assets;
+pub use fresnel_ecs as ecs;
+pub use fresnel_input as input;
+pub use fresnel_jobs as jobs;
+pub use fresnel_log as log;
+pub use fresnel_math as math;
+pub use fresnel_platform as platform;
+pub use fresnel_profile as profile;
+pub use fresnel_render as render;
+
+/// What most games use, to import at once with `use fresnel_engine::prelude::*`.
+pub mod prelude {
+    pub use crate::assets::{Handle, Image};
+    pub use crate::ecs::{
+        Component, Entity, Query, Res, ResMut, Resource, SnapshotMode, TICK_DURATION, World,
+    };
+    pub use crate::input::{
+        Axis2dAction, Axis2dBinding, AxisAction, AxisBinding, ButtonAction, ButtonBinding, Stick,
+    };
+    pub use crate::math::{IsoProjection, Vec2, Vec3, WorldPos};
+    pub use crate::platform::{GamepadAxis, GamepadButton, Key, MouseButton};
+    pub use crate::render::{Camera, Placement, Sprite};
+    pub use crate::{Actions, App, AppConfig, Exit, Position, Setup, Time};
+}
