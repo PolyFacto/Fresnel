@@ -1,0 +1,30 @@
+name: Miri seeds
+
+# Runs the tests of the crates that hold unsafe code under Miri over many seeds. A seed sets the
+# order in which Miri interleaves threads, and a concurrency bug may show up under a few of them
+# only, while the CI tries one (see .github/conventions/rust.md). Too slow to run on every pull
+# request: it runs every night, and on demand.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  miri-seeds:
+    name: Miri (many seeds)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install toolchain
+        run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+      - uses: Swatinem/rust-cache@v2
+      - name: Test under Miri over many seeds
+        run: cargo +nightly miri test -p fresnel_jobs -p fresnel_ecs --locked
+        env:
+          MIRIFLAGS: -Zmiri-many-seeds=0..32
