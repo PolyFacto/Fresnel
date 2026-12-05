@@ -79,3 +79,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Test under Miri
         run: cargo +nightly miri test -p fresnel_jobs -p fresnel_ecs --locked
+
+  # Checks that the release builds leave the debug drawing out (see
+  # docs/engine/procedures/debug.md). Apart from the check job, so that it runs at the same time.
+  # On Windows, whose runner builds SDL3 without extra packages.
+  release:
+    name: Release build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Test the debug tools in release
+        run: cargo test --release -p fresnel_debug --locked

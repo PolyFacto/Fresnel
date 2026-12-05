@@ -1,4 +1,5 @@
-//! Renderer of the Fresnel engine: draws the sprites of a world through its camera, with wgpu.
+//! Renderer of the Fresnel engine: draws the sprites of a world through its camera, and lines
+//! over them, with wgpu.
 //!
 //! A game starts one [`Renderer`] on its window, set up by a [`RenderConfig`]: the isometric
 //! projection of its art and the reference resolution it is made for. Each frame,
@@ -23,6 +24,9 @@
 //!   `SpatialIndex` of `fresnel_spatial`, they are found through it, near the screen, without
 //!   going through every sprite of the world: a sprite is then drawn only when its entity has a
 //!   `Position`. [`RenderConfig::sprite_reach`] says how far an image may reach from its position.
+//!
+//! - [`Line`]s between two world positions are drawn over the sprites, without depth, such as
+//!   the debug drawing of `fresnel_debug`.
 //!
 //! How to draw from engine and game code is described in `docs/engine/procedures/render.md`.
 //!
@@ -58,7 +62,7 @@
 //!         }
 //!     }
 //!     assets.update();
-//!     renderer.render(&mut world, &assets);
+//!     renderer.render(&mut world, &assets, &[]);
 //! }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -69,6 +73,7 @@ mod bench;
 mod camera;
 mod config;
 mod error;
+mod lines;
 mod pass;
 #[expect(
     unsafe_code,
@@ -89,5 +94,6 @@ mod visible;
 pub use crate::camera::Camera;
 pub use crate::config::{DEFAULT_REFERENCE_SIZE, DEFAULT_SPRITE_REACH, RenderConfig};
 pub use crate::error::RenderError;
+pub use crate::lines::{Line, MAX_LINES};
 pub use crate::renderer::Renderer;
 pub use crate::sprite::{Orientation, Placement, Region, Sprite};

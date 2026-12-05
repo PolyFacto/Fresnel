@@ -30,6 +30,8 @@ The body rises `height` tiles from the height `z` of its position: it covers the
 - A negative or NaN height counts as `0.0`. A body of height `0.0` is a floor of no thickness: it is stood on, and walked under, at its `z`.
 - Two bodies collide only if the heights they cover overlap by more than `0.001` tiles. Two bodies that only touch, such as a character standing on a floor, do not, and neither do two floors whose tops differ by a rounding error, such as `0.7` and `0.1 + 0.6`.
 
+While the debug drawing is shown, the engine draws the shape of each collider and of each sensor over the sprites, as high as it collides (see [`debug.md`](debug.md)).
+
 ## 2. Move bodies
 
 The `Velocity` component moves an entity, in tiles per second on the ground plane. The game sets it, for example from the actions of the player, and the physics moves the `Position` by it at the end of the tick:

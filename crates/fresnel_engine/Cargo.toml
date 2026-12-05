@@ -14,6 +14,8 @@ fresnel_anim = { path = "../fresnel_anim" }
 fresnel_assets = { path = "../fresnel_assets" }
 # Plays the sounds of the game, and places them in the world.
 fresnel_audio = { path = "../fresnel_audio" }
+# Draws lines in the world, and the shapes of the physics, in the development builds.
+fresnel_debug = { path = "../fresnel_debug" }
 # Holds the state of the game, and runs its tick and frame schedules.
 fresnel_ecs = { path = "../fresnel_ecs" }
 # Reads the actions of the player, once per frame and once per tick.

@@ -2,7 +2,6 @@
 //! depth buffer, then the transparency pass.
 
 use std::collections::HashSet;
-use std::num::NonZero;
 
 use fresnel_assets::Assets;
 use fresnel_ecs::{Entity, World};
@@ -11,7 +10,7 @@ use fresnel_spatial::SpatialIndex;
 
 use crate::batch::{Batch, SpriteBatches, SpriteInstance};
 use crate::textures::Textures;
-use crate::view::View;
+use crate::view::{View, ViewUniform};
 use crate::visible::{ScreenRect, reach};
 use crate::{Camera, RenderConfig, Sprite};
 
@@ -46,8 +45,10 @@ pub(crate) struct SpritePass {
     opaque_pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
     depth: DepthBuffer,
-    view_buffer: wgpu::Buffer,
-    view_bind_group: wgpu::BindGroup,
+    view: ViewUniform,
+    /// Whether the world of the last [`prepare`](Self::prepare) had a camera, so that the view
+    /// was written.
+    has_camera: bool,
     instance_buffer: wgpu::Buffer,
     /// How many instances the instance buffer holds.
     instance_capacity: usize,
@@ -90,37 +91,11 @@ impl SpritePass {
             "the reference resolution must not be empty, got {width}×{height}"
         );
         let textures = Textures::new(device);
-        let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("sprite view"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: NonZero::new(size_of::<View>() as u64),
-                },
-                count: None,
-            }],
-        });
-        let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("sprite view"),
-            size: size_of::<View>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let view_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("sprite view"),
-            layout: &view_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: view_buffer.as_entire_binding(),
-            }],
-        });
+        let view = ViewUniform::new(device);
         let shader = device.create_shader_module(wgpu::include_wgsl!("sprite.wgsl"));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sprites"),
-            bind_group_layouts: &[Some(&view_layout), Some(textures.layout())],
+            bind_group_layouts: &[Some(view.layout()), Some(textures.layout())],
             immediate_size: 0,
         });
         let pipeline =
@@ -131,9 +106,13 @@ impl SpritePass {
             opaque_pipeline: pipeline(OPAQUE),
             transparent_pipeline: pipeline(TRANSPARENT),
             depth: DepthBuffer::new(device, (1, 1)),
-            view_buffer,
-            view_bind_group,
-            instance_buffer: create_instance_buffer(device, INITIAL_INSTANCES),
+            view,
+            has_camera: false,
+            instance_buffer: create_instance_buffer::<SpriteInstance>(
+                device,
+                "sprite instances",
+                INITIAL_INSTANCES,
+            ),
             instance_capacity: INITIAL_INSTANCES,
             textures,
             batches: SpriteBatches::default(),
@@ -174,7 +153,9 @@ impl SpritePass {
         fresnel_profile::zone!("prepare sprites");
         self.depth.fit(device, target_size);
         self.batches.clear();
-        let Some(camera) = self.camera(world) else {
+        let camera = self.camera(world);
+        self.has_camera = camera.is_some();
+        let Some(camera) = camera else {
             return;
         };
         let projection = self.config.projection;
@@ -208,11 +189,15 @@ impl SpritePass {
         }
         self.batches.build();
 
-        queue.write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(&view));
+        self.view.write(queue, &view);
         let instances = self.batches.instances();
         if instances.len() > self.instance_capacity {
             self.instance_capacity = instances.len().next_power_of_two();
-            self.instance_buffer = create_instance_buffer(device, self.instance_capacity);
+            self.instance_buffer = create_instance_buffer::<SpriteInstance>(
+                device,
+                "sprite instances",
+                self.instance_capacity,
+            );
         }
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(instances));
     }
@@ -252,6 +237,17 @@ impl SpritePass {
     #[cfg(test)]
     pub(crate) fn instances(&self) -> &[SpriteInstance] {
         self.batches.instances()
+    }
+
+    /// The layout of the bind group of the view, for the passes drawn over the sprites.
+    pub(crate) fn view_layout(&self) -> &wgpu::BindGroupLayout {
+        self.view.layout()
+    }
+
+    /// The view of the frame prepared by the last [`prepare`](Self::prepare), if its world had a
+    /// camera: the passes drawn over the sprites read it too.
+    pub(crate) fn view(&self) -> Option<&ViewUniform> {
+        self.has_camera.then_some(&self.view)
     }
 
     /// Records the drawing of the sprites prepared by [`prepare`](Self::prepare) into `target`,
@@ -312,7 +308,7 @@ impl SpritePass {
             return;
         }
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &self.view_bind_group, &[]);
+        pass.set_bind_group(0, self.view.bind_group(), &[]);
         pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
         for batch in batches {
             // Every batch was made from an uploaded texture, in `prepare`.
@@ -509,18 +505,22 @@ impl DepthBuffer {
     }
 }
 
-/// Creates an instance buffer that holds `capacity` sprites.
-fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+/// Creates an instance buffer, labelled `label`, that holds `capacity` instances of `T`.
+pub(crate) fn create_instance_buffer<T>(
+    device: &wgpu::Device,
+    label: &str,
+    capacity: usize,
+) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("sprite instances"),
-        size: (capacity * size_of::<SpriteInstance>()) as u64,
+        label: Some(label),
+        size: (capacity * size_of::<T>()) as u64,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
 }
 
 /// Converts an sRGB channel, as in an image, to the linear value the GPU blends with.
-fn srgb_to_linear(channel: u8) -> f64 {
+pub(crate) fn srgb_to_linear(channel: u8) -> f64 {
     let value = f64::from(channel) / f64::from(u8::MAX);
     if value <= SRGB_LINEAR_LIMIT {
         value / SRGB_LINEAR_SLOPE

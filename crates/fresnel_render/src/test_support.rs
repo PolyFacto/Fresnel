@@ -11,8 +11,9 @@ use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_spatial::{Position, SpatialConfig, SpatialIndex};
 use tempfile::TempDir;
 
-use crate::RenderConfig;
+use crate::lines::LinePass;
 use crate::pass::SpritePass;
+use crate::{Line, RenderConfig};
 
 /// The format of the targets of the tests: the one the colours of the images round-trip
 /// through exactly.
@@ -145,6 +146,17 @@ impl Gpu {
         SpritePass::new(&self.device, TARGET_FORMAT, config)
     }
 
+    /// A line pass for the art of `config`, reading the view of `sprites`, drawing into the
+    /// targets of the tests.
+    pub(crate) fn line_pass(&self, sprites: &SpritePass, config: &RenderConfig) -> LinePass {
+        LinePass::new(
+            &self.device,
+            TARGET_FORMAT,
+            config.projection,
+            sprites.view_layout(),
+        )
+    }
+
     /// Prepares the sprites of `world` with `pass` for a target of `target_size` pixels, without
     /// drawing them.
     pub(crate) fn prepare(
@@ -171,6 +183,19 @@ impl Gpu {
     pub(crate) fn draw(
         &self,
         pass: &mut SpritePass,
+        world: &mut World,
+        assets: &Assets,
+        target_size: (u32, u32),
+    ) -> Pixels {
+        self.draw_with_lines(pass, None, world, assets, target_size)
+    }
+
+    /// Draws `world` with `pass`, then the lines given with their pass, as the renderer does,
+    /// into a target of `width` by `height` pixels, and reads it back.
+    pub(crate) fn draw_with_lines(
+        &self,
+        pass: &mut SpritePass,
+        mut lines: Option<(&mut LinePass, &[Line])>,
         world: &mut World,
         assets: &Assets,
         (width, height): (u32, u32),
@@ -200,11 +225,17 @@ impl Gpu {
         });
 
         self.prepare(pass, world, assets, (width, height));
+        if let Some((line_pass, lines)) = &mut lines {
+            line_pass.prepare(&self.device, &self.queue, lines);
+        }
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         pass.encode(&mut encoder, &view);
+        if let (Some((line_pass, _)), Some(camera_view)) = (&lines, pass.view()) {
+            line_pass.encode(&mut encoder, &view, camera_view);
+        }
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {

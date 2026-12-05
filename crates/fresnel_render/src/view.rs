@@ -1,4 +1,7 @@
-//! The view: how the reference pixels around the camera map to the pixels of the target.
+//! The view: how the reference pixels around the camera map to the pixels of the target, and the
+//! uniform buffer the shaders read it from.
+
+use std::num::NonZero;
 
 use bytemuck::{Pod, Zeroable};
 use fresnel_math::{ScreenPos, Vec2};
@@ -20,7 +23,8 @@ pub(crate) fn scale_factor(target_size: (u32, u32), reference_size: (u32, u32)) 
     ratio.min_element()
 }
 
-/// The view of one frame, as the sprite shader reads it from its uniform buffer.
+/// The view of one frame, as the shaders of the sprites and of the lines read it from its
+/// uniform buffer.
 ///
 /// A screen position `s`, in reference pixels, is drawn at the target pixel
 /// `s * scale + origin_px`. The top left corner of each sprite is rounded to a whole target
@@ -60,6 +64,67 @@ impl View {
             scale,
             padding: 0.0,
         }
+    }
+}
+
+/// The uniform buffer of the [`View`] of each frame, which every pass of the frame reads, and the
+/// bind group that gives it to their vertex shaders.
+pub(crate) struct ViewUniform {
+    layout: wgpu::BindGroupLayout,
+    buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+}
+
+impl ViewUniform {
+    /// The uniform buffer of the view, empty until the first [`write`](Self::write).
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("view"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: NonZero::new(size_of::<View>() as u64),
+                },
+                count: None,
+            }],
+        });
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("view"),
+            size: size_of::<View>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("view"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        });
+        Self {
+            layout,
+            buffer,
+            bind_group,
+        }
+    }
+
+    /// The layout of the bind group, for the pipelines that read the view.
+    pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
+        &self.layout
+    }
+
+    /// The bind group that gives the view to the vertex shaders.
+    pub(crate) fn bind_group(&self) -> &wgpu::BindGroup {
+        &self.bind_group
+    }
+
+    /// Writes `view` to the buffer, for the passes recorded after it.
+    pub(crate) fn write(&self, queue: &wgpu::Queue, view: &View) {
+        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(view));
     }
 }
 

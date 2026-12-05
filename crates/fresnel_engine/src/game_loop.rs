@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use fresnel_debug::DebugDraw;
 use fresnel_ecs::{Schedule, World};
 use fresnel_input::Input;
 use fresnel_jobs::JobSystem;
@@ -30,8 +31,13 @@ pub(crate) struct GameLoop {
 
 impl GameLoop {
     /// The loop of `world`, which gets the resources of the engine: the [`Actions`] of `input`,
-    /// the [`Time`] and the [`Exit`].
-    pub(crate) fn new(mut world: World, input: Input, tick: Schedule, frame: Schedule) -> Self {
+    /// the [`Time`] and the [`Exit`], and a hidden [`DebugDraw`], its action declared in
+    /// `input`, unless the world holds one already, as the setup of an app leaves it.
+    pub(crate) fn new(mut world: World, mut input: Input, tick: Schedule, frame: Schedule) -> Self {
+        if world.resource::<DebugDraw>().is_none() {
+            let debug = DebugDraw::new(&mut input);
+            world.insert_resource(debug);
+        }
         world.insert_resource(Actions::new(input));
         world.insert_resource(Time::default());
         world.insert_resource(Exit::default());
@@ -67,6 +73,18 @@ impl GameLoop {
             return Flow::Exit;
         }
         self.actions().update(events);
+        // Before the ticks, so that the lines they draw are drawn with those of the frame.
+        let toggle_pressed = self.debug().toggle_pressed(
+            self.world
+                .resource::<Actions>()
+                .expect("the systems of the game do not remove the `Actions` of the engine")
+                .frame(),
+        );
+        let debug = self.debug_mut();
+        debug.begin_frame();
+        if toggle_pressed {
+            debug.toggle();
+        }
 
         for _ in 0..self.step.advance(elapsed) {
             keep_previous_positions(&mut self.world);
@@ -95,6 +113,20 @@ impl GameLoop {
         self.world
             .resource_mut::<Actions>()
             .expect("the systems of the game do not remove the `Actions` of the engine")
+    }
+
+    /// The debug drawing of the game.
+    fn debug(&self) -> &DebugDraw {
+        self.world
+            .resource::<DebugDraw>()
+            .expect("the systems of the game do not remove the `DebugDraw` of the engine")
+    }
+
+    /// The debug drawing of the game, to change.
+    fn debug_mut(&mut self) -> &mut DebugDraw {
+        self.world
+            .resource_mut::<DebugDraw>()
+            .expect("the systems of the game do not remove the `DebugDraw` of the engine")
     }
 
     /// Whether a system asked to exit.
@@ -474,5 +506,92 @@ mod tests {
             .0
             .x;
         assert!(x <= 3.0 && x > 2.99, "{x}");
+    }
+
+    /// Draws a line in each tick, as a tick system of a game may.
+    #[cfg(debug_assertions)]
+    fn draw_in_tick(mut debug: ResMut<fresnel_debug::DebugDraw>) {
+        debug.line(
+            WorldPos::ZERO,
+            WorldPos::new(1.0, 0.0, 0.0),
+            [255, 0, 0, 255],
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_toggle_action_shows_the_debug_drawing_of_the_shapes_of_the_physics() {
+        use fresnel_debug::{
+            BODY_COLOR, CIRCLE_SEGMENTS, DEFAULT_TOGGLE_KEY, DebugDraw, SENSOR_COLOR,
+        };
+
+        let jobs = jobs();
+        let folder = tempfile::tempdir().unwrap();
+        let assets = Assets::new(
+            Arc::new(JobSystem::new(JobConfig::default()).unwrap()),
+            AssetConfig::new(folder.path()),
+        )
+        .unwrap();
+        let mut world = World::new();
+        world.insert_resource(assets);
+        world.spawn((
+            Position::new(WorldPos::ZERO),
+            Collider::new(Shape::rect(Vec2::ONE)).with_height(1.0),
+        ));
+        world.spawn((
+            Position::new(WorldPos::new(0.0, 5.0, 0.0)),
+            Sensor::new(Shape::circle(1.0)),
+        ));
+        let mut tick = Schedule::new();
+        tick.add_system(move_east).add_system(draw_in_tick);
+        let mut frame = Schedule::new();
+        add_engine_frame_end(&mut frame);
+        let mut game = GameLoop::new(world, Input::new(), tick, frame);
+        let lines = |game: &mut GameLoop| {
+            game.world_mut()
+                .resource::<DebugDraw>()
+                .unwrap()
+                .lines()
+                .to_vec()
+        };
+
+        // Hidden when the game starts.
+        game.run_frame(&[], TICK_DURATION, &jobs);
+        assert_eq!(lines(&mut game), []);
+
+        // Two ticks move the entities from 1 to 3: the frame, a quarter of a tick after the last
+        // one, draws them a quarter of the way from 2 to 3, as their sprites. The lines of both
+        // ticks are drawn too.
+        let press = Event::KeyPressed {
+            key: DEFAULT_TOGGLE_KEY,
+            repeat: false,
+        };
+        game.run_frame(&[press], TICK_DURATION * 9 / 4, &jobs);
+        let drawn = lines(&mut game);
+        let circle = usize::from(CIRCLE_SEGMENTS);
+        let bodies: Vec<_> = drawn
+            .iter()
+            .filter(|line| line.color == BODY_COLOR)
+            .collect();
+        assert_eq!(bodies.len(), 12);
+        assert!((bodies[0].from.0 - WorldPos::new(1.75, -0.5, 0.0).0).length() < 1e-3);
+        let sensors = drawn
+            .iter()
+            .filter(|line| line.color == SENSOR_COLOR)
+            .count();
+        assert_eq!(sensors, circle);
+        assert_eq!(drawn.len(), 12 + circle + 2);
+
+        // Each frame forgets the lines of the previous one: without a tick, only the shapes.
+        game.run_frame(&[], TICK_DURATION / 4, &jobs);
+        assert_eq!(lines(&mut game).len(), 12 + circle);
+
+        // Pressed again, the action hides it.
+        let release = Event::KeyReleased {
+            key: DEFAULT_TOGGLE_KEY,
+        };
+        game.run_frame(&[release], TICK_DURATION / 4, &jobs);
+        game.run_frame(&[press], TICK_DURATION / 4, &jobs);
+        assert_eq!(lines(&mut game), []);
     }
 }
