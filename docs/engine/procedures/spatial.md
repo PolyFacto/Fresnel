@@ -60,9 +60,9 @@ Measured on a desktop CPU, with one entity per 4 square tiles, 64 queries each t
 
 | Entities | Rebuild  | 64 `near`, 3 tiles: index | Scan    | 64 `within`, 24×24 tiles: index | Scan    |
 |----------|----------|---------------------------|---------|---------------------------------|---------|
-| 1,000    | 11 µs    | 5.6 µs                    | 87 µs   | 90 µs                           | 320 µs  |
-| 10,000   | 123 µs   | 6.2 µs                    | 864 µs  | 150 µs                          | 2.8 ms  |
-| 100,000  | 1.9 ms   | 8.4 µs                    | 9.1 ms  | 184 µs                          | 27 ms   |
+| 1,000    | 10 µs    | 5.9 µs                    | 88 µs   | 90 µs                           | 281 µs  |
+| 10,000   | 122 µs   | 6.7 µs                    | 867 µs  | 137 µs                          | 2.5 ms  |
+| 100,000  | 1.9 ms   | 8.2 µs                    | 9.1 ms  | 177 µs                          | 24 ms   |
 
 The scan goes through every entity of the world with a query of the ECS. The cost of the index grows with the number of entities it finds, the scan with the number of entities in the world.
 
