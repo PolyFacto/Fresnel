@@ -1,0 +1,28 @@
+[package]
+name = "fresnel_platform"
+description = "Window and devices of the Fresnel engine, through SDL3."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fresnel_log = { path = "../fresnel_log" }
+# The traits wgpu takes to create a surface on a window.
+raw-window-handle = "0.6.2"
+# SDL3 is built from its sources and linked statically: the same version on every machine, and
+# nothing to ship next to the game.
+sdl3 = { version = "0.23.0", features = ["build-from-source-static", "raw-window-handle"] }
+
+[dev-dependencies]
+# The tests start SDL with its offscreen video driver, and plug in virtual gamepads.
+sdl3 = "0.23.0"
+
+# SDL must run on the main thread, which the test harness does not use: this test brings its own
+# `main`.
+[[test]]
+name = "platform"
+harness = false
+
+[lints]
+workspace = true
