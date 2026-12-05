@@ -1,11 +1,11 @@
 //! The world: the entities, their components and the resources of a game.
 
-use crate::archetype::{Archetypes, ColumnKey};
+use crate::archetype::{Archetype, Archetypes, ColumnKey};
 use crate::bundle::Bundle;
 use crate::column::{typed, typed_mut};
 use crate::component::{Component, ComponentId, Components};
 use crate::entity::{Entities, Entity, Location};
-use crate::query::{Query, QueryIter};
+use crate::raw::{QueryData, QueryIter, query_world};
 use crate::resource::{Resource, Resources};
 
 /// The state of a game: its entities, their components and its resources.
@@ -184,7 +184,7 @@ impl World {
     }
 
     /// Iterates over the entities that have every component of the query `Q`, giving what `Q`
-    /// reads and writes for each of them (see [`Query`]).
+    /// reads and writes for each of them (see [`QueryData`]).
     ///
     /// The entities are visited archetype by archetype, each archetype in a linear pass over its
     /// arrays. Their order is not specified.
@@ -192,8 +192,8 @@ impl World {
     /// # Panics
     ///
     /// Panics if `Q` names a component or [`Entity`] twice.
-    pub fn query<Q: Query>(&mut self) -> QueryIter<'_, Q> {
-        QueryIter::new(self.archetypes.iter_mut(), &self.components)
+    pub fn query<Q: QueryData>(&mut self) -> QueryIter<'_, Q> {
+        query_world(self)
     }
 
     /// Inserts the resource `value`, and returns the resource of the same type it replaces, if
@@ -216,5 +216,20 @@ impl World {
     /// The resource `R`, mutably, if any.
     pub fn resource_mut<R: Resource>(&mut self) -> Option<&mut R> {
         self.resources.get_mut()
+    }
+
+    /// Every archetype, for queries.
+    pub(crate) fn archetypes(&self) -> &[Archetype] {
+        self.archetypes.as_slice()
+    }
+
+    /// The component types of the world, for queries.
+    pub(crate) fn components(&self) -> &Components {
+        &self.components
+    }
+
+    /// The resources of the world, for systems.
+    pub(crate) fn resources(&self) -> &Resources {
+        &self.resources
     }
 }

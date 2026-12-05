@@ -1,6 +1,6 @@
 # ECS procedure
 
-This document describes how to use the Entity Component System of the engine, through the `fresnel_ecs` crate (see [`overview.md`](../design/overview.md)). It covers declaring components and resources, spawning and despawning entities, adding and removing components, querying them, and what each of these costs.
+This document describes how to use the Entity Component System of the engine, through the `fresnel_ecs` crate (see [`overview.md`](../design/overview.md)). It covers declaring components and resources, spawning and despawning entities, adding and removing components, querying them, and what each of these costs, then running systems one tick at a time with schedules, seeing them in Tracy and testing the crate.
 
 ## 1. Declare components and resources
 
@@ -71,6 +71,87 @@ for (position, velocity) in world.query::<(&mut Position, &Velocity)>() {
 | `resource::<R>()`        | Reads the `R`                                                    |
 | `resource_mut::<R>()`    | Writes the `R`                                                   |
 
-## 6. Test the ECS
+## 6. Write systems
 
-The crate holds no `unsafe` code: its tests run with `cargo test -p fresnel_ecs`. They include a test that applies random changes to a world and checks it against a plain model after each one: a change to the storage keeps it passing.
+A system is a function named after what it does, starting with a verb (see [`rust.md`](../../../.github/conventions/rust.md)). Its parameters declare what it reads and writes, from 1 to 8 of them:
+
+| Parameter   | Use                                                                           |
+|-------------|-------------------------------------------------------------------------------|
+| `Query<Q>`  | Iterates over the entities of the query `Q`, with the terms of section 4      |
+| `Res<R>`    | Reads the resource `R`                                                        |
+| `ResMut<R>` | Writes the resource `R`                                                       |
+
+```rust
+fn apply_gravity(mut query: Query<&mut Velocity>, gravity: Res<Gravity>) {
+    for velocity in &mut query {
+        velocity.0.z -= gravity.0 * TICK_DURATION.as_secs_f32();
+    }
+}
+```
+
+- A system cannot read and write the same component or resource, nor write one twice, through two of its parameters: adding it to a schedule panics.
+- A system panics when it runs if the world does not hold a resource it needs.
+- A system that spawns or despawns entities, adds or removes components, or inserts or removes resources is exclusive: it takes `&mut World` and nothing else.
+
+```rust
+fn spawn_wave(world: &mut World) {
+    world.spawn((Position(Vec3::ZERO), Velocity(Vec3::X)));
+}
+```
+
+## 7. Run systems with schedules
+
+A `Schedule` holds systems, in the order they are added, and runs each of them once per call to `run`, on a world and the job system (see [`jobs.md`](jobs.md)):
+
+```rust
+let mut tick = Schedule::new();
+tick.add_system(apply_gravity)
+    .add_system(apply_velocity)
+    .add_system(spawn_wave);
+tick.run(&mut world, &jobs);
+```
+
+- Two systems conflict when one of them writes a component or a resource that the other reads or writes. Systems that conflict run in the order they were added.
+- The other systems run in parallel, each on its own job: a system starts as soon as the systems it conflicts with and that were added before it are done.
+- An exclusive system runs alone: the systems added before it are done when it starts, and the systems added after it wait for it.
+- Unless a system panics, the result of a run therefore never depends on which systems happen to run at the same time.
+- If a system panics, the systems that wait for it, directly or not, do not run, nor does any system from the next exclusive one on; the others still do. `run` then resumes the panic, or one of them if several systems panicked. The schedule can run again.
+
+A game has two schedules:
+
+| Schedule | Runs                                                      | Holds                                                                                   |
+|----------|-----------------------------------------------------------|-----------------------------------------------------------------------------------------|
+| Tick     | Once per fixed tick, `TICK_RATE_HZ` (60) times per second | The simulation: gameplay, physics, networking. Each tick advances it by `TICK_DURATION` |
+| Frame    | Once per frame, whatever the rate of the screen           | The presentation: animation, particles, camera, what rendering reads                    |
+
+The game loop runs the tick schedule as many times as the elapsed time requires, then the frame schedule once.
+
+## 8. See the systems in Tracy
+
+When profiling is enabled (see [`profile.md`](profile.md)), each run of a schedule shows up as a `schedule` zone, and each system as a zone named after its function, on the thread that ran it. When the logs run at the `Debug` level (see [`log.md`](log.md)), a schedule logs its plan at its first run after a system was added: the number of systems, of exclusive systems and of dependencies between the others.
+
+The example of the crate runs a small simulation for 3 seconds, one tick at a time, with systems running in parallel, profiled and logged:
+
+```
+cargo run -p fresnel_ecs --example tick --features fresnel_profile/tracy
+```
+
+Its log file is written to the `fresnel_ecs_example` folder of the temporary folder of the system.
+
+## 9. Test the ECS
+
+The systems that run at the same time share the world, and borrow from it the columns and the resources they write: this needs `unsafe` code, isolated in the `raw` module of the crate and tested under [Miri](https://github.com/rust-lang/miri) as [`rust.md`](../../../.github/conventions/rust.md) requires. After a change to the crate, run its tests, then run them under Miri too:
+
+```
+cargo test -p fresnel_ecs
+rustup toolchain install nightly --component miri,rust-src
+cargo +nightly miri test -p fresnel_ecs
+```
+
+The tests include a test that applies random changes to a world and checks it against a plain model after each one: a change to the storage keeps it passing.
+
+After a change to how a schedule runs its systems, also run its tests over several Miri seeds, as described in [`jobs.md`](jobs.md):
+
+```
+MIRIFLAGS="-Zmiri-many-seeds=0..16" cargo +nightly miri test -p fresnel_ecs --test schedule
+```

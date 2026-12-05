@@ -2,8 +2,8 @@
 //! profiler: zones, frames and thread names.
 //!
 //! The instrumentation is sent to Tracy only when the `tracy` feature is enabled. Without it,
-//! [`zone!`] expands to nothing, [`mark_frame`] and [`set_thread_name`] are empty, and the Tracy
-//! client is not even built: the instrumentation costs nothing.
+//! [`zone!`] expands to nothing, [`zone_named`], [`mark_frame`] and [`set_thread_name`] are empty,
+//! and the Tracy client is not even built: the instrumentation costs nothing.
 //!
 //! How to profile a program with Tracy is described in `docs/engine/procedures/profile.md`.
 //!
@@ -74,6 +74,48 @@ macro_rules! zone {
 #[macro_export]
 macro_rules! zone {
     ($name:literal) => {};
+}
+
+/// Measures a zone named at run time, such as a system of the ECS, until the returned [`Zone`] is
+/// dropped.
+///
+/// Shown in Tracy like a zone of [`zone!`], along with the file and the line of the call. Tracy
+/// copies the name each time, so [`zone!`] is the cheaper choice when the name is a literal.
+///
+/// # Examples
+///
+/// ```
+/// fn run_system(name: &str) {
+///     let _zone = fresnel_profile::zone_named(name);
+///     // The work of the system, measured until `_zone` is dropped.
+/// }
+/// # run_system("apply_gravity");
+/// ```
+#[inline]
+#[track_caller]
+#[must_use = "the zone ends as soon as the guard is dropped"]
+pub fn zone_named(name: &str) -> Zone {
+    #[cfg(feature = "tracy")]
+    {
+        let location = std::panic::Location::caller();
+        Zone {
+            _span: tracy_client::Client::running().map(|client| {
+                client.span_alloc(Some(name), "", location.file(), location.line(), 0)
+            }),
+        }
+    }
+    #[cfg(not(feature = "tracy"))]
+    {
+        let _ = name;
+        Zone {}
+    }
+}
+
+/// A zone opened by [`zone_named`], which ends when it is dropped.
+pub struct Zone {
+    /// The zone in Tracy, if the client runs.
+    #[cfg(feature = "tracy")]
+    _span: Option<tracy_client::Span>,
 }
 
 /// Marks the end of a frame: Tracy splits the timeline into frames at each mark.

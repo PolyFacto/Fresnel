@@ -140,7 +140,7 @@ No lint detects magic numbers: review checks this rule.
 `unsafe_code` is denied in the whole workspace. It is allowed only where safe Rust cannot reach the required performance or behaviour:
 
 - the lock-free job system;
-- the Structure of Arrays storage of the ECS;
+- the Structure of Arrays storage of the ECS, which the systems running in parallel share;
 - FFI calls to C libraries, such as SDL3 and Steamworks.
 
 Any other use needs the user's agreement first.
