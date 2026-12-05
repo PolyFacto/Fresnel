@@ -1,12 +1,13 @@
-//! Tests of the scenes: loading and spawning them, their groups, despawning and saving them, and
-//! spawning them again when their files change, with the `hot_reload` feature.
+//! Tests of the scenes: loading and spawning them, their groups, the handles of assets they hold,
+//! despawning and saving them, and spawning them again when their files change, with the
+//! `hot_reload` feature.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fresnel_assets::{AssetConfig, Assets};
+use fresnel_assets::{AssetConfig, Assets, Handle, Image};
 use fresnel_ecs::{Component, Entity, Resource, SerialiseMode, TypeRegistry, World};
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::{Vec3, WorldPos};
@@ -33,6 +34,12 @@ impl Component for Target {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+struct Picture(Handle<Image>);
+impl Component for Picture {
+    const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("picture");
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 struct Ambient(f32);
 impl Resource for Ambient {
     const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("ambient");
@@ -43,6 +50,7 @@ fn types() -> TypeRegistry {
     types
         .register_component::<Health>()
         .register_component::<Target>()
+        .register_component::<Picture>()
         .register_resource::<Ambient>();
     types
 }
@@ -424,7 +432,10 @@ fn a_saved_scene_loads_back_with_its_groups() {
         .current = WorldPos::new(0.0, 0.0, 9.0);
     fixture.world.spawn(Health(5));
 
-    let text = fixture.scenes.save(&fixture.world).unwrap();
+    let text = fixture
+        .scenes
+        .save(&fixture.world, &fixture.assets)
+        .unwrap();
     assert!(
         text.contains(r#""include": "groups/tree.scene","#),
         "{text}"
@@ -454,6 +465,40 @@ fn a_saved_scene_loads_back_with_its_groups() {
         "the group spawns from its own file"
     );
     assert_eq!(fixture.world.len(), read.len());
+}
+
+#[test]
+fn handles_load_their_assets_and_are_saved_as_their_paths() {
+    let sign = r#"(entities: { 0: { "picture": ("images/sign.png") } })"#;
+    let village = r#"(
+        entities: {
+            0: { "picture": ("images/well.png") },
+            1: { "include": "groups/sign.scene" },
+        },
+    )"#;
+    let mut fixture = Fixture::new(
+        &[("village.scene", village), ("groups/sign.scene", sign)],
+        false,
+    );
+    let id = fixture.spawn("village.scene");
+    assert_eq!(fixture.wait(id), SceneState::Spawned);
+
+    let pictures: Vec<Picture> = fixture
+        .scenes
+        .entities(id)
+        .iter()
+        .filter_map(|&entity| fixture.world.get::<Picture>(entity).copied())
+        .collect();
+    let well = fixture.assets.load::<Image>("images/well.png");
+    let sign = fixture.assets.load::<Image>("images/sign.png");
+    assert_eq!(pictures, [Picture(well), Picture(sign)], "the groups too");
+
+    let text = fixture
+        .scenes
+        .save(&fixture.world, &fixture.assets)
+        .unwrap();
+    assert!(text.contains(r#""picture": ("images/well.png")"#), "{text}");
+    assert!(!text.contains("sign.png"), "the group is left out: {text}");
 }
 
 #[test]

@@ -3,11 +3,18 @@
 use std::time::Duration;
 
 use fresnel_assets::{Assets, Handle, Image, LoadState};
-use fresnel_ecs::Component;
+use fresnel_ecs::{Component, SerialiseMode};
 use fresnel_math::Vec2;
 use fresnel_render::Sprite;
+use serde::{Deserialize, Serialize};
 
 use crate::{Animation, PlayMode};
+
+/// The speed of a new animator: the timing of the animation file.
+const DEFAULT_SPEED: f32 = 1.0;
+
+/// The direction a new animator faces.
+const DEFAULT_FACING: Vec2 = Vec2::X;
 
 /// Plays an [`Animation`] on the [`Sprite`] of its entity.
 ///
@@ -20,7 +27,17 @@ use crate::{Animation, PlayMode};
 /// [`facing`](Self::facing).
 ///
 /// Like the sprite, the animator is part of the presentation: snapshots leave it out.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// The formats of the ECS hold it under the name `animator`: its animation, as the path of its
+/// file (see [`Assets::writing`](fresnel_assets::Assets::writing)), its speed and the direction it
+/// faces. In a scene, the speed and the direction can be left out, and take the values
+/// [`Animator::new`] gives them. The animation read plays from its start.
+///
+/// ```ron
+/// "animator": (animation: "anims/hero_walk.anim", facing: (0.0, 1.0)),
+/// ```
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "AnimatorData", into = "AnimatorData")]
 pub struct Animator {
     animation: Handle<Animation>,
     /// How fast the animation plays: `1.0`, by default, at the timing of its file, `2.0` twice as
@@ -44,7 +61,48 @@ pub struct Animator {
     sheet: Option<Handle<Image>>,
 }
 
-impl Component for Animator {}
+impl Component for Animator {
+    const SERIALISE: SerialiseMode<Self> = SerialiseMode::serde("animator");
+}
+
+/// What the formats of the ECS hold of an [`Animator`]: what it plays, and not where it is.
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "Animator")]
+struct AnimatorData {
+    animation: Handle<Animation>,
+    #[serde(default = "default_speed")]
+    speed: f32,
+    #[serde(default = "default_facing")]
+    facing: Vec2,
+}
+
+fn default_speed() -> f32 {
+    DEFAULT_SPEED
+}
+
+fn default_facing() -> Vec2 {
+    DEFAULT_FACING
+}
+
+impl From<AnimatorData> for Animator {
+    fn from(data: AnimatorData) -> Self {
+        Self {
+            speed: data.speed,
+            facing: data.facing,
+            ..Self::new(data.animation)
+        }
+    }
+}
+
+impl From<Animator> for AnimatorData {
+    fn from(animator: Animator) -> Self {
+        Self {
+            animation: animator.animation,
+            speed: animator.speed,
+            facing: animator.facing,
+        }
+    }
+}
 
 impl Animator {
     /// An animator that plays `animation` from its start, at the speed `1.0`, facing `+x`.
@@ -52,8 +110,8 @@ impl Animator {
     pub fn new(animation: Handle<Animation>) -> Self {
         Self {
             animation,
-            speed: 1.0,
-            facing: Vec2::X,
+            speed: DEFAULT_SPEED,
+            facing: DEFAULT_FACING,
             time: Duration::ZERO,
             frame: 0,
             direction: 0,

@@ -10,6 +10,10 @@
 //! The first kind of asset is the [`Image`], read from PNG files by the [`ImageLoader`]. Other
 //! crates add their own kinds with the [`Asset`] and [`AssetLoader`] traits.
 //!
+//! A handle is written to the formats of the ECS as the path of its asset, within
+//! [`Assets::writing`], and read back as the handle of that path, loaded through
+//! [`Assets::reading`]: a component that holds one can be saved and written to a scene.
+//!
 //! With the `hot_reload` feature, during development, an asset whose file changes is loaded
 //! again, and its handles give the new version: [`Assets::reloaded`] lists the assets loaded
 //! again, so that the crates that keep a copy of one can update it. Shipped builds leave the
@@ -46,6 +50,7 @@ mod handle;
 mod hot_reload;
 mod image;
 mod loader;
+mod serialise;
 
 pub use assets::{AssetConfig, Assets, LoadState};
 pub use handle::Handle;

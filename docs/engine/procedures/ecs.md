@@ -224,6 +224,7 @@ impl Component for Position {
 - A world holds at most one component type and one resource type under each name: spawning or inserting a second type under a name taken panics.
 - What the formats hold and what snapshots capture are set apart: a scene holds what an entity looks like, which the rollback does not need.
 - The vectors and positions of `fresnel_math` (`Vec2`, `Vec3`, `WorldPos` and `ScreenPos`) implement `Serialize` and `Deserialize`: a serialised type can hold them.
+- A `Handle` of `fresnel_assets` implements them too: it is written as the path of its asset, within `Assets::writing`, and read back as the handle of that path, within `Assets::reading` (see [`assets.md`](assets.md)).
 - The binary format does not describe itself: a serialised type must not rely on a format that does, as `#[serde(untagged)]`, `#[serde(flatten)]` or `skip_serializing_if` do.
 
 ### Write and read

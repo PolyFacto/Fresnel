@@ -24,8 +24,13 @@ fresnel_profile = { path = "../fresnel_profile" }
 notify-debouncer-full = { version = "0.8.0", optional = true }
 # Decodes the PNG images.
 png = "0.18.1"
+# The traits the handles implement to be written to and read from the formats of the ECS, as the
+# paths of their assets.
+serde = "1.0.229"
 
 [dev-dependencies]
+# The components of the tests that hold handles, written to and read from the formats of the ECS.
+serde = { version = "1.0.229", features = ["derive"] }
 # The folders of assets the tests write.
 tempfile = "3.27.0"
 

@@ -1,6 +1,6 @@
 # Assets procedure
 
-This document describes how the engine loads assets, through the `fresnel_assets` crate (see [`overview.md`](../design/overview.md)). It covers starting the asset manager, loading assets and reading them through their handles, the hot reload of assets, the images, adding a new kind of asset, how to see the loads in Tracy, and how to test the crate.
+This document describes how the engine loads assets, through the `fresnel_assets` crate (see [`overview.md`](../design/overview.md)). It covers starting the asset manager, loading assets and reading them through their handles, writing the handles to scenes and saves, the hot reload of assets, the images, adding a new kind of asset, how to see the loads in Tracy, and how to test the crate.
 
 ## 1. Start the asset manager
 
@@ -28,6 +28,29 @@ let hero = assets.load::<Image>("sprites/hero.png");
 - Loading the same path as the same type again gives the same handle, without reading the file again.
 - A handle is an index: it can be copied, compared, hashed and stored in components. It is only meaningful for the `Assets` that made it.
 - An asset stays loaded as long as the `Assets` exists.
+
+### Handles in scenes and saves
+
+A component or a resource that holds a handle can be written to the formats of the ECS, the scenes and the saves (see [`ecs.md`](ecs.md)): a handle is written as the path of its asset, and read back as the handle of that path. Since a handle is only meaningful for the `Assets` that made it, the formats write and read it within a call of that `Assets`:
+
+| Method                  | Use                                                                                       |
+|-------------------------|-------------------------------------------------------------------------------------------|
+| `assets.writing(write)` | Runs `write`, in which each handle is written as the path of its asset, as given to `load` |
+| `assets.reading(read)`  | Runs `read`, in which each path read gives the handle of that path, loaded as `load` does  |
+
+```rust
+let text = assets.writing(|| world.to_text())?;
+let entities = assets.reading(|| copy.read_text(&text, &types))?;
+```
+
+```ron
+"sprite": (image: "images/hero.png"),
+```
+
+- Outside of these calls, writing or reading a handle fails, and so does the whole write or read. A handle is an index, which does not say which `Assets` made it: one made by another `Assets` fails to write if no asset has its index, and otherwise writes the path of the asset at its index.
+- The paths read are loaded even if the read fails afterwards. The same path as the same type gives the same handle as `load`.
+- Only one `Assets` writes or reads its handles at a time on a thread: calling `writing` or `reading` inside another such call panics.
+- The scenes read and save their files this way (see [`scene.md`](scene.md)): the components of the engine that hold handles, such as the sprites and the animators, are written in scenes by the paths of their assets.
 
 ## 3. Update once per frame
 
@@ -132,4 +155,4 @@ cargo test -p fresnel_assets
 cargo test -p fresnel_assets --features hot_reload
 ```
 
-The tests write their PNG files into a temporary folder, encoded with the `png` crate, so the repository holds no image. They cover the loads in the background, the handles, the states and the failures, a kind of asset added by a test, and every PNG colour type and bit depth. With the `hot_reload` feature, the tests of the hot reload write the files again, as editors save them, and wait for the watcher to report the changes: each of them takes up to a second.
+The tests write their PNG files into a temporary folder, encoded with the `png` crate, so the repository holds no image. They cover the loads in the background, the handles, the states and the failures, a kind of asset added by a test, the handles written to and read from both formats of the ECS, and every PNG colour type and bit depth. With the `hot_reload` feature, the tests of the hot reload write the files again, as editors save them, and wait for the watcher to report the changes: each of them takes up to a second.

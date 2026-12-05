@@ -1,8 +1,10 @@
 //! The scenes of a game: the types of the engine they hold, and their spawn, once per frame.
 
+use fresnel_anim::Animator;
 use fresnel_assets::Assets;
 use fresnel_ecs::{TypeRegistry, World};
 use fresnel_physics::{Collider, Gravity, Sensor, Velocity};
+use fresnel_render::{Camera, Sprite};
 use fresnel_scene::{Include, Scenes};
 use fresnel_spatial::Position;
 
@@ -19,7 +21,10 @@ pub(crate) fn engine_scene_types() -> TypeRegistry {
         .register_component::<Collider>()
         .register_component::<Velocity>()
         .register_component::<Gravity>()
-        .register_component::<Sensor>();
+        .register_component::<Sensor>()
+        .register_component::<Sprite>()
+        .register_component::<Animator>()
+        .register_component::<Camera>();
     types
 }
 
@@ -47,11 +52,15 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
+    use fresnel_anim::Animation;
     use fresnel_assets::AssetConfig;
+    use fresnel_assets::Image;
     use fresnel_ecs::{Entity, TICK_DURATION};
     use fresnel_input::Input;
     use fresnel_jobs::{JobConfig, JobSystem};
+    use fresnel_math::{Vec2, WorldPos};
     use fresnel_physics::{Physics, PhysicsConfig};
+    use fresnel_render::Orientation;
     use fresnel_scene::{Scene, SceneLoader, SceneState};
     use fresnel_spatial::{SpatialConfig, SpatialIndex};
 
@@ -165,5 +174,71 @@ mod tests {
             Some(SceneState::Failed)
         );
         assert_eq!(world.query::<&Position>().count(), 0);
+    }
+
+    #[test]
+    fn a_scene_of_sprites_animators_and_cameras_is_loaded_and_saved() {
+        let jobs = Arc::new(JobSystem::new(JobConfig { worker_count: 1 }).unwrap());
+        let text = r#"(
+    entities: {
+        0: {
+            "position": (2.0, 3.0, 0.0),
+            "sprite": (image: "images/hero.png", anchor: (0.5, 1.0)),
+            "animator": (animation: "anims/hero_walk.anim", facing: (0.0, 1.0)),
+        },
+        1: {
+            "position": (0.0, 0.0, 0.0),
+            "sprite": (image: "images/floor.png", orientation: Flat),
+        },
+        2: {
+            "camera": (position: (8.0, 8.0, 0.0)),
+        },
+    },
+)"#;
+        let (mut world, level) = world_with_level(text, &jobs);
+        assert_eq!(
+            world.resource::<Scenes>().unwrap().state(level),
+            Some(SceneState::Spawned)
+        );
+        let [hero, floor, camera]: [Entity; 3] = world
+            .resource::<Scenes>()
+            .unwrap()
+            .entities(level)
+            .try_into()
+            .unwrap();
+        let assets = world.resource_mut::<Assets>().unwrap();
+        let hero_image = assets.load::<Image>("images/hero.png");
+        let floor_image = assets.load::<Image>("images/floor.png");
+        let walk = assets.load::<Animation>("anims/hero_walk.anim");
+
+        assert_eq!(
+            world.get::<Sprite>(hero),
+            Some(&Sprite::new(hero_image, WorldPos::ZERO).with_anchor(Vec2::new(0.5, 1.0)))
+        );
+        assert_eq!(
+            world.get::<Animator>(hero),
+            Some(&Animator::new(walk).with_facing(Vec2::Y))
+        );
+        assert_eq!(
+            world.get::<Sprite>(floor),
+            Some(&Sprite::new(floor_image, WorldPos::ZERO).with_orientation(Orientation::Flat))
+        );
+        assert_eq!(
+            world.get::<Camera>(camera),
+            Some(&Camera::new(WorldPos::new(8.0, 8.0, 0.0)))
+        );
+
+        let scenes = world.resource::<Scenes>().unwrap();
+        let saved = scenes
+            .save(&world, world.resource::<Assets>().unwrap())
+            .unwrap();
+        for written in [
+            r#"image: "images/hero.png""#,
+            r#"image: "images/floor.png""#,
+            r#"animation: "anims/hero_walk.anim""#,
+            r#""camera": ("#,
+        ] {
+            assert!(saved.contains(written), "{written} in {saved}");
+        }
     }
 }

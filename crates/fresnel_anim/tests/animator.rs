@@ -1,12 +1,13 @@
 //! Tests of the animators: animation files and sprite sheets written to a temporary folder,
-//! loaded by the assets, and played on sprites.
+//! loaded by the assets, and played on sprites, and animators written to and read from the formats
+//! of the ECS.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fresnel_anim::{Animation, AnimationLoader, Animator, play_animations};
 use fresnel_assets::{AssetConfig, Assets, Handle, Image, LoadState};
-use fresnel_ecs::World;
+use fresnel_ecs::{TypeRegistry, World};
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::{Vec2, WorldPos};
 use fresnel_render::{Region, Sprite};
@@ -298,4 +299,63 @@ fn animators_of_a_world_are_played() {
     let sprite = world.get::<Sprite>(entity).unwrap();
     assert_eq!(sprite.image, walk.sheet);
     assert_eq!(sprite.region, Some(cell(1, 0)));
+}
+
+fn animator_types() -> TypeRegistry {
+    let mut types = TypeRegistry::new();
+    types
+        .register_component::<Animator>()
+        .register_component::<Sprite>();
+    types
+}
+
+/// The animator of the only entity of `world`.
+fn only_animator(world: &mut World) -> Animator {
+    let animators: Vec<Animator> = world.query::<&Animator>().cloned().collect();
+    let [animator] = &animators[..] else {
+        panic!("one animator is read, not {}", animators.len());
+    };
+    animator.clone()
+}
+
+#[test]
+fn animators_go_through_both_formats_and_play_from_the_start() {
+    let mut walk = Hero::new();
+    let mut animator = Animator::new(walk.walk).with_facing(Vec2::new(0.0, -1.0));
+    animator.speed = 2.0;
+    let mut entity = walk.entity(animator.clone());
+    walk.play(&mut entity, Duration::from_millis(250));
+    assert_ne!(entity.0.frame(), 0, "the animator played");
+    let mut world = World::new();
+    world.spawn(entity);
+
+    let text = walk.assets.assets.writing(|| world.to_text()).unwrap();
+    assert!(text.contains(r#""animator": ("#), "{text}");
+    assert!(text.contains(r#"animation: "walk.anim""#), "{text}");
+    let mut copy = World::new();
+    walk.assets
+        .assets
+        .reading(|| copy.read_text(&text, &animator_types()))
+        .unwrap();
+    assert_eq!(only_animator(&mut copy), animator, "{text}");
+
+    let bytes = walk.assets.assets.writing(|| world.to_binary()).unwrap();
+    let mut copy = World::new();
+    walk.assets
+        .assets
+        .reading(|| copy.read_binary(&bytes, &animator_types()))
+        .unwrap();
+    assert_eq!(only_animator(&mut copy), animator);
+}
+
+#[test]
+fn an_animator_read_with_only_its_animation_takes_the_defaults() {
+    let mut walk = Hero::new();
+    let text = r#"(entities: { 0: { "animator": (animation: "walk.anim") } })"#;
+    let mut world = World::new();
+    walk.assets
+        .assets
+        .reading(|| world.read_text(text, &animator_types()))
+        .unwrap();
+    assert_eq!(only_animator(&mut world), Animator::new(walk.walk));
 }

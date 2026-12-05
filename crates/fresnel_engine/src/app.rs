@@ -165,7 +165,7 @@ impl App {
     /// `SERIALISE` constant gives it (see `docs/engine/procedures/scene.md`).
     ///
     /// The components of the engine that are serialised are registered already: `position`,
-    /// `include`, `collider`, `velocity`, `gravity` and `sensor`.
+    /// `include`, `collider`, `velocity`, `gravity`, `sensor`, `sprite`, `animator` and `camera`.
     ///
     /// # Panics
     ///
