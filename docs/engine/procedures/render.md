@@ -1,0 +1,140 @@
+# Render procedure
+
+This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing each frame, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, in which order the sprites are drawn, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
+
+## 1. Start the renderer
+
+The game starts one renderer on its window (see [`platform.md`](platform.md)), on the main thread, with the settings of its art:
+
+```rust
+let projection = IsoProjection::new(Vec2::new(128.0, 64.0), 64.0);
+let mut renderer = fresnel_render::Renderer::new(&window, RenderConfig::new(projection))?;
+```
+
+| Setting          | Use                                                                                           |
+|------------------|-----------------------------------------------------------------------------------------------|
+| `projection`     | The isometric projection of the art: the size of a tile and of one unit of height, in pixels  |
+| `reference_size` | The screen size the art is made for (see section 6). `DEFAULT_REFERENCE_SIZE`, 1920×1080      |
+| `clear_color`    | The colour of the pixels no sprite covers, in sRGB, as in an image. Black by default          |
+| `vsync`          | Whether each frame waits for the refresh of the screen, which avoids tearing. On by default   |
+
+The renderer borrows the window: the window outlives it, and the renderer stays on the main thread with it. `Renderer::new` fails when the window has no native handle, as with the offscreen driver of the tests, when no GPU can draw into it, or when the GPU refuses to open a device. It logs the GPU it picked (see [`log.md`](log.md)).
+
+## 2. Follow the size of the window
+
+The renderer reads the size of the window, in pixels, at each frame, and follows it: the game does nothing on the `Resized` events. A window minimised to an empty drawable area draws nothing until it is restored.
+
+## 3. Place the camera
+
+The camera is a component: the game spawns one entity with a `Camera` and moves it, for example to follow the player. Its `position` is the world position shown at the centre of the screen:
+
+```rust
+let camera = world.spawn(Camera::new(WorldPos::new(4.0, 4.0, 0.0)));
+world.get_mut::<Camera>(camera).unwrap().position = player_position;
+```
+
+Without a camera, only the background is drawn. With several, the renderer draws through one of them and logs a warning once.
+
+## 4. Draw sprites
+
+A sprite is a component: an image of `fresnel_assets` (see [`assets.md`](assets.md)), drawn at a world position through the isometric projection.
+
+```rust
+let tile = assets.load::<Image>("sprites/tile.png");
+let hero = assets.load::<Image>("sprites/hero.png");
+world.spawn(Sprite::new(tile, Placement::grid(3, 2, 0)));
+world.spawn(Sprite::new(hero, WorldPos::new(3.4, 2.7, 0.0)).with_anchor(Vec2::new(0.5, 1.0)));
+```
+
+| Field       | Use                                                                                                                                     |
+|-------------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `image`     | The `Handle<Image>` drawn                                                                                                               |
+| `placement` | `Placement::Grid { x, y, z }`, the centre of the tile `(x, y)` at the height `z`, in whole tiles; or `Placement::Free(position)`, anywhere |
+| `anchor`    | The point of the image placed on the position, as a fraction of its size: the centre `(0.5, 0.5)` by default, the feet `(0.5, 1.0)`   |
+| `scale`     | How many reference pixels one pixel of the image covers. `1.0` by default, for images made for the reference resolution                |
+
+`Sprite::new` takes a `Placement`, or a `WorldPos` for a free position. `with_anchor` and `with_scale` change the anchor and the scale.
+
+The camera and the sprites are the presentation, written once per frame: snapshots leave them out (see [`ecs.md`](ecs.md)). The simulation keeps its own position, and the game copies it into the sprite, by a system of the frame schedule for example.
+
+## 5. Draw each frame
+
+Once per frame, after the events, the update of the assets and the frame schedule, the game draws the world:
+
+```rust
+platform.poll_events(&mut events);
+assets.update();
+frame.run(&mut world, &jobs);
+renderer.render(&mut world, &assets);
+```
+
+`render` reads the camera and the sprites, uploads to the GPU the images loaded since the last frame, draws, and shows the frame in the window. A sprite whose image is still loading, or failed to load, is not drawn. When the frame cannot be shown, because the window is hidden or its surface changed or was lost, the frame is skipped, and the next one draws again. An image reloaded meanwhile is still drawn in its new version once the frames are shown again.
+
+## 6. Scale to the screen
+
+The art is made for the reference resolution: on a screen of that size, one pixel of a sprite of scale `1.0` covers one pixel of the screen. On another screen, the reference resolution is scaled by the largest factor that fits it, and the remaining pixels show more of the world instead of black bars:
+
+| Screen    | Factor | World shown, in reference pixels                           |
+|-----------|--------|------------------------------------------------------------|
+| 1920×1080 | 1      | 1920×1080                                                  |
+| 3840×2160 | 2      | 1920×1080                                                  |
+| 1280×720  | 0.667  | 1920×1080                                                  |
+| 1280×800  | 0.667  | 1920×1200: more of the world vertically, on the Steam Deck |
+| 2560×1080 | 1      | 2560×1080: more of the world horizontally                  |
+
+The camera, and the top left corner of each sprite, are rounded to whole pixels of the screen, so that a sprite drawn at a factor of 1 is as sharp as its image.
+
+## 7. Images
+
+The images are filtered: they stay smooth at any factor. They are drawn without mipmaps, so an image is made for the reference resolution, at the size it is drawn, rather than much larger.
+
+- **Edges.** Before an image is uploaded, each fully transparent pixel next to a visible one takes the mean colour of its visible neighbours, and stays transparent. The filtering mixes each pixel with its neighbours: without it, the colour of the transparent pixels, often black or white, would show as a fringe around the sprite.
+- **Size.** An image wider or higher than the largest texture the GPU accepts, 16384 pixels on most of them, is not drawn, and the error is logged.
+- **Hot reload.** When `fresnel_assets` reloads an image (see [`assets.md`](assets.md)), the next `render` uploads it again, and its sprites are drawn in the new version, at its new size.
+
+## 8. Draw order
+
+The sprites are drawn back to front, by the depth of their world position given by the isometric projection: of two sprites on the same pixel, the one with the greater depth, lower on the screen or higher, is in front, whatever the order of the entities.
+
+They are drawn in batches: the consecutive sprites, in this order, that share an image are drawn by one draw call. The sprites of equal depth are grouped by image, so that they share batches.
+
+## 9. Choose the GPU
+
+The renderer picks the most powerful GPU that can draw into the window: on Windows through DirectX 12 or Vulkan, on Linux through Vulkan. The environment variables of wgpu choose another one:
+
+| Variable             | Use                                                                         |
+|----------------------|-----------------------------------------------------------------------------|
+| `WGPU_BACKEND`       | `dx12` or `vulkan`: the API used                                            |
+| `WGPU_ADAPTER_NAME`  | A part of the name of the GPU to use                                        |
+| `WGPU_POWER_PREF`    | `low` for the integrated GPU of a laptop                                    |
+| `WGPU_DX12_COMPILER` | `dxc` to compile the shaders with a `dxcompiler.dll` shipped with the game  |
+
+On DirectX 12, the shaders are compiled by FXC, which every Windows ships. wgpu would otherwise use the first `dxcompiler.dll` it finds, which may be an old one installed by another program, such as the Vulkan SDK, and lose the device.
+
+## 10. See the frames in Tracy
+
+When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, an `upload image` zone for each image uploaded, and an `encode sprites` zone.
+
+## 11. Test the crate
+
+```
+cargo test -p fresnel_render
+```
+
+What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the placements, the order and the batches of the sprites, the edges of the images and the shader, which `naga` validates.
+
+The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the scaling to a larger screen, the order of the sprites, the filtering, and the reload of an image. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
+
+```
+sudo apt-get install mesa-vulkan-drivers
+```
+
+The CI installs it too (see [`ci.yml`](../../../.github/workflows/ci.yml)).
+
+What only a real window and a real GPU show is checked by hand with the example, which draws a floor of tiles and a character walking around it:
+
+```
+cargo run -p fresnel_render --example sprites
+```
+
+Resizing the window keeps the art fitted and shows more of the floor. The example writes its images, and its log file, to the `fresnel_render_example` folder of the temporary folder of the system, and prints it: editing an image there redraws its sprites in the new version. `Escape` or the close button quits.

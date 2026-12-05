@@ -97,7 +97,7 @@ Every gamepad SDL knows is read natively, without Steam: Xbox 360, Xbox One and 
 
 ## 5. Create a wgpu surface
 
-`Window` implements `HasWindowHandle` and `HasDisplayHandle` of [`raw-window-handle`](https://crates.io/crates/raw-window-handle), which `wgpu` takes to create a surface. A window cannot be sent to another thread, and the surface must be dropped before the window. With a window system that has no native window, such as the offscreen driver of the tests, the handles are not available.
+`Window` implements `HasWindowHandle` and `HasDisplayHandle` of [`raw-window-handle`](https://crates.io/crates/raw-window-handle), which `wgpu` takes to create a surface. A window cannot be sent to another thread, and the surface must be dropped before the window. With a window system that has no native window, such as the offscreen driver of the tests, the handles are not available. The renderer of the engine creates its surface this way (see [`render.md`](render.md)).
 
 ## 6. Test the crate
 

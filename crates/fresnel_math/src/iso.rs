@@ -29,7 +29,7 @@ impl IsoProjection {
     /// Creates the projection of tiles `tile_size_px` wide and high, in which one unit of height
     /// raises a point by `height_px_per_unit` pixels.
     ///
-    /// Classic pixel art uses tiles twice as wide as high, such as 32×16.
+    /// Classic isometric art uses tiles twice as wide as high, such as 128×64.
     ///
     /// # Panics
     ///

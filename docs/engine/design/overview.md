@@ -71,9 +71,8 @@ The engine provides a camera component, as in any engine: a game creates a camer
 ### Rendering
 
 - Rendering uses wgpu.
-- Two kinds of sprites:
-  - pixel art, scaled by integer factors only, pixel-perfect. Each game sets its reference resolution, 640×360 by default, which scales exactly to 1280×720, 1920×1080, 2560×1440 and 3840×2160. The largest integer factor that fits the screen is used, and the remaining pixels show more of the world instead of black bars, for example on the 1280×800 screen of the Steam Deck;
-  - HD sprites, filtered.
+- Sprites are HD and filtered. The engine has no pixel art.
+- Each game sets its reference resolution, 1920×1080 by default, the screen size its art is made for. It is scaled by the largest factor that fits the screen, and the remaining pixels show more of the world instead of black bars, for example on the 1280×800 screen of the Steam Deck.
 - Sprites are placed on a grid or freely.
 - Sprites can have normal maps.
 - Opaque pixels use a depth buffer:
@@ -159,7 +158,7 @@ Each module is one crate of the Cargo workspace, in `crates/` (see [`rust.md`](.
 | `fresnel_platform`  | Window and devices through SDL3: keyboard, mouse, PlayStation and Xbox controllers                                                                                                                                       |                                        |
 | `fresnel_input`     | Actions and their bindings, rebinding by the player, Steam Input on top                                                                                                                                                  | `platform`, `steam`                    |
 | `fresnel_assets`    | Asset pipeline: import, loading, hot reload                                                                                                                                                                              | `jobs`                                 |
-| `fresnel_render`    | wgpu renderer: camera, pixel art and HD sprites, depth buffer, transparency pass, normal maps, dynamic lights and shadows                                                                                                | `platform`, `assets`, `ecs`, `spatial` |
+| `fresnel_render`    | wgpu renderer: camera, sprites, depth buffer, transparency pass, normal maps, dynamic lights and shadows                                                                                                                 | `platform`, `assets`, `ecs`, `spatial` |
 | `fresnel_scene`     | Scenes and reusable groups of entities, saved and loaded with the serialisation of the ECS                                                                                                                               | `ecs`, `assets`                        |
 | `fresnel_spatial`   | Spatial partition: what is near a point or inside an area                                                                                                                                                                | `ecs`                                  |
 | `fresnel_physics`   | 2.5D physics: collisions on the ground plane, height `z`                                                                                                                                                                 | `ecs`, `spatial`                       |
