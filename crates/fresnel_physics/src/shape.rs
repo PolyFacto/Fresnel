@@ -6,6 +6,8 @@
 //! radius. The Minkowski sum of two rounded rectangles is a rounded rectangle too, whose size and
 //! radius are the sums of theirs: one shape touches another when its centre enters their sum, so
 //! every pair of shapes is tested with the same two functions, a distance and a ray cast.
+//!
+//! Along the height, a body or a sensor covers a [`Span`], from the height of its position up.
 
 use fresnel_math::Vec2;
 use serde::{Deserialize, Serialize};
@@ -145,6 +147,37 @@ impl Rounded {
             }
         }
         first.filter(|hit| motion.dot(hit.normal) < 0.0)
+    }
+}
+
+/// The heights a body or a sensor covers, from `bottom` to `top`, in tiles: from minus to plus
+/// infinity for one that covers every height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Span {
+    pub(crate) bottom: f32,
+    pub(crate) top: f32,
+}
+
+impl Span {
+    /// The heights covered by something that rises `height` tiles from the height `z`.
+    pub(crate) fn new(z: f32, height: f32) -> Self {
+        if height == f32::INFINITY {
+            return Self {
+                bottom: f32::NEG_INFINITY,
+                top: f32::INFINITY,
+            };
+        }
+        // `max` gives `0.0` for NaN, so that a wrong height never spreads NaN through the physics.
+        Self {
+            bottom: z,
+            top: z + height.max(0.0),
+        }
+    }
+
+    /// Whether the two spans share heights. Two spans that only touch, such as a body standing
+    /// on another, do not.
+    pub(crate) fn overlaps(self, other: Self) -> bool {
+        self.bottom < other.top && other.bottom < self.top
     }
 }
 

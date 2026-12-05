@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_physics"
-description = "Physics of the Fresnel engine: collisions on the ground plane, between static and moving entities, and sensors."
+description = "Physics of the Fresnel engine: collisions on the ground plane, between static and moving entities, heights, gravity and jumps, and sensors."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

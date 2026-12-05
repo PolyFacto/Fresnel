@@ -1,11 +1,14 @@
 //! Tests of the physics: how the moving bodies stop and slide against static and moving bodies,
-//! what the sensors find, and that a tick gives the same result when it is replayed, whatever the
-//! size of the cells of the index and the order the ECS stores the bodies in.
+//! how they fall, land, jump and pass under one another at different heights, what the sensors
+//! find, and that a tick gives the same result when it is replayed, whatever the size of the cells
+//! of the index and the order the ECS stores the bodies in.
 
 use fresnel_ecs::{Component, Entity, Schedule, Snapshot, World};
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::{Vec2, WorldPos};
-use fresnel_physics::{Collider, Physics, Sensor, Shape, Velocity, move_bodies, update_sensors};
+use fresnel_physics::{
+    Collider, Gravity, Physics, PhysicsConfig, Sensor, Shape, Velocity, move_bodies, update_sensors,
+};
 use fresnel_spatial::{Position, SpatialConfig};
 
 /// One tenth of a tile per tick, at 60 ticks per second.
@@ -34,7 +37,7 @@ impl Sim {
 
     fn with_config(config: SpatialConfig) -> Self {
         let mut world = World::new();
-        world.insert_resource(Physics::new(config));
+        world.insert_resource(Physics::new(config, PhysicsConfig::default()));
         let mut schedule = Schedule::new();
         schedule.add_system(move_bodies).add_system(update_sensors);
         Self {
@@ -80,6 +83,56 @@ impl Sim {
             .current
             .0
             .truncate()
+    }
+
+    /// A static rectangle of `size` at `point`, rising `height` from `z`: a floor, a platform or
+    /// a bridge.
+    fn floor(&mut self, point: Vec2, size: Vec2, z: f32, height: f32) -> Entity {
+        self.world.spawn((
+            Position::new(WorldPos(point.extend(z))),
+            Collider::new(Shape::rect(size)).with_height(height),
+        ))
+    }
+
+    /// A character that gravity pulls down, at `point` and the height `z`, at `velocity` tiles
+    /// per second on the ground plane.
+    fn faller(&mut self, point: Vec2, z: f32, velocity: Vec2) -> Entity {
+        self.world.spawn((
+            Position::new(WorldPos(point.extend(z))),
+            Collider::new(character()).with_height(CHARACTER_HEIGHT),
+            Velocity(velocity),
+            Gravity::default(),
+        ))
+    }
+
+    /// The height of `entity`.
+    fn z(&self, entity: Entity) -> f32 {
+        self.world.get::<Position>(entity).unwrap().current.0.z
+    }
+
+    /// The gravity of `entity`.
+    fn gravity(&self, entity: Entity) -> Gravity {
+        *self.world.get::<Gravity>(entity).unwrap()
+    }
+
+    /// Makes `entity` jump at `speed`, and returns whether it did.
+    fn jump(&mut self, entity: Entity, speed: f32) -> bool {
+        self.world.get_mut::<Gravity>(entity).unwrap().jump(speed)
+    }
+
+    /// Every body, sorted by entity: its shape, its point, the height of its position, and how
+    /// high it rises.
+    fn bodies(&mut self) -> Vec<(Entity, Shape, Vec2, f32, f32)> {
+        let mut bodies: Vec<_> = self
+            .world
+            .query::<(Entity, &Position, &Collider)>()
+            .map(|(entity, position, collider)| {
+                let at = position.current.0;
+                (entity, collider.shape, at.truncate(), at.z, collider.height)
+            })
+            .collect();
+        bodies.sort_unstable_by_key(|&(entity, ..)| entity);
+        bodies
     }
 
     /// The sensor of `entity`.
@@ -147,6 +200,23 @@ fn gap(a: Shape, a_point: Vec2, b: Shape, b_point: Vec2) -> f32 {
 
 fn character() -> Shape {
     Shape::circle(0.5)
+}
+
+/// How high a character rises, in tiles.
+const CHARACTER_HEIGHT: f32 = 1.8;
+
+/// Whether the heights from `a_z` up by `a_height` and from `b_z` up by `b_height` overlap by
+/// more than a rounding error. Written apart from the crate, as a check of it.
+fn heights_overlap(a_z: f32, a_height: f32, b_z: f32, b_height: f32) -> bool {
+    let span = |z: f32, height: f32| {
+        if height.is_infinite() {
+            (f32::NEG_INFINITY, f32::INFINITY)
+        } else {
+            (z, z + height)
+        }
+    };
+    let ((a_bottom, a_top), (b_bottom, b_top)) = (span(a_z, a_height), span(b_z, b_height));
+    a_bottom < b_top - 1.0e-4 && b_bottom < a_top - 1.0e-4
 }
 
 /// A wall one tile thick and 20 long, along `y`.
@@ -553,15 +623,364 @@ fn a_sensor_finds_the_bodies_where_they_moved_during_the_step() {
 }
 
 #[test]
-fn the_formats_write_the_shapes_the_velocity_and_the_sensor() {
-    let collider: Collider = ron::from_str("Circle(radius: 0.5)").unwrap();
+fn the_formats_write_the_shapes_the_velocity_the_gravity_and_the_sensor() {
+    let collider: Collider = ron::from_str("(shape: Circle(radius: 0.5))").unwrap();
     assert_eq!(collider, Collider::new(Shape::circle(0.5)));
-    let collider: Collider = ron::from_str("Rect(half_size: (2.0, 0.5))").unwrap();
-    assert_eq!(collider, Collider::new(Shape::rect(Vec2::new(4.0, 1.0))));
+    let text = ron::to_string(&collider).unwrap();
+    assert_eq!(ron::from_str::<Collider>(&text).unwrap(), collider);
+    let collider: Collider =
+        ron::from_str("(shape: Rect(half_size: (2.0, 0.5)), height: 1.5)").unwrap();
+    assert_eq!(
+        collider,
+        Collider::new(Shape::rect(Vec2::new(4.0, 1.0))).with_height(1.5)
+    );
     let text = ron::to_string(&collider).unwrap();
     assert_eq!(ron::from_str::<Collider>(&text).unwrap(), collider);
     let velocity: Velocity = ron::from_str("((1.0, -2.0))").unwrap();
     assert_eq!(velocity, Velocity(Vec2::new(1.0, -2.0)));
+    let gravity: Gravity = ron::from_str("()").unwrap();
+    assert_eq!(gravity, Gravity::default());
+    let gravity: Gravity = ron::from_str("(speed: 3.0)").unwrap();
+    assert_eq!(gravity.speed, 3.0);
+    let text = ron::to_string(&gravity).unwrap();
+    assert_eq!(ron::from_str::<Gravity>(&text).unwrap(), gravity);
     let sensor: Sensor = ron::from_str("(shape: Circle(radius: 2.0))").unwrap();
     assert_eq!(sensor, Sensor::new(Shape::circle(2.0)));
+    let sensor: Sensor = ron::from_str("(shape: Circle(radius: 2.0), height: 0.5)").unwrap();
+    assert_eq!(sensor, Sensor::new(Shape::circle(2.0)).with_height(0.5));
+}
+
+#[test]
+fn a_body_falls_and_lands_on_the_floor_under_it() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(10.0), 0.0, 1.0);
+    let body = sim.faller(Vec2::ZERO, 4.0, Vec2::ZERO);
+    sim.run(1);
+    assert!(sim.z(body) < 4.0);
+    assert!(sim.gravity(body).speed < 0.0);
+    assert!(!sim.gravity(body).on_ground());
+    sim.run(60);
+    assert_eq!(sim.z(body), 1.0);
+    assert_eq!(sim.gravity(body).speed, 0.0);
+    assert!(sim.gravity(body).on_ground());
+    sim.run(60);
+    assert_eq!(sim.z(body), 1.0);
+    assert!(sim.gravity(body).on_ground());
+}
+
+#[test]
+fn bodies_land_on_floors_at_their_own_heights() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::new(-5.0, 0.0), Vec2::splat(4.0), 0.0, 0.5);
+    sim.floor(Vec2::new(5.0, 0.0), Vec2::splat(4.0), 2.0, 1.0);
+    // A floor of no thickness, as the floor of a flat sprite.
+    sim.floor(Vec2::new(0.0, 5.0), Vec2::splat(4.0), 1.5, 0.0);
+    let low = sim.faller(Vec2::new(-5.0, 0.0), 6.0, Vec2::ZERO);
+    let high = sim.faller(Vec2::new(5.0, 0.0), 6.0, Vec2::ZERO);
+    let thin = sim.faller(Vec2::new(0.0, 5.0), 6.0, Vec2::ZERO);
+    sim.run(120);
+    assert_eq!(sim.z(low), 0.5);
+    assert_eq!(sim.z(high), 3.0);
+    assert_eq!(sim.z(thin), 1.5);
+}
+
+#[test]
+fn a_fast_fall_does_not_go_through_a_thin_floor() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(4.0), 0.0, 0.0);
+    let body = sim.faller(Vec2::ZERO, 50.0, Vec2::ZERO);
+    sim.world.get_mut::<Gravity>(body).unwrap().speed = -6_000.0;
+    sim.run(1);
+    assert_eq!(sim.z(body), 0.0);
+    assert!(sim.gravity(body).on_ground());
+}
+
+#[test]
+fn a_body_jumps_and_lands_again() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(10.0), 0.0, 1.0);
+    let body = sim.faller(Vec2::ZERO, 1.0, Vec2::ZERO);
+    sim.run(1);
+    assert!(sim.gravity(body).on_ground());
+    assert!(sim.jump(body, 8.0));
+    // In the air at once: no second jump before the physics lands it.
+    assert!(!sim.jump(body, 8.0));
+    let mut peak: f32 = 0.0;
+    for _ in 0..60 {
+        sim.run(1);
+        peak = peak.max(sim.z(body));
+    }
+    // About `speed² / (2 × gravity)` above the floor.
+    assert!((peak - 2.0).abs() < 0.1, "{peak}");
+    assert_eq!(sim.z(body), 1.0);
+}
+
+#[test]
+fn a_body_cannot_jump_in_the_air() {
+    let mut sim = Sim::new();
+    let body = sim.faller(Vec2::ZERO, 10.0, Vec2::ZERO);
+    sim.run(5);
+    assert!(!sim.jump(body, 8.0));
+    assert!(sim.gravity(body).speed < 0.0);
+}
+
+#[test]
+fn a_body_stops_under_a_ceiling() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(10.0), -1.0, 1.0);
+    sim.floor(Vec2::ZERO, Vec2::splat(4.0), 2.5, 0.2);
+    let body = sim.faller(Vec2::ZERO, 0.0, Vec2::ZERO);
+    sim.run(1);
+    assert!(sim.jump(body, 20.0));
+    let mut peak: f32 = 0.0;
+    for _ in 0..120 {
+        sim.run(1);
+        peak = peak.max(sim.z(body));
+    }
+    assert!(peak <= 2.5 - CHARACTER_HEIGHT + 1.0e-4, "{peak}");
+    assert!(peak > 2.5 - CHARACTER_HEIGHT - 1.0e-4, "{peak}");
+    assert_eq!(sim.z(body), 0.0);
+}
+
+#[test]
+fn bodies_at_heights_that_do_not_overlap_do_not_collide() {
+    let mut sim = Sim::new();
+    // A bridge along `x`, from the height 2 to 2.2, over a floor.
+    sim.floor(Vec2::ZERO, Vec2::splat(20.0), -1.0, 1.0);
+    sim.floor(Vec2::ZERO, Vec2::new(20.0, 2.0), 2.0, 0.2);
+    // One walks under the bridge, across it.
+    let under = sim.faller(Vec2::new(0.0, -4.0), 0.0, Vec2::new(0.0, SPEED));
+    // One walks on the bridge, along it.
+    let over = sim.faller(Vec2::new(-4.0, 0.0), 2.2, Vec2::new(SPEED, 0.0));
+    // One too tall to go under the bridge stops against it.
+    let tall = sim.world.spawn((
+        Position::new(WorldPos::new(4.0, -4.0, 0.0)),
+        Collider::new(character()).with_height(3.0),
+        Velocity(Vec2::new(0.0, SPEED)),
+        Gravity::default(),
+    ));
+    sim.run(60);
+    assert!((sim.point(under).y - 2.0).abs() < 1.0e-4);
+    assert_eq!(sim.z(under), 0.0);
+    assert!((sim.point(over).x - 2.0).abs() < 1.0e-4);
+    assert_eq!(sim.z(over), 2.2);
+    assert!(sim.point(tall).y < -1.5 && sim.point(tall).y > -1.5 - CONTACT);
+    assert_eq!(sim.z(tall), 0.0);
+}
+
+#[test]
+fn a_body_falls_when_it_walks_off_the_edge_of_a_floor() {
+    let mut sim = Sim::new();
+    // A platform from the height 0 to 1, on a ground whose top is at 0.
+    sim.floor(Vec2::ZERO, Vec2::splat(20.0), -1.0, 1.0);
+    sim.floor(Vec2::ZERO, Vec2::splat(4.0), 0.0, 1.0);
+    let body = sim.faller(Vec2::ZERO, 1.0, Vec2::new(SPEED, 0.0));
+    // Still on the platform while its shape overlaps it.
+    sim.run(20);
+    assert_eq!(sim.z(body), 1.0);
+    sim.run(40);
+    assert!((sim.point(body).x - 6.0).abs() < 1.0e-4);
+    assert_eq!(sim.z(body), 0.0);
+    assert!(sim.gravity(body).on_ground());
+    // Walking back, it stops against the side of the platform.
+    sim.world.get_mut::<Velocity>(body).unwrap().0 = Vec2::new(-SPEED, 0.0);
+    sim.run(60);
+    assert!((sim.point(body).x - 2.5).abs() < CONTACT);
+    assert_eq!(sim.z(body), 0.0);
+}
+
+#[test]
+fn a_body_jumps_onto_a_higher_floor() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(20.0), -1.0, 1.0);
+    sim.floor(Vec2::new(4.0, 0.0), Vec2::splat(4.0), 0.0, 1.0);
+    let body = sim.faller(Vec2::ZERO, 0.0, Vec2::new(SPEED, 0.0));
+    sim.run(1);
+    assert!(sim.jump(body, 9.0));
+    sim.run(60);
+    assert_eq!(sim.z(body), 1.0);
+    assert!(sim.point(body).x > 2.5);
+}
+
+#[test]
+fn a_body_that_starts_slightly_inside_a_floor_is_pushed_up_onto_it() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(10.0), 0.0, 1.0);
+    let body = sim.faller(Vec2::ZERO, 0.9, Vec2::ZERO);
+    sim.run(1);
+    assert_eq!(sim.z(body), 1.0);
+    assert!(sim.gravity(body).on_ground());
+    assert_eq!(sim.point(body), Vec2::ZERO);
+}
+
+#[test]
+fn an_entity_without_a_collider_falls_through_floors() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(10.0), 0.0, 1.0);
+    let ghost = sim.world.spawn((
+        Position::new(WorldPos::new(0.0, 0.0, 3.0)),
+        Gravity::default(),
+    ));
+    sim.run(60);
+    assert!(sim.z(ghost) < -5.0);
+    assert!(!sim.gravity(ghost).on_ground());
+}
+
+#[test]
+fn a_falling_body_lands_on_another() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(10.0), -1.0, 1.0);
+    let crate_body = sim.world.spawn((
+        Position::new(WorldPos::new(0.0, 0.0, 5.0)),
+        Collider::new(Shape::rect(Vec2::ONE)).with_height(1.0),
+        Gravity::default(),
+    ));
+    let below = sim.faller(Vec2::ZERO, 0.0, Vec2::ZERO);
+    sim.run(120);
+    assert_eq!(sim.z(below), 0.0);
+    assert!((sim.z(crate_body) - CHARACTER_HEIGHT).abs() < 1.0e-5);
+    assert!(sim.gravity(crate_body).on_ground());
+}
+
+#[test]
+fn a_sensor_finds_the_bodies_at_its_heights_only() {
+    let mut sim = Sim::new();
+    sim.floor(Vec2::ZERO, Vec2::splat(20.0), -1.0, 1.0);
+    sim.floor(Vec2::ZERO, Vec2::new(20.0, 2.0), 2.0, 0.2);
+    // A pressure plate under the bridge, and an area that covers every height.
+    let plate = sim.world.spawn((
+        Position::new(WorldPos::ZERO),
+        Sensor::new(Shape::circle(1.0)).with_height(0.1),
+    ));
+    let area = sim.sensor(Vec2::ZERO, Shape::circle(1.0));
+    let under = sim.faller(Vec2::new(0.5, 0.0), 0.0, Vec2::ZERO);
+    let over = sim.faller(Vec2::new(-0.5, 0.0), 2.2, Vec2::ZERO);
+    sim.run(1);
+    assert_eq!(sim.sensed(plate).inside(), [under]);
+    let everything = sim.sensed(area).inside();
+    assert!(everything.contains(&under) && everything.contains(&over));
+}
+
+/// Fills the world of `sim` with a ground, `platforms` random platforms of random heights,
+/// bridges over them, and `movers` characters that gravity pulls down, dropped from above them,
+/// walking in random directions, over a square of `half` tiles each side of the origin.
+fn jumping_crowd(sim: &mut Sim, seed: u64, movers: usize, platforms: usize, half: f32) {
+    let mut random = Lcg(seed);
+    sim.floor(Vec2::ZERO, Vec2::splat(half * 4.0), -1.0, 1.0);
+    let mut placed: Vec<(Shape, Vec2)> = Vec::new();
+    while placed.len() < platforms {
+        let size = Vec2::new(random.between(1.0, 4.0), random.between(1.0, 4.0));
+        let point = Vec2::new(random.between(-half, half), random.between(-half, half));
+        if placed
+            .iter()
+            .all(|&(other, other_point)| gap(Shape::rect(size), point, other, other_point) > 0.0)
+        {
+            placed.push((Shape::rect(size), point));
+            sim.floor(point, size, 0.0, random.between(0.2, 1.5));
+        }
+    }
+    for _ in 0..platforms / 2 {
+        let point = Vec2::new(random.between(-half, half), random.between(-half, half));
+        let size = Vec2::new(random.between(4.0, 12.0), random.between(1.0, 2.0));
+        sim.floor(point, size, 3.6, 0.2);
+    }
+    while placed.len() < platforms + movers {
+        let point = Vec2::new(random.between(-half, half), random.between(-half, half));
+        let velocity = Vec2::new(random.between(-6.0, 6.0), random.between(-6.0, 6.0));
+        if placed
+            .iter()
+            .all(|&(other, other_point)| gap(character(), point, other, other_point) > 0.0)
+        {
+            placed.push((character(), point));
+            sim.faller(point, random.between(4.0, 10.0), velocity);
+        }
+    }
+}
+
+/// Makes the characters of `sim` on the ground jump, one in a few at each tick.
+fn jump_some(sim: &mut Sim, tick: usize) {
+    let mut fallers: Vec<_> = sim
+        .world
+        .query::<(Entity, &Gravity)>()
+        .map(|(entity, _)| entity)
+        .collect();
+    fallers.sort_unstable();
+    for (index, entity) in fallers.into_iter().enumerate() {
+        if (index + tick).is_multiple_of(7) {
+            sim.jump(entity, 7.0);
+        }
+    }
+}
+
+#[test]
+fn jumping_bodies_never_overlap() {
+    for seed in 0..8 {
+        let mut sim = Sim::new();
+        jumping_crowd(&mut sim, seed, 60, 12, 10.0);
+        let fallers: Vec<_> = sim
+            .world
+            .query::<(Entity, &Gravity)>()
+            .map(|(entity, _)| entity)
+            .collect();
+        // The heights the characters stood at: the ground, the platforms and the bridges.
+        let mut grounds = Vec::new();
+        for tick in 0..120 {
+            jump_some(&mut sim, tick);
+            sim.run(1);
+            for &entity in &fallers {
+                if sim.gravity(entity).on_ground() {
+                    grounds.push(sim.z(entity));
+                }
+            }
+            let bodies = sim.bodies();
+            for (i, &(a_entity, a, a_point, a_z, a_height)) in bodies.iter().enumerate() {
+                for &(b_entity, b, b_point, b_z, b_height) in bodies.iter().skip(i + 1) {
+                    // Static bodies, such as bridges, may overlap each other.
+                    let moving = fallers.contains(&a_entity) || fallers.contains(&b_entity);
+                    if !moving || !heights_overlap(a_z, a_height, b_z, b_height) {
+                        continue;
+                    }
+                    let gap = gap(a, a_point, b, b_point);
+                    assert!(
+                        gap > -1.0e-4,
+                        "seed {seed}, tick {tick}: bodies at {a_point} {a_z} and {b_point} {b_z} \
+                         overlap by {gap}"
+                    );
+                }
+            }
+        }
+        assert!(grounds.contains(&0.0), "seed {seed}");
+        assert!(grounds.iter().any(|&z| z > 0.0 && z < 3.0), "seed {seed}");
+        assert!(grounds.iter().any(|&z| z > 3.0), "seed {seed}");
+    }
+}
+
+#[test]
+fn jumps_give_the_same_result_whatever_the_cells_and_when_replayed() {
+    for seed in 0..8 {
+        let mut results = Vec::new();
+        for cell_size in [2.0, 4.0, 10_000.0] {
+            let mut sim = Sim::with_cell_size(cell_size);
+            jumping_crowd(&mut sim, seed, 60, 12, 10.0);
+            for tick in 0..30 {
+                jump_some(&mut sim, tick);
+                sim.run(1);
+            }
+            let snapshot: Snapshot = sim.world.snapshot();
+            for tick in 30..60 {
+                jump_some(&mut sim, tick);
+                sim.run(1);
+            }
+            let first = sim.bodies();
+            sim.world.restore(&snapshot);
+            for tick in 30..60 {
+                jump_some(&mut sim, tick);
+                sim.run(1);
+            }
+            assert_eq!(sim.bodies(), first, "seed {seed}");
+            results.push(first);
+        }
+        assert_eq!(results[0], results[1], "seed {seed}");
+        assert_eq!(results[0], results[2], "seed {seed}");
+    }
 }
