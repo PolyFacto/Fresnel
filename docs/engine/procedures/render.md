@@ -103,9 +103,11 @@ The sprites are drawn in two passes:
 | Opaque       | Those of alpha 255, after the filtering                                        | Grouped by image        | Written: it puts the pixels in front of each other |
 | Transparency | Those of an alpha between 0 and 255, such as the filtered edges of the sprites | Back to front, by depth | Read only: an opaque pixel in front hides them     |
 
-A pixel of alpha 0 is drawn by neither. A semi-transparent pixel is blended over what is behind it: the opaque pixels, then the semi-transparent pixels of the sprites behind it. Each frame maps the depths of its sprites to the range of the depth buffer, so the buffer keeps its precision whatever the size of the world.
+A pixel of alpha 0 is drawn by neither. A semi-transparent pixel is blended over what is behind it: the opaque pixels, then the semi-transparent pixels of the sprites behind it.
 
-The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image are drawn by one draw call. The sprites of equal depth are grouped by image, so that they share batches: of two pixels of equal depth, the one in front depends on the order in which their images were first loaded, not on the order of the entities.
+The depth buffer holds the order of the sprites, not their distance to the camera. Each frame sorts its sprites from the back to the front, by depth, then by image, then by entity, and gives each sprite its rank in that order as its depth in the buffer. No two sprites share a depth in the buffer, up to 2^24 sprites per frame (about 16 million), and both passes put them in the same order. A sprite whose world position is not finite only goes to the back or to the front of the frame, without changing the order of the others. The per-pixel depths and the screen-space shadows (see [`overview.md`](../design/overview.md)) will need a depth that measures a distance instead.
+
+The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image are drawn by one draw call. The sprites of equal depth are grouped by image, so that they share batches: of two sprites of equal depth, the one whose image was first loaded later is in front, in both passes; of two sprites of equal depth and image, the order of their `Entity` handles decides.
 
 ## 9. Choose the GPU
 
