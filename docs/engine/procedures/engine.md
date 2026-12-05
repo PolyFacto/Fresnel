@@ -4,7 +4,7 @@ This document describes how a game uses the engine, through the `fresnel_engine`
 
 ## 1. Depend on the engine
 
-A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::assets`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
+A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::assets`, `::spatial`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
 
 ```rust
 use fresnel_engine::prelude::*;
@@ -25,13 +25,14 @@ App::new(AppConfig::new("my_game", env!("CARGO_PKG_VERSION"), projection))
 
 `AppConfig::new` takes the name of the game, its version and the isometric projection of its art. It holds the settings of each module the app starts, which the game can change before `run`:
 
-| Field    | Settings                                      | Default                                              |
-|----------|-----------------------------------------------|------------------------------------------------------|
-| `log`    | The log file (see [`log.md`](log.md))         | `logs/<name>.log`, relative to the working folder    |
-| `jobs`   | The job system (see [`jobs.md`](jobs.md))     | One worker per logical core but one                  |
-| `window` | The window (see [`platform.md`](platform.md)) | Titled with the name, 1280×720, resizable            |
-| `render` | The renderer (see [`render.md`](render.md))   | The projection, 1920×1080 of reference, black, vsync |
-| `assets` | The assets (see [`assets.md`](assets.md))     | Read from `assets/`, relative to the working folder  |
+| Field     | Settings                                           | Default                                              |
+|-----------|----------------------------------------------------|------------------------------------------------------|
+| `log`     | The log file (see [`log.md`](log.md))              | `logs/<name>.log`, relative to the working folder    |
+| `jobs`    | The job system (see [`jobs.md`](jobs.md))          | One worker per logical core but one                  |
+| `window`  | The window (see [`platform.md`](platform.md))      | Titled with the name, 1280×720, resizable            |
+| `render`  | The renderer (see [`render.md`](render.md))        | The projection, 1920×1080 of reference, black, vsync |
+| `assets`  | The assets (see [`assets.md`](assets.md))          | Read from `assets/`, relative to the working folder  |
+| `spatial` | The spatial index (see [`spatial.md`](spatial.md)) | Cells of 4 tiles                                     |
 
 `run` starts the logs, the jobs, the window, the renderer and the assets, in this order. It returns an `AppError` if one of them cannot start, and writes it to the log file once the logs are started, and panics if a step of the setup or a system panics.
 
@@ -62,13 +63,14 @@ The systems of the game run in two schedules (see [`ecs.md`](ecs.md)):
 | `add_tick_system`  | Tick     | `TICK_RATE_HZ` (60) times per second       | `actions.tick()`       |
 | `add_frame_system` | Frame    | Once per frame, whatever the screen's rate | `actions.frame()`      |
 
-The engine keeps three resources in the world, which the systems read:
+The engine keeps four resources in the world, which the systems read:
 
-| Resource  | Use                                                                                                     |
-|-----------|---------------------------------------------------------------------------------------------------------|
-| `Actions` | The state of the actions for the tick and for the frame, and the input, to rebind them while running    |
-| `Time`    | The time elapsed since the previous frame, `delta`, and how far the frame is between two ticks, `alpha` |
-| `Exit`    | Whether a system asked to exit (see section 7)                                                          |
+| Resource       | Use                                                                                                     |
+|----------------|---------------------------------------------------------------------------------------------------------|
+| `Actions`      | The state of the actions for the tick and for the frame, and the input, to rebind them while running    |
+| `Time`         | The time elapsed since the previous frame, `delta`, and how far the frame is between two ticks, `alpha` |
+| `Exit`         | Whether a system asked to exit (see section 7)                                                          |
+| `SpatialIndex` | The entities near a point or inside an area (see [`spatial.md`](spatial.md))                            |
 
 ```rust
 fn move_player(mut players: Query<(&mut Position, &Player)>, actions: Res<Actions>, controls: Res<Controls>) {
@@ -83,7 +85,7 @@ The game loop updates the input and samples it before each tick (see [`input.md`
 
 ## 5. Move entities between two ticks
 
-The simulation runs at 60 ticks per second, and the screen at its own rate. A sprite moved by the ticks alone would stutter: some frames would see no tick, others two. The `Position` component smooths it out:
+The simulation runs at 60 ticks per second, and the screen at its own rate. A sprite moved by the ticks alone would stutter: some frames would see no tick, others two. The `Position` component, defined in `fresnel_spatial` and re-exported by the engine (see [`spatial.md`](spatial.md)), smooths it out:
 
 - the systems of the tick schedule move `position.current`;
 - before each tick, the game loop keeps the current position as the previous one;
@@ -99,8 +101,8 @@ Each frame, the game loop:
 
 1. reads the events of the window, and updates the assets (see [`assets.md`](assets.md));
 2. updates the actions;
-3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions;
-4. runs the frame schedule once, after updating `Time` and placing the sprites of the entities that have a `Position`;
+3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions, and starting with the rebuild of the `SpatialIndex`;
+4. runs the frame schedule once, after updating `Time`, starting with the rebuild of the `SpatialIndex` and the placement of the sprites of the entities that have a `Position`;
 5. draws the world (see [`render.md`](render.md)).
 
 The time that does not make a whole tick waits for the next frames, so that the simulation runs 60 ticks per second over time. A frame adds at most 250 ms to the simulation, 15 ticks: after a longer one, such as a pause in a debugger, the game slows down instead of running many ticks to catch up, which would make the next frame longer still.
@@ -129,7 +131,7 @@ When profiling is enabled (see [`profile.md`](profile.md)), each frame of the ga
 cargo test -p fresnel_engine
 ```
 
-The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, and quitting.
+The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, and quitting.
 
 ## 10. Run the demos
 
