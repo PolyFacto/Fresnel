@@ -73,3 +73,4 @@ The procedures of the engine, in `docs/engine/procedures/`:
 | [`jobs.md`](docs/engine/procedures/jobs.md)                 | Running work in parallel from engine code              |
 | [`ecs.md`](docs/engine/procedures/ecs.md)                   | Using the ECS: entities, systems, snapshots, formats   |
 | [`platform.md`](docs/engine/procedures/platform.md)         | Opening a window, reading devices, building SDL3       |
+| [`input.md`](docs/engine/procedures/input.md)               | Declaring, binding or reading the actions of a game    |

@@ -10,6 +10,13 @@ use sdl3::joystick::JoystickId;
 pub struct GamepadId(u32);
 
 impl GamepadId {
+    /// An identifier made from its raw value, to build events without a device: in tests, for
+    /// example. A gamepad plugged in gets its identifier from the platform.
+    #[must_use]
+    pub const fn from_raw(raw: u32) -> Self {
+        Self(raw)
+    }
+
     /// The identifier of a joystick of SDL.
     pub(crate) fn from_sdl(id: JoystickId) -> Self {
         Self(id.into())

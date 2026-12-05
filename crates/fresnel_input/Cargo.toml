@@ -1,0 +1,15 @@
+[package]
+name = "fresnel_input"
+description = "Actions of the Fresnel engine, bound to keys, mouse buttons and gamepads."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fresnel_math = { path = "../fresnel_math" }
+fresnel_platform = { path = "../fresnel_platform" }
+fresnel_profile = { path = "../fresnel_profile" }
+
+[lints]
+workspace = true

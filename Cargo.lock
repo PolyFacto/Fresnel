@@ -82,6 +82,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fresnel_input"
+version = "0.1.0"
+dependencies = [
+ "fresnel_math",
+ "fresnel_platform",
+ "fresnel_profile",
+]
+
+[[package]]
 name = "fresnel_jobs"
 version = "0.1.0"
 dependencies = [
