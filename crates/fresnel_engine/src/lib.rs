@@ -7,19 +7,22 @@
 //! 2. it updates the [`Actions`] of the player;
 //! 3. it runs the tick schedule as many times as the elapsed time requires,
 //!    [`TICK_RATE_HZ`](ecs::TICK_RATE_HZ) times per second: the simulation;
-//! 4. it runs the frame schedule once: the presentation;
+//! 4. it runs the frame schedule once: the presentation, which ends with the animation of the
+//!    sprites;
 //! 5. it draws the world.
 //!
 //! The simulation moves the [`Position`] of the entities one tick at a time; each frame draws
 //! their sprites between the last two ticks, so that they move smoothly at any frame rate. The
 //! [`SpatialIndex`] finds the entities near a point or inside an area: the game loop rebuilds it
-//! from their positions at the start of each tick and of each frame.
+//! from their positions at the start of each tick and of each frame. The [`Assets`](assets::Assets)
+//! are a resource of the world, which the systems read and load from.
 //!
 //! The modules of the engine are re-exported under their own names: [`ecs`], [`input`],
 //! [`render`], and so on. The [`prelude`] holds what most games use.
 //!
 //! How to make a game with the engine is described in `docs/engine/procedures/engine.md`.
 
+mod animation;
 mod app;
 mod game_loop;
 mod interpolation;
@@ -32,6 +35,7 @@ pub use crate::app::{
 pub use crate::resources::{Actions, Exit, Time};
 pub use fresnel_spatial::{Position, SpatialIndex};
 
+pub use fresnel_anim as anim;
 pub use fresnel_assets as assets;
 pub use fresnel_ecs as ecs;
 pub use fresnel_input as input;
@@ -45,7 +49,8 @@ pub use fresnel_spatial as spatial;
 
 /// What most games use, to import at once with `use fresnel_engine::prelude::*`.
 pub mod prelude {
-    pub use crate::assets::{Handle, Image};
+    pub use crate::anim::{Animation, Animator};
+    pub use crate::assets::{Assets, Handle, Image};
     pub use crate::ecs::{
         Component, Entity, Query, Res, ResMut, Resource, SnapshotMode, TICK_DURATION, World,
     };
@@ -54,7 +59,7 @@ pub mod prelude {
     };
     pub use crate::math::{IsoProjection, Vec2, Vec3, WorldPos};
     pub use crate::platform::{GamepadAxis, GamepadButton, Key, MouseButton};
-    pub use crate::render::{Camera, Orientation, Placement, Sprite};
+    pub use crate::render::{Camera, Orientation, Placement, Region, Sprite};
     pub use crate::spatial::GroundRect;
     pub use crate::{Actions, App, AppConfig, Exit, Position, Setup, SpatialIndex, Time};
 }

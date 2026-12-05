@@ -4,6 +4,10 @@
 // puts in front of each other (`opaque`). The transparency pass then draws their
 // semi-transparent pixels, back to front, blended over what is behind them (`transparent`).
 //
+// A sprite draws a region of its image, the whole image by default. The filtering reads the
+// neighbours of each pixel: it is kept inside the region, so that the frames around it in a
+// sprite sheet do not bleed into it (`texture_coordinates`).
+//
 // Each pixel of a sprite has its own depth, which varies only along the height of the screen,
 // linearly: the depth of a flat sprite grows downwards, the one of an upright sprite upwards
 // (`Orientation` in `sprite.rs`). It is computed at the corners of the quad and interpolated,
@@ -30,6 +34,9 @@ struct Instance {
     // camera: the depth of the top edge of the image, then how much it grows from one reference
     // pixel to the one below it.
     @location(2) depth: vec2<f32>,
+    // The region of the image drawn, in texture coordinates: its top left corner, then its bottom
+    // right corner.
+    @location(3) uv: vec4<f32>,
 }
 
 struct VertexOutput {
@@ -37,6 +44,8 @@ struct VertexOutput {
     @location(0) uv: vec2<f32>,
     // The depth of the pixel, in tiles from the depth of the camera.
     @location(1) depth: f32,
+    // The region of the image drawn, the same for every pixel of the sprite.
+    @location(2) @interpolate(flat) region: vec4<f32>,
 }
 
 struct FragmentOutput {
@@ -44,7 +53,8 @@ struct FragmentOutput {
     @builtin(frag_depth) depth: f32,
 }
 
-// Added before rounding down, to round to the nearest whole pixel.
+// Half of a pixel: added before rounding down, to round to the nearest whole pixel, and the
+// distance from the edge of a texel to its centre.
 const HALF_PIXEL: f32 = 0.5;
 // The clip space position of the top left corner of the target.
 const CLIP_TOP_LEFT: vec2<f32> = vec2<f32>(-1.0, 1.0);
@@ -78,7 +88,8 @@ fn vertex(@builtin(vertex_index) index: u32, instance: Instance) -> VertexOutput
     let below_top = corner.y * instance.size.y + (top_left.y - exact_top_left.y) / view.scale;
     var out: VertexOutput;
     out.position = vec4<f32>(pixel * view.clip_per_px + CLIP_TOP_LEFT, 0.0, 1.0);
-    out.uv = corner;
+    out.uv = mix(instance.uv.xy, instance.uv.zw, corner);
+    out.region = instance.uv;
     out.depth = instance.depth.x + instance.depth.y * below_top;
     return out;
 }
@@ -92,10 +103,18 @@ fn buffer_depth(depth: f32) -> f32 {
     return 0.5 + 0.5 * spread / (1.0 + abs(spread));
 }
 
+// The texture coordinates of the pixel, kept half a texel inside the region: the filtering mixes
+// a texel with its neighbours only up to the centre of the texels on the edge of the region, so
+// it never reads a texel out of the region. For a whole image, the sampler clamps the same way.
+fn texture_coordinates(in: VertexOutput) -> vec2<f32> {
+    let half_texel = HALF_PIXEL / vec2<f32>(textureDimensions(image));
+    return clamp(in.uv, in.region.xy + half_texel, in.region.zw - half_texel);
+}
+
 // The opaque pass: draws the opaque pixels only.
 @fragment
 fn opaque(in: VertexOutput) -> FragmentOutput {
-    let color = textureSample(image, image_sampler, in.uv);
+    let color = textureSample(image, image_sampler, texture_coordinates(in));
     if color.a < OPAQUE_ALPHA {
         discard;
     }
@@ -106,7 +125,7 @@ fn opaque(in: VertexOutput) -> FragmentOutput {
 // already.
 @fragment
 fn transparent(in: VertexOutput) -> FragmentOutput {
-    let color = textureSample(image, image_sampler, in.uv);
+    let color = textureSample(image, image_sampler, texture_coordinates(in));
     if color.a >= OPAQUE_ALPHA || color.a < VISIBLE_ALPHA {
         discard;
     }

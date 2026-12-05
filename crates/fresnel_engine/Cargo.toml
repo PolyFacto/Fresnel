@@ -7,7 +7,10 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Loads the images of the sprites, and updates them once per frame.
+# Plays the animations of the sprites, once per frame.
+fresnel_anim = { path = "../fresnel_anim" }
+# Loads the images of the sprites and the animations, updates them once per frame, and keeps
+# them in the world for the systems.
 fresnel_assets = { path = "../fresnel_assets" }
 # Holds the state of the game, and runs its tick and frame schedules.
 fresnel_ecs = { path = "../fresnel_ecs" }
@@ -27,6 +30,12 @@ fresnel_profile = { path = "../fresnel_profile" }
 fresnel_render = { path = "../fresnel_render" }
 # The positions of the entities, and the index that finds what is near them.
 fresnel_spatial = { path = "../fresnel_spatial" }
+
+[dev-dependencies]
+# The sprite sheet of the test of the animations, written as a PNG file.
+png = "0.18.1"
+# The folder of assets of the test of the animations.
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

@@ -6,7 +6,7 @@ use fresnel_ecs::World;
 use fresnel_math::{IsoProjection, Vec2, WorldPos};
 
 use crate::test_support::{Gpu, TestAssets};
-use crate::{Camera, Orientation, Placement, RenderConfig, Sprite};
+use crate::{Camera, Orientation, Placement, Region, RenderConfig, Sprite};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
@@ -348,6 +348,82 @@ fn sprites_are_filtered() {
     assert_eq!(pixels.at(39, 16), BLUE);
     let [red, _, blue, _] = pixels.at(31, 16);
     assert!(red > 0 && blue > 0, "the middle mixes red and blue");
+}
+
+/// Writes a sprite sheet of two frames of 4×4 pixels side by side, red on the left and blue on
+/// the right, and loads it.
+fn red_blue_sheet(assets: &mut TestAssets) -> Handle<Image> {
+    let row = [[RED; 4], [BLUE; 4]].concat();
+    assets.write_pixels("sheet.png", 8, 4, &row.repeat(4).concat());
+    assets.load("sheet.png")
+}
+
+#[test]
+fn region_draws_its_part_of_the_image() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    let sheet = red_blue_sheet(&mut assets);
+    let mut pass = gpu.sprite_pass(config());
+
+    // Each frame is drawn as a 4×4 sprite, centred on the camera, as a whole 4×4 image is.
+    for (x, color) in [(0, RED), (4, BLUE)] {
+        let mut world = world(WorldPos::ZERO);
+        world.spawn(Sprite::new(sheet, WorldPos::ZERO).with_region(Region::new(x, 0, 4, 4)));
+        let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+        assert_eq!(
+            pixels.row(14, 29..35),
+            [BACKGROUND, color, color, color, color, BACKGROUND]
+        );
+        assert_eq!(pixels.at(30, 13), BACKGROUND);
+        assert_eq!(pixels.at(33, 17), color);
+        assert_eq!(pixels.at(33, 18), BACKGROUND);
+    }
+}
+
+#[test]
+fn neighbouring_frames_do_not_bleed_into_a_region() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    let sheet = red_blue_sheet(&mut assets);
+    let mut pass = gpu.sprite_pass(config());
+
+    // A screen 1.5 times the reference resolution, and a scale that is not a whole number: the
+    // filtering mixes the texels of each frame with their neighbours.
+    let target = (96, 48);
+    for (x, color, other) in [(0, RED, BLUE), (4, BLUE, RED)] {
+        let mut world = world(WorldPos::ZERO);
+        world.spawn(
+            Sprite::new(sheet, WorldPos::ZERO)
+                .with_region(Region::new(x, 0, 4, 4))
+                .with_scale(2.5),
+        );
+        let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, target);
+        let mut drawn = 0;
+        for y in 0..target.1 {
+            for pixel in pixels.row(y, 0..target.0) {
+                assert!(
+                    pixel == color || pixel == BACKGROUND,
+                    "{pixel:?} mixes the frame of {other:?} into the one of {color:?}"
+                );
+                drawn += usize::from(pixel == color);
+            }
+        }
+        // 10×10 reference pixels, 15×15 pixels of the target.
+        assert_eq!(drawn, 15 * 15);
+    }
+}
+
+#[test]
+fn region_out_of_the_image_is_not_drawn() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    let sheet = red_blue_sheet(&mut assets);
+    let mut pass = gpu.sprite_pass(config());
+
+    let mut world = world(WorldPos::ZERO);
+    world.spawn(Sprite::new(sheet, WorldPos::ZERO).with_region(Region::new(6, 0, 4, 4)));
+    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    assert_eq!(pixels.at(32, 16), BACKGROUND);
 }
 
 #[test]

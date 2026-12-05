@@ -15,6 +15,8 @@ let mut assets = fresnel_assets::Assets::new(Arc::clone(&jobs), AssetConfig::new
 
 Dropping the `Assets` cancels the loads that have not started yet, waits for the others, and stops its thread.
 
+`Assets` is a resource of the ECS (see [`ecs.md`](ecs.md)). The game loop of `fresnel_engine` keeps it in the world once the setup of the game is done: the systems read assets with `Res<Assets>`, and load more with `ResMut<Assets>` (see [`engine.md`](engine.md)). Snapshots leave it out.
+
 ## 2. Load assets
 
 `assets.load::<T>(path)` returns a `Handle<T>` right away, and the file is loaded in the background. The path is relative to the root folder, with `/` between the folders. It is not checked: an absolute path, or one that goes up with `..`, reaches out of the root folder.

@@ -406,9 +406,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "fresnel_anim"
+version = "0.2.0"
+dependencies = [
+ "fresnel_assets",
+ "fresnel_ecs",
+ "fresnel_jobs",
+ "fresnel_math",
+ "fresnel_profile",
+ "fresnel_render",
+ "png",
+ "ron",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "fresnel_assets"
 version = "0.2.0"
 dependencies = [
+ "fresnel_ecs",
  "fresnel_jobs",
  "fresnel_log",
  "fresnel_profile",
@@ -434,6 +451,7 @@ dependencies = [
 name = "fresnel_engine"
 version = "0.2.0"
 dependencies = [
+ "fresnel_anim",
  "fresnel_assets",
  "fresnel_ecs",
  "fresnel_input",
@@ -444,6 +462,8 @@ dependencies = [
  "fresnel_profile",
  "fresnel_render",
  "fresnel_spatial",
+ "png",
+ "tempfile",
 ]
 
 [[package]]

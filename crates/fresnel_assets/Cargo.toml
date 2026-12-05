@@ -12,6 +12,8 @@ publish.workspace = true
 hot_reload = ["dep:notify-debouncer-full"]
 
 [dependencies]
+# The assets are a resource of the world, which the systems read and load from.
+fresnel_ecs = { path = "../fresnel_ecs" }
 # Decodes the assets in parallel.
 fresnel_jobs = { path = "../fresnel_jobs" }
 # Logs the assets that fail to load.

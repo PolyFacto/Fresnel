@@ -122,7 +122,7 @@ mod tests {
 
     use super::*;
     use crate::Position;
-    use crate::app::engine_schedules;
+    use crate::app::{add_engine_frame_end, engine_schedules};
     use crate::interpolation::interpolate_sprites;
 
     /// What the systems of the tests saw.
@@ -297,6 +297,102 @@ mod tests {
             world.get::<Sprite>(tile).unwrap().placement,
             Placement::grid(4, 4, 0)
         );
+    }
+
+    /// The animation a frame system of the test switches the animators to, once it is set.
+    struct SwitchTo(Option<fresnel_assets::Handle<fresnel_anim::Animation>>);
+    impl Resource for SwitchTo {}
+
+    fn switch_animation(
+        mut animators: fresnel_ecs::Query<&mut fresnel_anim::Animator>,
+        switch: Res<SwitchTo>,
+    ) {
+        if let Some(animation) = switch.0 {
+            for animator in &mut animators {
+                animator.play(animation);
+            }
+        }
+    }
+
+    /// Writes a transparent PNG image of `width` by `height` pixels to `path`.
+    fn write_png(path: &std::path::Path, width: u32, height: u32) {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let pixels = vec![0; (width * height * 4) as usize];
+            writer.write_image_data(&pixels).unwrap();
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn the_frame_schedule_animates_the_sprites_after_the_systems_of_the_game() {
+        use fresnel_anim::{Animation, AnimationLoader, Animator};
+        use fresnel_assets::LoadState;
+        use fresnel_render::Region;
+
+        let jobs = jobs();
+        let folder = tempfile::tempdir().unwrap();
+        write_png(&folder.path().join("sheet.png"), 16, 8);
+        for (name, row, mode) in [("walk.anim", 0, "Loop"), ("jump.anim", 1, "Once")] {
+            // Both animations read the same sheet: `walk` has 1 direction, its first row, and
+            // `jump` 2 directions, its two rows.
+            let text = format!(
+                "(sheet: \"sheet.png\", frame_size: (4, 4), directions: {directions}, \
+                 frames: 4, frame_duration_ms: 100, mode: {mode})",
+                directions = row + 1
+            );
+            std::fs::write(folder.path().join(name), text).unwrap();
+        }
+        let mut assets = Assets::new(
+            Arc::new(JobSystem::new(JobConfig::default()).unwrap()),
+            AssetConfig::new(folder.path()),
+        )
+        .unwrap();
+        assets.register_loader(AnimationLoader);
+        let walk = assets.load::<Animation>("walk.anim");
+        let jump = assets.load::<Animation>("jump.anim");
+        let sheet = assets.load::<Image>("sheet.png");
+        let start = std::time::Instant::now();
+        while [walk, jump]
+            .iter()
+            .any(|&animation| assets.state(animation) == LoadState::Loading)
+            || assets.state(sheet) == LoadState::Loading
+        {
+            assert!(start.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            assets.update();
+        }
+        let standing = assets.load::<Image>("standing.png");
+
+        let mut world = World::new();
+        world.insert_resource(assets);
+        world.insert_resource(SwitchTo(None));
+        // Facing -x: the row 0 of `walk`, the row 1 of `jump`.
+        let hero = world.spawn((
+            Animator::new(walk).with_facing(Vec2::NEG_X),
+            Sprite::new(standing, WorldPos::ZERO),
+        ));
+        let mut frame = Schedule::new();
+        frame.add_system(switch_animation);
+        add_engine_frame_end(&mut frame);
+        let mut game = GameLoop::new(world, Input::new(), Schedule::new(), frame);
+
+        let delta = std::time::Duration::from_millis(150);
+        game.run_frame(&[], delta, &jobs);
+        let sprite = *game.world_mut().get::<Sprite>(hero).unwrap();
+        assert_eq!(sprite.image, sheet);
+        assert_eq!(sprite.region, Some(Region::new(4, 0, 4, 4)));
+
+        // A switch made by a system of the game shows in the same frame: the new animation
+        // starts, then advances by the time of the frame, to its frame 1.
+        game.world_mut().resource_mut::<SwitchTo>().unwrap().0 = Some(jump);
+        game.run_frame(&[], delta, &jobs);
+        let sprite = *game.world_mut().get::<Sprite>(hero).unwrap();
+        assert_eq!(sprite.region, Some(Region::new(4, 4, 4, 4)));
     }
 
     #[test]
