@@ -620,6 +620,7 @@ dependencies = [
  "fresnel_platform",
  "fresnel_profile",
  "fresnel_render",
+ "fresnel_scene",
  "fresnel_spatial",
  "png",
  "tempfile",

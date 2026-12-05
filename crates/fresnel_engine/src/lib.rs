@@ -3,7 +3,8 @@
 //! A game depends on this crate only. An [`App`] opens the window, runs the setup of the game,
 //! then the game loop, frame after frame:
 //!
-//! 1. it reads the events of the window and updates the assets;
+//! 1. it reads the events of the window, updates the assets, and spawns the [`Scenes`](scene::Scenes)
+//!    whose files are loaded;
 //! 2. it updates the [`Actions`] of the player, and starts the frame of the
 //!    [`DebugDraw`](debug::DebugDraw), which forgets the lines of the previous one;
 //! 3. it runs the tick schedule as many times as the elapsed time requires,
@@ -20,11 +21,13 @@
 //! [`SpatialIndex`] finds the entities near a point or inside an area: the game loop rebuilds it
 //! from their positions at the start of each tick and of each frame. At the end of each tick,
 //! the [`physics`] moves the bodies by their velocity and their gravity, stops them against each
-//! other, lands them on the bodies under them, and fills the sensors. The [`Assets`](assets::Assets)
-//! are a resource of the world, which the systems read and load from, and so is the
-//! [`Audio`](audio::Audio), which the systems of the frame schedule play sounds from, and the
-//! [`DebugDraw`](debug::DebugDraw), which they draw lines in the world with, shown and hidden by
-//! `F1` in the development builds, and left out of the release builds.
+//! other, lands them on the bodies under them, and fills the sensors.
+//!
+//! The [`Assets`](assets::Assets) are a resource of the world, which the systems read and load
+//! from, and so are the [`Scenes`](scene::Scenes), which spawn the levels of the game from their
+//! files, the [`Audio`](audio::Audio), which the systems of the frame schedule play sounds from,
+//! and the [`DebugDraw`](debug::DebugDraw), which they draw lines in the world with, shown and
+//! hidden by `F1` in the development builds, and left out of the release builds.
 //!
 //! The modules of the engine are re-exported under their own names: [`ecs`], [`input`],
 //! [`render`], and so on. The [`prelude`] holds what most games use.
@@ -36,6 +39,7 @@ mod app;
 mod game_loop;
 mod interpolation;
 mod resources;
+mod scenes;
 mod shapes;
 mod sound;
 mod step;
@@ -59,6 +63,7 @@ pub use fresnel_physics as physics;
 pub use fresnel_platform as platform;
 pub use fresnel_profile as profile;
 pub use fresnel_render as render;
+pub use fresnel_scene as scene;
 pub use fresnel_spatial as spatial;
 
 /// What most games use, to import at once with `use fresnel_engine::prelude::*`.
@@ -68,7 +73,8 @@ pub mod prelude {
     pub use crate::audio::{Audio, Group, PlaySound, Sound, SoundId, StreamedSound};
     pub use crate::debug::DebugDraw;
     pub use crate::ecs::{
-        Component, Entity, Query, Res, ResMut, Resource, SnapshotMode, TICK_DURATION, World,
+        Component, Entity, Query, Res, ResMut, Resource, SerialiseMode, SnapshotMode,
+        TICK_DURATION, World,
     };
     pub use crate::input::{
         Axis2dAction, Axis2dBinding, AxisAction, AxisBinding, ButtonAction, ButtonBinding, Stick,
@@ -77,6 +83,7 @@ pub mod prelude {
     pub use crate::physics::{Collider, Gravity, Sensor, Shape, Velocity};
     pub use crate::platform::{GamepadAxis, GamepadButton, Key, MouseButton};
     pub use crate::render::{Camera, Orientation, Placement, Region, Sprite};
+    pub use crate::scene::{Scene, SceneId, SceneState, Scenes};
     pub use crate::spatial::GroundRect;
     pub use crate::{Actions, App, AppConfig, Exit, Position, Setup, SpatialIndex, Time};
 }
