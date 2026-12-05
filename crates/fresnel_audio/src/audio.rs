@@ -199,7 +199,7 @@ impl Audio {
     ///
     /// # Panics
     ///
-    /// Panics if the mixer holds as many groups as it can, over a hundred.
+    /// Panics if the mixer holds as many groups as it can: 127.
     pub fn add_group(&mut self, name: &str) -> Group {
         if let Some(group) = self.group(name) {
             return group;

@@ -4,7 +4,7 @@ This document describes how a game uses the engine, through the `fresnel_engine`
 
 ## 1. Depend on the engine
 
-A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::anim`, `::assets`, `::spatial`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
+A game depends on `fresnel_engine` only. It re-exports each module of the engine under its own name, `fresnel_engine::ecs`, `::input`, `::render`, `::anim`, `::audio`, `::assets`, `::spatial`, `::math`, `::platform`, `::jobs`, `::log` and `::profile`, whose procedures describe their API (see [`CLAUDE.md`](../../../CLAUDE.md)). The prelude holds what most games use:
 
 ```rust
 use fresnel_engine::prelude::*;
@@ -33,12 +33,13 @@ App::new(AppConfig::new("my_game", env!("CARGO_PKG_VERSION"), projection))
 | `render`  | The renderer (see [`render.md`](render.md))        | The projection, 1920×1080 of reference, black, vsync |
 | `assets`  | The assets (see [`assets.md`](assets.md))          | Read from `assets/`, relative to the working folder  |
 | `spatial` | The spatial index (see [`spatial.md`](spatial.md)) | Cells of 4 tiles                                     |
+| `audio`   | The audio (see [`audio.md`](audio.md))             | The default audio device                             |
 
-`run` starts the logs, the jobs, the window, the renderer and the assets, in this order. It returns an `AppError` if one of them cannot start, and writes it to the log file once the logs are started, and panics if a step of the setup or a system panics.
+`run` starts the logs, the jobs, the window, the renderer, the assets and the audio, in this order. It returns an `AppError` if one of them cannot start, and writes it to the log file once the logs are started, and panics if a step of the setup or a system panics.
 
 ## 3. Set up the world
 
-Each step given to `setup` runs once, in order, before the first frame. It gets a `Setup`, which gives the world, the assets and the input:
+Each step given to `setup` runs once, in order, before the first frame. It gets a `Setup`, which gives the world, the assets, the input and the audio:
 
 ```rust
 fn set_up(setup: &mut Setup<'_>) {
@@ -54,7 +55,7 @@ fn set_up(setup: &mut Setup<'_>) {
 
 The actions are declared and bound as described in [`input.md`](input.md). The game keeps their handles in a resource of its own, here `Controls`, for its systems to read.
 
-The app registers the loader of the animation files before the setup (see [`anim.md`](anim.md)). Once the setup is done, it moves the assets into the world, where the systems find them as the `Assets` resource: the world given to the setup does not hold them yet.
+The app registers the loaders of the animation files (see [`anim.md`](anim.md)) and of the sounds (see [`audio.md`](audio.md)) before the setup. Once the setup is done, it moves the assets and the audio into the world, where the systems find them as the `Assets` and the `Audio` resources: the world given to the setup does not hold them yet. The setup creates the groups of sounds, sets the listener and starts the music with `setup.audio`.
 
 ## 4. Add systems
 
@@ -65,7 +66,7 @@ The systems of the game run in two schedules (see [`ecs.md`](ecs.md)):
 | `add_tick_system`  | Tick     | `TICK_RATE_HZ` (60) times per second       | `actions.tick()`       |
 | `add_frame_system` | Frame    | Once per frame, whatever the screen's rate | `actions.frame()`      |
 
-The engine keeps five resources in the world, which the systems read:
+The engine keeps six resources in the world, which the systems read:
 
 | Resource       | Use                                                                                                     |
 |----------------|---------------------------------------------------------------------------------------------------------|
@@ -74,6 +75,7 @@ The engine keeps five resources in the world, which the systems read:
 | `Exit`         | Whether a system asked to exit (see section 7)                                                          |
 | `SpatialIndex` | The entities near a point or inside an area (see [`spatial.md`](spatial.md))                            |
 | `Assets`       | The assets: `Res<Assets>` reads them, `ResMut<Assets>` loads more (see [`assets.md`](assets.md))        |
+| `Audio`        | The audio: `ResMut<Audio>` plays sounds, from the frame schedule only (see [`audio.md`](audio.md))      |
 
 ```rust
 fn move_player(mut players: Query<(&mut Position, &Player)>, actions: Res<Actions>, controls: Res<Controls>) {
@@ -106,7 +108,8 @@ Each frame, the game loop:
 2. updates the actions;
 3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions, and starting with the rebuild of the `SpatialIndex`;
 4. runs the frame schedule once, after updating `Time`, starting with the rebuild of the `SpatialIndex` and the placement of the sprites of the entities that have a `Position`, and ending with the animation of the sprites of the entities that have an `Animator` (see [`anim.md`](anim.md)), after the systems of the game;
-5. draws the world (see [`render.md`](render.md)).
+5. updates the audio: starts the sounds played by the systems, and moves the listener and the sounds that follow entities (see [`audio.md`](audio.md));
+6. draws the world (see [`render.md`](render.md)).
 
 The time that does not make a whole tick waits for the next frames, so that the simulation runs 60 ticks per second over time. A frame adds at most 250 ms to the simulation, 15 ticks: after a longer one, such as a pause in a debugger, the game slows down instead of running many ticks to catch up, which would make the next frame longer still.
 
@@ -134,7 +137,7 @@ When profiling is enabled (see [`profile.md`](profile.md)), each frame of the ga
 cargo test -p fresnel_engine
 ```
 
-The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the animation of the sprites after the systems of the game, and quitting.
+The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, and quitting.
 
 ## 10. Run the demos
 
