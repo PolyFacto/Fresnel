@@ -1,0 +1,20 @@
+[package]
+name = "scene_walk"
+description = "Demo of the Fresnel engine: an animated character walks, jumps and collides in a scene loaded from a file, with sound."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Loads the scene again when its files change, and the images, the animations and the sounds too.
+hot_reload = ["fresnel_engine/hot_reload"]
+
+[dependencies]
+# The engine, through its public API only.
+fresnel_engine = { path = "../../crates/fresnel_engine" }
+# The traits the components of the scene implement to be read from its files.
+serde = { version = "1.0.229", features = ["derive"] }
+
+[lints]
+workspace = true

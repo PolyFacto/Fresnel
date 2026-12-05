@@ -1,0 +1,68 @@
+(
+    entities: {
+        0: {
+            "look": Floor,
+            "position": (0.5, 0.5, 0.0),
+        },
+        1: {
+            "look": Floor,
+            "position": (1.5, 0.5, 0.0),
+        },
+        2: {
+            "look": Floor,
+            "position": (2.5, 0.5, 0.0),
+        },
+        3: {
+            "look": Floor,
+            "position": (3.5, 0.5, 0.0),
+        },
+        4: {
+            "look": Floor,
+            "position": (0.5, 1.5, 0.0),
+        },
+        5: {
+            "look": Floor,
+            "position": (1.5, 1.5, 0.0),
+        },
+        6: {
+            "look": Floor,
+            "position": (2.5, 1.5, 0.0),
+        },
+        7: {
+            "look": Floor,
+            "position": (3.5, 1.5, 0.0),
+        },
+        8: {
+            "look": Floor,
+            "position": (0.5, 2.5, 0.0),
+        },
+        9: {
+            "look": Floor,
+            "position": (1.5, 2.5, 0.0),
+        },
+        10: {
+            "look": Floor,
+            "position": (2.5, 2.5, 0.0),
+        },
+        11: {
+            "look": Floor,
+            "position": (3.5, 2.5, 0.0),
+        },
+        12: {
+            "look": Floor,
+            "position": (0.5, 3.5, 0.0),
+        },
+        13: {
+            "look": Floor,
+            "position": (1.5, 3.5, 0.0),
+        },
+        14: {
+            "look": Floor,
+            "position": (2.5, 3.5, 0.0),
+        },
+        15: {
+            "look": Floor,
+            "position": (3.5, 3.5, 0.0),
+        },
+    },
+)

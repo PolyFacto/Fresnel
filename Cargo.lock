@@ -1731,6 +1731,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "scene_walk"
+version = "0.2.0"
+dependencies = [
+ "fresnel_engine",
+ "serde",
+]
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

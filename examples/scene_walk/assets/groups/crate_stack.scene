@@ -1,0 +1,12 @@
+(
+    entities: {
+        0: {
+            "include": "groups/crate.scene",
+            "position": (0.0, 0.0, 0.0),
+        },
+        1: {
+            "include": "groups/crate.scene",
+            "position": (0.0, 0.0, 1.0),
+        },
+    },
+)
