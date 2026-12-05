@@ -370,6 +370,8 @@ impl World {
     /// Read into a new world, which never held an entity, a state whose entities had the indices
     /// `0` to `n - 1` gives them the same indices.
     ///
+    /// Returns the handles of the entities added, in the order of their indices in the state.
+    ///
     /// # Errors
     ///
     /// Fails if `bytes` does not hold such a state, or if it holds a type that `types` does not
@@ -385,7 +387,7 @@ impl World {
         &mut self,
         bytes: &[u8],
         types: &TypeRegistry,
-    ) -> Result<(), SerialiseError> {
+    ) -> Result<Vec<Entity>, SerialiseError> {
         crate::serialise::read_binary(
             bytes,
             types,
@@ -420,8 +422,41 @@ impl World {
         )
     }
 
-    /// Reads a state written by [`to_text`](Self::to_text), and adds it to the world, as
+    /// Writes the state of the world to the text format, as [`to_text`](Self::to_text) does, but
+    /// with only the living entities for which `keep` returns `true`.
+    ///
+    /// The resources are all written. A reference to an entity left out is written as none, as a
+    /// reference to an entity that is not alive is.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a component or a resource fails to write itself.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a component or a resource writes or reads the state of a world while it writes
+    /// itself.
+    pub fn to_text_filtered(
+        &self,
+        mut keep: impl FnMut(Entity) -> bool,
+    ) -> Result<String, SerialiseError> {
+        // The entities left out are freed in a copy of the allocator: the format then skips them,
+        // and writes the references to them as none, without a check of its own per entity.
+        let mut kept = Entities::default();
+        kept.copy_from(&self.entities);
+        for (entity, _) in self.entities.iter() {
+            if !keep(entity) {
+                kept.free(entity);
+            }
+        }
+        crate::serialise::write_text(&kept, &self.components, &self.archetypes, &self.resources)
+    }
+
+    /// Reads a state written by [`to_text`](Self::to_text) or
+    /// [`to_text_filtered`](Self::to_text_filtered), and adds it to the world, as
     /// [`read_binary`](Self::read_binary) does.
+    ///
+    /// Returns the handles of the entities added, in the order of their indices in the state.
     ///
     /// # Errors
     ///
@@ -432,7 +467,11 @@ impl World {
     /// # Panics
     ///
     /// Panics as [`read_binary`](Self::read_binary) does.
-    pub fn read_text(&mut self, text: &str, types: &TypeRegistry) -> Result<(), SerialiseError> {
+    pub fn read_text(
+        &mut self,
+        text: &str,
+        types: &TypeRegistry,
+    ) -> Result<Vec<Entity>, SerialiseError> {
         crate::serialise::read_text(
             text,
             types,

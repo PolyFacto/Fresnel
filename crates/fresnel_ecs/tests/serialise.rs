@@ -63,8 +63,9 @@ fn types() -> TypeRegistry {
     types
 }
 
-/// Writes a world in one format, and reads the result into another world.
-type RoundTrip = fn(&World, &mut World) -> Result<(), String>;
+/// Writes a world in one format, and reads the result into another world, giving the entities
+/// read.
+type RoundTrip = fn(&World, &mut World) -> Result<Vec<Entity>, String>;
 
 /// The two formats.
 const FORMATS: [(&str, RoundTrip); 2] = [
@@ -137,10 +138,11 @@ fn reading_gives_back_the_entities_and_their_components() {
     for (format, copy) in FORMATS {
         let (world, [a, b, c]) = small_world();
         let mut read = World::new();
-        copy(&world, &mut read).unwrap();
+        let added = copy(&world, &mut read).unwrap();
         assert_eq!(read.len(), 3, "{format}");
         let mut entities: Vec<_> = read.query::<Entity>().collect();
         entities.sort_unstable();
+        assert_eq!(added, entities, "{format}: the entities read, by index");
         let [ra, rb, rc] = entities[..] else {
             panic!("{format}: three entities");
         };
@@ -198,12 +200,24 @@ fn a_dense_world_reads_back_to_the_same_state() {
 #[test]
 fn reading_into_a_world_adds_to_it() {
     for (format, copy) in FORMATS {
-        let (world, _) = small_world();
+        let (world, [a, _, _]) = small_world();
         let mut read = World::new();
         let before = read.spawn((Position { x: 9.0, y: 9.0 }, Target(dead_entity())));
         read.insert_resource(Time { tick: 1 });
-        copy(&world, &mut read).unwrap();
+        let added = copy(&world, &mut read).unwrap();
         assert_eq!(read.len(), 4, "{format}");
+        assert_eq!(added.len(), 3, "{format}");
+        assert!(
+            added
+                .iter()
+                .all(|&entity| entity != before && read.contains(entity)),
+            "{format}: only the entities of the data"
+        );
+        assert_eq!(
+            read.get::<Position>(added[0]),
+            world.get::<Position>(a),
+            "{format}: in the order of the indices of the data"
+        );
         assert_eq!(
             read.get::<Position>(before),
             Some(&Position { x: 9.0, y: 9.0 }),
@@ -225,6 +239,36 @@ fn reading_into_a_world_adds_to_it() {
             }
         }
     }
+}
+
+#[test]
+fn a_filtered_text_holds_only_the_entities_kept() {
+    let (world, [a, b, c]) = small_world();
+    let text = world.to_text_filtered(|entity| entity != b).unwrap();
+    let mut read = World::new();
+    let added = read.read_text(&text, &types()).unwrap();
+    let [ra, rc] = added[..] else {
+        panic!("two entities kept, not {}", added.len());
+    };
+    assert_eq!(read.get::<Position>(ra), world.get::<Position>(a));
+    assert_eq!(read.get::<Mood>(rc), world.get::<Mood>(c));
+    let target = read.get::<Target>(ra).unwrap().0;
+    assert!(
+        !read.contains(target),
+        "a reference to an entity left out reads as none"
+    );
+    assert_eq!(
+        read.resource::<Leader>(),
+        Some(&Leader(rc)),
+        "every resource is written"
+    );
+    assert_eq!(read.resource::<Time>(), world.resource::<Time>());
+    assert_eq!(
+        world.to_text_filtered(|_| true).unwrap(),
+        world.to_text().unwrap(),
+        "keeping every entity writes what `to_text` does"
+    );
+    assert!(world.contains(b), "the world written is left as it was");
 }
 
 /// A handle that is no longer alive.

@@ -41,7 +41,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::archetype::{Archetype, Archetypes};
 use crate::component::Components;
-use crate::entity::Entities;
+use crate::entity::{Entities, Entity};
 use crate::resource::Resources;
 use crate::serialise::entity::WriteScope;
 use crate::serialise::read::Reader;
@@ -176,6 +176,8 @@ impl Serialize for EntityText<'_> {
 /// Reads the state written by [`write_text`] from `text`, and adds it to the world made of the
 /// other arguments.
 ///
+/// Returns the handles of the entities added, in the order of their indices in the data.
+///
 /// # Errors
 ///
 /// Fails if `text` does not hold a state of a world whose types `types` knows. The world is then
@@ -191,13 +193,12 @@ pub(crate) fn read_text(
     components: &mut Components,
     archetypes: &mut Archetypes,
     resources: &mut Resources,
-) -> Result<(), SerialiseError> {
+) -> Result<Vec<Entity>, SerialiseError> {
     let mut ids = Vec::new();
     parse(text, &mut CollectIds(&mut ids))?;
     let mut reader = Reader::new(ids, types, entities, components, archetypes, resources)?;
     parse(text, &mut ReadValues(&mut reader))?;
-    reader.finish();
-    Ok(())
+    Ok(reader.finish())
 }
 
 /// Goes over the state in `text` with `pass`.
