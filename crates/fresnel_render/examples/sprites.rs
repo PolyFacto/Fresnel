@@ -14,9 +14,14 @@
 //!   in their new version;
 //! - the orb above the centre of the floor, an additive particle brighter than white, glows: the
 //!   bloom spreads its light around it;
+//! - the scene is lit at night, by a dim blue ambient light and three dynamic lights: a torch the
+//!   character carries above its head, which lights the floor around it as it walks, the orb,
+//!   which flickers, and a cold spot from the top corner, whose cone draws an ellipse on the
+//!   floor;
 //! - `1`, `2`, `3` and `4` turn the post-processing effects on and off, all on at the start: the
 //!   exposure, half a stop brighter, the bloom, the colour grading, warmer and more contrasted,
 //!   and the vignette, which darkens the corners. The outline keeps its colour whatever they do;
+//! - `5` turns the dynamic lights off and on;
 //! - `Escape` or the close button quits.
 //!
 //! The images are drawn by the example itself, into the `fresnel_render_example` folder of the
@@ -27,14 +32,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use fresnel_assets::{AssetConfig, Assets, Image};
-use fresnel_ecs::World;
+use fresnel_assets::{AssetConfig, Assets, Handle, Image};
+use fresnel_ecs::{Entity, World};
 use fresnel_jobs::{JobConfig, JobSystem};
-use fresnel_math::{IsoProjection, Vec2, WorldPos};
+use fresnel_math::{IsoProjection, Vec2, Vec3, WorldPos};
 use fresnel_platform::{Event, Key, Platform, WindowConfig};
 use fresnel_render::{
-    Blend, Bloom, Camera, ColorGrading, Exposure, Line, Orientation, Particle, ParticleGroup,
-    Particles, Placement, PostProcess, RenderConfig, Renderer, Sprite, Vignette,
+    AmbientLight, Blend, Bloom, Camera, ColorGrading, Exposure, Light, Line, Orientation, Particle,
+    ParticleGroup, Particles, Placement, PostProcess, RenderConfig, Renderer, Sprite, Vignette,
 };
 
 // The sizes are `u16` and `i16`, which convert to `f32` exactly.
@@ -75,6 +80,32 @@ const ORB_COLOR: [f32; 4] = [6.0, 4.0, 1.5, 1.0];
 
 /// The keys that turn the effects on and off, in the order of [`Effects`].
 const EFFECT_KEYS: [Key; 4] = [Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4];
+/// The key that turns the dynamic lights off and on.
+const LIGHTS_KEY: Key = Key::Digit5;
+
+/// The night: a dim blue sky over a dark ground.
+const NIGHT: AmbientLight = AmbientLight {
+    sky: [90, 110, 170],
+    ground: [40, 36, 32],
+    intensity: 0.3,
+};
+/// The torch the character carries, above its head.
+const TORCH_COLOR: [u8; 3] = [255, 170, 90];
+const TORCH_INTENSITY: f32 = 3.0;
+const TORCH_REACH_TILES: f32 = 5.0;
+const TORCH_OFFSET: Vec3 = Vec3::new(0.0, 0.0, 1.8);
+/// The light of the orb, which flickers gently, as a calm flame, by up to 8% of its intensity.
+const ORB_LIGHT_COLOR: [u8; 3] = [255, 200, 120];
+const ORB_INTENSITY: f32 = 2.0;
+const ORB_FLICKER: f32 = 0.08;
+const ORB_FLICKER_HZ: [f32; 2] = [2.0, 3.1];
+const ORB_REACH_TILES: f32 = 6.0;
+/// The spot from the top corner of the floor, high above it, aimed at its centre.
+const SPOT_COLOR: [u8; 3] = [170, 200, 255];
+const SPOT_INTENSITY: f32 = 12.0;
+const SPOT_REACH_TILES: f32 = 14.0;
+const SPOT_HEIGHT: f32 = 4.0;
+const SPOT_ANGLES_DEG: [f32; 2] = [12.0, 22.0];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folder = std::env::temp_dir().join("fresnel_render_example");
@@ -132,22 +163,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let orb_position = WorldPos::new(centre, centre, ORB_HEIGHT);
-    let mut particles = Particles::new();
-    let group = ParticleGroup {
-        image: orb,
-        region: None,
-        blend: Blend::Additive,
-        position: orb_position,
-    };
-    particles.push_group(group, 1)[0] = Particle {
-        position: orb_position,
-        size: ORB_SIZE_PX,
-        rotation: 0.0,
-        color: ORB_COLOR,
-    };
-    world.insert_resource(particles);
+    world.insert_resource(orb_particles(orb, orb_position));
     let mut effects = [true; 4];
     world.insert_resource(post_process(effects));
+
+    world.insert_resource(NIGHT);
+    let mut lights = SceneLights::spawn(&mut world, centre, orb_position);
 
     let outline = floor_outline();
     let start = Instant::now();
@@ -165,6 +186,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(effect) = EFFECT_KEYS.iter().position(|&k| k == key) {
                         effects[effect] = !effects[effect];
                         world.insert_resource(post_process(effects));
+                    } else if key == LIGHTS_KEY {
+                        lights.on = !lights.on;
                     }
                 }
                 _ => {}
@@ -172,7 +195,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         assets.update();
 
-        let angle = start.elapsed().as_secs_f32() / WALK_PERIOD_S * TAU;
+        let elapsed_s = start.elapsed().as_secs_f32();
+        let angle = elapsed_s / WALK_PERIOD_S * TAU;
         let position = WorldPos::new(
             centre + WALK_RADIUS_TILES * angle.cos(),
             centre + WALK_RADIUS_TILES * angle.sin(),
@@ -181,7 +205,90 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(sprite) = world.get_mut::<Sprite>(character) {
             sprite.placement = Placement::Free(position);
         }
+        lights.update(&mut world, elapsed_s, position);
         renderer.render(&mut world, &assets, &outline);
+    }
+}
+
+/// The orb of `image` at `position`: one particle, added to what is behind it.
+fn orb_particles(image: Handle<Image>, position: WorldPos) -> Particles {
+    let mut particles = Particles::new();
+    let group = ParticleGroup {
+        image,
+        region: None,
+        blend: Blend::Additive,
+        position,
+    };
+    particles.push_group(group, 1)[0] = Particle {
+        position,
+        size: ORB_SIZE_PX,
+        rotation: 0.0,
+        color: ORB_COLOR,
+    };
+    particles
+}
+
+/// The dynamic lights of the example.
+struct SceneLights {
+    torch: Entity,
+    orb: Entity,
+    spot: Entity,
+    /// Whether they shine.
+    on: bool,
+}
+
+impl SceneLights {
+    /// Spawns the torch, the light of the orb at `orb_position`, and the spot aimed at the
+    /// centre of the floor, `centre` along `x` and `y`.
+    fn spawn(world: &mut World, centre: f32, orb_position: WorldPos) -> Self {
+        let torch = world.spawn(
+            Light::point(TORCH_COLOR, TORCH_INTENSITY, TORCH_REACH_TILES).with_offset(TORCH_OFFSET),
+        );
+        let orb = world.spawn(
+            Light::point(ORB_LIGHT_COLOR, ORB_INTENSITY, ORB_REACH_TILES)
+                .with_position(orb_position),
+        );
+        let spot_position = WorldPos::new(0.0, 0.0, SPOT_HEIGHT);
+        let [inner, outer] = SPOT_ANGLES_DEG;
+        let aim = WorldPos::new(centre, centre, 0.0).0 - spot_position.0;
+        let spot = world.spawn(
+            Light::spot(
+                SPOT_COLOR,
+                SPOT_INTENSITY,
+                SPOT_REACH_TILES,
+                aim,
+                inner,
+                outer,
+            )
+            .with_position(spot_position),
+        );
+        Self {
+            torch,
+            orb,
+            spot,
+            on: true,
+        }
+    }
+
+    /// Moves the torch to the character, at `character`, and flickers the orb, `elapsed_s`
+    /// seconds after the start, or turns every light off.
+    fn update(&self, world: &mut World, elapsed_s: f32, character: WorldPos) {
+        // Two waves of unrelated frequencies, which never repeat the same flicker.
+        let [slow, fast] = ORB_FLICKER_HZ.map(|hz| (elapsed_s * hz * TAU).sin());
+        let flicker = 1.0 + ORB_FLICKER * f32::midpoint(slow, fast);
+        let on = if self.on { 1.0 } else { 0.0 };
+        for (entity, intensity) in [
+            (self.torch, TORCH_INTENSITY),
+            (self.orb, ORB_INTENSITY * flicker),
+            (self.spot, SPOT_INTENSITY),
+        ] {
+            if let Some(light) = world.get_mut::<Light>(entity) {
+                light.intensity = intensity * on;
+            }
+        }
+        if let Some(torch) = world.get_mut::<Light>(self.torch) {
+            torch.position = character;
+        }
     }
 }
 

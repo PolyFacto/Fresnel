@@ -12,6 +12,11 @@
 // light a surface reflects comes from its mirror direction, from a horizon that the roughness
 // widens, weighed by the analytic approximation of the split sum of Karis, without a texture.
 // The ambient occlusion darkens both.
+//
+// The dynamic lights (`lights.wgsl`) light a surface from one direction each, by the BRDF of
+// glTF: the GGX distribution, the height-correlated visibility of Smith and the Fresnel of
+// Schlick for the reflection, and Lambert for the diffuse light. The ambient occlusion does not
+// darken them.
 
 // The ambient light of the frame: `AmbientUniform` in `lighting.rs`.
 struct Ambient {
@@ -42,6 +47,13 @@ const SPLIT_SUM_ROUGH: vec4<f32> = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
 const SPLIT_SUM_SMOOTH: vec4<f32> = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
 const SPLIT_SUM_FALLOFF: f32 = -9.28;
 const SPLIT_SUM_SLOPE: vec2<f32> = vec2<f32>(-1.04, 1.04);
+const PI: f32 = 3.14159265358979;
+// The smallest roughness of the dynamic lights: a perfect mirror would reflect a light of one
+// point into a single pixel, infinitely bright. The one of Filament.
+const MIN_ROUGHNESS: f32 = 0.045;
+// The smallest length of the sum of the direction towards a light and towards the camera, when
+// they are opposite.
+const MIN_HALF_LENGTH: f32 = 1.0e-4;
 
 // The normal encoded by the texel `texel` of a normal map, or of the normals of the lighting
 // pass: each component, from -1 to 1, stored from 0 to 1 (`normal_map_texel` in `material.rs`).
@@ -93,4 +105,42 @@ fn ambient_light(ambient: Ambient, albedo: vec3<f32>, normal: vec3<f32>, orm: ve
     let horizon = mix(MIRROR_HORIZON, 1.0, roughness);
     let specular = reflected * hemisphere(ambient, mirror, horizon);
     return (diffuse + specular) * occlusion;
+}
+
+// The light a pixel of `albedo`, `normal` and `orm`, as in `ambient_light`, sends towards the
+// camera, lit from the direction `to_light`, of length 1, by a light of `radiance`.
+//
+// The radiance of a light is the one that makes a white Lambertian surface facing it look
+// white: π times the radiance of physics, as the lights of Unity and of Godot.
+fn direct_light(
+    albedo: vec3<f32>,
+    normal: vec3<f32>,
+    orm: vec3<f32>,
+    to_light: vec3<f32>,
+    radiance: vec3<f32>,
+) -> vec3<f32> {
+    let lit = dot(normal, to_light);
+    if lit <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let roughness = max(orm.g, MIN_ROUGHNESS);
+    let metallic = orm.b;
+    let facing = max(dot(normal, TOWARDS_CAMERA), MIN_FACING);
+    let sum = to_light + TOWARDS_CAMERA;
+    let half_vector = sum / max(length(sum), MIN_HALF_LENGTH);
+    let normal_half = max(dot(normal, half_vector), 0.0);
+    let camera_half = max(dot(TOWARDS_CAMERA, half_vector), 0.0);
+    let alpha = roughness * roughness;
+    let alpha2 = alpha * alpha;
+    let spread = normal_half * normal_half * (alpha2 - 1.0) + 1.0;
+    let distribution = alpha2 / (PI * spread * spread);
+    let visibility = 0.5 / (lit * sqrt(facing * facing * (1.0 - alpha2) + alpha2)
+        + facing * sqrt(lit * lit * (1.0 - alpha2) + alpha2));
+    let reflectance = mix(vec3<f32>(DIELECTRIC_REFLECTANCE), albedo, metallic);
+    let grazing = 1.0 - camera_half;
+    let grazing2 = grazing * grazing;
+    let fresnel = reflectance + (1.0 - reflectance) * (grazing2 * grazing2 * grazing);
+    let specular = fresnel * distribution * visibility;
+    let diffuse = (1.0 - fresnel) * (1.0 - metallic) * albedo / PI;
+    return (diffuse + specular) * radiance * (PI * lit);
 }

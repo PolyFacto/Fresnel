@@ -24,7 +24,7 @@ use fresnel_spatial::{SpatialConfig, SpatialIndex, index_positions};
 
 use crate::animation::animate_sprites;
 use crate::game_loop::{Flow, GameLoop};
-use crate::interpolation::interpolate_sprites;
+use crate::interpolation::{interpolate_lights, interpolate_sprites};
 use crate::scenes::{engine_scene_types, update_scenes};
 use crate::shapes::draw_physics_shapes;
 use crate::sound::update_audio;
@@ -336,8 +336,11 @@ pub(crate) fn engine_schedules() -> (Schedule, Schedule) {
     tick.add_system(index_positions);
     let mut frame = Schedule::new();
     frame.add_system(index_positions);
-    // Before the systems of the game, so that they see where the frame draws each sprite.
-    frame.add_system(interpolate_sprites);
+    // Before the systems of the game, so that they see where the frame draws each sprite and
+    // each light.
+    frame
+        .add_system(interpolate_sprites)
+        .add_system(interpolate_lights);
     (tick, frame)
 }
 

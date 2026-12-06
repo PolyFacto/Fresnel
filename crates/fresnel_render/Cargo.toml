@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_render"
-description = "wgpu renderer of the Fresnel engine: camera, sprites, particles, and lines over them."
+description = "wgpu renderer of the Fresnel engine: camera, sprites, lights, particles, and lines over them."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,7 @@ publish.workspace = true
 bytemuck = { version = "1.25.2", features = ["derive"] }
 # Reads the images and the depth maps of the sprites, and lists those reloaded.
 fresnel_assets = { path = "../fresnel_assets" }
-# Reads the cameras and the sprites from the world.
+# Reads the cameras, the sprites and the lights from the world.
 fresnel_ecs = { path = "../fresnel_ecs" }
 # Logs the adapter in use and the problems of the surface.
 fresnel_log = { path = "../fresnel_log" }
@@ -21,7 +21,8 @@ fresnel_math = { path = "../fresnel_math" }
 fresnel_platform = { path = "../fresnel_platform" }
 # Shows the preparation and the submission of each frame in Tracy.
 fresnel_profile = { path = "../fresnel_profile" }
-# The spatial index, which finds the sprites in view without going through every sprite.
+# The spatial index, which finds the sprites in view and the lights that reach the screen without
+# going through every sprite and every light.
 fresnel_spatial = { path = "../fresnel_spatial" }
 # The traits that give the native handles of the window, to create the surface on it.
 raw-window-handle = "0.6.2"

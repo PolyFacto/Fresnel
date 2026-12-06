@@ -4,7 +4,7 @@ use fresnel_anim::Animator;
 use fresnel_assets::Assets;
 use fresnel_ecs::{TypeRegistry, World};
 use fresnel_physics::{Collider, Gravity, Sensor, Velocity};
-use fresnel_render::{AmbientLight, Camera, Sprite};
+use fresnel_render::{AmbientLight, Camera, Light, Sprite};
 use fresnel_scene::{Include, Scenes};
 use fresnel_spatial::Position;
 
@@ -25,6 +25,7 @@ pub(crate) fn engine_scene_types() -> TypeRegistry {
         .register_component::<Sprite>()
         .register_component::<Animator>()
         .register_component::<Camera>()
+        .register_component::<Light>()
         .register_resource::<AmbientLight>();
     types
 }
@@ -59,7 +60,7 @@ mod tests {
     use fresnel_ecs::{Entity, TICK_DURATION};
     use fresnel_input::Input;
     use fresnel_jobs::{JobConfig, JobSystem};
-    use fresnel_math::{Vec2, WorldPos};
+    use fresnel_math::{Vec2, Vec3, WorldPos};
     use fresnel_physics::{Physics, PhysicsConfig};
     use fresnel_render::Orientation;
     use fresnel_scene::{Scene, SceneLoader, SceneState};
@@ -178,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_of_sprites_animators_cameras_and_an_ambient_light_is_loaded_and_saved() {
+    fn a_scene_of_sprites_animators_cameras_and_lights_is_loaded_and_saved() {
         let jobs = Arc::new(JobSystem::new(JobConfig { worker_count: 1 }).unwrap());
         let text = r#"(
     resources: {
@@ -202,6 +203,15 @@ mod tests {
         2: {
             "camera": (position: (8.0, 8.0, 0.0)),
         },
+        3: {
+            "position": (4.0, 4.0, 0.0),
+            "light": (
+                kind: Point(reach: 6.0),
+                color: (255, 170, 90),
+                intensity: 2.5,
+                offset: (0.0, 0.0, 1.5),
+            ),
+        },
     },
 )"#;
         let (mut world, level) = world_with_level(text, &jobs);
@@ -209,7 +219,7 @@ mod tests {
             world.resource::<Scenes>().unwrap().state(level),
             Some(SceneState::Spawned)
         );
-        let [hero, floor, camera]: [Entity; 3] = world
+        let [hero, floor, camera, torch]: [Entity; 4] = world
             .resource::<Scenes>()
             .unwrap()
             .entities(level)
@@ -247,6 +257,10 @@ mod tests {
             world.get::<Camera>(camera),
             Some(&Camera::new(WorldPos::new(8.0, 8.0, 0.0)))
         );
+        assert_eq!(
+            world.get::<Light>(torch),
+            Some(&Light::point([255, 170, 90], 2.5, 6.0).with_offset(Vec3::new(0.0, 0.0, 1.5)))
+        );
 
         let scenes = world.resource::<Scenes>().unwrap();
         let saved = scenes
@@ -260,6 +274,7 @@ mod tests {
             r#"normal_map: Some("images/floor_normal.png")"#,
             r#"orm_map: Some("images/floor_orm.png")"#,
             r#""ambient_light": ("#,
+            r#""light": ("#,
         ] {
             assert!(saved.contains(written), "{written} in {saved}");
         }

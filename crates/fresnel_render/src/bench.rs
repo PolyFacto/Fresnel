@@ -1,6 +1,7 @@
 //! Measures the preparation of the sprites of a large level, through the spatial index and by a
 //! scan of every sprite, and the preparation of many particles, on the software adapter of the
-//! system, and the time the GPU spends on each pass of a frame, with each post-processing effect.
+//! system, the time the GPU spends on each pass of a frame, with each post-processing effect,
+//! and the cost of many dynamic lights, on the CPU and on the GPU.
 //!
 //! The passes and the device of the tests are internal to the crate, which the benchmarks of
 //! `cargo bench` cannot reach: the measures are tests, ignored unless asked for. Run each one on
@@ -10,6 +11,7 @@
 //! cargo test -p fresnel_render --release -- --ignored --nocapture prepare_sprites_of_a_large_level
 //! cargo test -p fresnel_render --release -- --ignored --nocapture prepare_many_particles
 //! cargo test -p fresnel_render --release -- --ignored --nocapture draw_a_frame_on_the_gpu
+//! cargo test -p fresnel_render --release -- --ignored --nocapture draw_many_lights
 //! ```
 
 use std::hint::black_box;
@@ -27,8 +29,8 @@ use crate::pass::SpritePass;
 use crate::test_support::{Gpu, TestAssets, index_positions};
 use crate::view::size_to_vec2;
 use crate::{
-    Blend, Bloom, Camera, ColorGrading, Exposure, Orientation, Particle, ParticleGroup, Particles,
-    Placement, PostProcess, RenderConfig, Sprite, Vignette,
+    Blend, Bloom, Camera, ColorGrading, Exposure, Light, Orientation, Particle, ParticleGroup,
+    Particles, Placement, PostProcess, RenderConfig, Sprite, Vignette,
 };
 
 /// The sides of the square levels measured, in tiles: 10,000, 100,000 and 1,000,000 tiles.
@@ -470,5 +472,91 @@ fn draw_a_frame_on_the_gpu() {
             sprites.particle_instances().len(),
             opaque + lighting + transparency,
         );
+    }
+}
+
+/// The numbers of lights measured, spread over the screen.
+const LIGHT_COUNTS: [u32; 6] = [0, 16, 64, 256, 1024, 4096];
+
+/// The reaches of the lights measured, in tiles: a torch, and a large lamp.
+const LIGHT_REACHES: [f32; 2] = [4.0, 12.0];
+
+/// The height of the lights measured above the floor, in world units.
+const LIGHT_HEIGHT: f32 = 1.0;
+
+/// How many preparations of the lights are measured on each screen.
+const PREPARATIONS_MEASURED: usize = 50;
+
+/// Spawns `count` point lights of `reach`, spread evenly over a screen of `size` pixels centred
+/// on `camera`, `LIGHT_HEIGHT` above the floor, each with its position.
+fn spawn_lights(world: &mut World, count: u32, reach: f32, camera: WorldPos, size: (u32, u32)) {
+    let projection = projection();
+    let centre = projection.to_screen(camera).0;
+    let screen = size_to_vec2(size);
+    for i in 0..count {
+        let on_screen = centre + (r2(i) - Vec2::splat(0.5)) * screen;
+        let ground = projection.to_world(ScreenPos(on_screen), 0.0);
+        let position = WorldPos::new(ground.0.x, ground.0.y, LIGHT_HEIGHT);
+        let light = Light::point([255, 200, 150], 1.0, reach).with_position(position);
+        world.spawn((Position::new(position), light));
+    }
+}
+
+/// The median time `pass` takes to prepare `world` for a target of `size` pixels, on the CPU,
+/// in microseconds.
+fn prepare_time(
+    gpu: &Gpu,
+    pass: &mut SpritePass,
+    world: &mut World,
+    assets: &Assets,
+    size: (u32, u32),
+) -> f64 {
+    const US_PER_S: f64 = 1_000_000.0;
+    let mut times: Vec<f64> = (0..PREPARATIONS_MEASURED)
+        .map(|_| {
+            let start = Instant::now();
+            gpu.prepare(pass, world, assets, size);
+            let time = start.elapsed().as_secs_f64() * US_PER_S;
+            gpu.flush();
+            time
+        })
+        .collect();
+    median(&mut times)
+}
+
+#[test]
+#[ignore = "a measure on the GPU: run it in release, as the documentation of the module says"]
+fn draw_many_lights() {
+    let gpu = Gpu::timed();
+    let mut assets = TestAssets::new();
+    assets.write("floor.png", 128, 64, [128, 128, 128, 255]);
+    let floor = assets.load("floor.png");
+    let mut sprites = gpu.sprite_pass(RenderConfig::new(projection()));
+    let mut tonemap = TonemapPass::new(gpu.device(), OUTPUT_FORMAT);
+    let timestamps = Timestamps::new(gpu.device(), gpu.queue());
+    let camera = Placement::grid(FRAME_LEVEL_SIDE / 2, FRAME_LEVEL_SIDE / 2, 0).position();
+
+    for size in [SCREENS[0], SCREENS[2]] {
+        for reach in LIGHT_REACHES {
+            for count in LIGHT_COUNTS {
+                let mut world = level(FRAME_LEVEL_SIDE, floor);
+                spawn_lights(&mut world, count, reach, camera, size);
+                index_positions(&mut world);
+                let prepare = prepare_time(&gpu, &mut sprites, &mut world, &assets.assets, size);
+                let [_, lighting, _, _, _] = timestamps.frame_times(
+                    &gpu,
+                    &assets.assets,
+                    (&mut sprites, &mut tonemap),
+                    &mut world,
+                    &PostProcess::default(),
+                    size,
+                );
+                let (width, height) = size;
+                println!(
+                    "{width}×{height}, {count} lights of reach {reach}: prepare {prepare:.1} µs, \
+                     lighting {lighting:.1} µs",
+                );
+            }
+        }
     }
 }

@@ -84,7 +84,7 @@ The engine provides a camera component, as in any engine: a game creates a camer
 
 ### Lighting
 
-- Dynamic lights and dynamic shadows, using the normal maps, the ORM maps and the depth.
+- Dynamic lights and dynamic shadows, using the normal maps, the ORM maps and the depth. The dynamic lights are entities placed in the world, of the kinds of glTF, Unity, Unreal and Godot: point lights, spots and directional lights.
 - The lighting uses the metallic-roughness PBR model, as glTF, Unreal and Unity do. A sprite without an ORM map gets default values: no occlusion, rough, not metallic.
 - Each scene has an ambient light, which metallic surfaces reflect, so that they do not look black away from the dynamic lights. The ambient occlusion darkens only the ambient light, not the dynamic lights.
 - Shadows are computed in screen space: from each pixel, a ray steps towards the light through the depth buffer, and the pixel is in shadow if something closer to the light is met on the way. Only what is on screen casts shadows.

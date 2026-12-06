@@ -72,7 +72,7 @@ App::new(config)
     })
 ```
 
-- `register_component` and `register_resource` panic if the type is not serialised, or if another type is registered under its name. The engine registers its own serialised components: `position`, `include`, `collider`, `velocity`, `gravity`, `sensor`, `sprite`, `animator` and `camera`, and its serialised resource, `ambient_light` (see [`render.md`](render.md)).
+- `register_component` and `register_resource` panic if the type is not serialised, or if another type is registered under its name. The engine registers its own serialised components: `position`, `include`, `collider`, `velocity`, `gravity`, `sensor`, `sprite`, `animator`, `camera` and `light`, and its serialised resource, `ambient_light` (see [`render.md`](render.md)).
 - A serialised type implements the traits of `serde` (see [`ecs.md`](ecs.md)), which the engine re-exports, so that the game depends on `fresnel_engine` only. Its derives name the re-export:
 
   ```rust
@@ -131,7 +131,7 @@ The simulation runs at 60 ticks per second, and the screen at its own rate. A sp
 
 - the systems of the tick schedule move `position.current`, themselves or through a `Velocity` and a `Gravity` that the physics follows (see [`physics.md`](physics.md));
 - before each tick, the game loop keeps the current position as the previous one;
-- each frame, before the systems of the frame schedule, the `Sprite` of each entity that has a `Position` is placed freely at the position between the previous tick and the current one, `alpha` of the way.
+- each frame, before the systems of the frame schedule, the `Sprite` of each entity that has a `Position` is placed freely at the position between the previous tick and the current one, `alpha` of the way, and the `Light` of each entity that has a `Position` is moved there too (see [`render.md`](render.md)).
 
 The frame is thus drawn up to one tick behind the simulation. The renderer finds the sprites in view through the `SpatialIndex`, which holds only the entities that have a `Position`: every sprite the game draws has one, a tile of the floor included, which never moves (see [`render.md`](render.md)). `position.teleport(p)` moves an entity at once, without drawing it on the way; `position.interpolate(time.alpha())` gives where the frame draws it, for a camera that follows it for example.
 
@@ -144,7 +144,7 @@ Each frame, the game loop:
 1. reads the events of the window, updates the assets (see [`assets.md`](assets.md)), and spawns the scenes whose files are loaded (see [`scene.md`](scene.md));
 2. updates the actions, and starts the frame of the `DebugDraw`, which forgets the lines of the previous frame and shows or hides them when the `debug_draw` action was just pressed (see [`debug.md`](debug.md));
 3. runs the tick schedule as many times as the time elapsed since the previous frame requires, each tick after keeping the previous positions and sampling the actions, starting with the rebuild of the `SpatialIndex`, and ending with the physics, after the systems of the game: it moves the bodies by their velocity and their gravity, and fills the sensors (see [`physics.md`](physics.md));
-4. runs the frame schedule once, after updating `Time`, starting with the rebuild of the `SpatialIndex` and the placement of the sprites of the entities that have a `Position`, and ending with the animation of the sprites of the entities that have an `Animator` (see [`anim.md`](anim.md)), after the systems of the game, then, in the development builds, the debug drawing of the shapes of the physics, when it is shown;
+4. runs the frame schedule once, after updating `Time`, starting with the rebuild of the `SpatialIndex` and the placement of the sprites and the lights of the entities that have a `Position`, and ending with the animation of the sprites of the entities that have an `Animator` (see [`anim.md`](anim.md)), after the systems of the game, then, in the development builds, the debug drawing of the shapes of the physics, when it is shown;
 5. updates the audio: starts the sounds played by the systems, and moves the listener and the sounds that follow entities (see [`audio.md`](audio.md));
 6. draws the world, and the lines of the debug drawing over it (see [`render.md`](render.md)).
 
@@ -174,7 +174,7 @@ When profiling is enabled (see [`profile.md`](profile.md)), each frame of the ga
 cargo test -p fresnel_engine
 ```
 
-The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites between two ticks, the spatial index the ticks leave, the physics that moves the bodies after the systems of the game, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, a scene loaded from its file with every component of the physics, whose bodies the game loop then moves, a scene of sprites, animators and cameras, loaded then saved, and a scene of an unknown type, which fails and leaves the world as it was, the debug drawing, hidden at first, shown by its action with the shapes of the physics where the frame draws them and the lines of the ticks, then forgotten at the next frame, and quitting.
+The tests need no window and no GPU: they run the game loop on a world, frame by frame, with the events of the platform built by hand. They check the number of ticks each frame runs, the time left over for the next frames and the limit of a long frame, the actions seen by the ticks and by the frames, the interpolation of the sprites and the lights between two ticks, the spatial index the ticks leave, the physics that moves the bodies after the systems of the game, the animation of the sprites after the systems of the game, the update of the audio, which starts the sounds and follows the entities on the silent output, a scene loaded from its file with every component of the physics, whose bodies the game loop then moves, a scene of sprites, animators, cameras and lights, loaded then saved, and a scene of an unknown type, which fails and leaves the world as it was, the debug drawing, hidden at first, shown by its action with the shapes of the physics where the frame draws them and the lines of the ticks, then forgotten at the next frame, and quitting.
 
 ## 10. Run the demos
 
