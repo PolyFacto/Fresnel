@@ -14,6 +14,7 @@ use tempfile::TempDir;
 use crate::frame::FramePasses;
 use crate::hdr::TonemapPass;
 use crate::pass::SpritePass;
+use crate::renderer::device_limits;
 use crate::{Line, RenderConfig, depth_map_sample};
 
 /// The format of the targets of the tests: the one the colours of the images round-trip
@@ -180,6 +181,7 @@ impl Gpu {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: wgpu::Features::TIMESTAMP_QUERY
                 | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+            required_limits: device_limits(&adapter),
             ..wgpu::DeviceDescriptor::default()
         }))
         .expect("the adapter cannot write timestamps between the passes");
@@ -206,8 +208,11 @@ impl Gpu {
             "no software adapter: on Linux, install the Vulkan drivers of Mesa \
              (mesa-vulkan-drivers on Ubuntu)",
         );
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: device_limits(&adapter),
+            ..wgpu::DeviceDescriptor::default()
+        }))
+        .unwrap();
         Self { device, queue }
     }
 

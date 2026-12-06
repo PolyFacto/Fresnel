@@ -11,11 +11,16 @@ use crate::pass::srgb_to_linear;
 use crate::test_support::{Gpu, TestAssets, index_positions};
 use crate::{Camera, Line, Orientation, Placement, Region, RenderConfig, Sprite, depth_map_sample};
 
+mod lighting;
 mod particles;
 
-// The colours of the sprites stay at most `KEPT`: the tonemapping draws them as they are.
 const RED: [u8; 4] = [220, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 220, 255];
+/// The colours the default ambient light shows the pixels of `RED` and `BLUE` in: they reflect a
+/// little of the white light, which the toe of the tonemapping removes again
+/// (`lighting::the_default_light_shows_the_images_almost_as_they_are` checks them).
+const LIT_RED: [u8; 4] = [219, 5, 5, 255];
+const LIT_BLUE: [u8; 4] = [5, 5, 219, 255];
 const BACKGROUND: [u8; 4] = [0, 0, 0, 255];
 const HALF_RED: [u8; 4] = [220, 0, 0, 128];
 const HALF_BLUE: [u8; 4] = [0, 0, 220, 128];
@@ -56,10 +61,10 @@ fn sprite_is_drawn_at_its_position_through_the_camera() {
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(
         pixels.row(14, 29..35),
-        [BACKGROUND, RED, RED, RED, RED, BACKGROUND]
+        [BACKGROUND, LIT_RED, LIT_RED, LIT_RED, LIT_RED, BACKGROUND]
     );
     assert_eq!(pixels.at(30, 13), BACKGROUND);
-    assert_eq!(pixels.at(33, 17), RED);
+    assert_eq!(pixels.at(33, 17), LIT_RED);
     assert_eq!(pixels.at(33, 18), BACKGROUND);
 
     // Moving the camera by one tile along `x` moves the sprite by (-8, -4) pixels.
@@ -68,7 +73,7 @@ fn sprite_is_drawn_at_its_position_through_the_camera() {
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(
         pixels.row(10, 21..27),
-        [BACKGROUND, RED, RED, RED, RED, BACKGROUND]
+        [BACKGROUND, LIT_RED, LIT_RED, LIT_RED, LIT_RED, BACKGROUND]
     );
     assert_eq!(pixels.at(22, 9), BACKGROUND);
 }
@@ -87,10 +92,10 @@ fn grid_sprite_is_drawn_at_the_centre_of_its_tile() {
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(
         pixels.row(22, 37..43),
-        [BACKGROUND, RED, RED, RED, RED, BACKGROUND]
+        [BACKGROUND, LIT_RED, LIT_RED, LIT_RED, LIT_RED, BACKGROUND]
     );
     assert_eq!(pixels.at(38, 21), BACKGROUND);
-    assert_eq!(pixels.at(41, 25), RED);
+    assert_eq!(pixels.at(41, 25), LIT_RED);
 }
 
 #[test]
@@ -110,15 +115,15 @@ fn larger_screen_scales_the_view_and_shows_more_of_the_world() {
     // pixels, and the height shows 48 reference pixels instead of 32.
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, (128, 96));
     assert_eq!(pixels.row(44, 59..69), {
-        let mut row = vec![RED; 10];
+        let mut row = vec![LIT_RED; 10];
         row[0] = BACKGROUND;
         row[9] = BACKGROUND;
         row
     });
     assert_eq!(pixels.at(60, 43), BACKGROUND);
-    assert_eq!(pixels.at(67, 51), RED);
+    assert_eq!(pixels.at(67, 51), LIT_RED);
     assert_eq!(pixels.at(67, 52), BACKGROUND);
-    assert_eq!(pixels.at(64, 88), RED);
+    assert_eq!(pixels.at(64, 88), LIT_RED);
 
     // At the reference resolution, the second sprite is out of the screen.
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
@@ -192,11 +197,11 @@ fn sprite_in_front_hides_the_one_behind_whatever_the_drawing_order() {
     // Each order of the entities, and each order of the images, which the opaque pass draws in.
     assert_eq!(
         draw_both_orders(gpu, &mut frame, &assets, red, blue),
-        [BLUE; 2]
+        [LIT_BLUE; 2]
     );
     assert_eq!(
         draw_both_orders(gpu, &mut frame, &assets, blue, red),
-        [RED; 2]
+        [LIT_RED; 2]
     );
 }
 
@@ -228,7 +233,7 @@ fn opaque_pixels_hide_the_semi_transparent_ones_behind() {
 
     assert_eq!(
         draw_both_orders(gpu, &mut frame, &assets, glass, red),
-        [RED; 2]
+        [LIT_RED; 2]
     );
 }
 
@@ -270,7 +275,7 @@ fn sprites_of_equal_depth_keep_one_order_in_both_passes() {
             Sprite::new(glass, BEHIND),
             Sprite::new(red, BEHIND)
         ),
-        [RED; 2]
+        [LIT_RED; 2]
     );
 
     // The semi-transparent one, loaded last, is blended over the opaque one.
@@ -330,8 +335,8 @@ fn floor_closer_than_the_feet_does_not_hide_the_character() {
     // image covers the rows 15 to 22, from above the feet to below them.
     let character = WorldPos::new(0.0625, 0.0625, 0.0);
     let floor = WorldPos::new(0.3125, 0.3125, 0.0);
-    let mut column = vec![RED; 8];
-    column.extend([BLUE; 6]);
+    let mut column = vec![LIT_RED; 8];
+    column.extend([LIT_BLUE; 6]);
     for drawn in draw_character_and_floor(character, floor, 9..23) {
         assert_eq!(drawn, column);
     }
@@ -343,8 +348,8 @@ fn raised_floor_in_front_hides_the_character() {
     // unit higher and one tile closer, at (1, 1, 1), covers the rows 12 to 19.
     let character = WorldPos::ZERO;
     let floor = WorldPos::new(1.0, 1.0, 1.0);
-    let mut column = vec![RED; 4];
-    column.extend([BLUE; 8]);
+    let mut column = vec![LIT_RED; 4];
+    column.extend([LIT_BLUE; 8]);
     for drawn in draw_character_and_floor(character, floor, 8..20) {
         assert_eq!(drawn, column);
     }
@@ -402,11 +407,11 @@ fn depth_map_moves_the_opaque_pixels() {
         let further = Sprite::new(blue, BEHIND).with_depth_map(maps[1]);
         assert_eq!(
             draw_both_orders_at(gpu, &mut frame, &assets, red, closer),
-            [BLUE; 2]
+            [LIT_BLUE; 2]
         );
         assert_eq!(
             draw_both_orders_at(gpu, &mut frame, &assets, red, further),
-            [RED; 2]
+            [LIT_RED; 2]
         );
     }
 }
@@ -427,7 +432,7 @@ fn depth_map_moves_the_semi_transparent_pixels() {
         }
         assert_eq!(
             draw_both_orders_at(gpu, &mut frame, &assets, red, further),
-            [RED; 2]
+            [LIT_RED; 2]
         );
     }
 }
@@ -468,7 +473,7 @@ fn region_takes_the_depths_of_its_own_frame() {
     // A screen 1.5 times the reference resolution, and a scale that is not a whole number: the
     // depths of the frame next to a region never reach its edges.
     let target = (96, 48);
-    for (x, color, other) in [(0, RED, BLUE), (4, BLUE, RED)] {
+    for (x, color, other) in [(0, LIT_RED, LIT_BLUE), (4, LIT_BLUE, LIT_RED)] {
         let mut world = world(WorldPos::ZERO);
         world.spawn(Sprite::new(red, WorldPos::ZERO).with_scale(2.5));
         world.spawn(
@@ -547,10 +552,10 @@ fn wall_with_its_depth_map_hides_what_is_behind_it_along_its_whole_length() {
         let row = |sy: i32| u32::try_from(16 + 4 * i32::from(x) + sy).unwrap();
         let hidden =
             draw_both_orders_at_pixel(gpu, &mut frame, &assets, [wall, behind], (column, row(-4)));
-        assert_eq!(hidden, [BLUE; 2], "behind the wall at {x}");
+        assert_eq!(hidden, [LIT_BLUE; 2], "behind the wall at {x}");
         let above =
             draw_both_orders_at_pixel(gpu, &mut frame, &assets, [wall, behind], (column, row(-8)));
-        assert_eq!(above, [RED; 2], "above the wall at {x}");
+        assert_eq!(above, [LIT_RED; 2], "above the wall at {x}");
         // Without its depth map, the wall is a plane facing the camera: the characters behind its
         // right end are in front of it.
         let without = draw_both_orders_at_pixel(
@@ -562,7 +567,7 @@ fn wall_with_its_depth_map_hides_what_is_behind_it_along_its_whole_length() {
         );
         assert_eq!(
             without,
-            [if x > 0 { RED } else { BLUE }; 2],
+            [if x > 0 { LIT_RED } else { LIT_BLUE }; 2],
             "at {x}, without"
         );
     }
@@ -577,13 +582,13 @@ fn wall_with_its_depth_map_hides_what_is_behind_it_along_its_whole_length() {
             u32::try_from(16 + 4 * i32::from(x) - 4).unwrap(),
         );
         let shown = draw_both_orders_at_pixel(gpu, &mut frame, &assets, [wall, in_front], pixel);
-        assert_eq!(shown, [RED; 2], "in front of the wall at {x}");
+        assert_eq!(shown, [LIT_RED; 2], "in front of the wall at {x}");
         // Without its depth map, the left end of the wall hides the characters in front of it.
         let without =
             draw_both_orders_at_pixel(gpu, &mut frame, &assets, [flat_wall, in_front], pixel);
         assert_eq!(
             without,
-            [if x < 0 { BLUE } else { RED }; 2],
+            [if x < 0 { LIT_BLUE } else { LIT_RED }; 2],
             "at {x}, without"
         );
     }
@@ -617,7 +622,7 @@ fn reloaded_depth_map_is_drawn_in_its_new_version() {
     world.spawn(Sprite::new(red, BEHIND));
     world.spawn(Sprite::new(blue, BEHIND).with_depth_map(maps[0]));
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
-    assert_eq!(pixels.at(32, 24), RED);
+    assert_eq!(pixels.at(32, 24), LIT_RED);
 
     assets.write_even_depth_map("depth_0.png", 4, 4, MOVED_TILES);
     // The watcher may first report the write of the first version, written just before it.
@@ -626,7 +631,7 @@ fn reloaded_depth_map_is_drawn_in_its_new_version() {
         assets.wait_reload();
     }
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
-    assert_eq!(pixels.at(32, 24), BLUE);
+    assert_eq!(pixels.at(32, 24), LIT_BLUE);
 }
 
 #[test]
@@ -641,8 +646,8 @@ fn sprites_are_filtered() {
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(image, WorldPos::ZERO).with_scale(8.0));
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
-    assert_eq!(pixels.at(24, 16), RED);
-    assert_eq!(pixels.at(39, 16), BLUE);
+    assert_eq!(pixels.at(24, 16), LIT_RED);
+    assert_eq!(pixels.at(39, 16), LIT_BLUE);
     let [red, _, blue, _] = pixels.at(31, 16);
     assert!(red > 0 && blue > 0, "the middle mixes red and blue");
 }
@@ -663,7 +668,7 @@ fn region_draws_its_part_of_the_image() {
     let mut frame = gpu.frame(config());
 
     // Each frame is drawn as a 4×4 sprite, centred on the camera, as a whole 4×4 image is.
-    for (x, color) in [(0, RED), (4, BLUE)] {
+    for (x, color) in [(0, LIT_RED), (4, LIT_BLUE)] {
         let mut world = world(WorldPos::ZERO);
         world.spawn(Sprite::new(sheet, WorldPos::ZERO).with_region(Region::new(x, 0, 4, 4)));
         let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
@@ -687,7 +692,7 @@ fn neighbouring_frames_do_not_bleed_into_a_region() {
     // A screen 1.5 times the reference resolution, and a scale that is not a whole number: the
     // filtering mixes the texels of each frame with their neighbours.
     let target = (96, 48);
-    for (x, color, other) in [(0, RED, BLUE), (4, BLUE, RED)] {
+    for (x, color, other) in [(0, LIT_RED, LIT_BLUE), (4, LIT_BLUE, LIT_RED)] {
         let mut world = world(WorldPos::ZERO);
         world.spawn(
             Sprite::new(sheet, WorldPos::ZERO)
@@ -756,14 +761,14 @@ fn reloaded_image_is_drawn_in_its_new_version() {
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(image, WorldPos::ZERO));
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
-    assert_eq!(pixels.at(32, 16), RED);
+    assert_eq!(pixels.at(32, 16), LIT_RED);
 
     // Larger, to check that the new size is drawn too.
     assets.write("sprite.png", 6, 6, BLUE);
     assets.wait_reload();
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.row(13, 28..36), {
-        let mut row = vec![BLUE; 8];
+        let mut row = vec![LIT_BLUE; 8];
         row[0] = BACKGROUND;
         row[7] = BACKGROUND;
         row
@@ -790,14 +795,14 @@ fn with_a_spatial_index_only_the_sprites_of_its_entities_are_drawn() {
     world.spawn(Sprite::new(blue, WorldPos::new(1.0, 0.0, 0.0)));
     index_positions(&mut world);
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
-    assert_eq!(pixels.at(32, 16), RED);
+    assert_eq!(pixels.at(32, 16), LIT_RED);
     assert_eq!(pixels.at(40, 20), BACKGROUND);
 
     // Without an index, every sprite is looked at.
     world.remove_resource::<SpatialIndex>();
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
-    assert_eq!(pixels.at(32, 16), RED);
-    assert_eq!(pixels.at(40, 20), BLUE);
+    assert_eq!(pixels.at(32, 16), LIT_RED);
+    assert_eq!(pixels.at(40, 20), LIT_BLUE);
 }
 
 #[test]
@@ -819,7 +824,7 @@ fn tall_sprite_whose_position_is_below_the_screen_is_drawn() {
     let mut frame = gpu.frame(config());
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     for y in [0, 16, 31] {
-        assert_eq!(pixels.at(32, y), RED, "row {y}");
+        assert_eq!(pixels.at(32, y), LIT_RED, "row {y}");
     }
 
     // A reach shorter than the wall leaves its position out of the area the index is asked for.
@@ -917,12 +922,15 @@ fn line_is_drawn_over_the_sprites() {
     world.spawn(Sprite::new(red, WorldPos::ZERO));
     let line = [line_to_the_right(BLUE)];
     let pixels = gpu.draw_with_lines(&mut frame, &line, &mut world, &assets.assets, REFERENCE);
-    assert_eq!(pixels.row(15, 29..34), [BACKGROUND, RED, BLUE, BLUE, BLUE]);
+    assert_eq!(
+        pixels.row(15, 29..34),
+        [BACKGROUND, LIT_RED, BLUE, BLUE, BLUE]
+    );
     assert_eq!(pixels.row(16, 47..50), [BLUE, BLUE, BACKGROUND]);
     assert_eq!(pixels.at(40, 14), BACKGROUND);
     assert_eq!(pixels.at(40, 17), BACKGROUND);
-    assert_eq!(pixels.at(33, 14), RED);
-    assert_eq!(pixels.at(33, 17), RED);
+    assert_eq!(pixels.at(33, 14), LIT_RED);
+    assert_eq!(pixels.at(33, 17), LIT_RED);
 }
 
 #[test]
@@ -938,7 +946,11 @@ fn semi_transparent_line_is_blended_over_the_sprites() {
     let line = [line_to_the_right(HALF_BLUE)];
     let pixels = gpu.draw_with_lines(&mut frame, &line, &mut world, &assets.assets, REFERENCE);
     let [r, g, b, _] = pixels.at(33, 15);
-    assert!(r > MIXED && b > MIXED && g == 0, "{:?}", pixels.at(33, 15));
+    assert!(
+        r > MIXED && b > MIXED && g <= LIT_RED[1],
+        "{:?}",
+        pixels.at(33, 15)
+    );
 }
 
 #[test]
@@ -968,14 +980,18 @@ fn without_a_camera_no_line_is_drawn() {
     assert_eq!(pixels.at(40, 16), BACKGROUND);
 }
 
-/// The brightest channel, in sRGB, of the colours the tonemapping draws as they are.
-const KEPT: u8 = 226;
-
-/// The Khronos PBR Neutral tonemapper without its toe, on linear values, as `tonemap.wgsl`
-/// computes it.
+/// The Khronos PBR Neutral tonemapper on linear values, as `tonemap.wgsl` computes it.
 fn pbr_neutral(color: [f64; 3]) -> [f64; 3] {
-    const START_COMPRESSION: f64 = 0.76;
+    const TOE_OFFSET: f64 = 0.04;
+    const START_COMPRESSION: f64 = 0.8 - TOE_OFFSET;
     const DESATURATION: f64 = 0.15;
+    let darkest = color.into_iter().fold(f64::INFINITY, f64::min);
+    let offset = if darkest < 2.0 * TOE_OFFSET {
+        darkest - darkest * darkest / (4.0 * TOE_OFFSET)
+    } else {
+        TOE_OFFSET
+    };
+    let color = color.map(|channel| channel - offset);
     let peak = color.into_iter().fold(0.0, f64::max);
     if peak < START_COMPRESSION {
         return color;
@@ -1023,38 +1039,6 @@ fn assert_close(drawn: [u8; 4], expected: [u8; 4], what: &str) {
 }
 
 #[test]
-fn colours_up_to_the_kept_brightness_are_drawn_as_in_their_image() {
-    let gpu = Gpu::shared();
-    let mut assets = TestAssets::new();
-    // Three rows of `KEPT + 1` pixels, one per value `v` up to `KEPT`: greys, reds, and colours
-    // that mix green and blue.
-    let width = u32::from(KEPT) + 1;
-    let rows: [fn(u8) -> [u8; 4]; 3] = [
-        |v| [v, v, v, 255],
-        |v| [v, 0, 0, 255],
-        |v| [0, v, KEPT - v, 255],
-    ];
-    let pixels: Vec<u8> = rows
-        .iter()
-        .flat_map(|row| (0..=KEPT).flat_map(row))
-        .collect();
-    assets.write_pixels("ramp.png", width, 3, &pixels);
-    let ramp = assets.load("ramp.png");
-    let mut frame = gpu.frame(config());
-
-    // A target 256 pixels wide, at the scale of the reference resolution: the camera is at the
-    // pixel (128, 16), and the top left corner of the image, at (-8, 8, 0), at the pixel (0, 16).
-    let mut world = world(WorldPos::ZERO);
-    world.spawn(Sprite::new(ramp, WorldPos::new(-8.0, 8.0, 0.0)).with_anchor(Vec2::ZERO));
-    let drawn = gpu.draw(&mut frame, &mut world, &assets.assets, (256, 32));
-    for (y, row) in (16..).zip(rows) {
-        for v in 0..=KEPT {
-            assert_eq!(drawn.at(u32::from(v), y), row(v), "row {y}");
-        }
-    }
-}
-
-#[test]
 fn brighter_colours_are_compressed_and_keep_their_hue() {
     let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
@@ -1067,11 +1051,11 @@ fn brighter_colours_are_compressed_and_keep_their_hue() {
     world.spawn(Sprite::new(bright, WorldPos::ZERO).with_anchor(Vec2::ZERO));
     let drawn = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     for (x, [r, g, b, _]) in (32..).zip(colors) {
-        let expected = tonemapped([r, g, b].map(srgb_to_linear));
+        let expected = tonemapped(lighting::lit_by_default([r, g, b]));
         assert_close(drawn.at(x, 16), expected, "pixel {x}");
     }
     // White is drawn below white, and red stays the brightest channel of the red pixel.
-    assert_eq!(drawn.at(32, 16), [241, 241, 241, 255]);
+    assert_eq!(drawn.at(32, 16), [240, 240, 240, 255]);
     let [r, g, b, _] = drawn.at(33, 16);
     assert!(r > g && g == b, "{:?}", drawn.at(33, 16));
 }
@@ -1132,5 +1116,5 @@ fn line_keeps_its_colour_over_the_tonemapped_sprites() {
     let pixels = gpu.draw_with_lines(&mut frame, &line, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(33, 15), white);
     assert_eq!(pixels.at(40, 16), white);
-    assert_eq!(pixels.at(33, 17), [241, 241, 241, 255]);
+    assert_eq!(pixels.at(33, 17), [240, 240, 240, 255]);
 }

@@ -5,6 +5,7 @@ use fresnel_ecs::World;
 use fresnel_platform::Window;
 
 use crate::frame::FramePasses;
+use crate::pass::SPRITE_BIND_GROUPS;
 use crate::{Line, RenderConfig, RenderError, raw};
 
 /// How many frames the CPU may prepare ahead of the GPU: the usual trade between a steady frame
@@ -68,16 +69,10 @@ impl<'window> Renderer<'window> {
             info.driver,
             info.driver_info
         );
-        // The default limits, except the size of the textures: as large as the GPU allows, for
-        // the window as for the images.
-        let limits = wgpu::Limits {
-            max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
-            ..wgpu::Limits::default()
-        };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("fresnel_render"),
-                required_limits: limits,
+                required_limits: device_limits(&adapter),
                 ..wgpu::DeviceDescriptor::default()
             }))?;
 
@@ -222,6 +217,19 @@ impl<'window> Renderer<'window> {
         if self.surface_config.width > 0 && self.surface_config.height > 0 {
             self.surface.configure(&self.device, &self.surface_config);
         }
+    }
+}
+
+/// The limits the renderer asks of the device of `adapter`: the default limits of wgpu, except
+/// the size of the textures, as large as the GPU allows, for the window as for the images, and
+/// the bind groups of the sprites, one more than the default.
+///
+/// Every GPU of the targets binds 8 groups at least, through DirectX 12 and Vulkan.
+pub(crate) fn device_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    wgpu::Limits {
+        max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+        max_bind_groups: SPRITE_BIND_GROUPS,
+        ..wgpu::Limits::default()
     }
 }
 

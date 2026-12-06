@@ -1,6 +1,6 @@
 # Render procedure
 
-This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, writing sprites and cameras in scenes, drawing each frame and only the sprites in view, drawing lines over the sprites, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites, their depth maps and the order they are drawn in, how the frame is drawn in HDR and tonemapped to the screen, drawing particles among the sprites, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
+This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, writing sprites and cameras in scenes, drawing each frame and only the sprites in view, drawing lines over the sprites, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites, their depth maps and the order they are drawn in, lighting the sprites with their normal maps, their ORM maps and the ambient light of the scene, how the frame is drawn in HDR and tonemapped to the screen, drawing particles among the sprites, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
 
 ## 1. Start the renderer
 
@@ -15,7 +15,7 @@ let mut renderer = fresnel_render::Renderer::new(&window, RenderConfig::new(proj
 |------------------|-----------------------------------------------------------------------------------------------|
 | `projection`     | The isometric projection of the art: the size of a tile and of one unit of height, in pixels  |
 | `reference_size` | The screen size the art is made for (see section 6). `DEFAULT_REFERENCE_SIZE`, 1920×1080      |
-| `clear_color`    | The colour of the pixels no sprite covers, in sRGB, as in an image, tonemapped as the sprites are (see section 9). Black by default |
+| `clear_color`    | The colour of the pixels no sprite covers, in sRGB, as in an image. It is not lit: it is shown as it is, up to a brightest channel of 226, and compressed above, as the sprites are (see section 10). Black by default |
 | `vsync`          | Whether each frame waits for the refresh of the screen, which avoids tearing. On by default   |
 | `sprite_reach`   | How far the image of a sprite may reach from the ground under its position (see section 5). `DEFAULT_SPRITE_REACH`, 1080 reference pixels |
 
@@ -55,13 +55,15 @@ In a world that holds a `SpatialIndex`, as the worlds of `fresnel_engine` all do
 |---------------|-----------------------------------------------------------------------------------------------------------------------------------------|
 | `image`       | The `Handle<Image>` drawn                                                                                                               |
 | `depth_map`   | `None`, by default; or `Some(Handle<DepthMap>)`, the depth map of the image, which adds its own depth to each pixel (see section 8)      |
+| `normal_map`  | `None`, by default; or `Some(Handle<Image>)`, the normal map of the image, the direction each pixel faces (see section 9)               |
+| `orm_map`     | `None`, by default; or `Some(Handle<Image>)`, the ORM map of the image, the material of each pixel (see section 9)                     |
 | `region`      | The part of the image drawn: `None`, the whole image, by default; or `Some(Region)`, a rectangle of it, such as a frame of a sprite sheet |
 | `placement`   | `Placement::Grid { x, y, z }`, the centre of the tile `(x, y)` at the height `z`, in whole tiles; or `Placement::Free(position)`, anywhere |
 | `anchor`      | The point of the image, or of its region, placed on the position, as a fraction of its size: the centre `(0.5, 0.5)` by default, the feet `(0.5, 1.0)` |
 | `scale`       | How many reference pixels one pixel of the image covers. `1.0` by default, for images made for the reference resolution                |
 | `orientation` | `Orientation::Upright`, standing, such as a character or a wall, by default; or `Orientation::Flat`, lying on the ground, such as a floor (see section 8) |
 
-`Sprite::new` takes a `Placement`, or a `WorldPos` for a free position. `with_depth_map`, `with_region`, `with_anchor`, `with_scale` and `with_orientation` change the depth map, the region, the anchor, the scale and the orientation.
+`Sprite::new` takes a `Placement`, or a `WorldPos` for a free position. `with_depth_map`, `with_normal_map`, `with_orm_map`, `with_region`, `with_anchor`, `with_scale` and `with_orientation` change the depth map, the normal map, the ORM map, the region, the anchor, the scale and the orientation.
 
 The anchor of an upright sprite is the point where it stands on the ground: the feet of a character, the foot of a wall. Its pixels below the anchor are behind the floor under it, so the anchor of a character is the lowest point of its image.
 
@@ -83,7 +85,7 @@ The camera and the sprites are the presentation, written once per frame: snapsho
 
 ### Sprites and cameras in scenes
 
-A scene and a save hold the sprites under the name `sprite`, and the cameras under the name `camera` (see [`scene.md`](scene.md)). The image of a sprite is written as the path of its file, relative to the root folder of the assets (see [`assets.md`](assets.md)):
+A scene and a save hold the sprites under the name `sprite`, the cameras under the name `camera`, and the ambient light under the name `ambient_light` (see section 9, and [`scene.md`](scene.md)). The image of a sprite is written as the path of its file, relative to the root folder of the assets (see [`assets.md`](assets.md)):
 
 ```ron
 "sprite": (
@@ -94,13 +96,15 @@ A scene and a save hold the sprites under the name `sprite`, and the cameras und
 "sprite": (
     image: "images/wall.png",
     depth_map: Some("images/wall_depth.png"),
+    normal_map: Some("images/wall_normal.png"),
+    orm_map: Some("images/wall_orm.png"),
     anchor: (0.5, 0.6667),
 ),
 "camera": (position: (8.0, 8.0, 0.0)),
 ```
 
 - Only the `image` of a sprite is needed: the fields left out take the values `Sprite::new` gives them, and the `placement` is the origin of the world, until the game loop copies the `Position` of the entity into it. A sprite of a scene is therefore placed by the `position` of its entity.
-- A `placement` is written `Grid(x: 3, y: 2, z: 0)` or `Free((3.4, 2.7, 0.0))`, an `orientation` `Upright` or `Flat`, and a `depth_map` as the path of its file, in `Some(...)`.
+- A `placement` is written `Grid(x: 3, y: 2, z: 0)` or `Free((3.4, 2.7, 0.0))`, an `orientation` `Upright` or `Flat`, and a `depth_map`, a `normal_map` and an `orm_map` as the path of their file, in `Some(...)`.
 - A save writes every field.
 
 ## 5. Draw each frame
@@ -116,7 +120,7 @@ renderer.render(&mut world, &assets, &lines);
 
 The game loop of `fresnel_engine` makes these calls itself (see [`engine.md`](engine.md)), with the lines of the debug drawing (see [`debug.md`](debug.md)).
 
-`render` reads the camera, the sprites in view and the particles (see section 10), uploads to the GPU the images loaded since the last frame, draws, and shows the frame in the window. A sprite whose image is still loading, or failed to load, is not drawn. When the frame cannot be shown, because the window is hidden or its surface changed or was lost, the frame is skipped, and the next one draws again. An image reloaded meanwhile is still drawn in its new version once the frames are shown again.
+`render` reads the camera, the ambient light (see section 9), the sprites in view and the particles (see section 11), uploads to the GPU the images and the maps loaded since the last frame, draws, and shows the frame in the window. A sprite whose image is still loading, or failed to load, is not drawn. When the frame cannot be shown, because the window is hidden or its surface changed or was lost, the frame is skipped, and the next one draws again. An image reloaded meanwhile is still drawn in its new version once the frames are shown again.
 
 ### Only the sprites in view
 
@@ -150,7 +154,7 @@ let outline = Line::new(WorldPos::ZERO, WorldPos::new(4.0, 0.0, 0.0), [240, 200,
 renderer.render(&mut world, &assets, &[outline]);
 ```
 
-A line goes from one world position, `from`, to another, `to`, projected by the isometric projection as the sprites are. Its `color` is in sRGB, as in an image, followed by its opacity, and is blended over what is behind it. The lines have no depth: they are drawn over every sprite, in their order, after the tonemapping (see section 9), so that they keep their own colours, even the brightest. Each one is 2 reference pixels wide, scaled to the screen as the sprites are, and never thinner than one pixel of the screen; it goes half its width past each of its ends, so that two lines that meet at a corner leave no notch in it. A line with an end that is not finite is not drawn, and without a camera no line is. A frame draws at most `MAX_LINES` lines, about a million: the lines after them are not drawn, and a warning is logged once.
+A line goes from one world position, `from`, to another, `to`, projected by the isometric projection as the sprites are. Its `color` is in sRGB, as in an image, followed by its opacity, and is blended over what is behind it. The lines have no depth: they are drawn over every sprite, in their order, after the tonemapping (see section 10), so that they keep their own colours, even the brightest. Each one is 2 reference pixels wide, scaled to the screen as the sprites are, and never thinner than one pixel of the screen; it goes half its width past each of its ends, so that two lines that meet at a corner leave no notch in it. A line with an end that is not finite is not drawn, and without a camera no line is. A frame draws at most `MAX_LINES` lines, about a million: the lines after them are not drawn, and a warning is logged once.
 
 ## 6. Scale to the screen
 
@@ -173,7 +177,7 @@ The images are filtered: they stay smooth at any factor. They are drawn without 
 - **Edges.** Before an image is uploaded, each fully transparent pixel next to a visible one takes the mean colour of its visible neighbours, and stays transparent. The filtering mixes each pixel with its neighbours: without it, the colour of the transparent pixels, often black or white, would show as a fringe around the sprite.
 - **Regions.** The filtering of a region never reads the pixels around it: the shader keeps it half a pixel inside the edges of the region, so that the frames next to it in a sprite sheet do not bleed into it, at any scale. The edges are prepared over the whole image, though: a fully transparent pixel on the edge of a frame can take the colour of the visible pixel of the frame next to it, and show it faintly when it is filtered with the visible pixels of its own frame. Frames whose visible pixels stay one pixel away from the edges of their cell avoid it.
 - **Size.** An image wider or higher than the largest texture the GPU accepts, 16384 pixels on most of them, is not drawn, and the error is logged.
-- **Hot reload.** When `fresnel_assets` reloads an image (see [`assets.md`](assets.md)), the next `render` uploads it again, and its sprites are drawn in the new version, at its new size. The depth maps are reloaded the same way.
+- **Hot reload.** When `fresnel_assets` reloads an image (see [`assets.md`](assets.md)), the next `render` uploads it again, and its sprites are drawn in the new version, at its new size. The depth maps, the normal maps and the ORM maps are reloaded the same way.
 
 ## 8. Draw order
 
@@ -217,14 +221,14 @@ The sprites are drawn in two passes:
 
 | Pass         | Pixels drawn                                                                                                       | Order of the sprites                                        | Depth buffer                                       |
 |--------------|--------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------|----------------------------------------------------|
-| Opaque       | Those of alpha 255, after the filtering                                                                            | Grouped by image                                            | Written: it puts the pixels in front of each other |
-| Transparency | Those of an alpha between 0 and 255, such as the filtered edges of the sprites, and the particles (see section 10) | Back to front, by depth, the groups of particles among them | Read only: an opaque pixel in front hides them     |
+| Opaque       | Those of alpha 255, after the filtering, into the buffers of the lighting (see section 9)                          | Grouped by image and maps                                   | Written: it puts the pixels in front of each other |
+| Transparency | Those of an alpha between 0 and 255, such as the filtered edges of the sprites, and the particles (see section 11) | Back to front, by depth, the groups of particles among them | Read only: an opaque pixel in front hides them     |
 
 A pixel of alpha 0 is drawn by neither. A semi-transparent pixel is blended over what is behind it: the opaque pixels, then the semi-transparent pixels of the sprites behind it. The transparency pass sorts whole sprites, by the depth of their world position: two semi-transparent pixels are blended in the order of their sprites, not of their own depths.
 
 The depth buffer measures a distance from the camera. The depth of the world has no bounds: the shader brings it into the range of the buffer by a function that grows slower and slower away from the camera, so that no sprite is ever cut, and depths a hundred-thousandth of a tile apart stay apart around the camera, which the screen shows.
 
-Each frame sorts its sprites from the back to the front: by the depth of their world position, then flat before upright, then by image, then by depth map, then by entity. Two sprites can have pixels of exactly the same depth, which each pass would order its own way. The ties are broken by moving sprites towards the camera by a small fraction of a pixel (`TIE_DEPTH_TILES` in `batch.rs`, a thousandth of a tile):
+Each frame sorts its sprites from the back to the front: by the depth of their world position, then flat before upright, then by image, then by depth map, then by normal map, then by ORM map, then by entity. Two sprites can have pixels of exactly the same depth, which each pass would order its own way. The ties are broken by moving sprites towards the camera by a small fraction of a pixel (`TIE_DEPTH_TILES` in `batch.rs`, a thousandth of a tile):
 
 - Two sprites of the same depth and orientation, such as two sprites at the same position, are moved once for each sprite of the same depth and orientation before them in the order of the frame. Both passes then put them in that order: of two sprites of equal depth, the one whose image was first loaded later is in front; of two sprites of equal depth and image, the order of their `Entity` handles decides.
 - An upright sprite is moved once more, which keeps it in front of the floor on the row of its anchor.
@@ -233,29 +237,137 @@ Two flat sprites at the same height but at different positions, such as a mark p
 
 A sprite whose world position is not finite covers no part of the screen, and is not drawn (see section 5).
 
-The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image and a depth map are drawn by one draw call. The sprites of equal depth and orientation are grouped by image, then by depth map, so that they share batches. The sprites without a depth map share one of a single sample that adds nothing.
+The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image, a depth map, a normal map and an ORM map are drawn by one draw call. The sprites of equal depth and orientation are grouped by image, then by their maps, so that they share batches. The sprites without a depth map share one of a single sample that adds nothing, those without a normal map one of a single texel per orientation, and those without an ORM map one of a single texel of the default values (see section 9).
 
-## 9. HDR and tonemapping
+## 9. Light the sprites
 
-The opaque pass and the transparency pass draw into an HDR target, as large as the screen, then the tonemapping brings it back to the range of the screen, and the lines are drawn over the result:
+The sprites are materials, lit by the metallic-roughness PBR model, as glTF, Unreal and Unity do (see [`overview.md`](../design/overview.md)): each pixel has the colour of its image, a normal, the direction it faces, and the ambient occlusion, the roughness and the metallic of its material. They are lit by the ambient light of the scene; the dynamic lights come later.
 
-| Step         | Draws into     | What                                                                                      |
-|--------------|----------------|-------------------------------------------------------------------------------------------|
-| Opaque       | The HDR target | The background, then the opaque pixels of the sprites (see section 8)                     |
-| Transparency | The HDR target | The semi-transparent pixels of the sprites, and the particles among them (see section 10) |
-| Tonemapping  | The screen     | Each pixel of the HDR target, brought back to the range of the screen                     |
-| Lines        | The screen     | The lines, in their own colours (see section 5)                                           |
+### Normal maps and ORM maps
 
-The HDR target holds linear colours in half floats (`Rgba16Float`), which every GPU draws, blends and samples: the values above `1.0` that the lights will add up to are kept, until the tonemapping. The images are 8-bit sRGB, so that a sprite alone never goes beyond `1.0`, until the lighting. A particle can: its colour multiplies its image, and can go above `1.0` (see section 10).
+A sprite can have a normal map and an ORM map, rendered from the 3D model with its image (see [`overview.md`](../design/overview.md)), and loaded as `Image`s of `fresnel_assets` (see [`assets.md`](assets.md)):
+
+```rust
+let barrel = assets.load::<Image>("sprites/barrel.png");
+let normals = assets.load::<Image>("sprites/barrel_normal.png");
+let material = assets.load::<Image>("sprites/barrel_orm.png");
+world.spawn((
+    Position::new(position),
+    Sprite::new(barrel, position).with_normal_map(normals).with_orm_map(material),
+));
+```
+
+| Map    | Red                                               | Green                                       | Blue                                       | Without one                                                  |
+|--------|---------------------------------------------------|---------------------------------------------|--------------------------------------------|--------------------------------------------------------------|
+| Normal | Towards the right of the screen, from -1 to 1     | Up the screen, from -1 to 1                 | Towards the camera, from -1 to 1           | A flat sprite faces up the world, an upright one the camera  |
+| ORM    | Ambient occlusion: `0` unlit, `255` fully lit     | Roughness: `0` a mirror, `255` fully rough  | Metallic: `0` not metallic, `255` a metal  | `DEFAULT_ORM`, `(255, 255, 0)`: rough, not metallic, no occlusion |
+
+- **Files.** Both are 8-bit PNG files of the size of the image of the sprite. Their values are linear, not sRGB: the GPU reads them as they are.
+- **Normals.** The normals are in the space of the camera, as the normal maps of 2D games: each component, from -1 to 1, is stored from `0` to `255`, so that `(128, 128, 255)` faces the camera. `normal_map_texel` gives the texel of a direction. The camera looks down on the ground at the angle whose sine is the height of a tile divided by its width: up the world is `(0, 0.87, 0.5)` for tiles twice as wide as high, which a flat sprite without a normal map faces. An upright sprite without one faces the camera, as the plane of its depths (see section 8). The normal read is normalised.
+- **ORM.** The channels are those of glTF. The ambient occlusion darkens the ambient light only, and not the dynamic lights.
+- **Filtering.** The maps are filtered as the image is. Their texels of alpha `0` take the mean of their visible neighbours, as the images do (see section 7): a map rendered with a transparent background keeps the values of its shape up to its edges. Their alpha is not used otherwise.
+- **Regions.** A sprite that draws a region of its image takes the same region of its maps.
+- **Not drawn.** A sprite is not drawn while one of its maps is loading, if it failed to load, or if it is not the size of the image, which is logged once per map.
+- **Hot reload.** A map reloaded is uploaded again by the next `render`, as an image is (see section 7).
+- **Animations.** The animator changes the image and the region of a sprite, not its maps (see [`anim.md`](anim.md)): an animated sprite keeps the maps of the game, which must be the size of each of its sheets.
+
+### The ambient light
+
+The ambient light is the light that comes from everywhere around the scene: the `AmbientLight` resource of the world. It is a hemisphere: a pixel facing up is lit by the `sky`, a pixel facing down by the `ground`, and a pixel in between by a mix of both, by the cosine of its normal with the direction up. An upright sprite facing the camera, seen from 30 degrees, gets three quarters of the sky and a quarter of the ground.
+
+```rust
+world.insert_resource(AmbientLight::new([190, 210, 255], [90, 75, 60], 0.6));
+```
+
+| Field       | Use                                                                                                    |
+|-------------|--------------------------------------------------------------------------------------------------------|
+| `sky`       | The colour of the light from above, in sRGB, as in an image. White by default                          |
+| `ground`    | The colour of the light from below, in sRGB, as in an image. White by default                          |
+| `intensity` | How bright the light is: it multiplies the linear values of both colours. `1.0` by default; `0.0` turns it off |
+
+`AmbientLight::uniform(color, intensity)` gives the same colour from every direction. A world without an ambient light is lit by `AmbientLight::default()`, white and of intensity `1.0`, under which a sprite without maps looks close to its image (see below). Like the sprites, it is part of the presentation, which snapshots leave out. A scene holds it among its resources; the fields left out take their default values:
+
+```ron
+resources: {
+    "ambient_light": (sky: (190, 210, 255), ground: (90, 75, 60), intensity: 0.6),
+},
+```
+
+### The PBR model
+
+Each pixel sends towards the camera the light of the ambient light it reflects:
+
+- **Diffuse.** The colour of its image, times one minus its metallic, lit by the hemisphere in the direction of its normal: the light a Lambertian surface gets from it, exactly.
+- **Reflection.** A surface that is not metallic reflects 4% of the light at normal incidence, a metal the colour of its image, more at grazing angles. The light reflected comes from the mirror direction of the camera: from the sky above the horizon and the ground below it, the horizon sharp for a mirror and widened by the roughness, up to the whole hemisphere for a fully rough surface. It is weighed by the analytic approximation of Karis of the split sum, without a texture. A metal, which has no diffuse light, is thus never black under the ambient light.
+- **Occlusion.** The ambient occlusion multiplies both.
+
+The model is written once, in `pbr.wgsl`, for the opaque and the semi-transparent pixels. Under the default ambient light, a rough sprite reflects 1.6% of white, which the toe of the tonemapping removes again, with a little more (see section 10): the saturated and the bright colours are shown close to their image, the dark greys darker.
+
+| Image             | Shown                 |
+|-------------------|-----------------------|
+| (220, 0, 0)       | (219, 5, 5)           |
+| (240, 200, 60)    | (233, 193, 43)        |
+| (255, 255, 255)   | (240, 240, 240)       |
+| (200, 200, 200)   | (195, 195, 195)       |
+| (128, 128, 128)   | (120, 120, 120)       |
+| (50, 50, 50)      | (31, 31, 31)          |
+| (0, 0, 0)         | (5, 5, 5)             |
+
+### Opaque and semi-transparent pixels
+
+The opaque pixels are lit deferred, as in Unreal and Unity: the opaque pass writes the colour, the normal and the ORM of each opaque pixel into the buffers of the lighting, with its depth into the depth buffer, and the lighting pass then lights each pixel of the screen once, into the HDR target, over the background where no opaque pixel is. However many sprites overlap on a pixel, it is lit once.
+
+| Buffer | Format                                         | Bytes per pixel |
+|--------|------------------------------------------------|-----------------|
+| Colour | `Rgba8UnormSrgb`: the colour of the image      | 4               |
+| Normal | `Rgb10a2Unorm`: 10 bits per component          | 4               |
+| ORM    | `Rgba8Unorm`                                   | 4               |
+
+They take 12 bytes per pixel of the screen: 24 MiB at 1920×1080, 12 MiB on the 1280×800 screen of the Steam Deck. With the depth buffer, they are what the dynamic lights and the screen-space reflections read (see [`overview.md`](../design/overview.md)).
+
+The semi-transparent pixels, which the buffers cannot hold, are lit as they are drawn, by the same model, then blended over what is behind them: a semi-transparent pixel has the colour an opaque one of the same maps would have, weighed by its opacity. The particles are not lit (see section 11).
+
+The pipelines of the sprites bind 5 groups of resources, the view and the ambient light, the image and its 3 maps: one more than the default limits of wgpu, which the renderer asks for. Every GPU of the targets binds 8 of them, through DirectX 12 and Vulkan.
+
+Measured on an NVIDIA GeForce RTX 4070 Ti, through Vulkan, for the floor of about 1,100 tiles of 128×64 pixels of section 5, in GPU time:
+
+| Screen    | Sprites, before | Opaque pass | Lighting pass | Sprites lit |
+|-----------|-----------------|-------------|---------------|-------------|
+| 1920×1080 | 114 µs          | 134 µs      | 27 µs         | 161 µs      |
+| 1280×800  | 63 µs           | 71 µs       | 13 µs         | 84 µs       |
+| 3840×2160 | 445 µs          | 485 µs      | 129 µs        | 614 µs      |
+
+"Before" drew the opaque pixels straight into the HDR target. The opaque pass now writes 12 bytes per pixel instead of 8, and reads two maps more for each one. The lighting pass reads 12 bytes and writes 8 for each pixel of the screen: its cost follows the size of the screen, not what it shows. The preparation of the sprites, on the software adapter, for the levels of section 5:
+
+| Tiles     | Scan, before | Scan    | Index, before | Index  | Index, reach of 256 pixels, before | Index, reach of 256 pixels |
+|-----------|--------------|---------|---------------|--------|------------------------------------|----------------------------|
+| 10,000    | 274 µs       | 313 µs  | 437 µs        | 455 µs | 172 µs                             | 188 µs                     |
+| 100,000   | 2.10 ms      | 2.40 ms | 454 µs        | 522 µs | 173 µs                             | 196 µs                     |
+| 1,000,000 | 20.1 ms      | 21.9 ms | 488 µs        | 503 µs | 179 µs                             | 195 µs                     |
+
+The sprites are larger by their two maps, and so are the sprites of the frame sorted into batches, 72 bytes each instead of 64: the preparation costs about 10% more.
+
+## 10. HDR and tonemapping
+
+The lighting pass and the transparency pass draw into an HDR target, as large as the screen, then the tonemapping brings it back to the range of the screen, and the lines are drawn over the result:
+
+| Step         | Draws into                    | What                                                                                      |
+|--------------|-------------------------------|-------------------------------------------------------------------------------------------|
+| Opaque       | The buffers of the lighting   | The opaque pixels of the sprites (see sections 8 and 9)                                   |
+| Lighting     | The HDR target                | The background, then the opaque pixels lit (see section 9)                                |
+| Transparency | The HDR target                | The semi-transparent pixels of the sprites, lit, and the particles among them (see section 11) |
+| Tonemapping  | The screen                    | Each pixel of the HDR target, brought back to the range of the screen                     |
+| Lines        | The screen                    | The lines, in their own colours (see section 5)                                           |
+
+The HDR target holds linear colours in half floats (`Rgba16Float`), which every GPU draws, blends and samples: the values above `1.0` that the lights add up to are kept, until the tonemapping. A sprite goes beyond `1.0` under an ambient light brighter than white, and a particle when its colour does: its colour multiplies its image, and can go above `1.0` (see section 11).
 
 The tonemapping is the [Khronos PBR Neutral](https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral) tonemapper, made to show the colours of the textures as they are, as Blender, three.js and Filament do:
 
-- A colour whose brightest channel is at most 226 in sRGB, `0.76` in linear values, is shown as it is: a sprite of such colours looks exactly like its image.
-- A brighter colour is compressed towards `1.0`, which it never reaches, keeping its hue, and fades slightly towards white as it grows brighter. A white of 255 is shown at 241, a pure red of 255 at (241, 33, 33), and a linear value of `2.0` at 251.
+- **Toe.** It removes `0.04` from every channel of a colour whose darkest channel is at least `0.08`, in linear values, and less from a darker one, down to nothing for black: the 4% of reflection that the PBR lighting adds to every surface that is not metallic (see section 9). A colour that has a channel at `0`, such as a pure red, keeps its other channels.
+- **Kept.** A colour whose brightest channel is then at most `0.76`, 226 in sRGB, is shown as it is.
+- **Compressed.** A brighter colour is compressed towards `1.0`, which it never reaches, keeping its hue, and fades slightly towards white as it grows brighter. A grey of linear value `2.0` is shown at 250.
 
-Its toe is left out: it removes `0.04` from every colour, the reflection that the PBR lighting adds to every surface, and that the sprites do not have until the lighting comes. With it, the dark colours of the images would be drawn much darker: a grey of 56 at 25.
-
-A game that wants the whites of its images shown at 255 keeps the brightest channel of its art at most at 226, and lets the lights make it brighter, once they come. The exposure, which scales the HDR image before the tonemapping, is not applied: it is one of the post-processing effects (see [`overview.md`](../design/overview.md)), and comes with them.
+How the colours of the images are shown under the default ambient light is given in section 9. The background, which is not lit, has the toe added back to its colour before it is drawn, so that a `clear_color` whose brightest channel is at most 226 is shown as it is. The particles, which are not lit either, go through the toe as the sprites do. The exposure, which scales the HDR image before the tonemapping, is not applied: it is one of the post-processing effects (see [`overview.md`](../design/overview.md)), and comes with them.
 
 Measured on an NVIDIA GeForce RTX 4070 Ti, through Vulkan, for the floor of about 1,100 tiles of 128×64 pixels of section 5, in GPU time:
 
@@ -265,9 +377,9 @@ Measured on an NVIDIA GeForce RTX 4070 Ti, through Vulkan, for the floor of abou
 | 1280×800  | 63 µs           | 61 µs           | 8 µs        | 63 µs         | 70 µs         |
 | 3840×2160 | 406 µs          | 441 µs          | 54 µs       | 406 µs        | 496 µs        |
 
-"Before" drew the sprites straight into the 8-bit sRGB target of the screen. The tonemapping reads 8 bytes and writes 4 for each pixel of the screen: its cost follows the size of the screen, not what it shows. The HDR target takes 8 bytes per pixel of the screen: 16 MiB at 1920×1080, 8 MiB on the 1280×800 screen of the Steam Deck.
+"Before" drew the sprites straight into the 8-bit sRGB target of the screen, before the lighting, which section 9 measures. The tonemapping reads 8 bytes and writes 4 for each pixel of the screen: its cost follows the size of the screen, not what it shows. The HDR target takes 8 bytes per pixel of the screen: 16 MiB at 1920×1080, 8 MiB on the 1280×800 screen of the Steam Deck.
 
-## 10. Draw particles
+## 11. Draw particles
 
 Particles are the many small images of an effect, such as smoke, dust, sparks or fire, drawn among the sprites without being entities of their own. The emitters of `fresnel_particles` simulate them, and write them each frame into the `Particles` resource of the world, group by group; a tool can fill it too. In a world without a `Particles` resource, the frame is drawn as before.
 
@@ -303,7 +415,7 @@ And each particle:
 
 A particle is an image facing the camera, centred on the projection of its position, as the sprites are. Its corners are not rounded to whole pixels of the screen, unlike the sprites (see section 6): a particle moves continuously, and would jitter from pixel to pixel.
 
-The particles are unlit: the image, in linear colours, is multiplied by `color`, and its opacity by the last value of `color`, kept between `0.0` and `1.0`. A white image takes the colour exactly. The colour can go above `1.0`, to make a spark brighter than its image: the HDR target keeps it until the tonemapping (see section 9). They give their own light, whatever the light around them.
+The particles are unlit: the image, in linear colours, is multiplied by `color`, and its opacity by the last value of `color`, kept between `0.0` and `1.0`. A white image takes the colour exactly, before the tonemapping. The colour can go above `1.0`, to make a spark brighter than its image: the HDR target keeps it until the tonemapping (see section 10). They give their own light, whatever the light around them, the ambient light included.
 
 | Blend      | A pixel drawn                                                                                                                     | For                 |
 |------------|-----------------------------------------------------------------------------------------------------------------------------------|---------------------|
@@ -332,15 +444,15 @@ Measured on the software adapter of Windows, for particles of 16 reference pixel
 
 The preparation follows the number of particles: it projects each one, and uploads those in view. Out of view, only the projection and the comparison are left; a million particles no longer fit in the caches of the CPU, and cost more than ten times a hundred thousand. The preparation of the sprites is unchanged by the particles: 279 µs by a scan and 407 µs through the index for the level of 10,000 tiles of section 5, against 281 µs and 433 µs before, within the noise of the measure. Measured on an NVIDIA GeForce RTX 4070 Ti, through Vulkan, over the floor of about 1,100 tiles of section 5, at 1920×1080, in GPU time:
 
-| Particles | Sprites and particles |
-|-----------|-----------------------|
-| None      | 114 µs                |
-| 10,000    | 134 µs                |
-| 100,000   | 402 µs                |
+| Particles | Sprites and particles, before the lighting | Sprites lit and particles |
+|-----------|--------------------------------------------|---------------------------|
+| None      | 114 µs                                     | 161 µs                    |
+| 10,000    | 134 µs                                     | 202 µs                    |
+| 100,000   | 402 µs                                     | 471 µs                    |
 
 The cost on the GPU follows the pixels the particles cover: each particle of 16 reference pixels covers 256 pixels of a 1920×1080 screen, blended over what is behind it, so that 100,000 of them cover the screen about 12 times. The image of the measure is white at half opacity, so every pixel of each particle is blended: the fully transparent pixels of a real image of a particle are not.
 
-## 11. Choose the GPU
+## 12. Choose the GPU
 
 The renderer picks the most powerful GPU that can draw into the window: on Windows through DirectX 12 or Vulkan, on Linux through Vulkan. The environment variables of wgpu choose another one:
 
@@ -353,19 +465,19 @@ The renderer picks the most powerful GPU that can draw into the window: on Windo
 
 On DirectX 12, the shaders are compiled by FXC, which every Windows ships. wgpu would otherwise use the first `dxcompiler.dll` it finds, which may be an old one installed by another program, such as the Vulkan SDK, and lose the device.
 
-## 12. See the frames in Tracy
+## 13. See the frames in Tracy
 
-When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, which selects the sprites in view, and, on the frames whose world holds particles, a `prepare particles` zone inside it, which lays out the particles in view, an `upload texture` zone for each image or depth map uploaded, an `encode sprites` zone, which records the opaque pass and the transparency pass, the particles included, and, on the frames that draw lines, a `prepare lines` and an `encode lines` zone.
+When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, which selects the sprites in view, and, on the frames whose world holds particles, a `prepare particles` zone inside it, which lays out the particles in view, an `upload texture` zone for each image or depth map uploaded, an `encode sprites` zone, which records the opaque pass, the lighting pass and the transparency pass, the particles included, and, on the frames that draw lines, a `prepare lines` and an `encode lines` zone.
 
-## 13. Test the crate
+## 14. Test the crate
 
 ```
 cargo test -p fresnel_render
 ```
 
-What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the sprites and the cameras written to and read from the formats of the ECS, and the defaults of a sprite read with its image only, the depth of the pixels of the flat and of the upright sprites, the encoding of the depth maps, the same in the shader, the ties between sprites, their order and their batches in each pass, by image and by depth map, the edges of the images, the projection, the colour and the ends not finite of the lines, the particles: their centre, the size and the aspect of their region, their depth, those of no size or not finite, those out of the screen at any rotation, the order of the groups and of their particles, the groups among the sprites of the transparency pass, in front of those of their depth, and their batches, and the shaders, which `naga` validates, the tonemapping and the particles included, the sprites and the particles bringing their depths into the depth buffer by the same function.
+What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the sprites and the cameras written to and read from the formats of the ECS, and the defaults of a sprite read with its image only, the depth of the pixels of the flat and of the upright sprites, the encoding of the depth maps, the same in the shader, the encoding of the normal maps, the direction up of the world and the default normals of each orientation, the ambient light written in linear colours, through both formats of the ECS and read with the defaults of the fields left out, the toe of the tonemapping given back to the background, the same offset in the shader, the ties between sprites, their order and their batches in each pass, by image, by depth map, by normal map and by ORM map, the edges of the images, the projection, the colour and the ends not finite of the lines, the particles: their centre, the size and the aspect of their region, their depth, those of no size or not finite, those out of the screen at any rotation, the order of the groups and of their particles, the groups among the sprites of the transparency pass, in front of those of their depth, and their batches, and the shaders, which `naga` validates, the tonemapping, the lighting and the particles included, the sprites and the particles bringing their depths into the depth buffer by the same function, and the sprites and the lighting pass sharing one PBR model.
 
-The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the depth maps: generated in the tests, they move the opaque and the semi-transparent pixels, a depth map that adds nothing draws as without one, a region takes the depths of its own frame at a scale that is not a whole number, a wall four tiles long with its depth map hides the characters behind it and is hidden by those in front of it along its whole length, which it does not without one, a depth map that is not the size of its image, or failed to load, draws nothing, and a reloaded depth map is drawn in its new version, the filtering, the reload of an image, and the sprites in view: only the sprites of the entities of the index are drawn, a tall wall whose foot is below the screen is still drawn, unless the reach is shorter than the wall, and the index keeps the same sprites as a scan of every sprite, for many positions of the camera and sizes of the screen, the lines: drawn over the sprites, their width and their ends, blended when semi-transparent, wider on a larger screen, not drawn without a camera, and drawn in their own colours over the sprites tonemapped, and the tonemapping: every colour up to 226 drawn exactly as in its image, the brighter ones compressed as the formula of the Khronos specification says, keeping their hue, and HDR values written straight into the HDR target, up to the largest half float, compressed without being clipped, in the order of their brightness, and the particles: drawn at their place with their tint, the size and the aspect of their region, brighter than their image in the HDR target, hidden by an opaque sprite in front of them and not by one behind, additive groups adding up whatever their order, the particles of an alpha group blended in their order, a group sorted among the semi-transparent sprites by its position, not by the positions of its particles, and in front of a sprite of its depth, turned clockwise, nothing drawn for a particle of no size, an image not loaded, a region out of its image, or without a camera, the particles out of the screen left out, and a frame without particles, or whose particles are all out of the screen, drawn as before. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
+The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the depth maps: generated in the tests, they move the opaque and the semi-transparent pixels, a depth map that adds nothing draws as without one, a region takes the depths of its own frame at a scale that is not a whole number, a wall four tiles long with its depth map hides the characters behind it and is hidden by those in front of it along its whole length, which it does not without one, a depth map that is not the size of its image, or failed to load, draws nothing, and a reloaded depth map is drawn in its new version, the filtering, the reload of an image, and the sprites in view: only the sprites of the entities of the index are drawn, a tall wall whose foot is below the screen is still drawn, unless the reach is shorter than the wall, and the index keeps the same sprites as a scan of every sprite, for many positions of the camera and sizes of the screen, the lines: drawn over the sprites, their width and their ends, blended when semi-transparent, wider on a larger screen, not drawn without a camera, and drawn in their own colours over the sprites tonemapped, the lighting, compared with the PBR model written again in the tests, with maps generated in them: every colour of the images drawn under the default ambient light as the model and the tonemapping say, a world without an ambient light lit by the default one, an ambient light turned off leaving the sprites black over the background, the flat and the upright sprites facing their default directions, a normal map turning its pixels towards the sky or the ground, maps of the default values drawing as without maps, metals reflecting the ambient light, polished ones more sharply, the ambient occlusion darkening it, the semi-transparent pixels lit as the opaque ones then blended, a map that is not the size of its image drawing nothing, and reloaded maps drawn in their new version, and the tonemapping: the colours of the images compressed as the formula of the Khronos specification says, keeping their hue, and HDR values written straight into the HDR target, up to the largest half float, compressed without being clipped, in the order of their brightness, and the particles: drawn at their place with their tint, the size and the aspect of their region, brighter than their image in the HDR target, hidden by an opaque sprite in front of them and not by one behind, additive groups adding up whatever their order, the particles of an alpha group blended in their order, a group sorted among the semi-transparent sprites by its position, not by the positions of its particles, and in front of a sprite of its depth, turned clockwise, nothing drawn for a particle of no size, an image not loaded, a region out of its image, or without a camera, the particles out of the screen left out, and a frame without particles, or whose particles are all out of the screen, drawn as before. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
 
 ```
 sudo apt-get install mesa-vulkan-drivers
@@ -381,7 +493,7 @@ cargo test -p fresnel_render --release -- --ignored --nocapture prepare_many_par
 cargo test -p fresnel_render --release -- --ignored --nocapture draw_a_frame_on_the_gpu
 ```
 
-The first measures the preparation of levels of 10,000, 100,000 and 1,000,000 tiles, through the index and by a scan, with [`criterion`](https://crates.io/crates/criterion), on the software adapter. The second measures the preparation of 10,000, 100,000 and 1,000,000 particles, in view and out of view, the same way. The third measures the time the GPU spends on the sprites and on the tonemapping, from timestamps written between the passes, on the most powerful GPU of the machine, for the screens of section 9, then with 10,000 and 100,000 particles over the sprites (see section 10): the software adapter draws far slower than a GPU, and would say nothing of its cost. It needs a GPU that writes timestamps inside a command encoder, as those of NVIDIA, AMD and Intel do through Vulkan and DirectX 12. A change to the preparation of the sprites or of the particles, or to the passes of the frame, shows its numbers before and after, as [`rust.md`](../../../.github/conventions/rust.md) requires.
+The first measures the preparation of levels of 10,000, 100,000 and 1,000,000 tiles, through the index and by a scan, with [`criterion`](https://crates.io/crates/criterion), on the software adapter. The second measures the preparation of 10,000, 100,000 and 1,000,000 particles, in view and out of view, the same way. The third measures the time the GPU spends on each pass, the opaque pass, the lighting, the transparency pass and the tonemapping, from timestamps written between the passes, on the most powerful GPU of the machine, for the screens of section 10, then with 10,000 and 100,000 particles over the sprites (see section 11): the software adapter draws far slower than a GPU, and would say nothing of its cost. It needs a GPU that writes timestamps inside a command encoder, as those of NVIDIA, AMD and Intel do through Vulkan and DirectX 12. A change to the preparation of the sprites or of the particles, or to the passes of the frame, shows its numbers before and after, as [`rust.md`](../../../.github/conventions/rust.md) requires.
 
 What only a real window and a real GPU show is checked by hand with the example, which draws a flat floor of tiles and an upright character walking around it, and the outline of the floor over them:
 

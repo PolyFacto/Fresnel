@@ -21,15 +21,22 @@
 //!   several tiles long hides what is behind it along its whole length: its encoding is
 //!   [`DEPTH_MAP_ZERO`] and [`DEPTH_MAP_SAMPLES_PER_TILE`]. The semi-transparent pixels are then
 //!   drawn in a second pass, back to front, blended over what is behind them.
-//! - The sprites are drawn in batches: the consecutive sprites that share an image and a depth
-//!   map are drawn by one draw call.
+//! - The sprites are lit by the metallic-roughness PBR model, from the [`AmbientLight`] of the
+//!   world, a hemisphere of a sky and a ground colour. A sprite can have a normal map, the
+//!   direction each pixel faces in the space of the camera (see [`normal_map_texel`]), and an ORM
+//!   map, the ambient occlusion, the roughness and the metallic of each pixel, as in glTF (see
+//!   [`DEFAULT_ORM`]). The opaque pixels are lit deferred, once per pixel of the screen, and the
+//!   semi-transparent ones as they are drawn, by the same model.
+//! - The sprites are drawn in batches: the consecutive sprites that share an image, a depth map,
+//!   a normal map and an ORM map are drawn by one draw call.
 //! - Only the sprites whose image covers part of the screen are drawn. When the world holds a
 //!   `SpatialIndex` of `fresnel_spatial`, they are found through it, near the screen, without
 //!   going through every sprite of the world: a sprite is then drawn only when its entity has a
 //!   `Position`. [`RenderConfig::sprite_reach`] says how far an image may reach from its position.
 //! - The sprites are drawn in HDR, then tonemapped to the screen by the Khronos PBR Neutral
-//!   tonemapper: the colours of the images are shown as they are up to a brightness of 226 in
-//!   sRGB, and the brighter ones are compressed, keeping their hue.
+//!   tonemapper: its toe removes the reflection the lighting adds to every surface, so that under
+//!   the default ambient light the colours of the images are shown close to what they are, and
+//!   the brightest ones are compressed, keeping their hue.
 //! - When the world holds [`Particles`], such as those the emitters of `fresnel_particles` write
 //!   each frame, each of its [`ParticleGroup`]s is drawn in the transparency pass, as a whole,
 //!   among the sprites, sorted by the depth of its position. A [`Particle`] is an image facing
@@ -80,6 +87,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod ambient;
 mod batch;
 #[cfg(test)]
 mod bench;
@@ -89,7 +97,9 @@ mod depth_map;
 mod error;
 mod frame;
 mod hdr;
+mod lighting;
 mod lines;
+mod material;
 mod particle_batch;
 mod particles;
 mod pass;
@@ -109,6 +119,7 @@ mod textures;
 mod view;
 mod visible;
 
+pub use crate::ambient::AmbientLight;
 pub use crate::camera::Camera;
 pub use crate::config::{DEFAULT_REFERENCE_SIZE, DEFAULT_SPRITE_REACH, RenderConfig};
 pub use crate::depth_map::{
@@ -116,6 +127,7 @@ pub use crate::depth_map::{
 };
 pub use crate::error::RenderError;
 pub use crate::lines::{Line, MAX_LINES};
+pub use crate::material::{DEFAULT_ORM, normal_map_texel};
 pub use crate::particle_batch::MAX_PARTICLES;
 pub use crate::particles::{Blend, Particle, ParticleGroup, Particles};
 pub use crate::renderer::Renderer;

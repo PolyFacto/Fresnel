@@ -153,6 +153,16 @@ pub enum Orientation {
 /// loaded yet, or failed to load, is not drawn, nor is one whose depth map is not the size of its
 /// image.
 ///
+/// A sprite is a material, lit by the metallic-roughness PBR model: by the
+/// [`AmbientLight`](crate::AmbientLight) of the world, which its metallic and smooth pixels
+/// reflect. It can have a normal map, which gives the direction each of its pixels faces, and an
+/// ORM map, which gives their ambient occlusion, roughness and metallic, both images of the size
+/// of its image, read at the same place (see [`normal_map_texel`](crate::normal_map_texel) and
+/// [`DEFAULT_ORM`](crate::DEFAULT_ORM) for their encodings). Without a normal map, a flat sprite
+/// faces up the world and an upright one faces the camera; without an ORM map, a sprite is rough
+/// and not metallic, without ambient occlusion. A sprite whose maps are not loaded yet, failed to
+/// load, or are not the size of its image is not drawn.
+///
 /// The placement is what is drawn: like the [`Camera`](crate::Camera), the sprite is part of the
 /// presentation, written once per frame, and snapshots leave it out. The simulation keeps its
 /// own position, the [`Position`](fresnel_spatial::Position), which the engine copies into the
@@ -167,7 +177,13 @@ pub enum Orientation {
 /// placement is the origin of the world, until the engine copies the `Position` into it.
 ///
 /// ```ron
-/// "sprite": (image: "images/wall.png", depth_map: Some("images/wall_depth.png"), anchor: (0.5, 0.9)),
+/// "sprite": (
+///     image: "images/wall.png",
+///     depth_map: Some("images/wall_depth.png"),
+///     normal_map: Some("images/wall_normal.png"),
+///     orm_map: Some("images/wall_orm.png"),
+///     anchor: (0.5, 0.9),
+/// ),
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sprite {
@@ -178,6 +194,16 @@ pub struct Sprite {
     /// region of the image drawn.
     #[serde(default)]
     pub depth_map: Option<Handle<DepthMap>>,
+    /// The normal map of the image, of the same size, or `None`, by default, for none: each pixel
+    /// then faces the direction its orientation gives it. It follows the region of the image
+    /// drawn.
+    #[serde(default)]
+    pub normal_map: Option<Handle<Image>>,
+    /// The ORM map of the image, of the same size, or `None`, by default, for none: each pixel is
+    /// then rough and not metallic, without ambient occlusion. It follows the region of the image
+    /// drawn.
+    #[serde(default)]
+    pub orm_map: Option<Handle<Image>>,
     /// The part of the image drawn, or `None`, by default, for the whole image. A region that is
     /// empty or does not lie inside the image is not drawn, and the error is logged.
     #[serde(default)]
@@ -220,7 +246,7 @@ fn default_scale() -> f32 {
 
 impl Sprite {
     /// A sprite of the whole `image`, placed at `placement`, with its anchor at the centre of the
-    /// image, a scale of `1.0`, upright, and without a depth map.
+    /// image, a scale of `1.0`, upright, and without a depth map, a normal map nor an ORM map.
     ///
     /// The placement is a [`Placement`], or a [`WorldPos`] for a free position.
     #[must_use]
@@ -228,6 +254,8 @@ impl Sprite {
         Self {
             image,
             depth_map: None,
+            normal_map: None,
+            orm_map: None,
             region: None,
             placement: placement.into(),
             anchor: CENTRE_ANCHOR,
@@ -242,6 +270,24 @@ impl Sprite {
     pub fn with_depth_map(self, depth_map: Handle<DepthMap>) -> Self {
         Self {
             depth_map: Some(depth_map),
+            ..self
+        }
+    }
+
+    /// The same sprite, facing the directions of `normal_map`, of the size of its image.
+    #[must_use]
+    pub fn with_normal_map(self, normal_map: Handle<Image>) -> Self {
+        Self {
+            normal_map: Some(normal_map),
+            ..self
+        }
+    }
+
+    /// The same sprite, made of the material of `orm_map`, of the size of its image.
+    #[must_use]
+    pub fn with_orm_map(self, orm_map: Handle<Image>) -> Self {
+        Self {
+            orm_map: Some(orm_map),
             ..self
         }
     }
@@ -564,6 +610,18 @@ mod tests {
     }
 
     #[test]
+    fn sprites_have_no_normal_map_nor_orm_map_by_default() {
+        let sprite = Sprite::new(handle(), WorldPos::ZERO);
+        assert_eq!(sprite.normal_map, None);
+        assert_eq!(sprite.orm_map, None);
+        let mut assets = TestAssets::new();
+        let normal = assets.assets.load::<Image>("wall_normal.png");
+        let orm = assets.assets.load::<Image>("wall_orm.png");
+        let lit = sprite.with_normal_map(normal).with_orm_map(orm);
+        assert_eq!((lit.normal_map, lit.orm_map), (Some(normal), Some(orm)));
+    }
+
+    #[test]
     fn sprites_have_no_depth_map_by_default() {
         let sprite = Sprite::new(handle(), WorldPos::ZERO);
         assert_eq!(sprite.depth_map, None);
@@ -591,9 +649,13 @@ mod tests {
         let mut assets = TestAssets::new();
         let image = assets.assets.load::<Image>("sheets/hero.png");
         let depth_map = assets.assets.load::<DepthMap>("sheets/hero_depth.png");
+        let normal_map = assets.assets.load::<Image>("sheets/hero_normal.png");
+        let orm_map = assets.assets.load::<Image>("sheets/hero_orm.png");
         let sprites = [
             Sprite::new(image, Placement::grid(2, -1, 3))
                 .with_depth_map(depth_map)
+                .with_normal_map(normal_map)
+                .with_orm_map(orm_map)
                 .with_region(Region::new(32, 64, 32, 64))
                 .with_anchor(Vec2::new(0.5, 1.0))
                 .with_scale(2.0)
@@ -608,10 +670,13 @@ mod tests {
             assert!(text.contains(r#""sprite": ("#), "{text}");
             assert!(text.contains(r#"image: "sheets/hero.png""#), "{text}");
             if sprite.depth_map.is_some() {
-                assert!(
-                    text.contains(r#"depth_map: Some("sheets/hero_depth.png")"#),
-                    "{text}"
-                );
+                for map in [
+                    r#"depth_map: Some("sheets/hero_depth.png")"#,
+                    r#"normal_map: Some("sheets/hero_normal.png")"#,
+                    r#"orm_map: Some("sheets/hero_orm.png")"#,
+                ] {
+                    assert!(text.contains(map), "{text}");
+                }
             }
             let mut copy = World::new();
             assets

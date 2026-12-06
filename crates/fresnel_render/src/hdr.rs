@@ -2,22 +2,29 @@
 //! range of the screen.
 //!
 //! The target holds linear colours in half floats, which keep the values above `1.0` that the
-//! lights will add up to. The tonemapping is the Khronos PBR Neutral tonemapper, made to show
-//! the colours of the textures as they are: the colours whose brightest channel is below
-//! `0.76` are kept, and the brighter ones are compressed towards `1.0`, keeping their hue.
-//!
-//! Its toe is left out: it removes `0.04` from every colour, the reflection that the PBR
-//! lighting adds to every surface, which the sprites do not have until the lighting comes. With
-//! it, the dark colours of the images would be drawn much darker.
+//! lights add up to. The tonemapping is the Khronos PBR Neutral tonemapper, made to show the
+//! colours of the textures as they are: its toe removes the `0.04` of reflection that the PBR
+//! lighting adds to every surface, the colours whose brightest channel is then below `0.76` are
+//! kept, and the brighter ones are compressed towards `1.0`, keeping their hue.
 
 /// The format of the HDR target: linear colours in half floats, which every GPU draws, blends
 /// and samples.
 pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
-/// The vertices of the triangle that covers the whole output.
-const TRIANGLE_VERTICES: u32 = 3;
+/// The reflection the toe of the tonemapping removes from the colours, `TOE_OFFSET` in
+/// `tonemap.wgsl`: the 4% the PBR lighting adds to every surface that is not metallic.
+const TOE_OFFSET: f64 = 0.04;
+
+/// The vertices of the triangle that covers the whole output (see `fullscreen.wgsl`).
+pub(crate) const TRIANGLE_VERTICES: u32 = 3;
 /// The label of the pass of the tonemapping and of its pipeline.
 const LABEL: &str = "tonemap";
+
+/// The source of the shader of the tonemapping, after the vertex shader that covers the output.
+pub(crate) const TONEMAP_SHADER: &str = concat!(
+    include_str!("fullscreen.wgsl"),
+    include_str!("tonemap.wgsl")
+);
 
 /// Tonemaps the HDR target, which the passes before it draw into, to the output.
 pub(crate) struct TonemapPass {
@@ -43,7 +50,10 @@ impl TonemapPass {
                 count: None,
             }],
         });
-        let shader = device.create_shader_module(wgpu::include_wgsl!("tonemap.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(LABEL),
+            source: wgpu::ShaderSource::Wgsl(TONEMAP_SHADER.into()),
+        });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(LABEL),
             bind_group_layouts: &[Some(&layout)],
@@ -116,6 +126,23 @@ impl TonemapPass {
     }
 }
 
+/// The HDR colour whose toe the tonemapping removes to give `color`, a linear colour, so that a
+/// colour that is not lit, such as the background, is shown as it is.
+///
+/// The toe removes `TOE_OFFSET` from every channel when the darkest one is at least twice it, and
+/// less below, down to nothing for black: the darkest channel `x` then gives `x * x / (4 *
+/// TOE_OFFSET)`, which this inverts. A colour whose brightest channel is then above `0.76` is
+/// still compressed by the tonemapping.
+pub(crate) fn before_toe(color: [f64; 3]) -> [f64; 3] {
+    let darkest = color.into_iter().fold(f64::INFINITY, f64::min);
+    let offset = if darkest >= TOE_OFFSET {
+        TOE_OFFSET
+    } else {
+        (4.0 * TOE_OFFSET * darkest).sqrt() - darkest
+    };
+    color.map(|channel| channel + offset)
+}
+
 /// The HDR target, as large as the output, and the bind group that gives it to the tonemapping.
 struct HdrTarget {
     /// Its size, in pixels.
@@ -165,8 +192,44 @@ impl HdrTarget {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// The toe of the tonemapping, as `tonemap.wgsl` computes it.
+    fn toe(color: [f64; 3]) -> [f64; 3] {
+        let darkest = color.into_iter().fold(f64::INFINITY, f64::min);
+        let offset = if darkest < 2.0 * TOE_OFFSET {
+            darkest - darkest * darkest / (4.0 * TOE_OFFSET)
+        } else {
+            TOE_OFFSET
+        };
+        color.map(|channel| channel - offset)
+    }
+
+    #[test]
+    fn the_toe_gives_back_the_colour_it_was_added_to() {
+        for color in [
+            [0.0; 3],
+            [0.001, 0.02, 0.5],
+            [0.039, 0.04, 0.041],
+            [0.04, 0.3, 0.7],
+            [0.5; 3],
+            [0.76, 0.0, 0.1],
+        ] {
+            let back = toe(before_toe(color));
+            for (back, color) in back.into_iter().zip(color) {
+                assert!((back - color).abs() < 1e-12, "{color:?} gave {back:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_shader_removes_the_same_toe() {
+        let constant = format!("const TOE_OFFSET: f32 = {TOE_OFFSET};");
+        assert!(TONEMAP_SHADER.contains(&constant), "{constant}");
+    }
+
     #[test]
     fn shader_is_valid_wgsl() {
-        crate::test_support::assert_valid_wgsl(include_str!("tonemap.wgsl"));
+        crate::test_support::assert_valid_wgsl(super::TONEMAP_SHADER);
     }
 }
