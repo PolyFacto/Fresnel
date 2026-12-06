@@ -95,7 +95,7 @@ pub struct Emitter {
     /// the rate or a burst, is dropped.
     pub max_particles: u32,
     /// The world position the particles are born around, the origin of the world by default.
-    /// The game loop of `fresnel_engine` copies the `Position` of the entity into it each frame.
+    /// The game copies the `Position` of the entity into it each frame.
     pub position: WorldPos,
     /// How far from [`position`](Self::position) the particles are born, in world units: at a
     /// random point of the ball of this radius, every point as likely. `0.0`, by default, at the

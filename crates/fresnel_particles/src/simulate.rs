@@ -28,8 +28,8 @@ use crate::live::PARTICLES_PER_JOB;
 /// must give the emitters in the same order each time, as a query of a world that does not change
 /// does.
 ///
-/// Called once per frame. The engine runs it in the frame schedule, after the systems of the game,
-/// by the time of the frame, from a system that takes the emitters, the
+/// Called once per frame, by a system of the frame schedule that runs after the systems of the
+/// game, by the time of the frame, and takes the emitters, the
 /// [`Particles`](fresnel_render::Particles) and [`Jobs`](fresnel_ecs::Jobs). Allocates only when
 /// an emitter or the particles of a frame grow beyond the most they ever held.
 ///

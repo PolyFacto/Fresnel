@@ -36,7 +36,7 @@ The settings are the public fields of the emitter. `Emitter::new(image)` gives t
 | `blend`           | `Blend::Alpha`, blended by their opacity, such as smoke; or `Blend::Additive`, added to what is behind them, such as sparks (see section 6)          | `Alpha`            |
 | `rate`            | The particles emitted per second. A fraction is carried over to the next frame: `0.5` emits one particle every 2 seconds                             | `10.0`             |
 | `max_particles`   | The most particles alive at once: what the rate or a burst would emit beyond it is dropped, and not emitted later                                    | `1000`             |
-| `position`        | The world position the particles are born around. The engine copies the `Position` of the entity into it (see section 7)                             | The origin         |
+| `position`        | The world position the particles are born around. The game copies the `Position` of the entity into it (see section 7)                             | The origin         |
 | `spawn_radius`    | How far from the position the particles are born, in world units: at a random point of the ball of this radius, every point as likely              | `0.0`              |
 | `lifetime`        | The shortest and the longest a particle lives, in seconds, `(min, max)`. `inf` as the longest makes particles that never die                        | `(1.0, 1.0)`       |
 | `velocity`        | The velocity of a particle at birth, in world units per second                                                                                       | `(0.0, 0.0, 1.0)`  |
@@ -96,7 +96,7 @@ Bursts asked for before the same simulation add up. The particles beyond `max_pa
 
 ## 5. When the particles are simulated
 
-The engine simulates the particles in the frame schedule, after the systems of the game, by the time of the frame, `Time::delta` (see [`engine.md`](engine.md)): a burst or a setting changed by a system of the frame schedule shows in the same frame; one changed by a tick, in the frame that follows it. The particles are written to the `Particles` resource of `fresnel_render`, which the renderer draws.
+The particles are simulated by a system of the frame schedule, after the systems of the game, by the time of the frame (see [`ecs.md`](ecs.md)): a burst or a setting changed by a system of the frame schedule shows in the same frame; one changed by a tick, in the frame that follows it. The app of `fresnel_engine` does not run this system yet: the game adds it to its frame schedule, as shown below. The particles are written to the `Particles` resource of `fresnel_render`, which the renderer draws.
 
 The simulation runs on the job system (see [`jobs.md`](jobs.md)), through the `Jobs` parameter of its system (see [`ecs.md`](ecs.md)):
 
@@ -106,7 +106,7 @@ The simulation runs on the job system (see [`jobs.md`](jobs.md)), through the `J
 
 When all the emitters hold fewer particles than one job is worth, they are simulated on the thread of the system, without waking the workers.
 
-A game that uses `fresnel_particles` without the engine inserts the `Particles` resource, and adds a system to its frame schedule that calls `simulate_particles` with the emitters, the particles, the job system, the projection of the game and the time of the frame:
+The game inserts the `Particles` resource, and adds a system to its frame schedule that calls `simulate_particles` with the emitters, the particles, the job system, the projection of the game and the time of the frame:
 
 ```rust
 world.insert_resource(Particles::new());
@@ -132,7 +132,7 @@ Each emitter is a group of particles, which the renderer sorts among the semi-tr
 
 ## 7. Move an emitter
 
-`position` is what the emitter emits from: like the placement of a sprite, it is part of the presentation, written once per frame. The simulation keeps its own position, the `Position` of the entity, which the game loop of `fresnel_engine` copies into the emitter each frame, before the frame schedule (see [`engine.md`](engine.md)): a torch carried by a character emits from where the character is drawn. An emitter of a scene is therefore placed by the `position` of its entity.
+`position` is what the emitter emits from: like the placement of a sprite, it is part of the presentation, written once per frame. The simulation keeps its own position, the `Position` of the entity (see [`spatial.md`](spatial.md)), which the game copies into the emitter each frame, before the particles are simulated, where the frame draws it, `position.interpolate(time.alpha())` (see [`engine.md`](engine.md)): a torch carried by a character then emits from where the character is drawn. The game loop of `fresnel_engine` does not copy it yet, as it does for the sprites.
 
 ## 8. See the particles in Tracy
 

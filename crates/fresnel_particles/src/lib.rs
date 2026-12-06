@@ -6,7 +6,7 @@
 //!   acceleration and a drag, their size and colour changing over their life.
 //! - [`simulate_particles`] simulates every emitter, in parallel on the job system, and writes
 //!   their particles to the [`Particles`](fresnel_render::Particles) of the frame, which the
-//!   renderer draws: the engine runs it in the frame schedule.
+//!   renderer draws, from a system of the frame schedule.
 //!
 //! The particles of an emitter are stored as a Structure of Arrays, allocated as the emitter
 //! grows and then reused, so that a running emitter does not allocate.
