@@ -1,7 +1,8 @@
 // The mapping of the depths of the world into the range of the depth buffer, shared by the
 // sprites and the particles, which compare their depths through the same buffer, and by the
-// lighting pass, which reads it back. It is put before the source of their shaders
-// (`SPRITE_SHADER` and `PARTICLE_SHADER` in `pass.rs`, `LIGHTING_SHADER` in `lighting.rs`).
+// lighting pass and the reflections, which read it back. It is put before the source of their
+// shaders (`SPRITE_SHADER` and `PARTICLE_SHADER` in `pass.rs`, `LIGHTING_SHADER` in
+// `lighting.rs`, `REFLECTION_SHADER` in `reflections.rs`).
 
 // The distance from the camera, in tiles, brought to a quarter of the range of the depth buffer
 // from its middle (`buffer_depth`). Around the camera, the buffer tells apart depths about

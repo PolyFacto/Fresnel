@@ -157,6 +157,12 @@ impl LightSpace {
         }
     }
 
+    /// The matrix that turns a direction of the space of the camera, in tiles, into the target
+    /// pixels and the depth, in tiles, it moves by: the inverse of `from_pixel`.
+    pub(crate) fn to_pixel(&self) -> Mat3 {
+        self.from_pixel.inverse()
+    }
+
     /// The position of `position` in the space of the camera, in tiles from the camera.
     fn camera_space(&self, position: WorldPos) -> Vec3 {
         self.to_camera * (position.0 - self.camera.0)
@@ -638,6 +644,27 @@ mod tests {
             let expected = space.camera_space(point);
             assert!(
                 (found - expected).length() < 1e-4,
+                "{offset}: {found} {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_direction_moves_its_point_by_the_pixels_and_the_depth_it_gives() {
+        let camera = WorldPos::new(10.0, -4.0, 1.0);
+        let (space, _) = space(camera);
+        let projection = projection();
+        let to_pixel = space.to_pixel();
+        let start = Vec3::new(0.5, -1.0, 0.25);
+        let pixel_of = |offset: Vec3| projection.to_screen(WorldPos(offset)).0 * space.scale;
+        for offset in points() {
+            let moved = space.camera_space(WorldPos(camera.0 + start + offset))
+                - space.camera_space(WorldPos(camera.0 + start));
+            let found = to_pixel * moved;
+            let expected = (pixel_of(start + offset) - pixel_of(start))
+                .extend(projection.depth(WorldPos(offset)));
+            assert!(
+                (found - expected).length() < 1e-3,
                 "{offset}: {found} {expected}"
             );
         }

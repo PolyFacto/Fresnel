@@ -27,6 +27,12 @@
 //!   map, the ambient occlusion, the roughness and the metallic of each pixel, as in glTF (see
 //!   [`DEFAULT_ORM`]). The opaque pixels are lit deferred, once per pixel of the screen, and the
 //!   semi-transparent ones as they are drawn, by the same model.
+//! - The smooth opaque pixels reflect what is around them on the screen, with screen-space
+//!   reflections, as in Unreal and Unity: from each pixel, a ray reflected by its normal steps
+//!   through the depth buffer, and the pixel reflects the lit image where the ray meets a surface,
+//!   blurred by its roughness. Where the ray leaves the screen or meets nothing, the pixel fades
+//!   back to the reflection of the ambient light. A frame without an ORM map reflects nothing,
+//!   at no cost.
 //! - The sprites are lit by the dynamic [`Light`]s of the world too: point lights, spots and
 //!   directional lights, the kinds of glTF, Unity, Unreal and Godot, which shine from the
 //!   position of their entity and fade with the square of the distance up to their reach. The
@@ -127,6 +133,7 @@ mod post;
               through its raw handles"
 )]
 mod raw;
+mod reflections;
 mod renderer;
 mod sprite;
 #[cfg(test)]

@@ -66,7 +66,7 @@ fn hemisphere(ambient: &AmbientLight, direction: Triple, horizon: f64) -> Triple
 
 /// The light a pixel of the sRGB colour `albedo`, of `normal` and of the ORM texel `orm` sends
 /// towards the camera, lit by `ambient`, as `ambient_light` in `pbr.wgsl`.
-fn lit(albedo: [u8; 3], normal: Triple, orm: [u8; 3], ambient: &AmbientLight) -> Triple {
+pub(super) fn lit(albedo: [u8; 3], normal: Triple, orm: [u8; 3], ambient: &AmbientLight) -> Triple {
     let albedo = albedo.map(srgb_to_linear);
     let [occlusion, roughness, metallic] = orm.map(|value| f64::from(value) / 255.0);
     let facing = normal[2].max(MIN_FACING);
