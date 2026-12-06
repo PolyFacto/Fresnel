@@ -13,7 +13,8 @@
 // downwards, the one of an upright sprite upwards (`Orientation` in `sprite.rs`). It is computed
 // at the corners of the quad and interpolated. The fragment shader adds the depth of the depth
 // map of the sprite under the pixel (`depth_map.rs`), then brings the sum into the range of the
-// depth buffer. A sprite without a depth map is drawn with a map of one sample that adds nothing.
+// depth buffer (`buffer_depth`, in `depth.wgsl`, which is put before this source). A sprite
+// without a depth map is drawn with a map of one sample that adds nothing.
 
 // How the reference pixels around the camera map to the pixels of the target: `View` in
 // `view.rs`.
@@ -66,10 +67,6 @@ const HALF_ALPHA_STEP: f32 = 0.5 / 255.0;
 const OPAQUE_ALPHA: f32 = 1.0 - HALF_ALPHA_STEP;
 // A pixel less opaque than this one is fully transparent: neither pass draws it.
 const VISIBLE_ALPHA: f32 = HALF_ALPHA_STEP;
-// The distance from the camera, in tiles, brought to a quarter of the range of the depth buffer
-// from its middle (`buffer_depth`). Around the camera, the buffer tells apart depths about
-// 1e-5 tiles apart, far less than the ties broken by `TIE_DEPTH_TILES` in `batch.rs`.
-const DEPTH_SPREAD_TILES: f32 = 64.0;
 // The sample of a depth map that adds nothing: `DEPTH_MAP_ZERO` in `depth_map.rs`.
 const DEPTH_MAP_ZERO: f32 = 32768.0;
 // How many samples of a depth map make one tile: `DEPTH_MAP_SAMPLES_PER_TILE` in `depth_map.rs`.
@@ -100,15 +97,6 @@ fn vertex(@builtin(vertex_index) index: u32, instance: Instance) -> VertexOutput
     out.region = instance.uv;
     out.depth = instance.depth.x + instance.depth.y * below_top;
     return out;
-}
-
-// Brings a depth, in tiles from the depth of the camera, into the range of the depth buffer: from
-// 0 at the back to 1 at the front, the camera in the middle. The depth of the world has no
-// bounds: this keeps every sprite in the buffer, wherever it is, with the finest precision
-// around the camera, which the screen shows.
-fn buffer_depth(depth: f32) -> f32 {
-    let spread = depth / DEPTH_SPREAD_TILES;
-    return 0.5 + 0.5 * spread / (1.0 + abs(spread));
 }
 
 // The texture coordinates of the pixel, kept half a texel inside the region: the filtering mixes

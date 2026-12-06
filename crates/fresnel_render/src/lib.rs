@@ -1,5 +1,5 @@
-//! Renderer of the Fresnel engine: draws the sprites of a world through its camera, and lines
-//! over them, with wgpu.
+//! Renderer of the Fresnel engine: draws the sprites of a world through its camera, its
+//! particles among them, and lines over them, with wgpu.
 //!
 //! A game starts one [`Renderer`] on its window, set up by a [`RenderConfig`]: the isometric
 //! projection of its art and the reference resolution it is made for. Each frame,
@@ -30,6 +30,13 @@
 //! - The sprites are drawn in HDR, then tonemapped to the screen by the Khronos PBR Neutral
 //!   tonemapper: the colours of the images are shown as they are up to a brightness of 226 in
 //!   sRGB, and the brighter ones are compressed, keeping their hue.
+//! - When the world holds [`Particles`], such as those the emitters of `fresnel_particles` write
+//!   each frame, each of its [`ParticleGroup`]s is drawn in the transparency pass, as a whole,
+//!   among the sprites, sorted by the depth of its position. A [`Particle`] is an image facing
+//!   the camera, unlit, multiplied by its colour, which can be brighter than `1.0`; it is hidden
+//!   by the opaque pixels in front of it, and blended over what is behind it as its group's
+//!   [`Blend`] says: by its opacity, or added to it. The particles out of the screen are left
+//!   out.
 //!
 //! - [`Line`]s between two world positions are drawn over the sprites, without depth, after the
 //!   tonemapping, in their own colours, such as the debug drawing of `fresnel_debug`.
@@ -83,6 +90,7 @@ mod error;
 mod frame;
 mod hdr;
 mod lines;
+mod particle_batch;
 mod particles;
 mod pass;
 #[expect(

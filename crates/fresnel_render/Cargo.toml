@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_render"
-description = "wgpu renderer of the Fresnel engine: camera, sprites, and lines over them."
+description = "wgpu renderer of the Fresnel engine: camera, sprites, particles, and lines over them."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,26 +1,57 @@
 //! The passes that draw the sprites through the camera into the HDR target: the opaque pass,
-//! with a depth buffer, then the transparency pass.
+//! with a depth buffer, then the transparency pass, which draws the particles among the
+//! sprites.
 
 use std::collections::HashSet;
+use std::marker::PhantomData;
 
+use bytemuck::Pod;
 use fresnel_assets::{Assets, DepthMap, Handle, Image};
 use fresnel_ecs::{Entity, World};
 use fresnel_math::WorldPos;
 use fresnel_spatial::SpatialIndex;
 
-use crate::batch::{Batch, NO_DEPTH_MAP, SpriteBatches, SpriteInstance, SpriteTextures};
+use crate::batch::{
+    Batch, NO_DEPTH_MAP, SpriteBatches, SpriteInstance, SpriteTextures, TransparentBatch,
+};
 use crate::depth_map::DEPTH_MAP_ZERO;
 use crate::hdr::HDR_FORMAT;
+use crate::particle_batch::{GroupShape, ParticleBatches, ParticleInstance};
 use crate::textures::{DepthMapKind, GpuTexture, ImageKind, Textures};
 use crate::view::{View, ViewUniform};
 use crate::visible::{ScreenRect, reach};
-use crate::{Camera, RenderConfig, Sprite};
+use crate::{Blend, Camera, Particles, Region, RenderConfig, Sprite};
 
-/// The vertices of the quad of a sprite, in a triangle strip.
+/// The vertices of the quad of a sprite or of a particle, in a triangle strip.
 const QUAD_VERTICES: u32 = 4;
-/// The number of sprites the instance buffer holds at first. It grows to the next power of two
+/// The number of instances an instance buffer holds at first. It grows to the next power of two
 /// when a frame draws more.
-const INITIAL_INSTANCES: usize = 1024;
+pub(crate) const INITIAL_INSTANCES: usize = 1024;
+
+/// The source of the shader of the sprites, after the mapping of the depths into the depth
+/// buffer, which it shares with the particles.
+pub(crate) const SPRITE_SHADER: &str =
+    concat!(include_str!("depth.wgsl"), include_str!("sprite.wgsl"));
+/// The source of the shader of the particles, after the mapping of the depths into the depth
+/// buffer, which it shares with the sprites.
+pub(crate) const PARTICLE_SHADER: &str =
+    concat!(include_str!("depth.wgsl"), include_str!("particle.wgsl"));
+
+/// How a sprite is read from its instance buffer: `SpriteInstance` in `batch.rs`.
+const SPRITE_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+    0 => Float32x2,
+    1 => Float32x2,
+    2 => Float32x2,
+    3 => Float32x4
+];
+/// How a particle is read from its instance buffer: `ParticleInstance` in `particle_batch.rs`.
+const PARTICLE_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x2,
+    1 => Float32x2,
+    2 => Float32x2,
+    3 => Float32x4,
+    4 => Float32x4
+];
 
 /// The format of the depth buffer.
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -36,35 +67,40 @@ const SRGB_OFFSET: f64 = 0.055;
 /// The exponent of the power segment of the sRGB curve.
 const SRGB_GAMMA: f64 = 2.4;
 
-/// Draws the sprites of a world through its camera.
+/// Draws the sprites of a world through its camera, and its particles among them.
 ///
 /// The opaque pass draws the opaque pixels of the sprites, which the depth buffer puts in front
 /// of each other, whatever the order they are drawn in. The transparency pass then draws the
-/// semi-transparent pixels, sorted back to front and blended over what is behind them, and
-/// hidden by the opaque pixels in front of them.
+/// semi-transparent pixels and the groups of particles of the [`Particles`] of the world, sorted
+/// back to front and blended over what is behind them, and hidden by the opaque pixels in front
+/// of them.
 pub(crate) struct SpritePass {
     config: RenderConfig,
     opaque_pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
+    /// The pipeline of the particles of [`Blend::Alpha`].
+    alpha_particle_pipeline: wgpu::RenderPipeline,
+    /// The pipeline of the particles of [`Blend::Additive`].
+    additive_particle_pipeline: wgpu::RenderPipeline,
     depth: DepthBuffer,
     view: ViewUniform,
     /// Whether the world of the last [`prepare`](Self::prepare) had a camera, so that the view
     /// was written.
     has_camera: bool,
-    instance_buffer: wgpu::Buffer,
-    /// How many instances the instance buffer holds.
-    instance_capacity: usize,
+    sprite_instances: InstanceBuffer<SpriteInstance>,
+    particle_instances: InstanceBuffer<ParticleInstance>,
     images: Textures<ImageKind>,
     depth_maps: Textures<DepthMapKind>,
     /// A depth map of one pixel that adds nothing, bound to the sprites without a depth map.
     no_depth_map: GpuTexture,
     batches: SpriteBatches,
+    particles: ParticleBatches,
     /// The background, in the linear colours of the HDR target.
     clear_color: wgpu::Color,
     /// Whether a world with several cameras was already reported, so that it is logged once.
     warned_cameras: bool,
-    /// The images whose sprites drew a region out of them, by the index of their handle, so that
-    /// each one is logged once.
+    /// The images whose sprites or groups of particles drew a region out of them, by the index
+    /// of their handle, so that each one is logged once.
     warned_regions: HashSet<u32>,
     /// The depth maps whose sprites drew an image of another size, by the index of their handle,
     /// so that each one is logged once.
@@ -97,35 +133,39 @@ impl SpritePass {
         let depth_maps = Textures::new(device);
         let no_depth_map = depth_maps.create(device, queue, (1, 1), &DEPTH_MAP_ZERO.to_le_bytes());
         let view = ViewUniform::new(device);
-        let shader = device.create_shader_module(wgpu::include_wgsl!("sprite.wgsl"));
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("sprites"),
-            bind_group_layouts: &[
-                Some(view.layout()),
-                Some(images.layout()),
-                Some(depth_maps.layout()),
-            ],
-            immediate_size: 0,
-        });
-        let pipeline = |settings| create_pipeline(device, &shader, &layout, &settings);
+        let sprites = Pipelines::new(
+            device,
+            "sprites",
+            SPRITE_SHADER,
+            &[view.layout(), images.layout(), depth_maps.layout()],
+            &SPRITE_ATTRIBUTES,
+            size_of::<SpriteInstance>(),
+        );
+        let particles = Pipelines::new(
+            device,
+            "particles",
+            PARTICLE_SHADER,
+            &[view.layout(), images.layout()],
+            &PARTICLE_ATTRIBUTES,
+            size_of::<ParticleInstance>(),
+        );
         let [red, green, blue] = config.clear_color.map(srgb_to_linear);
         Self {
             config,
-            opaque_pipeline: pipeline(OPAQUE),
-            transparent_pipeline: pipeline(TRANSPARENT),
+            opaque_pipeline: sprites.create(device, &OPAQUE),
+            transparent_pipeline: sprites.create(device, &TRANSPARENT),
+            alpha_particle_pipeline: particles.create(device, &ALPHA_PARTICLES),
+            additive_particle_pipeline: particles.create(device, &ADDITIVE_PARTICLES),
             depth: DepthBuffer::new(device, (1, 1)),
             view,
             has_camera: false,
-            instance_buffer: create_instance_buffer::<SpriteInstance>(
-                device,
-                "sprite instances",
-                INITIAL_INSTANCES,
-            ),
-            instance_capacity: INITIAL_INSTANCES,
+            sprite_instances: InstanceBuffer::new(device, "sprite instances"),
+            particle_instances: InstanceBuffer::new(device, "particle instances"),
             images,
             depth_maps,
             no_depth_map,
             batches: SpriteBatches::default(),
+            particles: ParticleBatches::default(),
             clear_color: wgpu::Color {
                 r: red,
                 g: green,
@@ -148,13 +188,14 @@ impl SpritePass {
         self.depth_maps.forget_reloaded(assets);
     }
 
-    /// Reads the camera and the sprites in view of `world`, uploads the images and the depth maps
-    /// not uploaded yet, and writes the buffers of the frame, for a target of `target_size`
-    /// pixels.
+    /// Reads the camera, the sprites in view and the particles of `world`, uploads the images and
+    /// the depth maps not uploaded yet, and writes the buffers of the frame, for a target of
+    /// `target_size` pixels.
     ///
     /// When `world` holds a [`SpatialIndex`], the sprites are those of the entities it finds near
     /// the screen; otherwise, every sprite of `world` is looked at. Either way, only the sprites
-    /// whose image covers part of the screen are drawn.
+    /// whose image covers part of the screen are drawn. When `world` holds [`Particles`], each
+    /// of its particles whose image may cover part of the screen is drawn.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -166,6 +207,7 @@ impl SpritePass {
         fresnel_profile::zone!("prepare sprites");
         self.depth.fit(device, target_size);
         self.batches.clear();
+        self.particles.clear();
         let camera = self.camera(world);
         self.has_camera = camera.is_some();
         let Some(camera) = camera else {
@@ -200,19 +242,47 @@ impl SpritePass {
                 self.add(&frame, entity, sprite);
             }
         }
-        self.batches.build();
+        if let Some(particles) = world.resource::<Particles>()
+            && !particles.is_empty()
+        {
+            self.add_particles(&frame, particles);
+        }
+        self.batches.build(self.particles.runs());
 
         self.view.write(queue, &view);
-        let instances = self.batches.instances();
-        if instances.len() > self.instance_capacity {
-            self.instance_capacity = instances.len().next_power_of_two();
-            self.instance_buffer = create_instance_buffer::<SpriteInstance>(
-                device,
-                "sprite instances",
-                self.instance_capacity,
-            );
-        }
-        queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(instances));
+        self.sprite_instances
+            .write(device, queue, self.batches.instances());
+        self.particle_instances
+            .write(device, queue, self.particles.instances());
+    }
+
+    /// Lays out the particles of `particles` whose image is loaded and may cover part of the
+    /// screen, from the back to the front.
+    fn add_particles(&mut self, frame: &Frame<'_>, particles: &Particles) {
+        fresnel_profile::zone!("prepare particles");
+        let images = &mut self.images;
+        let warned_regions = &mut self.warned_regions;
+        self.particles.build(
+            particles,
+            &self.config.projection,
+            frame.camera,
+            &frame.shown,
+            |group| {
+                let image =
+                    images.get_or_upload(frame.device, frame.queue, frame.assets, group.image)?;
+                let Some(shape) = GroupShape::new(group.region, image.size) else {
+                    report_region(
+                        warned_regions,
+                        frame.assets,
+                        "a group of particles",
+                        group.image,
+                        group.region,
+                    );
+                    return None;
+                };
+                Some((group.image.index(), shape))
+            },
+        );
     }
 
     /// Adds `sprite`, of `entity`, to the frame if its image and its depth map are loaded, and
@@ -244,7 +314,13 @@ impl SpritePass {
         };
         let projection = &self.config.projection;
         let Some((depth, instance)) = sprite.layout(projection, frame.camera, image_size) else {
-            self.report_region(frame.assets, sprite);
+            report_region(
+                &mut self.warned_regions,
+                frame.assets,
+                "a sprite",
+                sprite.image,
+                sprite.region,
+            );
             return;
         };
         if !frame.shown.overlaps(&instance) {
@@ -269,6 +345,13 @@ impl SpritePass {
         self.batches.instances()
     }
 
+    /// The instances of the particles the last [`prepare`](Self::prepare) kept, from the back
+    /// to the front.
+    #[cfg(test)]
+    pub(crate) fn particle_instances(&self) -> &[ParticleInstance] {
+        self.particles.instances()
+    }
+
     /// The layout of the bind group of the view, for the passes drawn over the sprites.
     pub(crate) fn view_layout(&self) -> &wgpu::BindGroupLayout {
         self.view.layout()
@@ -280,8 +363,9 @@ impl SpritePass {
         self.has_camera.then_some(&self.view)
     }
 
-    /// Records the drawing of the sprites prepared by [`prepare`](Self::prepare) into `target`,
-    /// an HDR target, over the background: the opaque pass, then the transparency pass.
+    /// Records the drawing of the sprites and the particles prepared by
+    /// [`prepare`](Self::prepare) into `target`, an HDR target, over the background: the opaque
+    /// pass, then the transparency pass.
     pub(crate) fn encode(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
         fresnel_profile::zone!("encode sprites");
         // The opaque pass clears the target and the depth buffer, even without a sprite.
@@ -299,7 +383,12 @@ impl SpritePass {
                 store: wgpu::StoreOp::Store,
             },
         );
-        self.draw(&mut pass, &self.opaque_pipeline, self.batches.opaque());
+        if !self.batches.opaque().is_empty() {
+            self.use_pipeline(&mut pass, &self.opaque_pipeline, &self.sprite_instances);
+            for batch in self.batches.opaque() {
+                self.draw_sprites(&mut pass, batch);
+            }
+        }
         drop(pass);
 
         if self.batches.transparent().is_empty() {
@@ -320,55 +409,72 @@ impl SpritePass {
                 store: wgpu::StoreOp::Discard,
             },
         );
-        self.draw(
-            &mut pass,
-            &self.transparent_pipeline,
-            self.batches.transparent(),
-        );
+        // The pipeline is switched only between a batch of sprites and one of particles, or
+        // between two blendings of particles.
+        let mut in_use = None;
+        for batch in self.batches.transparent() {
+            match batch {
+                TransparentBatch::Sprites(batch) => {
+                    if in_use != Some(TransparentPipeline::Sprites) {
+                        self.use_pipeline(
+                            &mut pass,
+                            &self.transparent_pipeline,
+                            &self.sprite_instances,
+                        );
+                        in_use = Some(TransparentPipeline::Sprites);
+                    }
+                    self.draw_sprites(&mut pass, batch);
+                }
+                TransparentBatch::Particles(batch) => {
+                    let particles = TransparentPipeline::Particles(batch.blend);
+                    if in_use != Some(particles) {
+                        let pipeline = match batch.blend {
+                            Blend::Alpha => &self.alpha_particle_pipeline,
+                            Blend::Additive => &self.additive_particle_pipeline,
+                        };
+                        self.use_pipeline(&mut pass, pipeline, &self.particle_instances);
+                        in_use = Some(particles);
+                    }
+                    // Every batch was made from uploaded images, in `prepare`.
+                    let Some(image) = self.images.get(batch.image) else {
+                        continue;
+                    };
+                    pass.set_bind_group(1, &image.bind_group, &[]);
+                    pass.draw(0..QUAD_VERTICES, batch.instances.clone());
+                }
+            }
+        }
     }
 
-    /// Records the draw calls of `batches` into `pass`, with `pipeline`.
-    fn draw(
+    /// Sets `pipeline` on `pass`, with the view and the instances of `instances`.
+    fn use_pipeline<T: Pod>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipeline: &wgpu::RenderPipeline,
-        batches: &[Batch],
+        instances: &InstanceBuffer<T>,
     ) {
-        if batches.is_empty() {
-            return;
-        }
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, self.view.bind_group(), &[]);
-        pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-        for batch in batches {
-            // Every batch was made from uploaded textures, in `prepare`.
-            let Some(image) = self.images.get(batch.textures.image) else {
-                continue;
-            };
-            let depth_map = if batch.textures.depth_map == NO_DEPTH_MAP {
-                &self.no_depth_map
-            } else {
-                let Some(map) = self.depth_maps.get(batch.textures.depth_map) else {
-                    continue;
-                };
-                map
-            };
-            pass.set_bind_group(1, &image.bind_group, &[]);
-            pass.set_bind_group(2, &depth_map.bind_group, &[]);
-            pass.draw(0..QUAD_VERTICES, batch.instances.clone());
-        }
+        pass.set_vertex_buffer(0, instances.buffer().slice(..));
     }
 
-    /// Logs that `sprite` draws a region that does not fit in its image, once per image.
-    fn report_region(&mut self, assets: &Assets, sprite: &Sprite) {
-        if self.warned_regions.insert(sprite.image.index()) {
-            fresnel_log::error!(
-                "a sprite of {} draws the region {:?}, which is empty or out of the image: it is \
-                 not drawn",
-                assets.path(sprite.image).display(),
-                sprite.region,
-            );
-        }
+    /// Records the draw call of the sprites of `batch` into `pass`, whose pipeline draws sprites.
+    fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch) {
+        // Every batch was made from uploaded textures, in `prepare`.
+        let Some(image) = self.images.get(batch.textures.image) else {
+            return;
+        };
+        let depth_map = if batch.textures.depth_map == NO_DEPTH_MAP {
+            &self.no_depth_map
+        } else {
+            let Some(map) = self.depth_maps.get(batch.textures.depth_map) else {
+                return;
+            };
+            map
+        };
+        pass.set_bind_group(1, &image.bind_group, &[]);
+        pass.set_bind_group(2, &depth_map.bind_group, &[]);
+        pass.draw(0..QUAD_VERTICES, batch.instances.clone());
     }
 
     /// Logs that a sprite of `image` has the depth map `map`, of `width` by `height` pixels, which
@@ -414,7 +520,35 @@ impl SpritePass {
     }
 }
 
-/// What differs between the pipelines of the opaque pass and of the transparency pass.
+/// A pipeline of the transparency pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TransparentPipeline {
+    /// The one of the semi-transparent pixels of the sprites.
+    Sprites,
+    /// The one of the particles of a blending.
+    Particles(Blend),
+}
+
+/// Logs that `what`, such as a sprite, draws `region` of `image`, which does not fit in it, once
+/// per image: `warned` holds the indices of the handles of the images already logged.
+fn report_region(
+    warned: &mut HashSet<u32>,
+    assets: &Assets,
+    what: &str,
+    image: Handle<Image>,
+    region: Option<Region>,
+) {
+    if warned.insert(image.index()) {
+        fresnel_log::error!(
+            "{what} of {} draws the region {region:?}, which is empty or out of the image: it is \
+             not drawn",
+            assets.path(image).display(),
+        );
+    }
+}
+
+/// What differs between the pipelines of the sprites in each pass, and of the particles of each
+/// blending.
 struct PassSettings {
     /// The label of the pass and of its pipeline.
     label: &'static str,
@@ -444,58 +578,119 @@ const TRANSPARENT: PassSettings = PassSettings {
     depth_write: false,
 };
 
-/// Creates the pipeline of a pass of the sprites, drawing into HDR targets.
-fn create_pipeline(
-    device: &wgpu::Device,
-    shader: &wgpu::ShaderModule,
-    layout: &wgpu::PipelineLayout,
-    settings: &PassSettings,
-) -> wgpu::RenderPipeline {
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(settings.label),
-        layout: Some(layout),
-        vertex: wgpu::VertexState {
-            module: shader,
-            entry_point: Some("vertex"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<SpriteInstance>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x2,
-                    1 => Float32x2,
-                    2 => Float32x2,
-                    3 => Float32x4
-                ],
-            })],
+/// The particles of [`Blend::Alpha`], in the transparency pass: blended as the semi-transparent
+/// pixels of the sprites.
+const ALPHA_PARTICLES: PassSettings = PassSettings {
+    label: "alpha particles",
+    fragment: "fragment",
+    blend: TRANSPARENT.blend,
+    depth_write: false,
+};
+
+/// The particles of [`Blend::Additive`], in the transparency pass: their colour, weighed by their
+/// opacity, is added to what is behind them, whose opacity is kept.
+const ADDITIVE_PARTICLES: PassSettings = PassSettings {
+    label: "additive particles",
+    fragment: "fragment",
+    blend: Some(wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::SrcAlpha,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
         },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            ..wgpu::PrimitiveState::default()
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(settings.depth_write),
-            // The depth grows towards the camera. Of two pixels of equal depth, the one drawn last
-            // is in front: the ties between sprites are broken before (see `SpriteBatches`).
-            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some(settings.fragment),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: HDR_FORMAT,
-                blend: settings.blend,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
+    }),
+    depth_write: false,
+};
+
+/// What the pipelines of one shader share: the shader, the layout of its bind groups, and how it
+/// reads its instances.
+struct Pipelines<'a> {
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    /// The attributes of an instance, as its vertex shader reads them.
+    attributes: &'a [wgpu::VertexAttribute],
+    /// The size of an instance, in bytes.
+    instance_size: usize,
+}
+
+impl<'a> Pipelines<'a> {
+    /// The pipelines of the WGSL shader `source`, labelled `label`, whose bind groups are
+    /// `bind_group_layouts`, and whose instances of `instance_size` bytes hold `attributes`.
+    fn new(
+        device: &wgpu::Device,
+        label: &str,
+        source: &'static str,
+        bind_group_layouts: &[&wgpu::BindGroupLayout],
+        attributes: &'a [wgpu::VertexAttribute],
+        instance_size: usize,
+    ) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let bind_group_layouts: Vec<_> = bind_group_layouts.iter().copied().map(Some).collect();
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &bind_group_layouts,
+            immediate_size: 0,
+        });
+        Self {
+            shader,
+            layout,
+            attributes,
+            instance_size,
+        }
+    }
+
+    /// Creates the pipeline of `settings`, drawing into HDR targets, with the depth buffer.
+    fn create(&self, device: &wgpu::Device, settings: &PassSettings) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(settings.label),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState {
+                module: &self.shader,
+                entry_point: Some("vertex"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: self.instance_size as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: self.attributes,
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..wgpu::PrimitiveState::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(settings.depth_write),
+                // The depth grows towards the camera. Of two pixels of equal depth, the one drawn
+                // last is in front: the ties between sprites are broken before (see
+                // `SpriteBatches`).
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &self.shader,
+                entry_point: Some(settings.fragment),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: settings.blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
 }
 
 /// Begins a pass of the sprites into `target` and the depth buffer `depth`.
@@ -563,18 +758,55 @@ impl DepthBuffer {
     }
 }
 
-/// Creates an instance buffer, labelled `label`, that holds `capacity` instances of `T`.
-pub(crate) fn create_instance_buffer<T>(
-    device: &wgpu::Device,
-    label: &str,
+/// A vertex buffer of instances of `T`, written once per frame.
+///
+/// It holds [`INITIAL_INSTANCES`] at first, and grows to the next power of two when a frame
+/// draws more: a frame creates a buffer only when it draws more instances than any frame before.
+pub(crate) struct InstanceBuffer<T> {
+    label: &'static str,
+    buffer: wgpu::Buffer,
+    /// How many instances the buffer holds.
     capacity: usize,
-) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: (capacity * size_of::<T>()) as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
+    instance: PhantomData<T>,
+}
+
+impl<T: Pod> InstanceBuffer<T> {
+    /// An instance buffer labelled `label`.
+    pub(crate) fn new(device: &wgpu::Device, label: &'static str) -> Self {
+        Self {
+            label,
+            buffer: Self::create(device, label, INITIAL_INSTANCES),
+            capacity: INITIAL_INSTANCES,
+            instance: PhantomData,
+        }
+    }
+
+    /// Writes `instances` at the start of the buffer, grown first if it cannot hold them.
+    pub(crate) fn write(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[T]) {
+        if instances.is_empty() {
+            return;
+        }
+        if instances.len() > self.capacity {
+            self.capacity = instances.len().next_power_of_two();
+            self.buffer = Self::create(device, self.label, self.capacity);
+        }
+        queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(instances));
+    }
+
+    /// The buffer, which the passes read the instances from.
+    pub(crate) fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
+    }
+
+    /// Creates a buffer, labelled `label`, that holds `capacity` instances.
+    fn create(device: &wgpu::Device, label: &str, capacity: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: (capacity * size_of::<T>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
 }
 
 /// Converts an sRGB channel, as in an image, to the linear value the GPU blends with.
@@ -605,6 +837,20 @@ mod tests {
 
     #[test]
     fn shader_is_valid_wgsl() {
-        crate::test_support::assert_valid_wgsl(include_str!("sprite.wgsl"));
+        crate::test_support::assert_valid_wgsl(SPRITE_SHADER);
+    }
+
+    #[test]
+    fn particle_shader_is_valid_wgsl() {
+        crate::test_support::assert_valid_wgsl(PARTICLE_SHADER);
+    }
+
+    #[test]
+    fn sprites_and_particles_map_their_depths_alike() {
+        let depth = include_str!("depth.wgsl");
+        for shader in [SPRITE_SHADER, PARTICLE_SHADER] {
+            assert!(shader.starts_with(depth));
+            assert_eq!(shader.matches("fn buffer_depth").count(), 1);
+        }
     }
 }

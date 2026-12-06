@@ -52,7 +52,7 @@ pub struct Particle {
     pub rotation: f32,
     /// The colour the image is multiplied by, in linear values, followed by the opacity it is
     /// multiplied by. The colour can go above `1.0`, to make a particle brighter than its image,
-    /// such as a spark: the frame is drawn in HDR.
+    /// such as a spark: the frame is drawn in HDR. The opacity is kept between `0.0` and `1.0`.
     pub color: [f32; 4],
 }
 
@@ -129,6 +129,13 @@ impl Particles {
         self.groups
             .iter()
             .map(|entry| (&entry.group, &self.particles[entry.particles.clone()]))
+    }
+
+    /// The group pushed at `index`, with its particles, as the renderer reads the groups in the
+    /// order it draws them.
+    pub(crate) fn group(&self, index: usize) -> (&ParticleGroup, &[Particle]) {
+        let entry = &self.groups[index];
+        (&entry.group, &self.particles[entry.particles.clone()])
     }
 
     /// Each group, in the order they were pushed, with its particles to write: the slices are
