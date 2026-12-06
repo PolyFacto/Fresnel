@@ -325,7 +325,18 @@ impl FrameLights {
         self.local.clear();
         self.ranges.clear();
         let tiles = tiles_of(space.target_size);
-        let indexed = if let Some(index) = world.resource::<SpatialIndex>() {
+        // The directional lights are found by a pass over every light, which also says whether
+        // the index has any point light or spot to find: without one, it is not asked.
+        let indexed = world.resource::<SpatialIndex>().is_some();
+        let mut local = false;
+        for light in world.query::<&Light>() {
+            if !indexed || matches!(light.kind, LightKind::Directional { .. }) {
+                self.add(space, config, light);
+            } else {
+                local = true;
+            }
+        }
+        if local && let Some(index) = world.resource::<SpatialIndex>() {
             let area = shown
                 .grown(config.sprite_reach)
                 .ground_under(&space.projection);
@@ -338,14 +349,6 @@ impl FrameLights {
                 {
                     self.add(space, config, light);
                 }
-            }
-            true
-        } else {
-            false
-        };
-        for light in world.query::<&Light>() {
-            if !indexed || matches!(light.kind, LightKind::Directional { .. }) {
-                self.add(space, config, light);
             }
         }
         let directional = self.lights.len();

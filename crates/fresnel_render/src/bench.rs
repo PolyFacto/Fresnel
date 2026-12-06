@@ -553,7 +553,8 @@ fn draw_many_lights() {
                 );
                 let (width, height) = size;
                 println!(
-                    "{width}×{height}, {count} lights of reach {reach}: prepare {prepare:.1} µs,                      lighting {lighting:.1} µs",
+                    "{width}×{height}, {count} lights of reach {reach}: prepare {prepare:.1} µs, \
+                     lighting {lighting:.1} µs",
                 );
             }
         }
