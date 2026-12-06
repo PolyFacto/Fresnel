@@ -663,6 +663,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fresnel_particles"
+version = "0.3.0"
+dependencies = [
+ "criterion",
+ "fresnel_assets",
+ "fresnel_ecs",
+ "fresnel_jobs",
+ "fresnel_math",
+ "fresnel_profile",
+ "fresnel_render",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "fresnel_physics"
 version = "0.3.0"
 dependencies = [
