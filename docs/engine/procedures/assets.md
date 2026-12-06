@@ -1,6 +1,6 @@
 # Assets procedure
 
-This document describes how the engine loads assets, through the `fresnel_assets` crate (see [`overview.md`](../design/overview.md)). It covers starting the asset manager, loading assets and reading them through their handles, writing the handles to scenes and saves, the hot reload of assets, the images, adding a new kind of asset, how to see the loads in Tracy, and how to test the crate.
+This document describes how the engine loads assets, through the `fresnel_assets` crate (see [`overview.md`](../design/overview.md)). It covers starting the asset manager, loading assets and reading them through their handles, writing the handles to scenes and saves, the hot reload of assets, the images and the depth maps, adding a new kind of asset, how to see the loads in Tracy, and how to test the crate.
 
 ## 1. Start the asset manager
 
@@ -103,11 +103,13 @@ for image in assets.reloaded::<Image>() {
 
 A reload not read before the next `update` is no longer listed. Without the hot reload, the list is always empty, so the code that reads it needs no `cfg`.
 
-## 6. Images
+## 6. Images and depth maps
 
 An `Image` is read from a PNG file by the `ImageLoader`, which `Assets::new` registers for the `png` extension. Its `pixels` are 8-bit red, green, blue and alpha, in rows from the top, with `width` and `height`.
 
 Every PNG colour type and bit depth is read: palettes, grey and transparency are expanded to red, green, blue and alpha, and 16-bit samples are reduced to 8 bits. The colours stay as the file gives them, in sRGB, and the alpha is not premultiplied. An animated PNG gives its default image, the one shown by viewers that do not animate.
+
+A `DepthMap`, the depth map of a sprite (see [`render.md`](render.md)), is read from a PNG file by the `DepthMapLoader`, which `Assets::new` registers for the `png` extension too: the type asked for chooses the loader. Its `samples` are 16-bit, one per pixel, in rows from the top, with `width` and `height`. Only 16-bit grey PNG files, without alpha, are read, at their full precision: any other colour type or bit depth fails, rather than give a depth map of 8 bits or less.
 
 The other kinds of assets are added by the crates that use them, with the traits of section 7: the animations (see [`anim.md`](anim.md)) and the sounds (see [`audio.md`](audio.md)), whose loaders the engine registers.
 
@@ -155,4 +157,4 @@ cargo test -p fresnel_assets
 cargo test -p fresnel_assets --features hot_reload
 ```
 
-The tests write their PNG files into a temporary folder, encoded with the `png` crate, so the repository holds no image. They cover the loads in the background, the handles, the states and the failures, a kind of asset added by a test, the handles written to and read from both formats of the ECS, and every PNG colour type and bit depth. With the `hot_reload` feature, the tests of the hot reload write the files again, as editors save them, and wait for the watcher to report the changes: each of them takes up to a second.
+The tests write their PNG files into a temporary folder, encoded with the `png` crate, so the repository holds no image. They cover the loads in the background, the handles, the states and the failures, a kind of asset added by a test, the handles written to and read from both formats of the ECS, and every PNG colour type and bit depth, and the depth maps: their 16-bit samples kept, the other PNG files refused, and one file loaded both as an image and as a depth map. With the `hot_reload` feature, the tests of the hot reload write the files again, as editors save them, and wait for the watcher to report the changes: each of them takes up to a second.

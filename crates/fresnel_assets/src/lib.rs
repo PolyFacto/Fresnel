@@ -7,7 +7,8 @@
 //! copied and stored in components; [`Assets::state`] says whether its asset is loading, loaded
 //! or failed, and [`Assets::get`] gives the asset once it is loaded.
 //!
-//! The first kind of asset is the [`Image`], read from PNG files by the [`ImageLoader`]. Other
+//! The first kinds of asset are the [`Image`], read from PNG files by the [`ImageLoader`], and
+//! the [`DepthMap`] of a sprite, read from 16-bit grey PNG files by the [`DepthMapLoader`]. Other
 //! crates add their own kinds with the [`Asset`] and [`AssetLoader`] traits.
 //!
 //! A handle is written to the formats of the ECS as the path of its asset, within
@@ -45,6 +46,7 @@
 //! ```
 
 mod assets;
+mod depth_map;
 mod handle;
 #[cfg(feature = "hot_reload")]
 mod hot_reload;
@@ -53,6 +55,7 @@ mod loader;
 mod serialise;
 
 pub use assets::{AssetConfig, Assets, LoadState};
+pub use depth_map::{DepthMap, DepthMapError, DepthMapLoader};
 pub use handle::Handle;
 pub use image::{Image, ImageError, ImageLoader};
 pub use loader::{Asset, AssetLoader, LoadError};

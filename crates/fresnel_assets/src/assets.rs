@@ -24,6 +24,7 @@ use std::thread::{self, JoinHandle};
 use fresnel_ecs::Resource;
 use fresnel_jobs::JobSystem;
 
+use crate::depth_map::DepthMapLoader;
 use crate::handle::Handle;
 #[cfg(feature = "hot_reload")]
 use crate::hot_reload::HotReload;
@@ -74,7 +75,8 @@ pub enum LoadState {
 /// loaded since its last call. An asset stays loaded as long as the `Assets` exists.
 ///
 /// Each type of asset is read by the [`AssetLoader`]s registered for it, chosen by the extension
-/// of the file. [`Assets::new`] registers the [`ImageLoader`] of PNG images; other crates
+/// of the file. [`Assets::new`] registers the [`ImageLoader`] of PNG images and the
+/// [`DepthMapLoader`] of 16-bit grey PNG depth maps; other crates
 /// register their own with [`Assets::register_loader`].
 ///
 /// With the `hot_reload` feature and [`AssetConfig::hot_reload`], an asset whose file changes is
@@ -133,7 +135,7 @@ struct Completion {
 
 impl Assets {
     /// Starts the loader thread, which decodes the assets on `jobs`, and registers the
-    /// [`ImageLoader`].
+    /// [`ImageLoader`] and the [`DepthMapLoader`].
     ///
     /// With the `hot_reload` feature and [`AssetConfig::hot_reload`], it also starts watching the
     /// root folder. If it cannot, such as when the root folder does not exist, the error is
@@ -180,6 +182,7 @@ impl Assets {
             };
         }
         assets.register_loader(ImageLoader);
+        assets.register_loader(DepthMapLoader);
         Ok(assets)
     }
 
