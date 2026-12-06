@@ -117,6 +117,7 @@ fn draw_lit(
         world.spawn(sprite);
     }
     gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE)
+        .exact()
 }
 
 #[test]
@@ -142,7 +143,9 @@ fn the_default_light_shows_the_images_almost_as_they_are() {
     // pixel (128, 16), and the top left corner of the image, at (-8, 8, 0), at the pixel (0, 16).
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(ramp, WorldPos::new(-8.0, 8.0, 0.0)).with_anchor(Vec2::ZERO));
-    let drawn = gpu.draw(&mut frame, &mut world, &assets.assets, (256, 32));
+    let drawn = gpu
+        .draw(&mut frame, &mut world, &assets.assets, (256, 32))
+        .exact();
     for (y, row) in (16..).zip(rows) {
         for v in 0..=u8::MAX {
             let expected = tonemapped(lit_by_default(rgb(row(v))));
