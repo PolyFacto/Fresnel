@@ -7,8 +7,8 @@
 //! then the reflection pass draws every pixel into the HDR target: the lit image, where the light
 //! of the ambient light from the mirror direction of each smooth pixel is replaced by what its
 //! ray meets, read from the mip level its roughness blurs it to, and weighed by the PBR model as
-//! the ambient light is. Where the ray leaves the screen, goes too far, turns towards the camera
-//! or meets nothing, the pixel fades back to the ambient light.
+//! the ambient light is. Where the ray leaves the screen, goes too far, turns towards the camera,
+//! meets a surface from behind or meets nothing, the pixel fades back to the ambient light.
 //!
 //! The rays read the lit image of the current frame: what moves is reflected where it is, without
 //! the motion vectors that the image of the frame before would need. The semi-transparent pixels
@@ -49,10 +49,6 @@ const UNIFORM_BINDING: u32 = 5;
 const IMAGE_BINDING: u32 = 6;
 /// The binding of the sampler of the lit image, in the same bind groups.
 const SAMPLER_BINDING: u32 = 7;
-
-/// The most mip levels of the lit image: down to a 32nd of the target, enough for the blur of the
-/// roughest pixels that reflect what their ray meets.
-const MAX_LEVELS: u32 = 6;
 
 /// The frame as the reflection pass reads it from its uniform buffer: `Reflection` in
 /// `reflections.wgsl`.
@@ -229,7 +225,7 @@ impl ReflectionPass {
         let columns = to_pixel.to_cols_array_2d();
         #[expect(
             clippy::cast_precision_loss,
-            reason = "there are at most `MAX_LEVELS` levels, which `f32` holds exactly"
+            reason = "there are at most 32 levels, which `f32` holds exactly"
         )]
         let last_level = (image.levels.len() - 1) as f32;
         let uniform = ReflectionUniform {
@@ -409,10 +405,10 @@ fn image_entries<'a>(
     ]
 }
 
-/// How many mip levels the lit image of a target of `(width, height)` pixels has: down to a
-/// texel, or [`MAX_LEVELS`].
+/// How many mip levels the lit image of a target of `(width, height)` pixels has: down to one
+/// texel, so that the cone of a rough pixel with a long ray finds a level as wide as it.
 fn levels((width, height): (u32, u32)) -> u32 {
-    (width.max(height).max(1).ilog2() + 1).min(MAX_LEVELS)
+    width.max(height).max(1).ilog2() + 1
 }
 
 #[cfg(test)]
@@ -425,10 +421,10 @@ mod tests {
     }
 
     #[test]
-    fn the_lit_image_goes_down_a_few_levels() {
-        assert_eq!(levels((1920, 1080)), MAX_LEVELS);
-        assert_eq!(levels((64, 32)), MAX_LEVELS);
-        assert_eq!(levels((16, 8)), 5);
+    fn the_lit_image_goes_down_to_one_texel() {
+        // 1920×1080 down to 1×1, through 960×540, … 15×8, 7×4, 3×2 and 1×1.
+        assert_eq!(levels((1920, 1080)), 11);
+        assert_eq!(levels((64, 32)), 7);
         assert_eq!(levels((1, 1)), 1);
     }
 

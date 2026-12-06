@@ -1,14 +1,16 @@
 //! Tests that draw a polished floor and an upright wall standing on it, and read back what the
 //! floor reflects, on the software adapter of the system.
 //!
-//! With the projection of the tests, a mirror lying on the ground reflects up the screen, 8
-//! pixels and half a tile of depth further back per tile of its ray: the floor just under the foot
-//! of the wall reflects the wall.
+//! With the projection of the tests, a mirror lying on the ground reflects up the screen, about 9
+//! pixels and 0.4 tile of depth further back per tile of its ray: the floor just under the foot of
+//! the wall reflects the wall.
 
 use super::lighting::{decode, lit, rgb};
 use super::*;
 use crate::material::world_up;
 use crate::test_support::Pixels;
+use fresnel_math::Vec3;
+
 use crate::{AmbientLight, normal_map_texel};
 
 /// A white floor.
@@ -197,23 +199,36 @@ fn roughness_blurs_the_reflection() {
 #[test]
 fn the_reflection_fades_out_towards_the_edge_of_the_screen() {
     let mut scene = Scene::new();
-    // The camera moves the wall up by one pixel at a time, until its foot nears the top of the
-    // screen. The pixel of the floor 3 pixels under its foot reflects its foot.
+    // Four times the reference resolution, so that the fade spans a dozen pixels. The camera
+    // moves the wall up by one pixel at a time, until its foot reaches the top of the screen;
+    // the pixel of the floor that follows it, under its foot, reflects its foot.
+    let scale = 4;
+    let size = (REFERENCE.0 * scale, REFERENCE.1 * scale);
+    let (x, y) = UNDER_THE_WALL;
+    let foot = 8 * scale;
     let mut reddest = Vec::new();
-    for k in 0..8u8 {
-        let step = f32::from(k) / 8.0;
+    for k in 0..foot {
+        #[expect(clippy::cast_precision_loss, reason = "a few dozen pixels")]
+        let step = k as f32 / foot as f32;
         let camera = WorldPos::new(step, step, 0.0);
         let floor = scene.floor("polished");
-        let pixels = scene.draw(camera, REFERENCE, [floor, scene.wall()]);
-        let (x, y) = UNDER_THE_WALL;
-        reddest.push(redness(pixels.at(x, y - 1 - u32::from(k))));
+        let pixels = scene.draw(camera, size, [floor, scene.wall()]);
+        reddest.push(redness(pixels.at(x * scale, y * scale - 1 - k)));
     }
-    assert!(reddest[0] > 100, "{reddest:?}");
-    assert!(
-        reddest.windows(2).all(|pair| pair[1] <= pair[0] + 2),
-        "{reddest:?}"
-    );
-    assert!(reddest[7] < reddest[0] / 3, "{reddest:?}");
+    let full = reddest[0];
+    assert!(full > 100, "{reddest:?}");
+    // It fades out without a visible edge: never brighter as the wall rises, never by more than
+    // a fifth of the full reflection from one pixel to the next, through values in between, to
+    // nothing.
+    for pair in reddest.windows(2) {
+        assert!(pair[1] <= pair[0] + 2, "{reddest:?}");
+        assert!(pair[0] - pair[1] < full / 5, "{reddest:?}");
+    }
+    let between = reddest
+        .iter()
+        .filter(|&&red| red > full / 4 && red < full * 3 / 4);
+    assert!(between.count() >= 3, "{reddest:?}");
+    assert!(reddest[reddest.len() - 1] < full / 10, "{reddest:?}");
 }
 
 #[test]
@@ -224,13 +239,42 @@ fn the_rays_meet_the_depths_of_the_depth_maps() {
     let flat = scene.wall_with_depth(0.0);
     let even = scene.draw(WorldPos::ZERO, REFERENCE, [floor, flat]);
     assert!(redness(even.at(x, y)) > 100, "{:?}", even.at(x, y));
-    // Pushed half a tile back, the wall is further than the ray goes before it leaves the top of
-    // the screen: the floor reflects the ambient light alone.
-    let back = scene.wall_with_depth(-0.5);
+    // Pushed a tile back, the wall is further than the ray goes before it leaves the top of the
+    // screen: the floor reflects the ambient light alone.
+    let back = scene.wall_with_depth(-1.0);
     let pushed = scene.draw(WorldPos::ZERO, REFERENCE, [floor, back]);
     assert_close(
         pushed.at(x, y),
         floor_lit_by_the_ambient_light(POLISHED_METAL),
         "under the wall pushed back",
     );
+}
+
+#[test]
+fn a_surface_does_not_reflect_the_back_of_another() {
+    let mut scene = Scene::new();
+    // An upright plate of polished metal, without a depth map, whose normal map turns it to the
+    // right: its pixels reflect to the right and back, along its own plane, whose depths they go
+    // behind at once. What they meet there faces away from them: they reflect the ambient light.
+    let normal = Vec3::new(0.8, 0.0, 0.6);
+    let texel = normal_map_texel(normal);
+    // Gold, which a reflection of itself would tint further than the ambient light.
+    let gold = [255, 200, 80, 255];
+    scene.assets.write("plate.png", 16, 8, gold);
+    scene.assets.write("plate_normal.png", 16, 8, texel);
+    let [o, r, m] = POLISHED_METAL;
+    scene.assets.write("plate_orm.png", 16, 8, [o, r, m, 255]);
+    let plate = Sprite::new(scene.assets.load("plate.png"), WorldPos::ZERO)
+        .with_normal_map(scene.assets.load("plate_normal.png"))
+        .with_orm_map(scene.assets.load("plate_orm.png"));
+    let pixels = scene.draw(WorldPos::ZERO, REFERENCE, [plate]);
+    let expected = super::tonemapped(lit(
+        rgb(gold),
+        decode(texel),
+        POLISHED_METAL,
+        &AmbientLight::default(),
+    ));
+    for x in 25..39 {
+        assert_close(pixels.at(x, 16), expected, &format!("({x}, 16)"));
+    }
 }

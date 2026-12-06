@@ -52,6 +52,11 @@ const ROUGH_FROM: f32 = 0.6;
 // ambient light: the ray would meet the backs of the surfaces, which the depth buffer does not
 // hold.
 const TOWARDS_CAMERA_FADE: f32 = 0.5;
+// The cosine between a ray and the normal of the surface it meets, facing it, below which the
+// reflection fades to the ambient light. A surface met from behind, which the screen does not
+// show, is not reflected: such as the sprite a ray leaves, where its normal map turns it away
+// from the plane of its depths.
+const MET_FACING_FADE: f32 = 0.1;
 // The part of the smaller side of the target, along its edges, over which the reflections fade
 // to the ambient light, so that they do not stop at a hard edge.
 const EDGE_FADE: f32 = 0.1;
@@ -60,6 +65,8 @@ const DISTANCE_FADE: f32 = 0.25;
 // How much wider than the roughness squared a reflection is blurred, along the ray: the cone of
 // the GGX lobe, whose width grows with the square of the roughness.
 const CONE_WIDTH: f32 = 2.0;
+// What `trace` gives for a ray that meets nothing: no length along it.
+const NO_HIT: f32 = -1.0;
 // The depth of the pixels no opaque pixel covers: behind everything, so that no ray meets them.
 const NOTHING: f32 = -1.0e30;
 // The interleaved gradient noise of Jimenez (2014), which spreads the starts of the rays of
@@ -105,7 +112,7 @@ fn ray_length(start: vec2<f32>, direction: vec2<f32>) -> f32 {
 }
 
 // How far, in tiles, the ray from `start` along `direction`, in pixels and depth per tile, goes
-// before it meets a surface of the depth buffer, or a negative number if it meets none. `jitter`,
+// before it meets a surface of the depth buffer, or `NO_HIT` if it meets none. `jitter`,
 // from 0 to 1, moves its steps back by part of a step.
 fn trace(start: vec3<f32>, direction: vec3<f32>, jitter: f32) -> f32 {
     let step = ray_length(start.xy, direction.xy) / f32(RAY_STEPS);
@@ -130,7 +137,7 @@ fn trace(start: vec3<f32>, direction: vec3<f32>, jitter: f32) -> f32 {
         }
         before = along;
     }
-    return -1.0;
+    return NO_HIT;
 }
 
 // Lights each pixel of the target: the lit image, where the light of the ambient light from the
@@ -162,15 +169,22 @@ fn reflect_pixels(in: Covered) -> @location(0) vec4<f32> {
     let start = vec3<f32>(position.xy, depth);
     let direction = reflection.to_pixel * mirror;
     let along = trace(start, direction, interleaved_noise(position.xy));
-    if along < 0.0 {
+    if along == NO_HIT {
         return lit;
     }
     let met = start.xy + direction.xy * along;
+    let met_texel = clamp(vec2<i32>(met), vec2<i32>(0), vec2<i32>(reflection.size) - 1);
+    let met_normal = decode_normal(textureLoad(normal_buffer, met_texel, 0).rgb);
+    let facing_weight = saturate(-dot(met_normal, mirror) / MET_FACING_FADE);
     let to_edge = min(met, reflection.size - met);
     let edge = min(to_edge.x, to_edge.y) / (EDGE_FADE * min(reflection.size.x, reflection.size.y));
     let edge_weight = smoothstep(0.0, 1.0, edge);
     let distance_weight = 1.0 - smoothstep(1.0 - DISTANCE_FADE, 1.0, along / RAY_TILES);
-    let weight = smooth_weight * away_weight * edge_weight * distance_weight;
+    let weight = smooth_weight * away_weight * facing_weight * edge_weight * distance_weight;
+    // Not even sampled: an infinite light seen through a weight of 0 would give a NaN.
+    if weight <= 0.0 {
+        return lit;
+    }
     // The cone of the reflection, as wide on the screen as the ray is long times the width of the
     // lobe: the mip level whose texels are that wide.
     let width = length(direction.xy * along) * CONE_WIDTH * roughness * roughness;
@@ -181,8 +195,9 @@ fn reflect_pixels(in: Covered) -> @location(0) vec4<f32> {
     return vec4<f32>(lit.rgb + share * weight * (seen - replaced), lit.a);
 }
 
-// A mip level of the lit image, from the level before it, twice its size: each texel the mean of
-// the four it covers, by one linear sample at their common corner.
+// A mip level of the lit image, from the level before it, about twice its size: each texel the
+// mean of the four it covers, by one linear sample at their common corner, or close to it where
+// the level before has an odd side.
 @fragment
 fn halve(in: Covered) -> @location(0) vec4<f32> {
     return textureSampleLevel(lit_image, linear_clamp, in.uv, 0.0);
