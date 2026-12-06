@@ -72,7 +72,7 @@ App::new(config)
     })
 ```
 
-- `register_component` and `register_resource` panic if the type is not serialised, or if another type is registered under its name. The engine registers its own serialised components: `position`, `include`, `collider`, `velocity`, `gravity`, `sensor`, `sprite`, `animator`, `camera` and `light`, and its serialised resource, `ambient_light` (see [`render.md`](render.md)).
+- `register_component` and `register_resource` panic if the type is not serialised, or if another type is registered under its name. The engine registers its own serialised components: `position`, `include`, `collider`, `velocity`, `gravity`, `sensor`, `sprite`, `animator`, `camera`, `light` and `post_process_volume`, and its serialised resource, `ambient_light` (see [`render.md`](render.md)).
 - A serialised type implements the traits of `serde` (see [`ecs.md`](ecs.md)), which the engine re-exports, so that the game depends on `fresnel_engine` only. Its derives name the re-export:
 
   ```rust

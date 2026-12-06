@@ -4,7 +4,7 @@ use fresnel_anim::Animator;
 use fresnel_assets::Assets;
 use fresnel_ecs::{TypeRegistry, World};
 use fresnel_physics::{Collider, Gravity, Sensor, Velocity};
-use fresnel_render::{AmbientLight, Camera, Light, Sprite};
+use fresnel_render::{AmbientLight, Camera, Light, PostProcessVolume, Sprite};
 use fresnel_scene::{Include, Scenes};
 use fresnel_spatial::Position;
 
@@ -26,6 +26,7 @@ pub(crate) fn engine_scene_types() -> TypeRegistry {
         .register_component::<Animator>()
         .register_component::<Camera>()
         .register_component::<Light>()
+        .register_component::<PostProcessVolume>()
         .register_resource::<AmbientLight>();
     types
 }
@@ -62,7 +63,7 @@ mod tests {
     use fresnel_jobs::{JobConfig, JobSystem};
     use fresnel_math::{Vec2, Vec3, WorldPos};
     use fresnel_physics::{Physics, PhysicsConfig};
-    use fresnel_render::Orientation;
+    use fresnel_render::{ExposureOverrides, Orientation, VolumeShape};
     use fresnel_scene::{Scene, SceneLoader, SceneState};
     use fresnel_spatial::{SpatialConfig, SpatialIndex};
 
@@ -176,6 +177,53 @@ mod tests {
             Some(SceneState::Failed)
         );
         assert_eq!(world.query::<&Position>().count(), 0);
+    }
+
+    #[test]
+    fn a_scene_of_post_processing_volumes_is_loaded_and_saved() {
+        let jobs = Arc::new(JobSystem::new(JobConfig { worker_count: 1 }).unwrap());
+        let text = r#"(
+    entities: {
+        0: {
+            "post_process_volume": (exposure: (ev: Some(0.5))),
+        },
+        1: {
+            "position": (10.0, 6.0, 0.0),
+            "post_process_volume": (
+                shape: Circle(radius: 4.0),
+                priority: 1.0,
+                blend_distance: 2.0,
+                exposure: (ev: Some(-1.0)),
+            ),
+        },
+    },
+)"#;
+        let (world, level) = world_with_level(text, &jobs);
+        let scenes = world.resource::<Scenes>().unwrap();
+        assert_eq!(scenes.state(level), Some(SceneState::Spawned));
+        let [global, cave]: [Entity; 2] = scenes.entities(level).try_into().unwrap();
+        let exposure = |ev| ExposureOverrides { ev: Some(ev) };
+        assert_eq!(
+            world.get::<PostProcessVolume>(global),
+            Some(&PostProcessVolume {
+                exposure: exposure(0.5),
+                ..PostProcessVolume::default()
+            })
+        );
+        assert_eq!(
+            world.get::<PostProcessVolume>(cave),
+            Some(&PostProcessVolume {
+                exposure: exposure(-1.0),
+                ..PostProcessVolume::new(VolumeShape::Circle { radius: 4.0 })
+                    .with_priority(1.0)
+                    .with_blend_distance(2.0)
+            })
+        );
+
+        let saved = scenes
+            .save(&world, world.resource::<Assets>().unwrap())
+            .unwrap();
+        assert!(saved.contains(r#""post_process_volume": ("#), "{saved}");
     }
 
     #[test]

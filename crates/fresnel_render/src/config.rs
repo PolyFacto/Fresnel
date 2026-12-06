@@ -15,6 +15,10 @@ pub const DEFAULT_SPRITE_REACH: f32 = 1080.0;
 /// large lamp.
 pub const DEFAULT_LIGHT_REACH: f32 = 16.0;
 
+/// Default reach of the post-processing volumes, in tiles: enough for a large cave or a whole
+/// district of a town.
+pub const DEFAULT_VOLUME_REACH: f32 = 64.0;
+
 /// Settings of a [`Renderer`](crate::Renderer), given to
 /// [`Renderer::new`](crate::Renderer::new).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,12 +54,22 @@ pub struct RenderConfig {
     /// light that reaches further may go dark near the edges of the screen: the renderer logs
     /// it, once. A smaller reach makes each frame look at fewer lights.
     pub light_reach: f32,
+    /// How far a local [`PostProcessVolume`](crate::PostProcessVolume) may apply from the point
+    /// of the ground under its position, along the ground, in tiles: from the centre of its
+    /// shape to its farthest point, plus its blend distance.
+    ///
+    /// When the world holds a [`SpatialIndex`](fresnel_spatial::SpatialIndex), the renderer asks
+    /// it for the volumes whose position is at most this far from the point of the ground at the
+    /// centre of the camera. A volume that reaches further may not apply where it should: the
+    /// renderer logs it, once. A smaller reach makes each frame look at fewer volumes.
+    pub volume_reach: f32,
 }
 
 impl RenderConfig {
     /// Settings for the art of `projection`, with the reference resolution
     /// [`DEFAULT_REFERENCE_SIZE`], a black background, vsync on, the reach of the sprites
-    /// [`DEFAULT_SPRITE_REACH`] and the reach of the lights [`DEFAULT_LIGHT_REACH`].
+    /// [`DEFAULT_SPRITE_REACH`], the reach of the lights [`DEFAULT_LIGHT_REACH`] and the reach of
+    /// the volumes [`DEFAULT_VOLUME_REACH`].
     #[must_use]
     pub fn new(projection: IsoProjection) -> Self {
         Self {
@@ -65,6 +79,7 @@ impl RenderConfig {
             vsync: true,
             sprite_reach: DEFAULT_SPRITE_REACH,
             light_reach: DEFAULT_LIGHT_REACH,
+            volume_reach: DEFAULT_VOLUME_REACH,
         }
     }
 }

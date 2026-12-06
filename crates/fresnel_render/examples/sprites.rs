@@ -18,9 +18,13 @@
 //!   character carries above its head, which lights the floor around it as it walks, the orb,
 //!   which flickers, and a cold spot from the top corner, whose cone draws an ellipse on the
 //!   floor;
-//! - `1`, `2`, `3` and `4` turn the post-processing effects on and off, all on at the start: the
-//!   exposure, half a stop brighter, the bloom, the colour grading, warmer and more contrasted,
-//!   and the vignette, which darkens the corners. The outline keeps its colour whatever they do;
+//! - `1`, `2`, `3` and `4` turn the post-processing effects of the global volume on and off, all
+//!   on at the start: the exposure, half a stop brighter, the bloom, the colour grading, warmer
+//!   and more contrasted, and the vignette, which darkens the corners. The outline keeps its
+//!   colour whatever they do;
+//! - the camera glides slowly from side to side: at its right end, a local volume over the
+//!   floor makes the frame darker, colder and greyer, fading in and out smoothly as the camera
+//!   comes and goes;
 //! - `5` turns the dynamic lights off and on;
 //! - `Escape` or the close button quits.
 //!
@@ -38,9 +42,11 @@ use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::{IsoProjection, Vec2, Vec3, WorldPos};
 use fresnel_platform::{Event, Key, Platform, WindowConfig};
 use fresnel_render::{
-    AmbientLight, Blend, Bloom, Camera, ColorGrading, Exposure, Light, Line, Orientation, Particle,
-    ParticleGroup, Particles, Placement, PostProcess, RenderConfig, Renderer, Sprite, Vignette,
+    AmbientLight, Blend, Bloom, Camera, ColorGrading, ColorGradingOverrides, Exposure,
+    ExposureOverrides, Light, Line, Orientation, Particle, ParticleGroup, Particles, Placement,
+    PostProcess, PostProcessVolume, RenderConfig, Renderer, Sprite, Vignette, VolumeShape,
 };
+use fresnel_spatial::Position;
 
 // The sizes are `u16` and `i16`, which convert to `f32` exactly.
 const WINDOW_WIDTH: u32 = 1280;
@@ -77,6 +83,20 @@ const ORB_SIZE_PX: f32 = 40.0;
 const ORB_HEIGHT: f32 = 1.5;
 /// The colour of the orb, in linear values: far brighter than white, so that it blooms.
 const ORB_COLOR: [f32; 4] = [6.0, 4.0, 1.5, 1.0];
+
+/// How far the camera glides to each side of the centre of the floor, along the width of the
+/// screen, in tiles along `x` and along `y`.
+const CAMERA_GLIDE_TILES: f32 = 3.0;
+/// The time the camera takes to glide to each side and back.
+const CAMERA_GLIDE_PERIOD_S: f32 = 16.0;
+/// The local volume at the right end of the glide of the camera: a circle, which fades out
+/// beyond it, darker, colder and greyer than the rest of the floor.
+const COLD_RADIUS_TILES: f32 = 1.0;
+const COLD_BLEND_TILES: f32 = 3.0;
+/// Half a stop darker than the global volume, so that the frame changes gently.
+const COLD_EV: f32 = 0.0;
+const COLD_TEMPERATURE: f32 = -0.4;
+const COLD_SATURATION: f32 = -0.3;
 
 /// The keys that turn the effects on and off, in the order of [`Effects`].
 const EFFECT_KEYS: [Key; 4] = [Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4];
@@ -146,7 +166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut world = World::new();
     let centre = f32::midpoint(0.0, f32::from(FLOOR_TILES));
-    world.spawn(Camera::new(WorldPos::new(centre, centre, 0.0)));
+    let camera = world.spawn(Camera::new(WorldPos::new(centre, centre, 0.0)));
     for x in 0..FLOOR_TILES {
         for y in 0..FLOOR_TILES {
             world.spawn(
@@ -165,7 +185,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let orb_position = WorldPos::new(centre, centre, ORB_HEIGHT);
     world.insert_resource(orb_particles(orb, orb_position));
     let mut effects = [true; 4];
-    world.insert_resource(post_process(effects));
+    let global = world.spawn(PostProcessVolume::global(post_process(effects)));
+    world.spawn(cold_volume(centre));
 
     world.insert_resource(NIGHT);
     let mut lights = SceneLights::spawn(&mut world, centre, orb_position);
@@ -185,7 +206,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Event::KeyPressed { key, repeat: false } => {
                     if let Some(effect) = EFFECT_KEYS.iter().position(|&k| k == key) {
                         effects[effect] = !effects[effect];
-                        world.insert_resource(post_process(effects));
+                        if let Some(volume) = world.get_mut::<PostProcessVolume>(global) {
+                            *volume = PostProcessVolume::global(post_process(effects));
+                        }
                     } else if key == LIGHTS_KEY {
                         lights.on = !lights.on;
                     }
@@ -206,6 +229,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             sprite.placement = Placement::Free(position);
         }
         lights.update(&mut world, elapsed_s, position);
+        let glide = CAMERA_GLIDE_TILES * (elapsed_s / CAMERA_GLIDE_PERIOD_S * TAU).sin();
+        if let Some(camera) = world.get_mut::<Camera>(camera) {
+            // Along `x` and against `y`: straight across the screen.
+            camera.position = WorldPos::new(centre + glide, centre - glide, 0.0);
+        }
         renderer.render(&mut world, &assets, &outline);
     }
 }
@@ -290,6 +318,31 @@ impl SceneLights {
             torch.position = character;
         }
     }
+}
+
+/// The local volume at the right end of the glide of the camera, the centre of the floor being
+/// `centre` along `x` and `y`: darker, colder and greyer, above the global volume.
+fn cold_volume(centre: f32) -> (Position, PostProcessVolume) {
+    let position = WorldPos::new(
+        centre + CAMERA_GLIDE_TILES,
+        centre - CAMERA_GLIDE_TILES,
+        0.0,
+    );
+    let volume = PostProcessVolume {
+        shape: VolumeShape::Circle {
+            radius: COLD_RADIUS_TILES,
+        },
+        priority: 1.0,
+        blend_distance: COLD_BLEND_TILES,
+        exposure: ExposureOverrides { ev: Some(COLD_EV) },
+        color_grading: ColorGradingOverrides {
+            temperature: Some(COLD_TEMPERATURE),
+            saturation: Some(COLD_SATURATION),
+            ..ColorGradingOverrides::default()
+        },
+        ..PostProcessVolume::default()
+    };
+    (Position::new(position), volume)
 }
 
 /// The post-processing of the example, with the exposure, the bloom, the colour grading and the
