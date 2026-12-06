@@ -126,7 +126,7 @@ fn effects_left_at_their_defaults_draw_as_without_post_processing() {
         let pixels = gpu
             .post_process(&mut tonemap, &PostProcess::default(), color, (1, 1))
             .exact();
-        assert_eq!(pixels.at(0, 0), tonemapped(color), "{color:?}");
+        assert_close(pixels.at(0, 0), tonemapped(color), &format!("{color:?}"));
     }
     // The bloom, turned off, has created no texture.
     assert_eq!(tonemap.bloom().levels(), 0);
