@@ -39,6 +39,10 @@
 //!   point lights and the spots that reach the screen are found through the `SpatialIndex`, even
 //!   those whose position is out of it ([`RenderConfig::light_reach`] says how far), and sorted
 //!   into tiles of the screen, so that each pixel goes through the lights that may reach it only.
+//! - The lights cast shadows, computed in screen space, unless they are set not to: from each
+//!   pixel, a ray steps towards the light through the depth buffer, and the pixel is in shadow
+//!   where the ray passes behind a surface. Only the opaque pixels on the screen cast shadows,
+//!   and only as far as the ray goes.
 //! - The sprites are drawn in batches: the consecutive sprites that share an image, a depth map,
 //!   a normal map and an ORM map are drawn by one draw call.
 //! - Only the sprites whose image covers part of the screen are drawn. When the world holds a

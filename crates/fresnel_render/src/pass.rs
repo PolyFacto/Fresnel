@@ -19,7 +19,8 @@ use crate::batch::{
 use crate::depth_map::DEPTH_MAP_ZERO;
 use crate::hdr::{HDR_FORMAT, before_toe};
 use crate::lighting::{
-    AmbientUniform, LIGHTING_BUFFER_FORMATS, LightingPass, ambient_layout_entry,
+    AmbientUniform, DEPTH_BINDING, LIGHTING_BUFFER_FORMATS, LightingPass, ambient_layout_entry,
+    depth_layout_entry,
 };
 use crate::lights::{FrameLights, LightBuffers, LightSpace};
 use crate::material::{DEFAULT_ORM, default_normal, normal_map_texel};
@@ -39,10 +40,11 @@ const QUAD_VERTICES: u32 = 4;
 pub(crate) const INITIAL_INSTANCES: usize = 1024;
 
 /// The source of the shader of the sprites, after the mapping of the depths into the depth
-/// buffer, which it shares with the particles, and the PBR model and the dynamic lights, which
-/// it shares with the lighting pass.
+/// buffer, which it shares with the particles, and the rays through the depth buffer, the PBR
+/// model and the dynamic lights, which it shares with the lighting pass.
 pub(crate) const SPRITE_SHADER: &str = concat!(
     include_str!("depth.wgsl"),
+    include_str!("ray.wgsl"),
     include_str!("pbr.wgsl"),
     include_str!("lights.wgsl"),
     include_str!("sprite.wgsl"),
@@ -109,6 +111,9 @@ pub(crate) struct SpritePass {
     /// The pipeline of the particles of [`Blend::Additive`].
     additive_particle_pipeline: wgpu::RenderPipeline,
     depth: DepthBuffer,
+    /// A depth buffer of one texel, bound to the opaque pass in place of the depth buffer, which
+    /// it writes, and cannot read at the same time: it lights nothing.
+    stand_in_depth: DepthBuffer,
     lighting: LightingPass,
     reflections: ReflectionPass,
     /// The lights of the frame, gathered from the world.
@@ -116,11 +121,15 @@ pub(crate) struct SpritePass {
     /// The buffers the shaders read the lights of the frame from.
     light_buffers: LightBuffers,
     view: ViewUniform,
-    /// The layout of the bind group of the view, the ambient light and the lights, for the
-    /// sprites.
+    /// The layout of the bind group of the view, the ambient light, the depth buffer and the
+    /// lights, for the sprites.
     sprite_frame_layout: wgpu::BindGroupLayout,
-    /// The bind group of the view, the ambient light and the lights, for the sprites.
-    sprite_frame: wgpu::BindGroup,
+    /// The bind group of the view, the ambient light, the stand-in depth buffer and the lights,
+    /// for the opaque pass.
+    opaque_frame: wgpu::BindGroup,
+    /// The bind group of the view, the ambient light, the depth buffer and the lights, for the
+    /// transparency pass, whose pixels the opaque ones shadow.
+    transparent_frame: wgpu::BindGroup,
     /// Whether the world of the last [`prepare`](Self::prepare) had a camera, so that the view
     /// was written.
     has_camera: bool,
@@ -190,27 +199,19 @@ impl SpritePass {
                 normal_maps.create(device, queue, one_texel, &normal_map_texel(normal))
             });
         let no_orm_map = orm_maps.create(device, queue, one_texel, &DEFAULT_ORM);
-        let [red, green, blue] = before_toe(config.clear_color.map(srgb_to_linear));
         let depth = DepthBuffer::new(device, one_texel);
+        let stand_in_depth = DepthBuffer::new(device, one_texel);
         let light_buffers = LightBuffers::new(device);
-        let lighting = LightingPass::new(
-            device,
-            wgpu::Color {
-                r: red,
-                g: green,
-                b: blue,
-                a: 1.0,
-            },
-            &depth.view,
-            &light_buffers,
-        );
+        let background = background(config.clear_color);
+        let lighting = LightingPass::new(device, background, &depth.view, &light_buffers);
         let view = ViewUniform::new(device);
         let sprite_frame_layout = sprite_frame_layout(device);
-        let sprite_frame = sprite_frame(
+        let [opaque_frame, transparent_frame] = sprite_frames(
             device,
             &sprite_frame_layout,
             &view,
             &lighting,
+            [&stand_in_depth, &depth],
             &light_buffers,
         );
         let sprite_layouts = [
@@ -244,13 +245,15 @@ impl SpritePass {
             alpha_particle_pipeline: particles.create(device, &ALPHA_PARTICLES),
             additive_particle_pipeline: particles.create(device, &ADDITIVE_PARTICLES),
             depth,
+            stand_in_depth,
             lighting,
             reflections: ReflectionPass::new(device),
             lights: FrameLights::default(),
             light_buffers,
             view,
             sprite_frame_layout,
-            sprite_frame,
+            opaque_frame,
+            transparent_frame,
             has_camera: false,
             sprite_instances: InstanceBuffer::new(device, "sprite instances"),
             particle_instances: InstanceBuffer::new(device, "particle instances"),
@@ -345,11 +348,12 @@ impl SpritePass {
         if resized || grown {
             self.lighting
                 .bind(device, &self.depth.view, &self.light_buffers);
-            self.sprite_frame = sprite_frame(
+            [self.opaque_frame, self.transparent_frame] = sprite_frames(
                 device,
                 &self.sprite_frame_layout,
                 &self.view,
                 &self.lighting,
+                [&self.stand_in_depth, &self.depth],
                 &self.light_buffers,
             );
         }
@@ -569,13 +573,18 @@ impl SpritePass {
             OPAQUE.label,
             &self.lighting.targets().map(|view| (view, clear)),
             &self.depth.view,
-            wgpu::Operations {
+            Some(wgpu::Operations {
                 load: wgpu::LoadOp::Clear(DEPTH_BACK),
                 store: wgpu::StoreOp::Store,
-            },
+            }),
         );
         if !self.batches.opaque().is_empty() {
-            self.use_pipeline(&mut pass, &self.opaque_pipeline, &self.sprite_instances);
+            use_pipeline(
+                &mut pass,
+                &self.opaque_pipeline,
+                &self.opaque_frame,
+                &self.sprite_instances,
+            );
             for batch in self.batches.opaque() {
                 self.draw_sprites(&mut pass, batch);
             }
@@ -628,11 +637,8 @@ impl SpritePass {
             TRANSPARENT.label,
             &[(target, load)],
             &self.depth.view,
-            // Read only: the depth buffer is not needed once the frame is drawn.
-            wgpu::Operations {
-                load: wgpu::LoadOp::Load,
-                store: wgpu::StoreOp::Discard,
-            },
+            // Read only: the pixels read it to find their shadows too.
+            None,
         );
         // The pipeline is switched only between a batch of sprites and one of particles, or
         // between two blendings of particles.
@@ -641,9 +647,10 @@ impl SpritePass {
             match batch {
                 TransparentBatch::Sprites(batch) => {
                     if in_use != Some(TransparentPipeline::Sprites) {
-                        self.use_pipeline(
+                        use_pipeline(
                             &mut pass,
                             &self.transparent_pipeline,
+                            &self.transparent_frame,
                             &self.sprite_instances,
                         );
                         in_use = Some(TransparentPipeline::Sprites);
@@ -669,19 +676,6 @@ impl SpritePass {
                 }
             }
         }
-    }
-
-    /// Sets `pipeline`, a pipeline of the sprites, on `pass`, with the view, the ambient light
-    /// and the instances of `instances`.
-    fn use_pipeline<T: Pod>(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        pipeline: &wgpu::RenderPipeline,
-        instances: &InstanceBuffer<T>,
-    ) {
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &self.sprite_frame, &[]);
-        pass.set_vertex_buffer(0, instances.buffer().slice(..));
     }
 
     /// Sets `pipeline`, a pipeline of the particles, on `pass`, with the view and the instances
@@ -782,8 +776,29 @@ fn report_region(
     }
 }
 
-/// The layout of the bind group that gives the sprites the view, the ambient light and the
-/// lights.
+/// The background of `clear_color`, in sRGB, as the lighting pass draws it into the HDR target:
+/// in linear colours, before the toe of the tonemapping, which brings it back to `clear_color`.
+fn background(clear_color: [u8; 3]) -> wgpu::Color {
+    let [r, g, b] = before_toe(clear_color.map(srgb_to_linear));
+    wgpu::Color { r, g, b, a: 1.0 }
+}
+
+/// Sets `pipeline`, a pipeline of the sprites, on `pass`, with `frame`, the bind group of the
+/// view, the ambient light, the depth buffer and the lights of its pass, and the instances of
+/// `instances`.
+fn use_pipeline<T: Pod>(
+    pass: &mut wgpu::RenderPass<'_>,
+    pipeline: &wgpu::RenderPipeline,
+    frame: &wgpu::BindGroup,
+    instances: &InstanceBuffer<T>,
+) {
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, frame, &[]);
+    pass.set_vertex_buffer(0, instances.buffer().slice(..));
+}
+
+/// The layout of the bind group that gives the sprites the view, the ambient light, the depth
+/// buffer and the lights.
 fn sprite_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let [frame, lights, tiles, indices] = LightBuffers::layout_entries();
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -791,6 +806,7 @@ fn sprite_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         entries: &[
             ViewUniform::layout_entry(0),
             ambient_layout_entry(1),
+            depth_layout_entry(),
             frame,
             lights,
             tiles,
@@ -799,13 +815,28 @@ fn sprite_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+/// The bind groups of `layout` that give the sprites the view, `view`, the ambient light of
+/// `lighting`, each depth buffer of `depths` and the lights of `lights`: for the opaque pass, with
+/// the stand-in depth buffer, and for the transparency pass, with the depth buffer.
+fn sprite_frames(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    view: &ViewUniform,
+    lighting: &LightingPass,
+    depths: [&DepthBuffer; 2],
+    lights: &LightBuffers,
+) -> [wgpu::BindGroup; 2] {
+    depths.map(|depth| sprite_frame(device, layout, view, lighting, &depth.view, lights))
+}
+
 /// The bind group of `layout` that gives the sprites the view, `view`, the ambient light of
-/// `lighting` and the lights of `lights`.
+/// `lighting`, the depth buffer `depth` and the lights of `lights`.
 fn sprite_frame(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     view: &ViewUniform,
     lighting: &LightingPass,
+    depth: &wgpu::TextureView,
     lights: &LightBuffers,
 ) -> wgpu::BindGroup {
     let [frame, light_list, tiles, indices] = lights.entries();
@@ -820,6 +851,10 @@ fn sprite_frame(
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: lighting.ambient().as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: DEPTH_BINDING,
+                resource: wgpu::BindingResource::TextureView(depth),
             },
             frame,
             light_list,
@@ -1024,13 +1059,13 @@ impl<'a> Pipelines<'a> {
 }
 
 /// Begins a pass of the sprites into `targets`, each with its operations, and the depth buffer
-/// `depth`.
+/// `depth`, with its operations, or read only if `None`.
 fn begin_pass<'encoder, const TARGETS: usize>(
     encoder: &'encoder mut wgpu::CommandEncoder,
     label: &str,
     targets: &[(&wgpu::TextureView, wgpu::Operations<wgpu::Color>); TARGETS],
     depth: &wgpu::TextureView,
-    depth_ops: wgpu::Operations<f32>,
+    depth_ops: Option<wgpu::Operations<f32>>,
 ) -> wgpu::RenderPass<'encoder> {
     let color_attachments = targets.map(|(view, ops)| {
         Some(wgpu::RenderPassColorAttachment {
@@ -1045,7 +1080,7 @@ fn begin_pass<'encoder, const TARGETS: usize>(
         color_attachments: &color_attachments,
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: depth,
-            depth_ops: Some(depth_ops),
+            depth_ops,
             stencil_ops: None,
         }),
         ..wgpu::RenderPassDescriptor::default()
@@ -1073,7 +1108,8 @@ impl DepthBuffer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
-            // The lighting pass reads it back, to find the point of the world of each pixel.
+            // The lighting pass, the transparency pass and the reflections read it back, to find
+            // the point of the world of each pixel, and to step rays through it.
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: None,

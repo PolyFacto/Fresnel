@@ -20,11 +20,13 @@ use crate::material::world_up;
 use crate::pass::srgb_to_linear;
 
 /// The source of the shader of the lighting pass, after the vertex shader that covers the
-/// target, the mapping of the depths, which it reads back, the PBR model and the dynamic lights,
-/// which it shares with the semi-transparent pixels.
+/// target, the mapping of the depths, which it reads back, the rays through the depth buffer,
+/// which cast the shadows, the PBR model and the dynamic lights, which it shares with the
+/// semi-transparent pixels.
 pub(crate) const LIGHTING_SHADER: &str = concat!(
     include_str!("fullscreen.wgsl"),
     include_str!("depth.wgsl"),
+    include_str!("ray.wgsl"),
     include_str!("pbr.wgsl"),
     include_str!("lights.wgsl"),
     include_str!("lighting.wgsl"),
@@ -117,16 +119,6 @@ impl LightingPass {
             },
             count: None,
         };
-        let depth_entry = wgpu::BindGroupLayoutEntry {
-            binding: 4,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Depth,
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
         let [frame, light_list, tiles, indices] = LightBuffers::layout_entries();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(LABEL),
@@ -135,7 +127,7 @@ impl LightingPass {
                 buffer_entry(1),
                 buffer_entry(2),
                 buffer_entry(3),
-                depth_entry,
+                depth_layout_entry(),
                 frame,
                 light_list,
                 tiles,
@@ -276,6 +268,24 @@ pub(crate) fn ambient_layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+/// The binding of the depth buffer in the bind groups of the shaders that step rays through it:
+/// `depth_buffer` in `ray.wgsl`.
+pub(crate) const DEPTH_BINDING: u32 = 4;
+
+/// The entry of the depth buffer at [`DEPTH_BINDING`], read by the fragment shaders.
+pub(crate) fn depth_layout_entry() -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding: DEPTH_BINDING,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Depth,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
 /// The buffers of the lighting, as large as the target.
 struct LightingBuffers {
     /// Their size, in pixels.
@@ -342,7 +352,7 @@ fn bind_group(
             texture(1, &buffers.albedo),
             texture(2, &buffers.normal),
             texture(3, &buffers.orm),
-            texture(4, depth),
+            texture(DEPTH_BINDING, depth),
             frame,
             light_list,
             tiles,
@@ -371,6 +381,19 @@ mod tests {
         assert!((f64::from(uniform.sky[2]) - 2.0 * srgb_to_linear(128)).abs() < 1e-6);
         assert_eq!(uniform.ground, [0.0, 2.0, 0.0, 0.0]);
         assert_eq!(uniform.up, world_up(&projection).extend(0.0).to_array());
+    }
+
+    #[test]
+    fn the_shaders_share_one_way_to_step_rays_through_the_depth_buffer() {
+        let ray = include_str!("ray.wgsl");
+        for shader in [
+            LIGHTING_SHADER,
+            crate::pass::SPRITE_SHADER,
+            crate::reflections::REFLECTION_SHADER,
+        ] {
+            assert!(shader.contains(ray));
+            assert_eq!(shader.matches("fn surface_depth").count(), 1);
+        }
     }
 
     #[test]

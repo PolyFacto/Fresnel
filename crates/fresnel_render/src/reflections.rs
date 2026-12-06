@@ -25,15 +25,16 @@ use fresnel_math::glam::Mat3;
 
 use crate::bloom::fullscreen_pipeline;
 use crate::hdr::{HDR_FORMAT, TRIANGLE_VERTICES};
-use crate::lighting::ambient_layout_entry;
+use crate::lighting::{DEPTH_BINDING, ambient_layout_entry, depth_layout_entry};
 use crate::view::size_to_vec2;
 
 /// The source of the shader of the reflections, after the vertex shaders that cover the target,
-/// the mapping of the depths, which it reads back, and the PBR model, which weighs the
-/// reflections.
+/// the mapping of the depths, which it reads back, the rays through the depth buffer, which it
+/// shares with the shadows, and the PBR model, which weighs the reflections.
 pub(crate) const REFLECTION_SHADER: &str = concat!(
     include_str!("fullscreen.wgsl"),
     include_str!("depth.wgsl"),
+    include_str!("ray.wgsl"),
     include_str!("pbr.wgsl"),
     include_str!("reflections.wgsl"),
 );
@@ -120,16 +121,7 @@ impl ReflectionPass {
                 texture_entry(1, false),
                 texture_entry(2, false),
                 texture_entry(3, false),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                depth_layout_entry(),
                 wgpu::BindGroupLayoutEntry {
                     binding: UNIFORM_BINDING,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -375,7 +367,7 @@ impl LitImage {
                 texture(1, albedo),
                 texture(2, normal),
                 texture(3, orm),
-                texture(4, inputs.depth),
+                texture(DEPTH_BINDING, inputs.depth),
                 wgpu::BindGroupEntry {
                     binding: UNIFORM_BINDING,
                     resource: uniform.as_entire_binding(),

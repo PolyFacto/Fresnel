@@ -1,11 +1,8 @@
 // The screen-space reflections (`reflections.rs`): from each smooth opaque pixel, a ray reflected
 // by its normal steps through the depth buffer, and the pixel reflects the lit image where the
 // ray meets a surface. The vertex shaders that cover the target, `fullscreen.wgsl`, the mapping
-// of the depths, `depth.wgsl`, and the PBR model, `pbr.wgsl`, are put before this source.
-//
-// The camera is orthographic: a ray that is straight in the space of the camera is straight on
-// the screen too, its depth changing evenly along it. The ray is stepped on the target, in
-// pixels, from the pixel and its depth, without going back to the space of the camera.
+// of the depths, `depth.wgsl`, the rays through the depth buffer, `ray.wgsl`, which binds it, and
+// the PBR model, `pbr.wgsl`, are put before this source.
 
 // The frame: `ReflectionUniform` in `reflections.rs`.
 struct Reflection {
@@ -19,11 +16,11 @@ struct Reflection {
 }
 
 @group(0) @binding(0) var<uniform> ambient: Ambient;
-// The buffers of the lighting, as in `lighting.wgsl`.
+// The buffers of the lighting, as in `lighting.wgsl`, and the depth buffer, at binding 4
+// (`ray.wgsl`).
 @group(0) @binding(1) var albedo_buffer: texture_2d<f32>;
 @group(0) @binding(2) var normal_buffer: texture_2d<f32>;
 @group(0) @binding(3) var orm_buffer: texture_2d<f32>;
-@group(0) @binding(4) var depth_buffer: texture_depth_2d;
 @group(0) @binding(5) var<uniform> reflection: Reflection;
 // The lit image of the opaque pixels and of the background, with its mip levels, each half the
 // size of the one before. The pass that makes the mip levels reads each one from the one before
@@ -67,55 +64,12 @@ const DISTANCE_FADE: f32 = 0.25;
 const CONE_WIDTH: f32 = 2.0;
 // What `trace` gives for a ray that meets nothing: no length along it.
 const NO_HIT: f32 = -1.0;
-// The depth of the pixels no opaque pixel covers: behind everything, so that no ray meets them.
-const NOTHING: f32 = -1.0e30;
-// The interleaved gradient noise of Jimenez (2014), which spreads the starts of the rays of
-// neighbouring pixels evenly within a step, so that the steps do not show as bands.
-const NOISE_PIXEL: vec2<f32> = vec2<f32>(0.06711056, 0.00583715);
-const NOISE_SCALE: f32 = 52.9829189;
-
-// A number from 0 to 1 for the pixel at `pixel`, spread evenly among its neighbours.
-fn interleaved_noise(pixel: vec2<f32>) -> f32 {
-    return fract(NOISE_SCALE * fract(dot(pixel, NOISE_PIXEL)));
-}
-
-// The depth of the surface the depth buffer holds at the target position `pixel`, in tiles from
-// the depth of the camera, or `NOTHING` where no opaque pixel is.
-fn surface_depth(pixel: vec2<f32>) -> f32 {
-    let last = vec2<i32>(reflection.size) - 1;
-    let texel = clamp(vec2<i32>(floor(pixel)), vec2<i32>(0), last);
-    let value = textureLoad(depth_buffer, texel, 0);
-    if value <= 0.0 {
-        return NOTHING;
-    }
-    return depth_from_buffer(value);
-}
-
-// How far behind the surface of the depth buffer the point `point` of a ray is, in tiles: the
-// target position, then the depth. Negative in front of it.
-fn behind(point: vec3<f32>) -> f32 {
-    return surface_depth(point.xy) - point.z;
-}
-
-// How far a ray from `start` along `direction`, in pixels and depth per tile, goes on the target,
-// in tiles: `RAY_TILES`, or less where it leaves the target.
-fn ray_length(start: vec2<f32>, direction: vec2<f32>) -> f32 {
-    var reach = RAY_TILES;
-    for (var axis = 0; axis < 2; axis++) {
-        if direction[axis] > 0.0 {
-            reach = min(reach, (reflection.size[axis] - start[axis]) / direction[axis]);
-        } else if direction[axis] < 0.0 {
-            reach = min(reach, -start[axis] / direction[axis]);
-        }
-    }
-    return reach;
-}
 
 // How far, in tiles, the ray from `start` along `direction`, in pixels and depth per tile, goes
 // before it meets a surface of the depth buffer, or `NO_HIT` if it meets none. `jitter`,
 // from 0 to 1, moves its steps back by part of a step.
 fn trace(start: vec3<f32>, direction: vec3<f32>, jitter: f32) -> f32 {
-    let step = ray_length(start.xy, direction.xy) / f32(RAY_STEPS);
+    let step = ray_length(start.xy, direction.xy, RAY_TILES) / f32(RAY_STEPS);
     // A step goes as deep as it goes: a thinner surface would let it through.
     let thickness = THICKNESS_TILES + abs(direction.z) * step;
     var before = 0.0;
