@@ -16,7 +16,7 @@ use crate::hdr::TonemapPass;
 use crate::pass::SpritePass;
 use crate::renderer::device_limits;
 use crate::tests::as_lit;
-use crate::{Line, RenderConfig, depth_map_sample};
+use crate::{Line, PostProcess, RenderConfig, depth_map_sample};
 
 /// The format of the targets of the tests: the one the colours of the images round-trip
 /// through exactly.
@@ -299,29 +299,42 @@ impl Gpu {
     /// Tonemaps one pixel of each HDR colour of `colors`, in linear values, with `tonemap`, and
     /// reads the pixels back.
     pub(crate) fn tonemap(&self, tonemap: &mut TonemapPass, colors: &[[f64; 3]]) -> Vec<[u8; 4]> {
-        tonemap.fit(&self.device, (1, 1));
         colors
             .iter()
-            .map(|&[r, g, b]| {
-                self.record_and_read((1, 1), |encoder, target| {
-                    // Clearing the HDR target writes any value, even above 1.
-                    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: tonemap.source(),
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        ..wgpu::RenderPassDescriptor::default()
-                    }));
-                    tonemap.encode(encoder, target);
-                })
-                .at(0, 0)
+            .map(|&color| {
+                self.post_process(tonemap, &PostProcess::default(), color, (1, 1))
+                    .at(0, 0)
             })
             .collect()
+    }
+
+    /// Fills an HDR target of `size` pixels with the HDR colour `color`, in linear values, then
+    /// tonemaps it with `tonemap` and the effects of `post`, and reads it back.
+    pub(crate) fn post_process(
+        &self,
+        tonemap: &mut TonemapPass,
+        post: &PostProcess,
+        [r, g, b]: [f64; 3],
+        size: (u32, u32),
+    ) -> Pixels {
+        tonemap.fit(&self.device, size);
+        tonemap.prepare(&self.device, &self.queue, post);
+        self.record_and_read(size, |encoder, target| {
+            // Clearing the HDR target writes any value, even above 1.
+            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: tonemap.source(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..wgpu::RenderPassDescriptor::default()
+            }));
+            tonemap.encode(encoder, target);
+        })
     }
 
     /// The tonemapping into the targets of the tests.

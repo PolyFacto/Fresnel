@@ -13,6 +13,7 @@ use crate::{Camera, Line, Orientation, Placement, Region, RenderConfig, Sprite, 
 
 mod lighting;
 mod particles;
+mod post;
 
 const RED: [u8; 4] = [220, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 220, 255];

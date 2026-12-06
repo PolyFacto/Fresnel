@@ -37,6 +37,9 @@
 //!   tonemapper: its toe removes the reflection the lighting adds to every surface, so that under
 //!   the default ambient light the colours of the images are shown close to what they are, and
 //!   the brightest ones are compressed, keeping their hue.
+//! - When the world holds a [`PostProcess`], its effects run on the HDR image, in this order: the
+//!   [`Exposure`], the [`Bloom`], the [`ColorGrading`], the tonemapping, then the [`Vignette`].
+//!   Each one is turned off by its default settings, and then costs nothing.
 //! - When the world holds [`Particles`], such as those the emitters of `fresnel_particles` write
 //!   each frame, each of its [`ParticleGroup`]s is drawn in the transparency pass, as a whole,
 //!   among the sprites, sorted by the depth of its position. A [`Particle`] is an image facing
@@ -91,6 +94,7 @@ mod ambient;
 mod batch;
 #[cfg(test)]
 mod bench;
+mod bloom;
 mod camera;
 mod config;
 mod depth_map;
@@ -103,6 +107,7 @@ mod material;
 mod particle_batch;
 mod particles;
 mod pass;
+mod post;
 #[expect(
     unsafe_code,
     reason = "wgpu creates a surface on a window that cannot be sent to other threads only \
@@ -130,5 +135,6 @@ pub use crate::lines::{Line, MAX_LINES};
 pub use crate::material::{DEFAULT_ORM, normal_map_texel};
 pub use crate::particle_batch::MAX_PARTICLES;
 pub use crate::particles::{Blend, Particle, ParticleGroup, Particles};
+pub use crate::post::{Bloom, ColorGrading, Exposure, PostProcess, Vignette};
 pub use crate::renderer::Renderer;
 pub use crate::sprite::{Orientation, Placement, Region, Sprite};
