@@ -86,7 +86,10 @@ pub mod prelude {
     pub use crate::math::{IsoProjection, Vec2, Vec3, WorldPos};
     pub use crate::physics::{Collider, Gravity, Sensor, Shape, Velocity};
     pub use crate::platform::{GamepadAxis, GamepadButton, Key, MouseButton};
-    pub use crate::render::{Camera, Light, LightKind, Orientation, Placement, Region, Sprite};
+    pub use crate::render::{
+        Camera, Light, LightKind, Orientation, Placement, PostProcessVolume, Region, Sprite,
+        VolumeShape,
+    };
     pub use crate::scene::{Scene, SceneId, SceneState, Scenes};
     pub use crate::spatial::GroundRect;
     pub use crate::{Actions, App, AppConfig, Exit, Position, Setup, SpatialIndex, Time};

@@ -43,9 +43,14 @@
 //!   tonemapper: its toe removes the reflection the lighting adds to every surface, so that under
 //!   the default ambient light the colours of the images are shown close to what they are, and
 //!   the brightest ones are compressed, keeping their hue.
-//! - When the world holds a [`PostProcess`], its effects run on the HDR image, in this order: the
-//!   [`Exposure`], the [`Bloom`], the [`ColorGrading`], the tonemapping, then the [`Vignette`].
-//!   Each one is turned off by its default settings, and then costs nothing.
+//! - The post-processing effects run on the HDR image, in this order: the [`Exposure`], the
+//!   [`Bloom`], the [`ColorGrading`], the tonemapping, then the [`Vignette`]. Each one is turned
+//!   off by its default settings, and then costs nothing. Their settings, a [`PostProcess`], come
+//!   from the [`PostProcessVolume`]s of the world, as in Unity and Unreal: those that contain the
+//!   point of the ground at the centre of the camera are blended by their priority, a global
+//!   volume under local ones of a [`VolumeShape`], which fade out over their blend distance. The
+//!   local volumes are found through the `SpatialIndex` ([`RenderConfig::volume_reach`] says how
+//!   far).
 //! - When the world holds [`Particles`], such as those the emitters of `fresnel_particles` write
 //!   each frame, each of its [`ParticleGroup`]s is drawn in the transparency pass, as a whole,
 //!   among the sprites, sorted by the depth of its position. A [`Particle`] is an image facing
@@ -131,11 +136,13 @@ mod tests;
 mod textures;
 mod view;
 mod visible;
+mod volume;
 
 pub use crate::ambient::AmbientLight;
 pub use crate::camera::Camera;
 pub use crate::config::{
-    DEFAULT_LIGHT_REACH, DEFAULT_REFERENCE_SIZE, DEFAULT_SPRITE_REACH, RenderConfig,
+    DEFAULT_LIGHT_REACH, DEFAULT_REFERENCE_SIZE, DEFAULT_SPRITE_REACH, DEFAULT_VOLUME_REACH,
+    RenderConfig,
 };
 pub use crate::depth_map::{
     DEPTH_MAP_SAMPLES_PER_TILE, DEPTH_MAP_ZERO, depth_map_sample, depth_map_tiles,
@@ -149,3 +156,7 @@ pub use crate::particles::{Blend, Particle, ParticleGroup, Particles};
 pub use crate::post::{Bloom, ColorGrading, Exposure, PostProcess, Vignette};
 pub use crate::renderer::Renderer;
 pub use crate::sprite::{Orientation, Placement, Region, Sprite};
+pub use crate::volume::{
+    BloomOverrides, ColorGradingOverrides, ExposureOverrides, PostProcessVolume, VignetteOverrides,
+    VolumeShape,
+};

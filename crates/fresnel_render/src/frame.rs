@@ -7,14 +7,16 @@ use fresnel_ecs::World;
 use crate::hdr::TonemapPass;
 use crate::lines::LinePass;
 use crate::pass::SpritePass;
-use crate::{Line, PostProcess, RenderConfig};
+use crate::volume::VolumeBlend;
+use crate::{Line, RenderConfig};
 
 /// Draws a frame into an output, such as the surface of the window.
 ///
 /// The sprites are drawn in HDR, then tonemapped to the output, with the post-processing effects
-/// of the world. The lines are drawn after the
-/// tonemapping, straight into the output: they keep their own colours.
+/// of the volumes of the world. The lines are drawn after the tonemapping, straight into the
+/// output: they keep their own colours.
 pub(crate) struct FramePasses {
+    volumes: VolumeBlend,
     sprites: SpritePass,
     tonemap: TonemapPass,
     lines: LinePass,
@@ -38,6 +40,7 @@ impl FramePasses {
             sprites.view_layout(),
         );
         Self {
+            volumes: VolumeBlend::new(&config),
             sprites,
             tonemap,
             lines,
@@ -53,7 +56,8 @@ impl FramePasses {
     /// Prepares the sprites of `world`, its post-processing and `lines` for an output of
     /// `output_size` pixels.
     ///
-    /// A world without a [`PostProcess`] is drawn without post-processing.
+    /// The settings of the post-processing are those of the volumes of `world` blended at its
+    /// camera: a world without volumes is drawn without post-processing.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -64,7 +68,7 @@ impl FramePasses {
         output_size: (u32, u32),
     ) {
         self.tonemap.fit(device, output_size);
-        let post = world.resource::<PostProcess>().copied().unwrap_or_default();
+        let post = self.volumes.blend(world);
         self.tonemap.prepare(device, queue, &post);
         self.sprites
             .prepare(device, queue, world, assets, output_size);

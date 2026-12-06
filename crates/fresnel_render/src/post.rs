@@ -7,7 +7,6 @@
 //! whose settings change nothing is turned off, and costs nothing.
 
 use bytemuck::{Pod, Zeroable};
-use fresnel_ecs::Resource;
 use fresnel_math::Vec3;
 use fresnel_math::glam::Mat3;
 
@@ -29,14 +28,11 @@ const DEFAULT_SMOOTHNESS: f32 = 0.2;
 
 /// The settings of the post-processing effects of a frame.
 ///
-/// The renderer reads it from the world each frame: a world without one, or one whose effects
-/// are all left at their defaults, is drawn without post-processing. The effects run on the HDR
-/// image, in this order: the [`Exposure`], the [`Bloom`], the [`ColorGrading`], then the
-/// tonemapping, then the [`Vignette`]. Each one is turned off by its default settings, and then
-/// costs nothing.
-///
-/// It is part of the presentation, and is not saved: the game sets it, for now, as it wants the
-/// frame to look.
+/// The renderer blends it each frame from the [`PostProcessVolume`](crate::PostProcessVolume)s
+/// of the world, at its camera: a world without volumes, or whose effects are all left at their
+/// defaults, is drawn without post-processing. The effects run on the HDR image, in this order:
+/// the [`Exposure`], the [`Bloom`], the [`ColorGrading`], then the tonemapping, then the
+/// [`Vignette`]. Each one is turned off by its default settings, and then costs nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PostProcess {
     /// How bright the image is, before the other effects.
@@ -48,8 +44,6 @@ pub struct PostProcess {
     /// The darkening of the edges of the screen, after the tonemapping.
     pub vignette: Vignette,
 }
-
-impl Resource for PostProcess {}
 
 /// The exposure of the image: how bright it is shown, before the other effects.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -6,7 +6,10 @@ use fresnel_math::Vec3;
 use super::*;
 use crate::post::white_balance;
 use crate::test_support::Pixels;
-use crate::{AmbientLight, Bloom, ColorGrading, Exposure, PostProcess, Vignette};
+use crate::{
+    AmbientLight, Bloom, ColorGrading, Exposure, ExposureOverrides, PostProcess, PostProcessVolume,
+    Vignette, VolumeShape,
+};
 
 /// The HDR colours the effects are checked on: greys, saturated and bright colours.
 const COLORS: [[f64; 3]; 6] = [
@@ -139,7 +142,7 @@ fn effects_left_at_their_defaults_draw_as_without_post_processing() {
     world.spawn(Sprite::new(image, WorldPos::ZERO));
     world.insert_resource(AmbientLight::uniform([255; 3], 4.0));
     let without = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
-    world.insert_resource(PostProcess::default());
+    world.spawn(PostProcessVolume::global(PostProcess::default()));
     let with = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     for y in 0..REFERENCE.1 {
         assert_eq!(without.row(y, 0..REFERENCE.0), with.row(y, 0..REFERENCE.0));
@@ -253,10 +256,10 @@ fn bloom_of_an_infinite_sprite_does_not_spread_over_the_screen() {
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(image, WorldPos::ZERO));
     world.insert_resource(AmbientLight::uniform([255; 3], f32::INFINITY));
-    world.insert_resource(blooming(Bloom {
+    world.spawn(PostProcessVolume::global(blooming(Bloom {
         intensity: 1.0,
         ..Bloom::default()
-    }));
+    })));
     let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     // Away from the sprite, the background is drawn, brightened by the bloom, not darkened by
     // values that are not numbers.
@@ -286,10 +289,10 @@ fn bloom_spreads_the_light_of_a_bright_sprite_around_it() {
     let without = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(without.at(40, 16), BACKGROUND);
 
-    world.insert_resource(blooming(Bloom {
+    world.spawn(PostProcessVolume::global(blooming(Bloom {
         intensity: 1.0,
         ..Bloom::default()
-    }));
+    })));
     let with = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     // The light fades away from the sprite, on both sides, and reaches far from it.
     let right: Vec<u8> = [34, 36, 40, 48, 60].map(|x| with.at(x, 16)[0]).to_vec();
@@ -439,6 +442,54 @@ fn vignette_darkens_the_edges_and_keeps_the_centre() {
         assert!(
             green[0] < green[1] && green[1] < green[2],
             "{vignette:?}: {green:?}"
+        );
+    }
+}
+
+#[test]
+fn the_volume_at_the_camera_sets_the_effects() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    assets.write("white.png", 4, 4, [255, 255, 255, 255]);
+    let image = assets.load("white.png");
+    let mut frame = gpu.frame(config());
+    let mut local = world(WorldPos::ZERO);
+    local.spawn(Sprite::new(image, WorldPos::ZERO));
+    let mut global = world(WorldPos::ZERO);
+    global.spawn(Sprite::new(image, WorldPos::ZERO));
+    global.spawn(PostProcessVolume::global(exposed(-1.0)));
+    let mut draw = |world: &mut World| gpu.draw(&mut frame, world, &assets.assets, REFERENCE);
+    let without = draw(&mut local);
+
+    // A local volume around the camera darkens the frame as the same settings set everywhere.
+    let volume = local.spawn((
+        Position::new(WorldPos::ZERO),
+        PostProcessVolume {
+            shape: VolumeShape::Circle { radius: 1.0 },
+            exposure: ExposureOverrides { ev: Some(-1.0) },
+            ..PostProcessVolume::default()
+        },
+    ));
+    let inside = draw(&mut local);
+    let everywhere = draw(&mut global);
+    for y in 0..REFERENCE.1 {
+        assert_eq!(
+            inside.row(y, 0..REFERENCE.0),
+            everywhere.row(y, 0..REFERENCE.0)
+        );
+    }
+    assert!(inside.at(32, 16)[0] < without.at(32, 16)[0]);
+
+    // Away from the camera, it no longer applies.
+    local
+        .get_mut::<Position>(volume)
+        .unwrap()
+        .teleport(WorldPos::new(20.0, 20.0, 0.0));
+    let outside = draw(&mut local);
+    for y in 0..REFERENCE.1 {
+        assert_eq!(
+            outside.row(y, 0..REFERENCE.0),
+            without.row(y, 0..REFERENCE.0)
         );
     }
 }
