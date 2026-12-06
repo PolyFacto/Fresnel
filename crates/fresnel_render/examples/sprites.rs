@@ -94,11 +94,11 @@ const TORCH_COLOR: [u8; 3] = [255, 170, 90];
 const TORCH_INTENSITY: f32 = 3.0;
 const TORCH_REACH_TILES: f32 = 5.0;
 const TORCH_OFFSET: Vec3 = Vec3::new(0.0, 0.0, 1.8);
-/// The light of the orb, which flickers by up to a fifth of its intensity, a few times a second.
+/// The light of the orb, which flickers gently, as a calm flame, by up to 8% of its intensity.
 const ORB_LIGHT_COLOR: [u8; 3] = [255, 200, 120];
 const ORB_INTENSITY: f32 = 2.0;
-const ORB_FLICKER: f32 = 0.2;
-const ORB_FLICKER_HZ: [f32; 2] = [7.0, 11.3];
+const ORB_FLICKER: f32 = 0.08;
+const ORB_FLICKER_HZ: [f32; 2] = [2.0, 3.1];
 const ORB_REACH_TILES: f32 = 6.0;
 /// The spot from the top corner of the floor, high above it, aimed at its centre.
 const SPOT_COLOR: [u8; 3] = [170, 200, 255];
