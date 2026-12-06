@@ -11,6 +11,8 @@ use crate::pass::srgb_to_linear;
 use crate::test_support::{Gpu, TestAssets, index_positions};
 use crate::{Camera, Line, Orientation, Placement, Region, RenderConfig, Sprite, depth_map_sample};
 
+mod particles;
+
 // The colours of the sprites stay at most `KEPT`: the tonemapping draws them as they are.
 const RED: [u8; 4] = [220, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 220, 255];

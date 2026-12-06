@@ -1,5 +1,6 @@
 //! Batches: the sprites of a frame, ordered for the opaque pass and for the transparency pass,
-//! and grouped into draw calls.
+//! and grouped into draw calls, with the groups of particles among them in the transparency
+//! pass.
 
 use std::ops::Range;
 
@@ -7,11 +8,12 @@ use bytemuck::{Pod, Zeroable};
 use fresnel_ecs::Entity;
 
 use crate::Orientation;
+use crate::particle_batch::{ParticleBatch, ParticleRun};
 
 /// How far a sprite is moved towards the camera, in tiles, to break a tie: once if it is upright,
 /// and once for each sprite of the same depth and orientation before it in the order of the
 /// frame. A small fraction of a pixel, between a tenth and a hundredth for the usual sizes of
-/// tiles, which the depth buffer still tells apart around the camera (see `sprite.wgsl`).
+/// tiles, which the depth buffer still tells apart around the camera (see `depth.wgsl`).
 const TIE_DEPTH_TILES: f32 = 1.0e-3;
 
 /// A sprite as the shader reads it from the instance buffer: the rectangle it covers on the
@@ -66,13 +68,22 @@ struct DrawItem {
     instance: SpriteInstance,
 }
 
-/// One draw call: consecutive instances that share their textures.
+/// One draw call of sprites: consecutive instances that share their textures.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Batch {
     /// The textures of the instances.
     pub(crate) textures: SpriteTextures,
     /// The instances drawn, in the instance buffer.
     pub(crate) instances: Range<u32>,
+}
+
+/// One draw call of the transparency pass: sprites, or particles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TransparentBatch {
+    /// Sprites, from the instance buffer of the sprites.
+    Sprites(Batch),
+    /// Particles, from the instance buffer of the particles.
+    Particles(ParticleBatch),
 }
 
 /// The sprites of a frame, grouped into batches for the two passes that draw them.
@@ -88,7 +99,8 @@ pub(crate) struct Batch {
 ///   depth map.
 /// - The transparency pass then draws the semi-transparent pixels of every sprite, blended over
 ///   what is behind them. The depth buffer cannot order them, so the sprites are drawn back to
-///   front.
+///   front. The groups of particles are drawn among them, each one as a whole, at the depth of
+///   its position: after the sprites of the same depth, which it is in front of.
 ///
 /// Two upright sprites of the same depth lie on the same plane, as do two flat sprites at the
 /// same position: their pixels would have the same depth, and each pass would order them its
@@ -107,7 +119,7 @@ pub(crate) struct SpriteBatches {
     items: Vec<DrawItem>,
     instances: Vec<SpriteInstance>,
     opaque: Vec<Batch>,
-    transparent: Vec<Batch>,
+    transparent: Vec<TransparentBatch>,
 }
 
 impl SpriteBatches {
@@ -139,13 +151,18 @@ impl SpriteBatches {
     }
 
     /// Breaks the ties between the depths of the sprites, then orders and groups the sprites for
-    /// the transparency pass and for the opaque pass.
+    /// the transparency pass, among the groups of particles `particles`, and for the opaque pass.
     ///
     /// The sprites are ordered from the back to the front by depth, then flat before upright,
     /// then by textures, then by entity: of two sprites of equal depth and orientation, the one
     /// of the greater image index is in front, in both passes. A non-finite depth only
     /// moves its own sprite to the back or to the front of the transparency pass.
-    pub(crate) fn build(&mut self) {
+    ///
+    /// `particles` are sorted from the back to the front (see
+    /// [`ParticleBatches`](crate::particle_batch::ParticleBatches)). Each one is drawn after
+    /// the sprites of its depth or behind it, and before those in front of it. Consecutive groups
+    /// that share their image and their blending are drawn by one draw call.
+    pub(crate) fn build(&mut self, particles: &[ParticleRun]) {
         self.items.sort_unstable_by(|a, b| {
             a.depth
                 .total_cmp(&b.depth)
@@ -163,23 +180,64 @@ impl SpriteBatches {
                 steps += 1.0;
             }
         }
-        Self::append(&self.items, &mut self.instances, &mut self.transparent);
+        let mut behind = 0;
+        for run in particles {
+            // The sprites behind the group, or of its depth, which it is in front of.
+            let count = self.items[behind..]
+                .partition_point(|item| item.depth.total_cmp(&run.depth).is_le());
+            let sprites = &self.items[behind..behind + count];
+            Self::append(
+                sprites,
+                &mut self.instances,
+                &mut self.transparent,
+                TransparentBatch::Sprites,
+            );
+            behind += count;
+            match self.transparent.last_mut() {
+                Some(TransparentBatch::Particles(last))
+                    if last.image == run.batch.image
+                        && last.blend == run.batch.blend
+                        && last.instances.end == run.batch.instances.start =>
+                {
+                    last.instances.end = run.batch.instances.end;
+                }
+                _ => self
+                    .transparent
+                    .push(TransparentBatch::Particles(run.batch.clone())),
+            }
+        }
+        Self::append(
+            &self.items[behind..],
+            &mut self.instances,
+            &mut self.transparent,
+            TransparentBatch::Sprites,
+        );
 
         self.items.sort_unstable_by_key(|item| item.textures);
-        Self::append(&self.items, &mut self.instances, &mut self.opaque);
+        Self::append(
+            &self.items,
+            &mut self.instances,
+            &mut self.opaque,
+            std::convert::identity,
+        );
     }
 
     /// Appends `items` to `instances`, in their order, and groups the consecutive ones that
-    /// share their textures into one batch each.
-    fn append(items: &[DrawItem], instances: &mut Vec<SpriteInstance>, batches: &mut Vec<Batch>) {
+    /// share their textures into one batch each, pushed to `batches` as `wrap` makes it.
+    fn append<B>(
+        items: &[DrawItem],
+        instances: &mut Vec<SpriteInstance>,
+        batches: &mut Vec<B>,
+        wrap: impl Fn(Batch) -> B,
+    ) {
         let mut start = instance_index(instances.len());
         instances.extend(items.iter().map(|item| item.instance));
         for run in items.chunk_by(|a, b| a.textures == b.textures) {
             let end = start + instance_index(run.len());
-            batches.push(Batch {
+            batches.push(wrap(Batch {
                 textures: run[0].textures,
                 instances: start..end,
-            });
+            }));
             start = end;
         }
     }
@@ -195,15 +253,16 @@ impl SpriteBatches {
         &self.opaque
     }
 
-    /// The batches of the transparency pass, back to front.
-    pub(crate) fn transparent(&self) -> &[Batch] {
+    /// The batches of the transparency pass, back to front, the groups of particles among the
+    /// sprites.
+    pub(crate) fn transparent(&self) -> &[TransparentBatch] {
         &self.transparent
     }
 }
 
 /// A count or an index of instances, as the draw calls take it.
-fn instance_index(count: usize) -> u32 {
-    u32::try_from(count).expect("fewer than 2^32 sprites per frame")
+pub(crate) fn instance_index(count: usize) -> u32 {
+    u32::try_from(count).expect("fewer than 2^32 instances per frame")
 }
 
 #[cfg(test)]
@@ -212,7 +271,7 @@ mod tests {
     use fresnel_math::WorldPos;
 
     use super::*;
-    use crate::Camera;
+    use crate::{Blend, Camera};
 
     fn instance(x: f32) -> SpriteInstance {
         SpriteInstance {
@@ -248,7 +307,7 @@ mod tests {
         for (&(depth, orientation, texture, x), entity) in items.iter().zip(entities(items.len())) {
             batches.push(depth, orientation, image(texture), entity, instance(x));
         }
-        batches.build();
+        batches.build(&[]);
         batches
     }
 
@@ -260,6 +319,18 @@ mod tests {
         batches.iter().flat_map(|batch| {
             &sprites.instances()[batch.instances.start as usize..batch.instances.end as usize]
         })
+    }
+
+    /// The batches of sprites of the transparency pass of `sprites`.
+    fn transparent(sprites: &SpriteBatches) -> Vec<Batch> {
+        sprites
+            .transparent()
+            .iter()
+            .filter_map(|batch| match batch {
+                TransparentBatch::Sprites(batch) => Some(batch.clone()),
+                TransparentBatch::Particles(_) => None,
+            })
+            .collect()
     }
 
     /// The sprites drawn by `batches`, named by their `x`.
@@ -296,7 +367,7 @@ mod tests {
     #[test]
     fn sprites_of_distinct_depths_keep_their_depth() {
         let sprites = build(&[(3.0, 0, 3.0), (-1.0, 0, -1.0), (2.0, 1, 2.0), (0.0, 0, 0.0)]);
-        for (_, ties) in ties(&sprites, sprites.transparent()) {
+        for (_, ties) in ties(&sprites, &transparent(&sprites)) {
             assert_eq!(ties, 0.0);
         }
     }
@@ -312,15 +383,15 @@ mod tests {
         ]);
         // In the order of the frame: 3.0 alone, then 1.0, 4.0, 0.0 and 2.0 at the depth 1.0.
         assert_eq!(
-            drawn(&sprites, sprites.transparent()),
+            drawn(&sprites, &transparent(&sprites)),
             [3.0, 1.0, 4.0, 0.0, 2.0]
         );
-        let transparent = ties(&sprites, sprites.transparent());
+        let in_transparent = ties(&sprites, &transparent(&sprites));
         assert_eq!(
-            transparent,
+            in_transparent,
             [(0.0, 2.0), (1.0, 0.0), (2.0, 3.0), (3.0, 0.0), (4.0, 1.0)]
         );
-        assert_eq!(transparent, ties(&sprites, sprites.opaque()));
+        assert_eq!(in_transparent, ties(&sprites, sprites.opaque()));
     }
 
     #[test]
@@ -331,9 +402,9 @@ mod tests {
             (1.0, Orientation::Flat, 1, 1.0),
             (1.0, Orientation::Upright, 1, 2.0),
         ]);
-        assert_eq!(drawn(&sprites, sprites.transparent()), [1.0, 0.0, 2.0]);
+        assert_eq!(drawn(&sprites, &transparent(&sprites)), [1.0, 0.0, 2.0]);
         assert_eq!(
-            ties(&sprites, sprites.transparent()),
+            ties(&sprites, &transparent(&sprites)),
             [(0.0, 1.0), (1.0, 0.0), (2.0, 2.0)]
         );
     }
@@ -364,8 +435,11 @@ mod tests {
                     instance(x),
                 );
             }
-            sprites.build();
-            assert_eq!(drawn(&sprites, sprites.transparent()), [3.0, 1.0, 2.0, 0.0]);
+            sprites.build(&[]);
+            assert_eq!(
+                drawn(&sprites, &transparent(&sprites)),
+                [3.0, 1.0, 2.0, 0.0]
+            );
         }
     }
 
@@ -383,7 +457,7 @@ mod tests {
             let mut items = finite.to_vec();
             items.insert(2, (depth, 0, 9.0));
             let sprites = build(&items);
-            assert_eq!(drawn(&sprites, sprites.transparent()), order);
+            assert_eq!(drawn(&sprites, &transparent(&sprites)), order);
         }
     }
 
@@ -407,7 +481,7 @@ mod tests {
     fn transparency_pass_draws_the_sprites_back_to_front() {
         let sprites = build(&[(3.0, 0, 3.0), (-1.0, 0, -1.0), (2.0, 0, 2.0), (0.5, 0, 0.5)]);
         assert_eq!(
-            drawn(&sprites, sprites.transparent()),
+            drawn(&sprites, &transparent(&sprites)),
             [-1.0, 0.5, 2.0, 3.0]
         );
     }
@@ -422,7 +496,7 @@ mod tests {
             (4.0, 7, 4.0),
         ]);
         assert_eq!(
-            sprites.transparent(),
+            transparent(&sprites),
             [batch(7, 0..2), batch(3, 2..3), batch(7, 3..5)]
         );
     }
@@ -430,7 +504,7 @@ mod tests {
     #[test]
     fn sprites_of_equal_depth_are_grouped_by_texture() {
         let sprites = build(&[(1.0, 2, 0.0), (1.0, 1, 0.0), (1.0, 2, 0.0), (1.0, 1, 0.0)]);
-        assert_eq!(sprites.transparent(), [batch(1, 0..2), batch(2, 2..4)]);
+        assert_eq!(transparent(&sprites), [batch(1, 0..2), batch(2, 2..4)]);
         assert_eq!(sprites.opaque(), [batch(1, 4..6), batch(2, 6..8)]);
     }
 
@@ -453,7 +527,7 @@ mod tests {
                 instance(x),
             );
         }
-        sprites.build();
+        sprites.build(&[]);
         let expected = |start| {
             [
                 Batch {
@@ -470,11 +544,11 @@ mod tests {
                 },
             ]
         };
-        assert_eq!(sprites.transparent(), expected(0));
+        assert_eq!(transparent(&sprites), expected(0));
         assert_eq!(sprites.opaque(), expected(5));
         // By depth map, the sprites without one last, then by entity.
         assert_eq!(
-            drawn(&sprites, sprites.transparent()),
+            drawn(&sprites, &transparent(&sprites)),
             [2.0, 0.0, 3.0, 1.0, 4.0]
         );
     }
@@ -490,9 +564,9 @@ mod tests {
             entities(1)[0],
             instance(9.0),
         );
-        sprites.build();
+        sprites.build(&[]);
         assert_eq!(sprites.instances(), [instance(9.0), instance(9.0)]);
-        assert_eq!(sprites.transparent(), [batch(4, 0..1)]);
+        assert_eq!(transparent(&sprites), [batch(4, 0..1)]);
         assert_eq!(sprites.opaque(), [batch(4, 1..2)]);
     }
 
@@ -502,6 +576,136 @@ mod tests {
         assert_eq!(sprites.instances(), []);
         assert_eq!(sprites.opaque(), []);
         assert_eq!(sprites.transparent(), []);
+    }
+
+    /// A group of particles at `depth`, of the image `image`, blended by `blend`, whose
+    /// instances are `instances`.
+    fn run(depth: f32, image: u32, blend: Blend, instances: Range<u32>) -> ParticleRun {
+        ParticleRun {
+            depth,
+            batch: ParticleBatch {
+                image,
+                blend,
+                instances,
+            },
+        }
+    }
+
+    fn particle_draw(image: u32, blend: Blend, instances: Range<u32>) -> TransparentBatch {
+        TransparentBatch::Particles(ParticleBatch {
+            image,
+            blend,
+            instances,
+        })
+    }
+
+    fn sprite_draw(texture: u32, instances: Range<u32>) -> TransparentBatch {
+        TransparentBatch::Sprites(batch(texture, instances))
+    }
+
+    /// Builds the batches of sprites given as `(depth, orientation, texture, x)` among the
+    /// groups of particles `runs`.
+    fn build_among(items: &[(f32, Orientation, u32, f32)], runs: &[ParticleRun]) -> SpriteBatches {
+        let mut batches = SpriteBatches::default();
+        for (&(depth, orientation, texture, x), entity) in items.iter().zip(entities(items.len())) {
+            batches.push(depth, orientation, image(texture), entity, instance(x));
+        }
+        batches.build(runs);
+        batches
+    }
+
+    #[test]
+    fn groups_of_particles_are_drawn_among_the_sprites_by_depth() {
+        let flat = Orientation::Flat;
+        let sprites = build_among(
+            &[
+                (4.0, flat, 7, 4.0),
+                (0.0, flat, 7, 0.0),
+                (2.0, flat, 7, 2.0),
+            ],
+            &[
+                run(1.0, 3, Blend::Alpha, 0..5),
+                run(3.0, 3, Blend::Additive, 5..6),
+            ],
+        );
+        assert_eq!(
+            sprites.transparent(),
+            [
+                sprite_draw(7, 0..1),
+                particle_draw(3, Blend::Alpha, 0..5),
+                sprite_draw(7, 1..2),
+                particle_draw(3, Blend::Additive, 5..6),
+                sprite_draw(7, 2..3),
+            ]
+        );
+        assert_eq!(drawn(&sprites, &transparent(&sprites)), [0.0, 2.0, 4.0]);
+        // The opaque pass draws the sprites only.
+        assert_eq!(sprites.opaque(), [batch(7, 3..6)]);
+    }
+
+    #[test]
+    fn group_is_in_front_of_the_sprites_of_its_depth() {
+        let sprites = build_among(
+            &[
+                (1.0, Orientation::Upright, 7, 0.0),
+                (1.5, Orientation::Flat, 7, 1.0),
+                (1.0, Orientation::Flat, 8, 2.0),
+            ],
+            &[run(1.0, 3, Blend::Alpha, 0..1)],
+        );
+        assert_eq!(
+            sprites.transparent(),
+            [
+                sprite_draw(8, 0..1),
+                sprite_draw(7, 1..2),
+                particle_draw(3, Blend::Alpha, 0..1),
+                sprite_draw(7, 2..3),
+            ]
+        );
+    }
+
+    #[test]
+    fn consecutive_groups_of_one_image_and_blending_share_a_draw_call() {
+        let sprites = build_among(
+            &[(3.0, Orientation::Flat, 7, 0.0)],
+            &[
+                run(1.0, 3, Blend::Alpha, 0..2),
+                run(1.5, 3, Blend::Alpha, 2..4),
+                run(2.0, 3, Blend::Additive, 4..5),
+                run(2.5, 4, Blend::Additive, 5..6),
+                run(3.5, 4, Blend::Additive, 6..7),
+            ],
+        );
+        assert_eq!(
+            sprites.transparent(),
+            [
+                particle_draw(3, Blend::Alpha, 0..4),
+                particle_draw(3, Blend::Additive, 4..5),
+                particle_draw(4, Blend::Additive, 5..6),
+                sprite_draw(7, 0..1),
+                particle_draw(4, Blend::Additive, 6..7),
+            ]
+        );
+    }
+
+    #[test]
+    fn groups_without_sprites_are_drawn_in_their_order() {
+        let sprites = build_among(
+            &[],
+            &[
+                run(f32::NEG_INFINITY, 3, Blend::Alpha, 0..1),
+                run(f32::NAN, 4, Blend::Alpha, 1..2),
+            ],
+        );
+        assert_eq!(
+            sprites.transparent(),
+            [
+                particle_draw(3, Blend::Alpha, 0..1),
+                particle_draw(4, Blend::Alpha, 1..2),
+            ]
+        );
+        assert_eq!(sprites.instances(), []);
+        assert_eq!(sprites.opaque(), []);
     }
 
     #[test]

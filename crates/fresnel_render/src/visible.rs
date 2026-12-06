@@ -37,7 +37,12 @@ impl ScreenRect {
     /// Whether the image of `instance` covers part of the rectangle.
     pub(crate) fn overlaps(&self, instance: &SpriteInstance) -> bool {
         let min = Vec2::from(instance.origin);
-        let max = min + Vec2::from(instance.size);
+        self.overlaps_box(min, min + Vec2::from(instance.size))
+    }
+
+    /// Whether the box from `min` to `max` covers part of the rectangle. A box with a corner that
+    /// is not a number covers none of it.
+    pub(crate) fn overlaps_box(&self, min: Vec2, max: Vec2) -> bool {
         min.cmplt(self.max).all() && max.cmpgt(self.min).all()
     }
 
@@ -130,6 +135,7 @@ mod tests {
         assert!(!shown.overlaps(&instance(Vec2::new(100.0, 20.0), size)));
         assert!(!shown.overlaps(&instance(Vec2::new(20.0, 50.0), size)));
         assert!(!shown.overlaps(&instance(Vec2::new(20.0, -10.0), size)));
+        assert!(!shown.overlaps(&instance(Vec2::new(f32::NAN, 20.0), size)));
     }
 
     #[test]

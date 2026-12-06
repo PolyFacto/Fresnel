@@ -72,7 +72,7 @@ mod world;
 pub use crate::bundle::Bundle;
 pub use crate::component::Component;
 pub use crate::entity::Entity;
-pub use crate::raw::{IntoSystem, Query, QueryData, QueryIter, Res, ResMut, Schedule};
+pub use crate::raw::{IntoSystem, Jobs, Query, QueryData, QueryIter, Res, ResMut, Schedule};
 pub use crate::resource::Resource;
 pub use crate::serialise::{SerialiseError, SerialiseMode, TypeRegistry};
 pub use crate::snapshot::{Snapshot, SnapshotMode};

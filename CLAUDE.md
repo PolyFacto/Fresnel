@@ -77,6 +77,7 @@ The procedures of the engine, in `docs/engine/procedures/`:
 | [`assets.md`](docs/engine/procedures/assets.md)             | Loading or hot reloading assets, or adding a new kind  |
 | [`render.md`](docs/engine/procedures/render.md)             | Drawing sprites, placing the camera, choosing the GPU  |
 | [`anim.md`](docs/engine/procedures/anim.md)                 | Animating sprites, or writing an animation file        |
+| [`particles.md`](docs/engine/procedures/particles.md)       | Emitting particles, or writing emitters in scenes      |
 | [`audio.md`](docs/engine/procedures/audio.md)               | Playing sounds, or placing them in the world           |
 | [`spatial.md`](docs/engine/procedures/spatial.md)           | Positioning entities, or finding what is near them     |
 | [`physics.md`](docs/engine/procedures/physics.md)           | Making entities collide, fall or jump, or use sensors  |

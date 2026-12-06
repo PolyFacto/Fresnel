@@ -29,7 +29,7 @@ mod schedule;
 mod system;
 
 pub(crate) use self::cell::SyncCell;
-pub use self::param::{Query, Res, ResMut};
+pub use self::param::{Jobs, Query, Res, ResMut};
 pub(crate) use self::query::query_world;
 pub use self::query::{QueryData, QueryIter};
 pub use self::schedule::Schedule;

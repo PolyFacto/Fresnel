@@ -246,6 +246,7 @@ impl Segment {
             segment: self,
             systems: &systems[self.start..self.start + self.dependents.len()],
             world,
+            jobs,
         };
         let run = &run;
         jobs.scope(|s| {
@@ -263,6 +264,8 @@ struct SegmentRun<'a> {
     systems: &'a [System],
     /// The world, borrowed exclusively by [`Schedule::run`] for the whole run.
     world: &'a World,
+    /// The job system the segment runs on, which the systems may spread their own work over.
+    jobs: &'a JobSystem,
 }
 
 /// Runs the system `index` of a segment, then spawns the systems that only waited for it.
@@ -280,7 +283,7 @@ fn run_system<'scope>(s: &'scope Scope<'scope, '_>, run: &'scope SegmentRun<'_>,
         // waits for it, or after it, and then it waits for this one: no system that conflicts
         // with this one runs meanwhile. The jobs and the counters below order the systems: what
         // a system did happens before the systems that wait for it start.
-        unsafe { function.run(run.world, system.name) };
+        unsafe { function.run(run.world, run.jobs, system.name) };
     }
     for &dependent in &run.segment.dependents[index] {
         // The last system a dependent waits for spawns it. `AcqRel` orders what every system it

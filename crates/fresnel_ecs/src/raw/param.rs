@@ -4,6 +4,8 @@ use std::any::{Any, type_name};
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 
+use fresnel_jobs::JobSystem;
+
 use crate::archetype::Archetype;
 use crate::component::Components;
 use crate::raw::access::Access;
@@ -12,7 +14,7 @@ use crate::resource::Resource;
 use crate::world::World;
 
 pub(crate) mod sealed {
-    use super::{Access, World};
+    use super::{Access, JobSystem, World};
 
     /// A parameter of a system, out of reach of other crates so that they cannot implement it.
     pub trait SystemParam {
@@ -27,7 +29,8 @@ pub(crate) mod sealed {
         /// parameter reads or writes.
         fn access(access: &mut Access);
 
-        /// Borrows the parameter from `world`, for the system named `system`.
+        /// Borrows the parameter from `world`, for the system named `system`, which the schedule
+        /// runs on `jobs`.
         ///
         /// # Safety
         ///
@@ -37,7 +40,11 @@ pub(crate) mod sealed {
         /// # Panics
         ///
         /// Panics if `world` does not hold a resource the parameter needs.
-        unsafe fn fetch<'w>(world: &'w World, system: &'static str) -> Self::Item<'w>;
+        unsafe fn fetch<'w>(
+            world: &'w World,
+            jobs: &'w JobSystem,
+            system: &'static str,
+        ) -> Self::Item<'w>;
     }
 }
 
@@ -103,7 +110,11 @@ impl<Q: QueryData> SystemParam for Query<'_, Q> {
         Q::access(access);
     }
 
-    unsafe fn fetch<'w>(world: &'w World, _system: &'static str) -> Self::Item<'w> {
+    unsafe fn fetch<'w>(
+        world: &'w World,
+        _jobs: &'w JobSystem,
+        _system: &'static str,
+    ) -> Self::Item<'w> {
         Query {
             archetypes: world.archetypes(),
             components: world.components(),
@@ -157,7 +168,11 @@ impl<R: Resource> SystemParam for Res<'_, R> {
         access.read_resource::<R>();
     }
 
-    unsafe fn fetch<'w>(world: &'w World, system: &'static str) -> Self::Item<'w> {
+    unsafe fn fetch<'w>(
+        world: &'w World,
+        _jobs: &'w JobSystem,
+        system: &'static str,
+    ) -> Self::Item<'w> {
         let value: &dyn Any = &**world
             .resources()
             .cell::<R>()
@@ -212,7 +227,11 @@ impl<R: Resource> SystemParam for ResMut<'_, R> {
         access.write_resource::<R>();
     }
 
-    unsafe fn fetch<'w>(world: &'w World, system: &'static str) -> Self::Item<'w> {
+    unsafe fn fetch<'w>(
+        world: &'w World,
+        _jobs: &'w JobSystem,
+        system: &'static str,
+    ) -> Self::Item<'w> {
         let cell = world
             .resources()
             .cell::<R>()
@@ -225,6 +244,54 @@ impl<R: Resource> SystemParam for ResMut<'_, R> {
                 .downcast_mut()
                 .expect("each resource is stored under its own type identifier"),
         }
+    }
+}
+
+/// A system parameter that gives the job system the schedule runs the system on, so that the
+/// system spreads its own work over the workers.
+///
+/// It reads and writes nothing of the world: it never conflicts with another parameter or
+/// system. The system opens a scope on it as on any job system: the thread that waits for the
+/// scope runs other jobs meanwhile, the systems that run at the same time included.
+///
+/// ```
+/// use fresnel_ecs::{Component, Jobs, Query};
+///
+/// struct Speck(f32);
+/// impl Component for Speck {}
+///
+/// fn age_specks(mut specks: Query<&mut Speck>, jobs: Jobs) {
+///     jobs.scope(|s| {
+///         for speck in &mut specks {
+///             s.spawn(move || speck.0 += 1.0);
+///         }
+///     });
+/// }
+/// ```
+#[derive(Clone, Copy)]
+pub struct Jobs<'w> {
+    jobs: &'w JobSystem,
+}
+
+impl Deref for Jobs<'_> {
+    type Target = JobSystem;
+
+    fn deref(&self) -> &JobSystem {
+        self.jobs
+    }
+}
+
+impl SystemParam for Jobs<'_> {
+    type Item<'w> = Jobs<'w>;
+
+    fn access(_access: &mut Access) {}
+
+    unsafe fn fetch<'w>(
+        _world: &'w World,
+        jobs: &'w JobSystem,
+        _system: &'static str,
+    ) -> Self::Item<'w> {
+        Jobs { jobs }
     }
 }
 

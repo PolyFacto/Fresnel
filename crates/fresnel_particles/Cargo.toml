@@ -1,0 +1,42 @@
+[package]
+name = "fresnel_particles"
+description = "Particles of the Fresnel engine: emitters that simulate many small sprites, in parallel, for the renderer to draw."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The image each emitter draws its particles with.
+fresnel_assets = { path = "../fresnel_assets" }
+# The emitter is a component.
+fresnel_ecs = { path = "../fresnel_ecs" }
+# Simulates the emitters, and writes their particles, in parallel.
+fresnel_jobs = { path = "../fresnel_jobs" }
+# The positions and motions of the particles, and the projection that sorts them.
+fresnel_math = { path = "../fresnel_math" }
+# Shows the simulation of the particles in Tracy.
+fresnel_profile = { path = "../fresnel_profile" }
+# The particles of the frame, which the renderer draws.
+fresnel_render = { path = "../fresnel_render" }
+# The traits the emitter implements to be serialised by the ECS.
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+# Measures the simulation of growing numbers of particles. Its plots are not needed.
+criterion = { version = "0.8.2", default-features = false }
+# The log file of the example.
+fresnel_log = { path = "../fresnel_log" }
+# The window the example draws into.
+fresnel_platform = { path = "../fresnel_platform" }
+# The images of the example, written as PNG files.
+png = "0.18.1"
+# The folders of assets the tests read their images from.
+tempfile = "3.27.0"
+
+[[bench]]
+name = "simulate"
+harness = false
+
+[lints]
+workspace = true

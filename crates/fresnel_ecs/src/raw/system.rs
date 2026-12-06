@@ -4,6 +4,8 @@ use std::any::type_name;
 use std::marker::PhantomData;
 use std::sync::Mutex;
 
+use fresnel_jobs::JobSystem;
+
 use crate::raw::access::Access;
 use crate::raw::param::ParamItem;
 use crate::raw::param::sealed::SystemParam;
@@ -95,13 +97,13 @@ pub(crate) type ExclusiveFunction = Box<dyn FnMut(&mut World) + Send>;
 
 /// A system that runs in parallel with the systems it does not conflict with.
 pub(crate) trait ParallelSystem: Send {
-    /// Runs the system on `world`.
+    /// Runs the system on `world`, from a job of `jobs`.
     ///
     /// # Safety
     ///
     /// While it runs, `world` is not changed by another path, and no other system borrows what
     /// this one reads or writes in a way that conflicts with its access.
-    unsafe fn run(&mut self, world: &World, name: &'static str);
+    unsafe fn run(&mut self, world: &World, jobs: &JobSystem, name: &'static str);
 }
 
 /// A function run as a parallel system, with the parameters `Marker` names.
@@ -143,7 +145,7 @@ macro_rules! impl_function_system {
             F: Send + 'static,
             for<'a> &'a mut F: FnMut($($param),+) + FnMut($(ParamItem<'_, $param>),+),
         {
-            unsafe fn run(&mut self, world: &World, name: &'static str) {
+            unsafe fn run(&mut self, world: &World, jobs: &JobSystem, name: &'static str) {
                 // Calling through a generic function lets the compiler pick the lifetimes of the
                 // parameters.
                 fn call<$($param),+>(
@@ -157,7 +159,7 @@ macro_rules! impl_function_system {
                     // reads or writes in a way that conflicts with its access, and the parameters
                     // of the system do not conflict with each other, checked by `Access` when the
                     // system was made.
-                    let $value = unsafe { $param::fetch(world, name) };
+                    let $value = unsafe { $param::fetch(world, jobs, name) };
                 )+
                 call(&mut self.function, ($($value,)+));
             }

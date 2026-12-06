@@ -4,14 +4,11 @@
 use bytemuck::{Pod, Zeroable};
 use fresnel_math::{IsoProjection, WorldPos};
 
-use crate::pass::{create_instance_buffer, srgb_to_linear};
+use crate::pass::{INITIAL_INSTANCES, InstanceBuffer, srgb_to_linear};
 use crate::view::ViewUniform;
 
 /// The vertices of the quad of a line, in a triangle strip.
 const QUAD_VERTICES: u32 = 4;
-/// The number of lines the instance buffer holds at first. It grows to the next power of two
-/// when a frame draws more.
-const INITIAL_INSTANCES: usize = 1024;
 /// The most lines a frame draws: 32 MiB of instances, far below the size of a buffer every GPU
 /// accepts. The lines after them are not drawn.
 pub const MAX_LINES: usize = 1 << 20;
@@ -94,9 +91,7 @@ impl LineInstance {
 pub(crate) struct LinePass {
     projection: IsoProjection,
     pipeline: wgpu::RenderPipeline,
-    instance_buffer: wgpu::Buffer,
-    /// How many instances the instance buffer holds.
-    instance_capacity: usize,
+    instance_buffer: InstanceBuffer<LineInstance>,
     /// The instances of the lines of the frame, kept to reuse their memory.
     instances: Vec<LineInstance>,
     /// Whether a frame with more than [`MAX_LINES`] lines was already reported, so that it is
@@ -159,12 +154,7 @@ impl LinePass {
         Self {
             projection,
             pipeline,
-            instance_buffer: create_instance_buffer::<LineInstance>(
-                device,
-                LABEL,
-                INITIAL_INSTANCES,
-            ),
-            instance_capacity: INITIAL_INSTANCES,
+            instance_buffer: InstanceBuffer::new(device, LABEL),
             instances: Vec::with_capacity(INITIAL_INSTANCES),
             warned_max: false,
         }
@@ -190,19 +180,7 @@ impl LinePass {
                 .iter()
                 .filter_map(|line| LineInstance::new(&self.projection, line)),
         );
-        if self.instances.is_empty() {
-            return;
-        }
-        if self.instances.len() > self.instance_capacity {
-            self.instance_capacity = self.instances.len().next_power_of_two();
-            self.instance_buffer =
-                create_instance_buffer::<LineInstance>(device, LABEL, self.instance_capacity);
-        }
-        queue.write_buffer(
-            &self.instance_buffer,
-            0,
-            bytemuck::cast_slice(&self.instances),
-        );
+        self.instance_buffer.write(device, queue, &self.instances);
     }
 
     /// Records the drawing of the lines prepared by [`prepare`](Self::prepare) into `target`,
@@ -232,7 +210,7 @@ impl LinePass {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, view.bind_group(), &[]);
-        pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
+        pass.set_vertex_buffer(0, self.instance_buffer.buffer().slice(..));
         let count = u32::try_from(self.instances.len())
             .expect("a frame draws fewer than 2^32 lines, which the GPU could not hold");
         pass.draw(0..QUAD_VERTICES, 0..count);

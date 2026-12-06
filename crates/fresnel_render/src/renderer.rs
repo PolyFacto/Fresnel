@@ -136,6 +136,9 @@ impl<'window> Renderer<'window> {
     /// [`Assets::update`] is drawn in its new version. Without a camera, only the background
     /// is drawn. When the window is minimised, or the frame cannot be shown, nothing is drawn.
     ///
+    /// When `world` holds [`Particles`](crate::Particles), its groups of particles are drawn
+    /// among the semi-transparent pixels of the sprites, each one at the depth of its position.
+    ///
     /// The sprites and the background are drawn in HDR, then tonemapped to the screen: the
     /// colours whose brightest channel is at most 226, in sRGB, are shown as they are, and the
     /// brighter ones are compressed, keeping their hue.

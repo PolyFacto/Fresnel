@@ -82,6 +82,7 @@ A system is a function named after what it does, starting with a verb (see [`rus
 | `Query<Q>`  | Iterates over the entities of the query `Q`, with the terms of section 4      |
 | `Res<R>`    | Reads the resource `R`                                                        |
 | `ResMut<R>` | Writes the resource `R`                                                       |
+| `Jobs`      | The job system the schedule runs on, to spread the work of the system over it |
 
 ```rust
 fn apply_gravity(mut query: Query<&mut Velocity>, gravity: Res<Gravity>) {
@@ -90,6 +91,18 @@ fn apply_gravity(mut query: Query<&mut Velocity>, gravity: Res<Gravity>) {
     }
 }
 ```
+
+- `Jobs` reads and writes nothing of the world, so it never conflicts: a system that has a lot of work, such as the particles of every emitter, opens a scope on it and spawns its jobs there (see [`jobs.md`](jobs.md)). The thread that waits for the scope runs other jobs meanwhile, the other systems included.
+
+  ```rust
+  fn age_sparks(mut sparks: Query<&mut Spark>, jobs: Jobs) {
+      jobs.scope(|s| {
+          for spark in &mut sparks {
+              s.spawn(move || spark.age += 1.0);
+          }
+      });
+  }
+  ```
 
 - A system cannot read and write the same component or resource, nor write one twice, through two of its parameters: adding it to a schedule panics.
 - A system panics when it runs if the world does not hold a resource it needs.
