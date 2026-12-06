@@ -12,6 +12,11 @@
 //!   more of the floor;
 //! - edit `tile.png` or `character.png`, in the folder the example prints: the sprites are drawn
 //!   in their new version;
+//! - the orb above the centre of the floor, an additive particle brighter than white, glows: the
+//!   bloom spreads its light around it;
+//! - `1`, `2`, `3` and `4` turn the post-processing effects on and off, all on at the start: the
+//!   exposure, half a stop brighter, the bloom, the colour grading, warmer and more contrasted,
+//!   and the vignette, which darkens the corners. The outline keeps its colour whatever they do;
 //! - `Escape` or the close button quits.
 //!
 //! The images are drawn by the example itself, into the `fresnel_render_example` folder of the
@@ -27,7 +32,10 @@ use fresnel_ecs::World;
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::{IsoProjection, Vec2, WorldPos};
 use fresnel_platform::{Event, Key, Platform, WindowConfig};
-use fresnel_render::{Camera, Line, Orientation, Placement, RenderConfig, Renderer, Sprite};
+use fresnel_render::{
+    Blend, Bloom, Camera, ColorGrading, Exposure, Line, Orientation, Particle, ParticleGroup,
+    Particles, Placement, PostProcess, RenderConfig, Renderer, Sprite, Vignette,
+};
 
 // The sizes are `u16` and `i16`, which convert to `f32` exactly.
 const WINDOW_WIDTH: u32 = 1280;
@@ -57,6 +65,17 @@ const TRANSPARENT: [u8; 4] = [0, 0, 0, 0];
 /// How far from the edge of a tile its darker border goes, as a fraction of the half diagonal.
 const TILE_EDGE: f32 = 0.92;
 
+/// The size of the image of the orb, and of the orb on the screen, in pixels.
+const ORB_IMAGE_PX: u16 = 32;
+const ORB_SIZE_PX: f32 = 40.0;
+/// The height of the orb above the centre of the floor.
+const ORB_HEIGHT: f32 = 1.5;
+/// The colour of the orb, in linear values: far brighter than white, so that it blooms.
+const ORB_COLOR: [f32; 4] = [6.0, 4.0, 1.5, 1.0];
+
+/// The keys that turn the effects on and off, in the order of [`Effects`].
+const EFFECT_KEYS: [Key; 4] = [Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4];
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folder = std::env::temp_dir().join("fresnel_render_example");
     std::fs::create_dir_all(&folder)?;
@@ -66,10 +85,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fresnel_log::init(log)?;
     write_tile(&folder.join("tile.png"))?;
     write_character(&folder.join("character.png"))?;
+    write_orb(&folder.join("orb.png"))?;
     println!(
         "images in {}: edit them to see them reload",
         folder.display()
     );
+    println!("1: exposure, 2: bloom, 3: colour grading, 4: vignette");
 
     let mut platform = Platform::new()?;
     let window = platform.create_window(&WindowConfig::new(
@@ -90,6 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut assets = Assets::new(jobs, AssetConfig::new(&folder))?;
     let tile = assets.load::<Image>("tile.png");
     let character_image = assets.load::<Image>("character.png");
+    let orb = assets.load::<Image>("orb.png");
 
     let mut world = World::new();
     let centre = f32::midpoint(0.0, f32::from(FLOOR_TILES));
@@ -109,6 +131,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_anchor(Vec2::new(0.5, 1.0)),
     );
 
+    let orb_position = WorldPos::new(centre, centre, ORB_HEIGHT);
+    let mut particles = Particles::new();
+    let group = ParticleGroup {
+        image: orb,
+        region: None,
+        blend: Blend::Additive,
+        position: orb_position,
+    };
+    particles.push_group(group, 1)[0] = Particle {
+        position: orb_position,
+        size: ORB_SIZE_PX,
+        rotation: 0.0,
+        color: ORB_COLOR,
+    };
+    world.insert_resource(particles);
+    let mut effects = [true; 4];
+    world.insert_resource(post_process(effects));
+
     let outline = floor_outline();
     let start = Instant::now();
     let mut events = Vec::new();
@@ -121,6 +161,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 | Event::KeyPressed {
                     key: Key::Escape, ..
                 } => return Ok(()),
+                Event::KeyPressed { key, repeat: false } => {
+                    if let Some(effect) = EFFECT_KEYS.iter().position(|&k| k == key) {
+                        effects[effect] = !effects[effect];
+                        world.insert_resource(post_process(effects));
+                    }
+                }
                 _ => {}
             }
         }
@@ -137,6 +183,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         renderer.render(&mut world, &assets, &outline);
     }
+}
+
+/// The post-processing of the example, with the exposure, the bloom, the colour grading and the
+/// vignette turned on as `effects` says, in this order.
+fn post_process([exposure, bloom, grading, vignette]: [bool; 4]) -> PostProcess {
+    let mut post = PostProcess::default();
+    if exposure {
+        post.exposure = Exposure { ev: 0.5 };
+    }
+    if bloom {
+        post.bloom = Bloom {
+            intensity: 0.8,
+            ..Bloom::default()
+        };
+    }
+    if grading {
+        post.color_grading = ColorGrading {
+            temperature: 0.3,
+            contrast: 0.15,
+            saturation: 0.1,
+            ..ColorGrading::default()
+        };
+    }
+    if vignette {
+        post.vignette = Vignette {
+            intensity: 0.35,
+            ..Vignette::default()
+        };
+    }
+    post
 }
 
 /// The lines around the floor, on the ground.
@@ -179,6 +255,21 @@ fn write_character(path: &Path) -> std::io::Result<()> {
         } else {
             CHARACTER_COLOR
         }
+    })
+}
+
+/// Draws the orb: a white disc whose opacity fades from its centre to its edge.
+fn write_orb(path: &Path) -> std::io::Result<()> {
+    let half = size(ORB_IMAGE_PX, ORB_IMAGE_PX) / 2.0;
+    write_image(path, ORB_IMAGE_PX, ORB_IMAGE_PX, |pixel| {
+        let fade = (1.0 - ((pixel - half) / half).length()).clamp(0.0, 1.0);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "an opacity from 0 to 1 times 255, rounded, fits in a `u8`"
+        )]
+        let alpha = (fade * f32::from(u8::MAX)).round() as u8;
+        [u8::MAX, u8::MAX, u8::MAX, alpha]
     })
 }
 
