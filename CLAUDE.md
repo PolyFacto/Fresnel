@@ -83,4 +83,4 @@ The procedures of the engine, in `docs/engine/procedures/`:
 | [`physics.md`](docs/engine/procedures/physics.md)           | Making entities collide, fall or jump, or use sensors  |
 | [`scene.md`](docs/engine/procedures/scene.md)               | Writing, spawning or saving scenes and groups          |
 | [`debug.md`](docs/engine/procedures/debug.md)               | Drawing in the world to debug, or seeing the physics   |
-| [`engine.md`](docs/engine/procedures/engine.md)             | Making a game with the engine, or running the demos    |
+| [`engine.md`](docs/engine/procedures/engine.md)             | Making a game with the engine, running the demos, or generating their sprites |

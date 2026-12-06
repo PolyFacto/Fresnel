@@ -1,6 +1,6 @@
 # Engine procedure
 
-This document describes how a game uses the engine, through the `fresnel_engine` crate (see [`overview.md`](../design/overview.md)). It covers depending on the engine, setting up an app, its world, its scenes and its systems, moving entities between two ticks, what the game loop does each frame, quitting, seeing the frames in Tracy, and how to test the crate and run the demos.
+This document describes how a game uses the engine, through the `fresnel_engine` crate (see [`overview.md`](../design/overview.md)). It covers depending on the engine, setting up an app, its world, its scenes and its systems, moving entities between two ticks, what the game loop does each frame, quitting, seeing the frames in Tracy, and how to test the crate, run the demos and generate the sprites of `light_room`.
 
 ## 1. Depend on the engine
 
@@ -197,3 +197,40 @@ The CI builds them on every target, with the rest of the workspace, and runs the
 In both demos, `WASD`, the arrows, the left stick or the D-pad move the character, in the direction they point on the screen, and `Escape`, the start button or the close button quits. In `grid_walk`, the character never leaves the floor.
 
 In `scene_walk`, `Space` or the south button of a gamepad jumps, onto the crates and the stacks of two crates too, and `F1` or the back button shows and hides the shapes of the physics, in the development builds. The room is the scene `levels/room.scene`, made of the groups of `groups/`: the floor, the walls and the crates. Each entity of the scenes holds its sprite, and the character its animator. The walls and the crates stand on tiles without floor, and the crate at the bottom of a stack has no top, which would hide the bottom of their image (see [`render.md`](render.md)). The front edges of the room are walls without a sprite, which only the debug drawing shows. Steps, jumps and landings are heard on the character, which is the listener. With `cargo run -p scene_walk --features hot_reload`, editing a scene file spawns the room again, and editing an image or an animation shows it at once.
+
+### Generate the sprites of `light_room`
+
+The `light_room` package holds the sprites of the demo of advanced rendering: simple primitives, rendered with their image, their normal map, their depth map and their ORM map (see [`render.md`](render.md)), by a generator, the `generate` binary of the package. The generated files are committed, in its `assets/images/` folder. The generator is run by hand, after changing it:
+
+```
+cargo run -p light_room --bin generate --release
+```
+
+It writes the 84 files again, and prints the size and the anchor of each sprite. The test of the binary renders them again and checks that the committed files are the ones it writes, byte for byte, through their Git LFS pointers when only those are checked out, as in the CI: a change to the generator, or to an encoding of the maps, that changes a file fails it until the generator is run again. The rendering uses arithmetic and square roots only, which give the same bits on every platform.
+
+Each primitive is rendered through the projection of the demos, tiles of 128×64 pixels and 64 pixels per unit of height, at the reference resolution: one pixel of its image is one reference pixel. Its anchor is the centre of its base, or of the top face of a floor tile, and in the middle of the width of its image:
+
+| Primitive  | Shape                                                  | Orientation | Size, in pixels | Anchor           |
+|------------|--------------------------------------------------------|-------------|-----------------|------------------|
+| `floor`    | A box of 1×1 tile, 0.125 unit thick under its top face | `Flat`      | 132×76          | `(0.5, 34/76)`   |
+| `wall_x`   | A box 1 tile long along `x`, 0.25 thick, 2 units high  | `Upright`   | 84×172          | `(0.5, 150/172)` |
+| `wall_y`   | A box 1 tile long along `y`, 0.25 thick, 2 units high  | `Upright`   | 84×172          | `(0.5, 150/172)` |
+| `cube`     | A cube of 1 tile                                       | `Upright`   | 132×132         | `(0.5, 98/132)`  |
+| `sphere`   | A sphere 1 tile wide                                   | `Upright`   | 132×132         | `(0.5, 98/132)`  |
+| `cylinder` | A vertical cylinder 1 tile wide and 1 unit high        | `Upright`   | 132×132         | `(0.5, 98/132)`  |
+| `capsule`  | A vertical capsule 0.5 tile wide and 1 unit high       | `Upright`   | 68×100          | `(0.5, 82/100)`  |
+
+Each one comes in three materials:
+
+| Material | Colour                                              | Roughness   | Metallic |
+|----------|-----------------------------------------------------|-------------|----------|
+| `rough`  | A light grey, `(200, 200, 200)`                     | 0.9 (`230`) | `0`      |
+| `smooth` | The same light grey: only the roughness differs     | 0.15 (`38`) | `0`      |
+| `metal`  | Gold, `(255, 227, 157)`, the colour of glTF for it  | 0.3 (`77`)  | `255`    |
+
+The files of a primitive in a material are named after both: `cube_metal.png` is the image, `cube_metal_normal.png` its normal map, `cube_metal_depth.png` its depth map and `cube_metal_orm.png` its ORM map.
+
+- **Image.** The colour of the material, not lit: the renderer lights it. Its alpha is the part of each pixel the shape covers, from 4×4 samples, and at least 2 pixels around the shape are fully transparent.
+- **Normal map.** The mean of the normals of the shape under the samples of each pixel, turned into the space of the camera by `world_to_camera`.
+- **Depth map.** The depth of the shape at the centre of each pixel, or at its sample nearest to the centre on the edges of the shape, minus the depth the sprite gives it (see [`render.md`](render.md)): a sprite drawn with it hides and is hidden as the shape would be.
+- **ORM map.** The roughness and the metallic of the material, without ambient occlusion: the shapes are convex and alone, so nothing hides the ambient light from them.
