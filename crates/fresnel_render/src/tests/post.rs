@@ -213,6 +213,64 @@ fn bloom_of_an_even_image_adds_the_light_above_the_threshold() {
 }
 
 #[test]
+fn bloom_reads_the_image_of_the_frame_after_the_screen_changed_size_while_it_was_off() {
+    let gpu = Gpu::shared();
+    let mut tonemap = gpu.tonemap_pass();
+    let bloom = blooming(Bloom {
+        intensity: 1.0,
+        soft_knee: 0.0,
+        ..Bloom::default()
+    });
+    gpu.post_process(&mut tonemap, &bloom, [8.0; 3], SCREEN);
+    // Off, on a smaller screen, then on again on the first size, over another image.
+    gpu.post_process(&mut tonemap, &PostProcess::default(), [8.0; 3], (16, 8));
+    assert_eq!(tonemap.bloom().levels(), 0);
+    let color = [3.0, 2.0, 1.5];
+    let bloomed = above_threshold(color, 1.0, 0.0);
+    let expected = tonemapped(std::array::from_fn(|channel| {
+        color[channel] + bloomed[channel]
+    }));
+    let pixels = gpu
+        .post_process(&mut tonemap, &bloom, color, SCREEN)
+        .exact();
+    assert_every_pixel(&pixels, expected, "after the sizes changed");
+}
+
+#[test]
+fn bloom_of_an_infinite_sprite_does_not_spread_over_the_screen() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    assets.write("white.png", 4, 4, [255, 255, 255, 255]);
+    let image = assets.load("white.png");
+    let grey = [60, 60, 60];
+    let mut frame = gpu.frame(RenderConfig {
+        clear_color: grey,
+        ..config()
+    });
+
+    // The sprite covers the rows 14 to 17 and the columns 30 to 33, lit beyond any half float,
+    // as many additive particles can add up to.
+    let mut world = world(WorldPos::ZERO);
+    world.spawn(Sprite::new(image, WorldPos::ZERO));
+    world.insert_resource(AmbientLight::uniform([255; 3], f32::INFINITY));
+    world.insert_resource(blooming(Bloom {
+        intensity: 1.0,
+        ..Bloom::default()
+    }));
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
+    // Away from the sprite, the background is drawn, brightened by the bloom, not darkened by
+    // values that are not numbers.
+    for (x, y) in [(0, 0), (63, 31), (10, 16), (50, 16), (32, 2), (32, 29)] {
+        let [r, g, b, _] = pixels.at(x, y);
+        assert!(
+            r >= grey[0] && r == g && g == b,
+            "({x}, {y}): {:?}",
+            pixels.at(x, y)
+        );
+    }
+}
+
+#[test]
 fn bloom_spreads_the_light_of_a_bright_sprite_around_it() {
     let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
@@ -339,6 +397,12 @@ fn color_grading_keeps_the_middle_grey_and_turns_grey() {
     };
     let [r, _, b, _] = grade(warmer, [0.5; 3]);
     assert!(r > b, "{r} {b}");
+    // A gamma of zero is kept above it: white stays white instead of turning into no number.
+    let flat = ColorGrading {
+        gamma: [0.0; 3],
+        ..ColorGrading::default()
+    };
+    assert_close(grade(flat, [1.0; 3]), tonemapped([1.0; 3]), "gamma of zero");
 }
 
 #[test]

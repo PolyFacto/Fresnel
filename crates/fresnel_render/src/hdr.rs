@@ -163,6 +163,9 @@ impl TonemapPass {
     pub(crate) fn fit(&mut self, device: &wgpu::Device, size: (u32, u32)) {
         if size != self.source.size {
             self.source = HdrTarget::new(device, size);
+            // The chain of the bloom reads the old target: it is created again for the new one
+            // the next time the bloom is on.
+            self.bloom.forget();
             self.bind(device);
         }
     }

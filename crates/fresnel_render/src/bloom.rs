@@ -134,6 +134,12 @@ impl BloomPass {
         true
     }
 
+    /// Forgets the chain, made for an HDR target that is no longer drawn into, and frees its
+    /// textures.
+    pub(crate) fn forget(&mut self) {
+        self.chain = None;
+    }
+
     /// The first texture of the chain, which holds the bloom once it is drawn, if the chain
     /// exists.
     pub(crate) fn result(&self) -> Option<&wgpu::TextureView> {

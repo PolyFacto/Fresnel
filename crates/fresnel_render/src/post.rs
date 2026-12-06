@@ -150,7 +150,7 @@ pub struct ColorGrading {
     /// much as the bright ones. `[0.0; 3]` by default.
     pub lift: [f32; 3],
     /// The power the red, green and blue channels are raised to the inverse of, after the
-    /// lift: above `1.0`, the dark colours brighten. `[1.0; 3]` by default.
+    /// lift: above `1.0`, the dark colours brighten. Kept above `0.01`. `[1.0; 3]` by default.
     pub gamma: [f32; 3],
     /// What the red, green and blue channels are multiplied by, before the lift. `[1.0; 3]` by
     /// default.
@@ -184,8 +184,9 @@ impl ColorGrading {
 /// the tonemapping.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vignette {
-    /// How far the vignette reaches into the screen, from `0.0` to `1.0`, where the corners
-    /// take its colour entirely. `0.0` by default, which turns it off.
+    /// How far the vignette reaches into the screen, from `0.0`: the corners take its colour
+    /// entirely from about `0.47`, the middles of the sides from about `0.67`. `0.0` by default,
+    /// which turns it off.
     pub intensity: f32,
     /// How gradually it fades in from the centre, above `0.0`. `0.2` by default; a larger value
     /// darkens more of the screen.
@@ -231,6 +232,9 @@ const VIGNETTE_REACH: f32 = 3.0;
 const VIGNETTE_POWER: f32 = 5.0;
 /// The smallest smoothness of the vignette: a power of `0.0` would not fade at all.
 const MIN_VIGNETTE_SMOOTHNESS: f32 = 0.01;
+/// The smallest gamma of the colour grading: its inverse is the power of the channels, which a
+/// gamma of `0.0` would make infinite.
+const MIN_GAMMA: f32 = 0.01;
 
 /// The CIE `x` chromaticity of the D65 white point, the white of sRGB.
 const D65_X: f32 = 0.312_71;
@@ -333,7 +337,7 @@ impl PostUniform {
             vignette_reach: vignette.intensity * VIGNETTE_REACH,
             vignette_power: vignette.smoothness.max(MIN_VIGNETTE_SMOOTHNESS) * VIGNETTE_POWER,
             lift: with_zero(grading.lift),
-            inverse_gamma: with_zero(grading.gamma.map(f32::recip)),
+            inverse_gamma: with_zero(grading.gamma.map(|gamma| gamma.max(MIN_GAMMA).recip())),
             gain: with_zero(grading.gain),
             vignette_color: with_zero(linear(vignette.color).into()),
         }
