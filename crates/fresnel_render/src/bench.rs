@@ -2,7 +2,7 @@
 //! scan of every sprite, and the preparation of many particles, on the software adapter of the
 //! system, the time the GPU spends on each pass of a frame, with each post-processing effect,
 //! the cost of many dynamic lights, on the CPU and on the GPU, and the cost of the screen-space
-//! reflections, on the GPU.
+//! reflections and of the shadows, on the GPU.
 //!
 //! The passes and the device of the tests are internal to the crate, which the benchmarks of
 //! `cargo bench` cannot reach: the measures are tests, ignored unless asked for. Run each one on
@@ -14,6 +14,7 @@
 //! cargo test -p fresnel_render --release -- --ignored --nocapture draw_a_frame_on_the_gpu
 //! cargo test -p fresnel_render --release -- --ignored --nocapture draw_many_lights
 //! cargo test -p fresnel_render --release -- --ignored --nocapture draw_reflections
+//! cargo test -p fresnel_render --release -- --ignored --nocapture draw_shadows
 //! ```
 
 use std::hint::black_box;
@@ -23,7 +24,7 @@ use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, BenchmarkId, Criterion};
 use fresnel_assets::{Assets, Handle, Image};
 use fresnel_ecs::World;
-use fresnel_math::{IsoProjection, ScreenPos, Vec2, WorldPos};
+use fresnel_math::{IsoProjection, ScreenPos, Vec2, Vec3, WorldPos};
 use fresnel_spatial::Position;
 
 use crate::hdr::TonemapPass;
@@ -493,8 +494,14 @@ const LIGHT_HEIGHT: f32 = 1.0;
 const PREPARATIONS_MEASURED: usize = 50;
 
 /// Spawns `count` point lights of `reach`, spread evenly over a screen of `size` pixels centred
-/// on `camera`, `LIGHT_HEIGHT` above the floor, each with its position.
-fn spawn_lights(world: &mut World, count: u32, reach: f32, camera: WorldPos, size: (u32, u32)) {
+/// on `camera`, `LIGHT_HEIGHT` above the floor, each with its position, casting shadows if
+/// `shadows`.
+fn spawn_lights(
+    world: &mut World,
+    (count, reach, shadows): (u32, f32, bool),
+    camera: WorldPos,
+    size: (u32, u32),
+) {
     let projection = projection();
     let centre = projection.to_screen(camera).0;
     let screen = size_to_vec2(size);
@@ -502,7 +509,9 @@ fn spawn_lights(world: &mut World, count: u32, reach: f32, camera: WorldPos, siz
         let on_screen = centre + (r2(i) - Vec2::splat(0.5)) * screen;
         let ground = projection.to_world(ScreenPos(on_screen), 0.0);
         let position = WorldPos::new(ground.0.x, ground.0.y, LIGHT_HEIGHT);
-        let light = Light::point([255, 200, 150], 1.0, reach).with_position(position);
+        let light = Light::point([255, 200, 150], 1.0, reach)
+            .with_position(position)
+            .with_shadows(shadows);
         world.spawn((Position::new(position), light));
     }
 }
@@ -545,7 +554,7 @@ fn draw_many_lights() {
         for reach in LIGHT_REACHES {
             for count in LIGHT_COUNTS {
                 let mut world = level(FRAME_LEVEL_SIDE, floor);
-                spawn_lights(&mut world, count, reach, camera, size);
+                spawn_lights(&mut world, (count, reach, false), camera, size);
                 index_positions(&mut world);
                 let prepare = prepare_time(&gpu, &mut sprites, &mut world, &assets.assets, size);
                 let [_, lighting, _, _, _, _] = timestamps.frame_times(
@@ -558,8 +567,8 @@ fn draw_many_lights() {
                 );
                 let (width, height) = size;
                 println!(
-                    "{width}×{height}, {count} lights of reach {reach}: prepare {prepare:.1} µs, \
-                     lighting {lighting:.1} µs",
+                    "{width}×{height}, {count} lights of reach {reach}, without shadows: \
+                     prepare {prepare:.1} µs, lighting {lighting:.1} µs",
                 );
             }
         }
@@ -606,15 +615,7 @@ fn draw_reflections() {
                 }
             }
             if pillars {
-                for x in (0..FRAME_LEVEL_SIDE).step_by(PILLAR_SPACING as usize) {
-                    for y in (0..FRAME_LEVEL_SIDE).step_by(PILLAR_SPACING as usize) {
-                        let placement = Placement::grid(x, y, 0);
-                        world.spawn((
-                            Position::new(placement.position()),
-                            Sprite::new(pillar, placement).with_anchor(Vec2::new(0.5, 1.0)),
-                        ));
-                    }
-                }
+                spawn_pillars(&mut world, pillar);
             }
             index_positions(&mut world);
             for size in SCREENS {
@@ -632,6 +633,67 @@ fn draw_reflections() {
                     "{width}×{height}, floor {name}{pillared}: lighting {lighting:.1} µs, \
                      reflections {reflections:.1} µs",
                 );
+            }
+        }
+    }
+}
+
+/// Spawns a pillar of `pillar` every `PILLAR_SPACING` tiles of the level of the frames measured,
+/// along each axis.
+fn spawn_pillars(world: &mut World, pillar: Handle<Image>) {
+    for x in (0..FRAME_LEVEL_SIDE).step_by(PILLAR_SPACING as usize) {
+        for y in (0..FRAME_LEVEL_SIDE).step_by(PILLAR_SPACING as usize) {
+            let placement = Placement::grid(x, y, 0);
+            world.spawn((
+                Position::new(placement.position()),
+                Sprite::new(pillar, placement).with_anchor(Vec2::new(0.5, 1.0)),
+            ));
+        }
+    }
+}
+
+/// The numbers of point lights of reach 4 whose shadows are measured.
+const SHADOW_LIGHT_COUNTS: [u32; 3] = [16, 64, 256];
+
+#[test]
+#[ignore = "a measure on the GPU: run it in release, as the documentation of the module says"]
+fn draw_shadows() {
+    let gpu = Gpu::timed();
+    let mut assets = TestAssets::new();
+    assets.write("floor.png", 128, 64, [128, 128, 128, 255]);
+    assets.write("pillar.png", 64, 192, [200, 60, 40, 255]);
+    let floor = assets.load("floor.png");
+    let pillar = assets.load("pillar.png");
+    let mut sprites = gpu.sprite_pass(RenderConfig::new(projection()));
+    let mut tonemap = TonemapPass::new(gpu.device(), OUTPUT_FORMAT);
+    let timestamps = Timestamps::new(gpu.device(), gpu.queue());
+    let camera = Placement::grid(FRAME_LEVEL_SIDE / 2, FRAME_LEVEL_SIDE / 2, 0).position();
+    let sun = Light::directional([255, 240, 220], 1.0, Vec3::new(1.0, 0.5, -1.0));
+
+    for size in SCREENS {
+        let (width, height) = size;
+        for shadows in [false, true] {
+            let cast = if shadows { "with" } else { "without" };
+            let mut measure = |what: &str, world: &mut World| {
+                spawn_pillars(world, pillar);
+                index_positions(world);
+                let [_, lighting, _, _, _, _] = timestamps.frame_times(
+                    &gpu,
+                    &assets.assets,
+                    (&mut sprites, &mut tonemap),
+                    world,
+                    &PostProcess::default(),
+                    size,
+                );
+                println!("{width}×{height}, {what}, {cast} shadows: lighting {lighting:.1} µs");
+            };
+            let mut world = level(FRAME_LEVEL_SIDE, floor);
+            world.spawn(sun.with_shadows(shadows));
+            measure("the sun", &mut world);
+            for count in SHADOW_LIGHT_COUNTS {
+                let mut world = level(FRAME_LEVEL_SIDE, floor);
+                spawn_lights(&mut world, (count, LIGHT_REACHES[0], shadows), camera, size);
+                measure(&format!("{count} lights of reach 4"), &mut world);
             }
         }
     }

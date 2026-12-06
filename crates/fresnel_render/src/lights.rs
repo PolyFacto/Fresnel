@@ -11,7 +11,8 @@
 //!
 //! The shaders light each pixel at its point in the world: they find it from its position on the
 //! screen and its depth (see [`LightSpace`]), in the space of the camera, the space of the
-//! normals, measured in tiles.
+//! normals, measured in tiles. The lights that cast shadows step a ray from each pixel towards
+//! them through the depth buffer, in pixels of the target (`shadow`, in `lights.wgsl`).
 
 use std::num::NonZero;
 
@@ -55,6 +56,10 @@ pub(crate) struct LightFrameUniform {
     /// `camera_px`, and its depth, in tiles from the depth of the camera, into its position in
     /// the space of the camera, in tiles, each followed by `0.0`.
     from_pixel: [[f32; 4]; 3],
+    /// The columns of the inverse of `from_pixel`, which turns a direction of the space of the
+    /// camera, in tiles, into the target pixels and the depth, in tiles, it moves by, each
+    /// followed by `0.0`.
+    to_pixel: [[f32; 4]; 3],
     /// The target pixel of the camera, not rounded.
     camera_px: [f32; 2],
     /// How many tiles the target is cut into, across and down.
@@ -86,6 +91,11 @@ pub(crate) struct GpuLight {
     /// What its cone lets through on its axis, before the cosine grows it: minus the cosine of
     /// its outer angle, times `cone_scale`.
     cone_offset: f32,
+    /// `1` if it casts shadows, `0` otherwise.
+    shadows: u32,
+    /// Pads the structure to the size WGSL gives it, a multiple of the alignment of a vector of
+    /// 3 values.
+    padding: [u32; 3],
 }
 
 /// Where the lights and the pixels of a frame are, seen from its camera.
@@ -347,9 +357,10 @@ impl FrameLights {
         self.lights.append(&mut self.local);
         let first = u32::try_from(directional).expect("far fewer lights than 2^32");
         self.tiles.build(tiles, first, &self.ranges);
-        let from_pixel = space.from_pixel.to_cols_array_2d();
+        let columns = |matrix: Mat3| matrix.to_cols_array_2d().map(|[x, y, z]| [x, y, z, 0.0]);
         self.uniform = Some(LightFrameUniform {
-            from_pixel: from_pixel.map(|[x, y, z]| [x, y, z, 0.0]),
+            from_pixel: columns(space.from_pixel),
+            to_pixel: columns(space.to_pixel()),
             camera_px: space.camera_px.to_array(),
             tiles,
             directional_count: first,
@@ -406,6 +417,7 @@ impl GpuLight {
             .map(|channel| srgb_to_linear(channel) as f32 * intensity);
         let direction_of =
             |direction: Vec3| (space.to_camera * direction.normalize_or(Vec3::NEG_Z)).to_array();
+        let shadows = u32::from(light.shadows);
         let (reach, direction, (cone_scale, cone_offset)) = match light.kind {
             LightKind::Point { reach } => (reach, [0.0; 3], (0.0, 1.0)),
             LightKind::Spot {
@@ -426,6 +438,8 @@ impl GpuLight {
                     cone_scale: 0.0,
                     direction: direction_of(direction),
                     cone_offset: 1.0,
+                    shadows,
+                    padding: [0; 3],
                 });
             }
         };
@@ -440,6 +454,8 @@ impl GpuLight {
             cone_scale,
             direction,
             cone_offset,
+            shadows,
+            padding: [0; 3],
         })
     }
 }
@@ -874,6 +890,17 @@ mod tests {
         assert!(through(20.0) > 0.0 && through(20.0) < 1.0);
         assert!(through(30.0).abs() < 1e-5);
         assert_eq!(through(40.0), 0.0);
+        // It casts shadows, unless it is set not to.
+        assert_eq!(gpu.shadows, 1);
+        let unshadowed = GpuLight::new(&space, &light.with_shadows(false)).unwrap();
+        assert_eq!(unshadowed.shadows, 0);
+        assert_eq!(
+            GpuLight {
+                shadows: 1,
+                ..unshadowed
+            },
+            gpu
+        );
     }
 
     #[test]
@@ -913,7 +940,7 @@ mod tests {
 
     #[test]
     fn the_frame_matches_the_layout_of_the_shader() {
-        assert_eq!(size_of::<LightFrameUniform>(), 80);
-        assert_eq!(size_of::<GpuLight>(), 48);
+        assert_eq!(size_of::<LightFrameUniform>(), 128);
+        assert_eq!(size_of::<GpuLight>(), 64);
     }
 }

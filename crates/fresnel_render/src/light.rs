@@ -72,6 +72,11 @@ pub enum LightKind {
 /// their reach. A directional light of intensity `1.0` makes a white surface facing it look
 /// white, everywhere. The ambient occlusion of the ORM maps does not darken the dynamic lights.
 ///
+/// It casts shadows, unless [`shadows`](Self::shadows) is turned off: the pixels that an opaque
+/// pixel of the screen hides from it are in its shadow. They are computed in screen space, from
+/// the depth buffer: only what is on the screen casts shadows, and only as far as 4 tiles from
+/// it.
+///
 /// It shines from its [`position`](Self::position), moved by its [`offset`](Self::offset): the
 /// game loop of `fresnel_engine` copies the
 /// [`Position`](fresnel_spatial::Position) of its entity into the position each frame, as it
@@ -96,6 +101,7 @@ pub enum LightKind {
 ///     color: (255, 170, 90),
 ///     intensity: 2.5,
 ///     offset: (0.0, 0.0, 1.5),
+///     shadows: false,
 /// ),
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -110,13 +116,16 @@ pub struct Light {
     pub intensity: f32,
     /// How far from its position it shines from, in world units. None by default.
     pub offset: Vec3,
+    /// Whether it casts shadows. `true` by default.
+    pub shadows: bool,
     /// Where its entity is drawn in the world: the engine copies the `Position` of the entity
     /// into it each frame.
     pub position: WorldPos,
 }
 
 impl Default for Light {
-    /// A white point light of intensity `1.0` and of reach `8.0`, at the origin of the world.
+    /// A white point light of intensity `1.0` and of reach `8.0`, at the origin of the world,
+    /// casting shadows.
     fn default() -> Self {
         Self::point(WHITE, DEFAULT_INTENSITY, DEFAULT_REACH)
     }
@@ -167,6 +176,12 @@ impl Light {
         Self { offset, ..self }
     }
 
+    /// The same light, casting shadows if `shadows`.
+    #[must_use]
+    pub fn with_shadows(self, shadows: bool) -> Self {
+        Self { shadows, ..self }
+    }
+
     /// The same light, its entity drawn at `position`.
     #[must_use]
     pub fn with_position(self, position: impl Into<WorldPos>) -> Self {
@@ -182,13 +197,15 @@ impl Light {
         self.position + self.offset
     }
 
-    /// A light of `kind`, `color` and `intensity`, at the origin of the world, without offset.
+    /// A light of `kind`, `color` and `intensity`, at the origin of the world, without offset,
+    /// casting shadows.
     fn new(kind: LightKind, color: [u8; 3], intensity: f32) -> Self {
         Self {
             kind,
             color,
             intensity,
             offset: Vec3::ZERO,
+            shadows: true,
             position: WorldPos::ZERO,
         }
     }
@@ -234,6 +251,7 @@ mod tests {
         assert_eq!(light.color, [255; 3]);
         assert_eq!(light.intensity, 1.0);
         assert_eq!(light.offset, Vec3::ZERO);
+        assert!(light.shadows);
         assert_eq!(light.position, WorldPos::ZERO);
     }
 
@@ -258,7 +276,7 @@ mod tests {
                 35.0,
             )
             .with_position(WorldPos::new(4.0, 5.0, 2.0)),
-            Light::directional([255, 240, 220], 0.8, Vec3::new(1.0, 1.0, -2.0)),
+            Light::directional([255, 240, 220], 0.8, Vec3::new(1.0, 1.0, -2.0)).with_shadows(false),
         ];
         for light in lights {
             let mut world = World::new();
