@@ -1,8 +1,9 @@
 //! The animator: the component that plays an animation on the sprite of its entity.
 
+use std::path::Path;
 use std::time::Duration;
 
-use fresnel_assets::{Assets, Handle, Image, LoadState};
+use fresnel_assets::{Assets, DepthMap, Handle, Image, LoadState};
 use fresnel_ecs::{Component, SerialiseMode};
 use fresnel_math::Vec2;
 use fresnel_render::Sprite;
@@ -23,15 +24,24 @@ const DEFAULT_FACING: Vec2 = Vec2::X;
 /// direction the entity faces. The other fields of the sprite, such as its placement and its
 /// anchor, stay the game's.
 ///
+/// An animation with a [depth sheet](Animation::depth_sheet) also sets the depth map of the
+/// sprite to it: the region shows the depths of the frame. An animation without one leaves the
+/// depth map of the game: the animator keeps the depth map the sprite had before its first
+/// animation with a depth sheet, and gives it back to the sprite when an animation without one
+/// plays.
+///
 /// A system switches to another animation with [`play`](Self::play), and turns the entity with
 /// [`facing`](Self::facing).
 ///
 /// Like the sprite, the animator is part of the presentation: snapshots leave it out.
 ///
 /// The formats of the ECS hold it under the name `animator`: its animation, as the path of its
-/// file (see [`Assets::writing`](fresnel_assets::Assets::writing)), its speed and the direction it
-/// faces. In a scene, the speed and the direction can be left out, and take the values
-/// [`Animator::new`] gives them. The animation read plays from its start.
+/// file (see [`Assets::writing`](fresnel_assets::Assets::writing)), its speed, the direction it
+/// faces, and, under the name `game_depth_map`, the depth map of the game it keeps while it shows
+/// a depth sheet: `Kept(Some("images/hero_depth.png"))`, or `Kept(None)` when the game gave the
+/// sprite no depth map, and `OnSprite` when it shows none. In a scene, the fields other than the
+/// animation can be left out, and take the values [`Animator::new`] gives them. The animation read
+/// plays from its start.
 ///
 /// ```ron
 /// "animator": (animation: "anims/hero_walk.anim", facing: (0.0, 1.0)),
@@ -57,8 +67,50 @@ pub struct Animator {
     direction: u32,
     /// Whether an animation played once showed its last frame for its whole duration.
     finished: bool,
-    /// The handle of the sheet of the animation, once asked for to the assets.
-    sheet: Option<Handle<Image>>,
+    /// The sheets of the animation, once asked for to the assets.
+    sheets: Option<Sheets>,
+    /// Where the depth map the game gave the sprite is.
+    game_depth_map: GameDepthMap,
+}
+
+/// Where the depth map the game gave a sprite is: on the sprite, or kept by its animator while it
+/// shows a depth sheet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+enum GameDepthMap {
+    /// On the sprite: the animator shows no depth sheet.
+    #[default]
+    OnSprite,
+    /// Kept by the animator, which shows a depth sheet, and gives it back to the sprite when an
+    /// animation without one plays: the depth map, or `None` for none.
+    Kept(Option<Handle<DepthMap>>),
+}
+
+/// The sheets of an animation, asked for to the assets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sheets {
+    image: Handle<Image>,
+    depth: Option<Handle<DepthMap>>,
+}
+
+impl Sheets {
+    /// Asks `assets` for the sheets of `animation`.
+    fn load(animation: Handle<Animation>, assets: &mut Assets) -> Option<Self> {
+        let animation = assets.get(animation)?;
+        let image = animation.sheet().to_path_buf();
+        let depth = animation.depth_sheet().map(Path::to_path_buf);
+        Some(Self {
+            image: assets.load::<Image>(image),
+            depth: depth.map(|depth| assets.load::<DepthMap>(depth)),
+        })
+    }
+
+    /// Whether every sheet is loaded.
+    fn are_loaded(self, assets: &Assets) -> bool {
+        assets.state(self.image) == LoadState::Loaded
+            && self
+                .depth
+                .is_none_or(|depth| assets.state(depth) == LoadState::Loaded)
+    }
 }
 
 impl Component for Animator {
@@ -74,6 +126,8 @@ struct AnimatorData {
     speed: f32,
     #[serde(default = "default_facing")]
     facing: Vec2,
+    #[serde(default)]
+    game_depth_map: GameDepthMap,
 }
 
 fn default_speed() -> f32 {
@@ -89,6 +143,7 @@ impl From<AnimatorData> for Animator {
         Self {
             speed: data.speed,
             facing: data.facing,
+            game_depth_map: data.game_depth_map,
             ..Self::new(data.animation)
         }
     }
@@ -100,6 +155,7 @@ impl From<Animator> for AnimatorData {
             animation: animator.animation,
             speed: animator.speed,
             facing: animator.facing,
+            game_depth_map: animator.game_depth_map,
         }
     }
 }
@@ -116,7 +172,8 @@ impl Animator {
             frame: 0,
             direction: 0,
             finished: false,
-            sheet: None,
+            sheets: None,
+            game_depth_map: GameDepthMap::OnSprite,
         }
     }
 
@@ -135,12 +192,12 @@ impl Animator {
     /// Plays `animation` from its start, unless it is already the one played: playing the walk
     /// every frame while the character walks does not start it again.
     ///
-    /// Until the sheet of the new animation is loaded, the sprite keeps the frame it shows, and the
-    /// new animation waits at its start.
+    /// Until the sheets of the new animation are loaded, the sprite keeps the frame and the depths
+    /// it shows, and the new animation waits at its start.
     pub fn play(&mut self, animation: Handle<Animation>) {
         if animation != self.animation {
             self.animation = animation;
-            self.sheet = None;
+            self.sheets = None;
             self.restart();
         }
     }
@@ -181,7 +238,7 @@ impl Animator {
     /// Advances the animation by `delta`, and shows its frame on `sprite`.
     ///
     /// Leaves the sprite as it is, and the time of the animation where it is, while the animation
-    /// or its sheet is loading, or if one of them failed to load.
+    /// or one of its sheets is loading, or if one of them failed to load.
     fn update(
         &mut self,
         sprite: &mut Sprite,
@@ -190,29 +247,47 @@ impl Animator {
         delta: Duration,
     ) {
         if reloaded.contains(&self.animation) {
-            // Its sheet may have changed.
-            self.sheet = None;
+            // Its sheets may have changed.
+            self.sheets = None;
         }
-        let sheet = if let Some(sheet) = self.sheet {
-            sheet
+        let sheets = if let Some(sheets) = self.sheets {
+            sheets
         } else {
-            let Some(animation) = assets.get(self.animation) else {
+            let Some(sheets) = Sheets::load(self.animation, assets) else {
                 return;
             };
-            let path = animation.sheet().to_path_buf();
-            *self.sheet.insert(assets.load::<Image>(path))
+            *self.sheets.insert(sheets)
         };
         // The time starts once the animation can be shown: an animation played once is not over
         // before its first frame is seen.
-        if assets.state(sheet) != LoadState::Loaded {
+        if !sheets.are_loaded(assets) {
             return;
         }
         let Some(animation) = assets.get(self.animation) else {
             return;
         };
         self.advance(animation, delta);
-        sprite.image = sheet;
+        sprite.image = sheets.image;
         sprite.region = Some(animation.region(self.frame, self.direction));
+        self.show_depth_sheet(sprite, sheets.depth);
+    }
+
+    /// Sets the depth map of `sprite` to `depth_sheet`, keeping the depth map of the game, or
+    /// gives it back when there is no depth sheet.
+    fn show_depth_sheet(&mut self, sprite: &mut Sprite, depth_sheet: Option<Handle<DepthMap>>) {
+        match (depth_sheet, self.game_depth_map) {
+            (Some(depth_sheet), game_depth_map) => {
+                if game_depth_map == GameDepthMap::OnSprite {
+                    self.game_depth_map = GameDepthMap::Kept(sprite.depth_map);
+                }
+                sprite.depth_map = Some(depth_sheet);
+            }
+            (None, GameDepthMap::Kept(depth_map)) => {
+                sprite.depth_map = depth_map;
+                self.game_depth_map = GameDepthMap::OnSprite;
+            }
+            (None, GameDepthMap::OnSprite) => {}
+        }
     }
 
     /// Advances the time of `animation` by `delta` times the speed, and finds the frame and the
@@ -248,11 +323,12 @@ fn rem(time: Duration, duration: Duration) -> Duration {
 }
 
 /// Plays the animation of each animator on its sprite, `delta` after the previous call: advances
-/// its time, then sets the image of the sprite to the sheet of the animation, and its region to
-/// the frame shown in the direction the entity faces.
+/// its time, then sets the image of the sprite to the sheet of the animation, its region to the
+/// frame shown in the direction the entity faces, and its depth map to the depth sheet of the
+/// animation, if it has one.
 ///
 /// Called once per frame, after the update of the assets. The engine runs it at the end of the
-/// frame schedule, after the systems of the game. It asks `assets` for the sheet of an animation
+/// frame schedule, after the systems of the game. It asks `assets` for the sheets of an animation
 /// the first time it plays, and again when the animation is reloaded.
 pub fn play_animations<'a>(
     animators: impl IntoIterator<Item = (&'a mut Animator, &'a mut Sprite)>,

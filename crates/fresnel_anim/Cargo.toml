@@ -7,7 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Loads the animation files and their sprite sheets, and reports the animations reloaded.
+# Loads the animation files, their sprite sheets and their depth sheets, and reports the animations
+# reloaded.
 fresnel_assets = { path = "../fresnel_assets" }
 # The animator is a component.
 fresnel_ecs = { path = "../fresnel_ecs" }
