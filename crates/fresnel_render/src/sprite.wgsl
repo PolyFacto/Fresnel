@@ -4,8 +4,8 @@
 // puts in front of each other, into the buffers of the lighting, which the lighting pass then
 // lights (`opaque`, and `lighting.wgsl`). The transparency pass then draws their
 // semi-transparent pixels, back to front, lit as they are drawn by the same PBR model, and
-// blended over what is behind them (`transparent`). The PBR model, `pbr.wgsl`, is put before
-// this source.
+// blended over what is behind them (`transparent`). The PBR model, `pbr.wgsl`, and the dynamic
+// lights, `lights.wgsl`, are put before this source.
 //
 // Each sprite has a normal map and an ORM map, of the size of its image, read at the same place
 // (`material.rs`). A sprite without a normal map is drawn with a map of one texel, which holds
@@ -154,9 +154,14 @@ fn depth_map_tiles(in: VertexOutput) -> f32 {
     return (sample - DEPTH_MAP_ZERO) / DEPTH_MAP_SAMPLES_PER_TILE;
 }
 
+// The depth of the pixel, in tiles from the depth of the camera.
+fn pixel_depth_tiles(in: VertexOutput) -> f32 {
+    return in.depth + depth_map_tiles(in);
+}
+
 // The depth of the pixel in the depth buffer.
 fn pixel_depth(in: VertexOutput) -> f32 {
-    return buffer_depth(in.depth + depth_map_tiles(in));
+    return buffer_depth(pixel_depth_tiles(in));
 }
 
 // The normal of the pixel at the texture coordinates `uv`, in the space of the camera.
@@ -200,6 +205,8 @@ fn transparent(in: VertexOutput) -> TransparentOutput {
     if color.a >= OPAQUE_ALPHA || color.a < VISIBLE_ALPHA {
         discard;
     }
-    let light = ambient_light(ambient, color.rgb, normal, orm);
-    return TransparentOutput(vec4<f32>(light, color.a), pixel_depth(in));
+    let depth = pixel_depth_tiles(in);
+    let light = ambient_light(ambient, color.rgb, normal, orm)
+        + dynamic_light(in.position.xy, depth, color.rgb, normal, orm);
+    return TransparentOutput(vec4<f32>(light, color.a), buffer_depth(depth));
 }

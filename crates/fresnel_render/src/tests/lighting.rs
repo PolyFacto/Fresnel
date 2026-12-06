@@ -9,15 +9,15 @@ use crate::material::{default_normal, world_up};
 use crate::{AmbientLight, DEFAULT_ORM, normal_map_texel};
 
 /// A direction, or a linear colour.
-type Triple = [f64; 3];
+pub(super) type Triple = [f64; 3];
 
 /// The reflectance of the surfaces that are not metallic, `DIELECTRIC_REFLECTANCE` in
 /// `pbr.wgsl`.
-const DIELECTRIC_REFLECTANCE: f64 = 0.04;
+pub(super) const DIELECTRIC_REFLECTANCE: f64 = 0.04;
 /// The horizon of a mirror, `MIRROR_HORIZON` in `pbr.wgsl`.
 const MIRROR_HORIZON: f64 = 0.05;
 /// The smallest facing, `MIN_FACING` in `pbr.wgsl`.
-const MIN_FACING: f64 = 1.0e-4;
+pub(super) const MIN_FACING: f64 = 1.0e-4;
 
 /// An ambient light whose sky and ground are far apart, so that the normals show.
 const RED_SKY_BLUE_GROUND: AmbientLight = AmbientLight {
@@ -27,13 +27,13 @@ const RED_SKY_BLUE_GROUND: AmbientLight = AmbientLight {
 };
 
 /// A grey image, lit as it is by a white light.
-const GREY: [u8; 4] = [200, 200, 200, 255];
+pub(super) const GREY: [u8; 4] = [200, 200, 200, 255];
 
-fn dot(a: Triple, b: Triple) -> f64 {
+pub(super) fn dot(a: Triple, b: Triple) -> f64 {
     a.into_iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn scaled(a: Triple, factor: f64) -> Triple {
+pub(super) fn scaled(a: Triple, factor: f64) -> Triple {
     a.map(|value| value * factor)
 }
 
@@ -41,7 +41,7 @@ fn mix(a: Triple, b: Triple, weight: f64) -> Triple {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * weight)
 }
 
-fn to_triple(vector: Vec3) -> Triple {
+pub(super) fn to_triple(vector: Vec3) -> Triple {
     vector.to_array().map(f64::from)
 }
 
@@ -51,7 +51,7 @@ fn up() -> Triple {
 }
 
 /// The normal the texel `texel` of a normal map gives, as `decode_normal` in `pbr.wgsl`.
-fn decode(texel: [u8; 4]) -> Triple {
+pub(super) fn decode(texel: [u8; 4]) -> Triple {
     let normal = [texel[0], texel[1], texel[2]].map(|t| f64::from(t) / 255.0 * 2.0 - 1.0);
     scaled(normal, 1.0 / dot(normal, normal).sqrt())
 }
@@ -96,7 +96,7 @@ pub(super) fn lit_by_default(albedo: [u8; 3]) -> Triple {
 }
 
 /// The red, green and blue of an RGBA colour.
-fn rgb(color: [u8; 4]) -> [u8; 3] {
+pub(super) fn rgb(color: [u8; 4]) -> [u8; 3] {
     [color[0], color[1], color[2]]
 }
 

@@ -1,5 +1,5 @@
-//! Renderer of the Fresnel engine: draws the sprites of a world through its camera, its
-//! particles among them, and lines over them, with wgpu.
+//! Renderer of the Fresnel engine: draws the sprites of a world through its camera, lit by its
+//! lights, its particles among them, and lines over them, with wgpu.
 //!
 //! A game starts one [`Renderer`] on its window, set up by a [`RenderConfig`]: the isometric
 //! projection of its art and the reference resolution it is made for. Each frame,
@@ -27,6 +27,12 @@
 //!   map, the ambient occlusion, the roughness and the metallic of each pixel, as in glTF (see
 //!   [`DEFAULT_ORM`]). The opaque pixels are lit deferred, once per pixel of the screen, and the
 //!   semi-transparent ones as they are drawn, by the same model.
+//! - The sprites are lit by the dynamic [`Light`]s of the world too: point lights, spots and
+//!   directional lights, the kinds of glTF, Unity, Unreal and Godot, which shine from the
+//!   position of their entity and fade with the square of the distance up to their reach. The
+//!   point lights and the spots that reach the screen are found through the `SpatialIndex`, even
+//!   those whose position is out of it ([`RenderConfig::light_reach`] says how far), and sorted
+//!   into tiles of the screen, so that each pixel goes through the lights that may reach it only.
 //! - The sprites are drawn in batches: the consecutive sprites that share an image, a depth map,
 //!   a normal map and an ORM map are drawn by one draw call.
 //! - Only the sprites whose image covers part of the screen are drawn. When the world holds a
@@ -101,7 +107,9 @@ mod depth_map;
 mod error;
 mod frame;
 mod hdr;
+mod light;
 mod lighting;
+mod lights;
 mod lines;
 mod material;
 mod particle_batch;
@@ -126,11 +134,14 @@ mod visible;
 
 pub use crate::ambient::AmbientLight;
 pub use crate::camera::Camera;
-pub use crate::config::{DEFAULT_REFERENCE_SIZE, DEFAULT_SPRITE_REACH, RenderConfig};
+pub use crate::config::{
+    DEFAULT_LIGHT_REACH, DEFAULT_REFERENCE_SIZE, DEFAULT_SPRITE_REACH, RenderConfig,
+};
 pub use crate::depth_map::{
     DEPTH_MAP_SAMPLES_PER_TILE, DEPTH_MAP_ZERO, depth_map_sample, depth_map_tiles,
 };
 pub use crate::error::RenderError;
+pub use crate::light::{Light, LightKind};
 pub use crate::lines::{Line, MAX_LINES};
 pub use crate::material::{DEFAULT_ORM, normal_map_texel};
 pub use crate::particle_batch::MAX_PARTICLES;

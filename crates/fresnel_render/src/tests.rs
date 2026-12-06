@@ -12,6 +12,7 @@ use crate::test_support::{Gpu, TestAssets, index_positions};
 use crate::{Camera, Line, Orientation, Placement, Region, RenderConfig, Sprite, depth_map_sample};
 
 mod lighting;
+mod lights;
 mod particles;
 mod post;
 

@@ -3,9 +3,10 @@
 //! pixel of the screen once, into the HDR target.
 //!
 //! The buffers hold, for each opaque pixel, the colour of its image, its normal and its ORM. With
-//! the depth buffer, they are what the dynamic lights and the screen-space reflections read. The
-//! semi-transparent pixels, which the buffers cannot hold, are lit as they are drawn, by the same
-//! model (`pbr.wgsl`).
+//! the depth buffer, which gives the point of the world each pixel shows, they are what the
+//! ambient light and the dynamic lights read (`lights.rs`). The semi-transparent pixels, which
+//! the buffers cannot hold, are lit as they are drawn, by the same model (`pbr.wgsl` and
+//! `lights.wgsl`).
 
 use std::num::NonZero;
 
@@ -14,14 +15,18 @@ use fresnel_math::IsoProjection;
 
 use crate::AmbientLight;
 use crate::hdr::{HDR_FORMAT, TRIANGLE_VERTICES};
+use crate::lights::LightBuffers;
 use crate::material::world_up;
 use crate::pass::srgb_to_linear;
 
-/// The source of the shader of the lighting pass, after the vertex shader that covers the target
-/// and the PBR model, which it shares with the semi-transparent pixels.
+/// The source of the shader of the lighting pass, after the vertex shader that covers the
+/// target, the mapping of the depths, which it reads back, the PBR model and the dynamic lights,
+/// which it shares with the semi-transparent pixels.
 pub(crate) const LIGHTING_SHADER: &str = concat!(
     include_str!("fullscreen.wgsl"),
+    include_str!("depth.wgsl"),
     include_str!("pbr.wgsl"),
+    include_str!("lights.wgsl"),
     include_str!("lighting.wgsl"),
 );
 
@@ -85,14 +90,22 @@ pub(crate) struct LightingPass {
     /// read too.
     ambient: wgpu::Buffer,
     buffers: LightingBuffers,
+    /// The bind group of the ambient light, the buffers of the lighting, the depth buffer and the
+    /// lights, created again with any of them.
+    bind_group: wgpu::BindGroup,
     /// The background, in the linear colours of the HDR target.
     clear_color: wgpu::Color,
 }
 
 impl LightingPass {
     /// The lighting pass, which draws `clear_color`, in linear colours, where no opaque pixel
-    /// is.
-    pub(crate) fn new(device: &wgpu::Device, clear_color: wgpu::Color) -> Self {
+    /// is, reading the depths of `depth` and the lights of `lights`.
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        clear_color: wgpu::Color,
+        depth: &wgpu::TextureView,
+        lights: &LightBuffers,
+    ) -> Self {
         let buffer_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -104,6 +117,17 @@ impl LightingPass {
             },
             count: None,
         };
+        let depth_entry = wgpu::BindGroupLayoutEntry {
+            binding: 4,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let [frame, light_list, tiles, indices] = LightBuffers::layout_entries();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(LABEL),
             entries: &[
@@ -111,6 +135,11 @@ impl LightingPass {
                 buffer_entry(1),
                 buffer_entry(2),
                 buffer_entry(3),
+                depth_entry,
+                frame,
+                light_list,
+                tiles,
+                indices,
             ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -153,12 +182,14 @@ impl LightingPass {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let buffers = LightingBuffers::new(device, &layout, &ambient, (1, 1));
+        let buffers = LightingBuffers::new(device, (1, 1));
+        let bind_group = bind_group(device, &layout, &ambient, &buffers, depth, lights);
         Self {
             layout,
             pipeline,
             ambient,
             buffers,
+            bind_group,
             clear_color,
         }
     }
@@ -168,11 +199,33 @@ impl LightingPass {
         &self.ambient
     }
 
-    /// Creates the buffers of the lighting again if the target is no longer `size` pixels.
-    pub(crate) fn fit(&mut self, device: &wgpu::Device, size: (u32, u32)) {
-        if size != self.buffers.size {
-            self.buffers = LightingBuffers::new(device, &self.layout, &self.ambient, size);
+    /// Creates the buffers of the lighting again if the target is no longer `size` pixels, and
+    /// returns whether it did: [`bind`](Self::bind) must then be called before the pass is
+    /// recorded.
+    pub(crate) fn fit(&mut self, device: &wgpu::Device, size: (u32, u32)) -> bool {
+        let resized = size != self.buffers.size;
+        if resized {
+            self.buffers = LightingBuffers::new(device, size);
         }
+        resized
+    }
+
+    /// Creates the bind group of the pass again, with the depth buffer `depth` and the buffers
+    /// of `lights`, after one of them or the buffers of the lighting were created again.
+    pub(crate) fn bind(
+        &mut self,
+        device: &wgpu::Device,
+        depth: &wgpu::TextureView,
+        lights: &LightBuffers,
+    ) {
+        self.bind_group = bind_group(
+            device,
+            &self.layout,
+            &self.ambient,
+            &self.buffers,
+            depth,
+            lights,
+        );
     }
 
     /// Writes the ambient light of the frame, for the passes recorded after it.
@@ -203,7 +256,7 @@ impl LightingPass {
             ..wgpu::RenderPassDescriptor::default()
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.buffers.bind_group, &[]);
+        pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..TRIANGLE_VERTICES, 0..1);
     }
 }
@@ -223,25 +276,18 @@ pub(crate) fn ambient_layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-/// The buffers of the lighting, as large as the target, and the bind group that gives them to
-/// the lighting pass, with the ambient light.
+/// The buffers of the lighting, as large as the target.
 struct LightingBuffers {
     /// Their size, in pixels.
     size: (u32, u32),
     albedo: wgpu::TextureView,
     normal: wgpu::TextureView,
     orm: wgpu::TextureView,
-    bind_group: wgpu::BindGroup,
 }
 
 impl LightingBuffers {
-    /// Buffers of `size` pixels, read through a bind group of `layout` with `ambient`.
-    fn new(
-        device: &wgpu::Device,
-        layout: &wgpu::BindGroupLayout,
-        ambient: &wgpu::Buffer,
-        (width, height): (u32, u32),
-    ) -> Self {
+    /// Buffers of `size` pixels.
+    fn new(device: &wgpu::Device, (width, height): (u32, u32)) -> Self {
         let [albedo, normal, orm] = LIGHTING_BUFFER_FORMATS.map(|format| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("lighting buffer"),
@@ -261,36 +307,48 @@ impl LightingBuffers {
             });
             texture.create_view(&wgpu::TextureViewDescriptor::default())
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(LABEL),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: ambient.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&albedo),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&normal),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&orm),
-                },
-            ],
-        });
         Self {
             size: (width, height),
             albedo,
             normal,
             orm,
-            bind_group,
         }
     }
+}
+
+/// The bind group of `layout` that gives the lighting pass `ambient`, the buffers of the
+/// lighting, the depth buffer `depth` and the buffers of `lights`.
+fn bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    ambient: &wgpu::Buffer,
+    buffers: &LightingBuffers,
+    depth: &wgpu::TextureView,
+    lights: &LightBuffers,
+) -> wgpu::BindGroup {
+    let texture = |binding, view| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    };
+    let [frame, light_list, tiles, indices] = lights.entries();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(LABEL),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: ambient.as_entire_binding(),
+            },
+            texture(1, &buffers.albedo),
+            texture(2, &buffers.normal),
+            texture(3, &buffers.orm),
+            texture(4, depth),
+            frame,
+            light_list,
+            tiles,
+            indices,
+        ],
+    })
 }
 
 #[cfg(test)]
