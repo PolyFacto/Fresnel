@@ -14,6 +14,8 @@ use tempfile::TempDir;
 use crate::frame::FramePasses;
 use crate::hdr::TonemapPass;
 use crate::pass::SpritePass;
+use crate::renderer::device_limits;
+use crate::tests::as_lit;
 use crate::{Line, RenderConfig, depth_map_sample};
 
 /// The format of the targets of the tests: the one the colours of the images round-trip
@@ -94,6 +96,26 @@ impl TestAssets {
         }
         assert_eq!(self.assets.state(handle), LoadState::Loaded, "{name}");
         handle
+    }
+
+    /// Updates the assets until the update that reloads `handle` with `texel` as its first
+    /// texel, so that the renderer sees it reloaded: the watcher may report the files written
+    /// before it later, and their reloads come first.
+    pub(crate) fn wait_image(&mut self, handle: Handle<Image>, texel: [u8; 4]) {
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < LOAD_TIMEOUT, "the image was not reloaded");
+            std::thread::sleep(POLL_INTERVAL);
+            self.assets.update();
+            let reloaded = self.assets.reloaded::<Image>().any(|image| image == handle);
+            let first = self
+                .assets
+                .get(handle)
+                .map(|image| image.pixels()[..4].to_vec());
+            if reloaded && first.as_deref() == Some(&texel[..]) {
+                return;
+            }
+        }
     }
 
     /// Updates the assets until an update reloads an image or a depth map.
@@ -180,6 +202,7 @@ impl Gpu {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: wgpu::Features::TIMESTAMP_QUERY
                 | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+            required_limits: device_limits(&adapter),
             ..wgpu::DeviceDescriptor::default()
         }))
         .expect("the adapter cannot write timestamps between the passes");
@@ -206,8 +229,11 @@ impl Gpu {
             "no software adapter: on Linux, install the Vulkan drivers of Mesa \
              (mesa-vulkan-drivers on Ubuntu)",
         );
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: device_limits(&adapter),
+            ..wgpu::DeviceDescriptor::default()
+        }))
+        .unwrap();
         Self { device, queue }
     }
 
@@ -365,23 +391,41 @@ impl Gpu {
             .flat_map(|row| &row[..(width * PIXEL_BYTES) as usize])
             .copied()
             .collect();
-        Pixels { width, pixels }
+        Pixels {
+            width,
+            bytes: pixels,
+            as_lit: true,
+        }
     }
 }
 
 /// The pixels of a target, read back.
 pub(crate) struct Pixels {
     width: u32,
-    pixels: Vec<u8>,
+    bytes: Vec<u8>,
+    /// Whether a pixel one away from a lit colour of the tests is read as that colour.
+    as_lit: bool,
 }
 
 impl Pixels {
-    /// The colour of the pixel `(x, y)`: red, green, blue and alpha.
+    /// The same pixels, read as they are: for the tests that compare them with a formula,
+    /// within their own tolerance.
+    pub(crate) fn exact(self) -> Self {
+        Self {
+            as_lit: false,
+            ..self
+        }
+    }
+
+    /// The colour of the pixel `(x, y)`: red, green, blue and alpha, given as the lit colour of
+    /// the tests it is one away from, if any (see [`as_lit`]), unless they are
+    /// [`exact`](Self::exact).
     pub(crate) fn at(&self, x: u32, y: u32) -> [u8; 4] {
         let start = ((y * self.width + x) * PIXEL_BYTES) as usize;
-        self.pixels[start..start + PIXEL_BYTES as usize]
+        let pixel = self.bytes[start..start + PIXEL_BYTES as usize]
             .try_into()
-            .unwrap()
+            .unwrap();
+        if self.as_lit { as_lit(pixel) } else { pixel }
     }
 
     /// The colours of the pixels of the row `y`, from `x` included to `end` excluded.

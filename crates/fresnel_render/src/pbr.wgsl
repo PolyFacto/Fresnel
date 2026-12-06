@@ -1,0 +1,96 @@
+// The metallic-roughness PBR model, as glTF, which lights the opaque pixels of the sprites, in the
+// lighting pass (`lighting.wgsl`), and their semi-transparent pixels (`sprite.wgsl`), alike. It
+// is put before the source of both shaders (`SPRITE_SHADER` in `pass.rs` and `LIGHTING_SHADER`
+// in `lighting.rs`).
+//
+// The directions are in the space of the camera: `x` to the right of the screen, `y` up the
+// screen, `z` towards the camera. The camera is orthographic: the direction towards it is `+z`
+// at every pixel.
+//
+// The ambient light is a hemisphere: the sky above, the ground below (`AmbientLight` in
+// `ambient.rs`). The diffuse light a surface gets from it is exact for a Lambertian surface. The
+// light a surface reflects comes from its mirror direction, from a horizon that the roughness
+// widens, weighed by the analytic approximation of the split sum of Karis, without a texture.
+// The ambient occlusion darkens both.
+
+// The ambient light of the frame: `AmbientUniform` in `lighting.rs`.
+struct Ambient {
+    // The linear colour of the sky, times the intensity, then 0.
+    sky: vec4<f32>,
+    // The linear colour of the ground, times the intensity, then 0.
+    ground: vec4<f32>,
+    // The direction up of the world, in the space of the camera, then 0.
+    up: vec4<f32>,
+}
+
+// The direction towards the camera, at every pixel.
+const TOWARDS_CAMERA: vec3<f32> = vec3<f32>(0.0, 0.0, 1.0);
+// The reflectance at normal incidence of the surfaces that are not metallic: 4%, as in glTF.
+const DIELECTRIC_REFLECTANCE: f32 = 0.04;
+// The smallest cosine between the normal and the direction towards the camera: a normal seen
+// edge-on, or facing away, keeps a finite reflection.
+const MIN_FACING: f32 = 1.0e-4;
+// A normal read shorter than this one, such as the middle grey of a map, faces the camera.
+const MIN_NORMAL_LENGTH: f32 = 1.0e-3;
+// How far below and above the horizon a mirror sees the ground fade into the sky, in cosine of
+// its direction with the direction up. A fully rough surface sees the whole hemisphere mixed, as
+// its diffuse light.
+const MIRROR_HORIZON: f32 = 0.05;
+// The coefficients of the analytic approximation of the split sum, from "Physically Based
+// Shading on Mobile", Brian Karis, Epic Games, 2014.
+const SPLIT_SUM_ROUGH: vec4<f32> = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
+const SPLIT_SUM_SMOOTH: vec4<f32> = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+const SPLIT_SUM_FALLOFF: f32 = -9.28;
+const SPLIT_SUM_SLOPE: vec2<f32> = vec2<f32>(-1.04, 1.04);
+
+// The normal encoded by the texel `texel` of a normal map, or of the normals of the lighting
+// pass: each component, from -1 to 1, stored from 0 to 1 (`normal_map_texel` in `material.rs`).
+fn decode_normal(texel: vec3<f32>) -> vec3<f32> {
+    let normal = texel * 2.0 - 1.0;
+    let size = length(normal);
+    if size < MIN_NORMAL_LENGTH {
+        return TOWARDS_CAMERA;
+    }
+    return normal / size;
+}
+
+// The texel that encodes `normal`, a unit vector, for the normals of the lighting pass.
+fn encode_normal(normal: vec3<f32>) -> vec3<f32> {
+    return normal * 0.5 + 0.5;
+}
+
+// The light of the ambient light from the direction `direction`, seen through a horizon of
+// `horizon`: the sky above it, the ground below it, and a mix of both across it.
+fn hemisphere(ambient: Ambient, direction: vec3<f32>, horizon: f32) -> vec3<f32> {
+    let sky = clamp(0.5 + 0.5 * dot(direction, ambient.up.xyz) / horizon, 0.0, 1.0);
+    return mix(ambient.ground.rgb, ambient.sky.rgb, sky);
+}
+
+// The share of the light from its mirror direction that a surface of reflectance `reflectance`
+// at normal incidence and of `roughness` reflects, seen at `facing`, the cosine between its
+// normal and the direction towards the camera.
+fn reflected_share(reflectance: vec3<f32>, roughness: f32, facing: f32) -> vec3<f32> {
+    let r = roughness * SPLIT_SUM_ROUGH + SPLIT_SUM_SMOOTH;
+    let a004 = min(r.x * r.x, exp2(SPLIT_SUM_FALLOFF * facing)) * r.x + r.y;
+    let scale_bias = SPLIT_SUM_SLOPE * a004 + r.zw;
+    return reflectance * scale_bias.x + scale_bias.y;
+}
+
+// The light a pixel of `albedo`, the linear colour of its image, of `normal`, in the space of
+// the camera, and of `orm`, the ambient occlusion, the roughness and the metallic of its ORM map,
+// sends towards the camera, lit by `ambient`.
+fn ambient_light(ambient: Ambient, albedo: vec3<f32>, normal: vec3<f32>, orm: vec3<f32>) -> vec3<f32> {
+    let occlusion = orm.r;
+    let roughness = orm.g;
+    let metallic = orm.b;
+    let facing = max(dot(normal, TOWARDS_CAMERA), MIN_FACING);
+    let reflectance = mix(vec3<f32>(DIELECTRIC_REFLECTANCE), albedo, metallic);
+    let reflected = reflected_share(reflectance, roughness, facing);
+    // A Lambertian surface gets from the hemisphere the light of the direction of its normal,
+    // seen through the widest horizon.
+    let diffuse = albedo * (1.0 - metallic) * (1.0 - reflected) * hemisphere(ambient, normal, 1.0);
+    let mirror = reflect(-TOWARDS_CAMERA, normal);
+    let horizon = mix(MIRROR_HORIZON, 1.0, roughness);
+    let specular = reflected * hemisphere(ambient, mirror, horizon);
+    return (diffuse + specular) * occlusion;
+}

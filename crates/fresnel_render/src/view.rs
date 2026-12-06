@@ -80,16 +80,7 @@ impl ViewUniform {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("view"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: NonZero::new(size_of::<View>() as u64),
-                },
-                count: None,
-            }],
+            entries: &[Self::layout_entry(0)],
         });
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("view"),
@@ -110,6 +101,26 @@ impl ViewUniform {
             buffer,
             bind_group,
         }
+    }
+
+    /// The entry of the uniform buffer of the view at `binding`, read by the vertex shaders, for
+    /// the bind groups that give it with other resources.
+    pub(crate) fn layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+        wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: NonZero::new(size_of::<View>() as u64),
+            },
+            count: None,
+        }
+    }
+
+    /// The uniform buffer, for the bind groups that give it with other resources.
+    pub(crate) fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
     }
 
     /// The layout of the bind group, for the pipelines that read the view.

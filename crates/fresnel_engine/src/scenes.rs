@@ -4,12 +4,12 @@ use fresnel_anim::Animator;
 use fresnel_assets::Assets;
 use fresnel_ecs::{TypeRegistry, World};
 use fresnel_physics::{Collider, Gravity, Sensor, Velocity};
-use fresnel_render::{Camera, Sprite};
+use fresnel_render::{AmbientLight, Camera, Sprite};
 use fresnel_scene::{Include, Scenes};
 use fresnel_spatial::Position;
 
-/// The registry of the types the scenes of every game may hold: the components of the engine
-/// that are serialised, to which a game adds its own.
+/// The registry of the types the scenes of every game may hold: the components and the resources
+/// of the engine that are serialised, to which a game adds its own.
 ///
 /// [`Scenes`] adds [`Include`] and [`Position`] itself: they are registered here too, so that a
 /// game that registers another type under their names panics when it does, not when it starts.
@@ -24,7 +24,8 @@ pub(crate) fn engine_scene_types() -> TypeRegistry {
         .register_component::<Sensor>()
         .register_component::<Sprite>()
         .register_component::<Animator>()
-        .register_component::<Camera>();
+        .register_component::<Camera>()
+        .register_resource::<AmbientLight>();
     types
 }
 
@@ -177,9 +178,12 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_of_sprites_animators_and_cameras_is_loaded_and_saved() {
+    fn a_scene_of_sprites_animators_cameras_and_an_ambient_light_is_loaded_and_saved() {
         let jobs = Arc::new(JobSystem::new(JobConfig { worker_count: 1 }).unwrap());
         let text = r#"(
+    resources: {
+        "ambient_light": (sky: (190, 210, 255), ground: (90, 75, 60), intensity: 0.6),
+    },
     entities: {
         0: {
             "position": (2.0, 3.0, 0.0),
@@ -188,7 +192,12 @@ mod tests {
         },
         1: {
             "position": (0.0, 0.0, 0.0),
-            "sprite": (image: "images/floor.png", orientation: Flat),
+            "sprite": (
+                image: "images/floor.png",
+                normal_map: Some("images/floor_normal.png"),
+                orm_map: Some("images/floor_orm.png"),
+                orientation: Flat,
+            ),
         },
         2: {
             "camera": (position: (8.0, 8.0, 0.0)),
@@ -209,6 +218,8 @@ mod tests {
         let assets = world.resource_mut::<Assets>().unwrap();
         let hero_image = assets.load::<Image>("images/hero.png");
         let floor_image = assets.load::<Image>("images/floor.png");
+        let floor_normal = assets.load::<Image>("images/floor_normal.png");
+        let floor_orm = assets.load::<Image>("images/floor_orm.png");
         let walk = assets.load::<Animation>("anims/hero_walk.anim");
 
         assert_eq!(
@@ -221,7 +232,16 @@ mod tests {
         );
         assert_eq!(
             world.get::<Sprite>(floor),
-            Some(&Sprite::new(floor_image, WorldPos::ZERO).with_orientation(Orientation::Flat))
+            Some(
+                &Sprite::new(floor_image, WorldPos::ZERO)
+                    .with_normal_map(floor_normal)
+                    .with_orm_map(floor_orm)
+                    .with_orientation(Orientation::Flat)
+            )
+        );
+        assert_eq!(
+            world.resource::<AmbientLight>(),
+            Some(&AmbientLight::new([190, 210, 255], [90, 75, 60], 0.6))
         );
         assert_eq!(
             world.get::<Camera>(camera),
@@ -237,6 +257,9 @@ mod tests {
             r#"image: "images/floor.png""#,
             r#"animation: "anims/hero_walk.anim""#,
             r#""camera": ("#,
+            r#"normal_map: Some("images/floor_normal.png")"#,
+            r#"orm_map: Some("images/floor_orm.png")"#,
+            r#""ambient_light": ("#,
         ] {
             assert!(saved.contains(written), "{written} in {saved}");
         }

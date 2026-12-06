@@ -233,25 +233,26 @@ const FRAME_PARTICLE_COUNTS: [u32; 2] = [10_000, 100_000];
 /// How many frames are measured on each screen.
 const FRAMES_MEASURED: usize = 300;
 
-/// The timestamps of one frame: before the sprites, between the sprites and the tonemapping, and
-/// after the tonemapping.
-const TIMESTAMPS: u32 = 3;
+/// The timestamps of one frame: before the opaque pass, then after it, after the lighting, after
+/// the transparency pass and after the tonemapping.
+const TIMESTAMPS: u32 = 5;
+
+/// The passes of a frame measured, between its timestamps: the opaque pass, the lighting, the
+/// transparency pass and the tonemapping.
+const PASSES: usize = TIMESTAMPS as usize - 1;
 
 /// Bytes of one timestamp.
 const TIMESTAMP_BYTES: u64 = size_of::<u64>() as u64;
 
 /// The GPU time of each pass of the frame, from its timestamps, in microseconds.
-fn pass_times(timestamps: &[u64], period_ns: f64) -> [f64; 2] {
+fn pass_times(timestamps: &[u64], period_ns: f64) -> [f64; PASSES] {
     const NS_PER_US: f64 = 1000.0;
     #[expect(
         clippy::cast_precision_loss,
         reason = "a pass lasts far fewer ticks than 2^52, which `f64` holds exactly"
     )]
     let time = |start: u64, end: u64| (end - start) as f64 * period_ns / NS_PER_US;
-    [
-        time(timestamps[0], timestamps[1]),
-        time(timestamps[1], timestamps[2]),
-    ]
+    std::array::from_fn(|pass| time(timestamps[pass], timestamps[pass + 1]))
 }
 
 /// The median of `times`, which it sorts.
@@ -296,8 +297,9 @@ impl Timestamps {
         }
     }
 
-    /// The median GPU time of the sprites and of the tonemapping of `world`, drawn by `sprites`
-    /// and `tonemap` into an output of `width` by `height` pixels, in microseconds.
+    /// The median GPU time of each pass of `world`, drawn by `sprites` and `tonemap` into an
+    /// output of `width` by `height` pixels, in microseconds: the opaque pass, the lighting, the
+    /// transparency pass and the tonemapping.
     fn frame_times(
         &self,
         gpu: &Gpu,
@@ -305,7 +307,7 @@ impl Timestamps {
         (sprites, tonemap): (&mut SpritePass, &mut TonemapPass),
         world: &mut World,
         (width, height): (u32, u32),
-    ) -> [f64; 2] {
+    ) -> [f64; PASSES] {
         let (device, queue) = (gpu.device(), gpu.queue());
         gpu.prepare(sprites, world, assets, (width, height));
         tonemap.fit(device, (width, height));
@@ -326,15 +328,19 @@ impl Timestamps {
         });
         let output = output.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut times = [Vec::new(), Vec::new()];
+        let mut times: [Vec<f64>; PASSES] = std::array::from_fn(|_| Vec::new());
         for _ in 0..FRAMES_MEASURED {
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             encoder.write_timestamp(&self.queries, 0);
-            sprites.encode(&mut encoder, tonemap.source());
+            sprites.encode_opaque(&mut encoder);
             encoder.write_timestamp(&self.queries, 1);
-            tonemap.encode(&mut encoder, &output);
+            sprites.encode_lighting(&mut encoder, tonemap.source());
             encoder.write_timestamp(&self.queries, 2);
+            sprites.encode_transparent(&mut encoder, tonemap.source());
+            encoder.write_timestamp(&self.queries, 3);
+            tonemap.encode(&mut encoder, &output);
+            encoder.write_timestamp(&self.queries, 4);
             encoder.resolve_query_set(&self.queries, 0..TIMESTAMPS, &self.resolved, 0);
             encoder.copy_buffer_to_buffer(
                 &self.resolved,
@@ -377,7 +383,7 @@ fn draw_a_frame_on_the_gpu() {
     index_positions(&mut world);
 
     for size in SCREENS {
-        let [sprite_time, tonemap_time] = timestamps.frame_times(
+        let [opaque, lighting, _, tonemapping] = timestamps.frame_times(
             &gpu,
             &assets.assets,
             (&mut sprites, &mut tonemap),
@@ -385,17 +391,19 @@ fn draw_a_frame_on_the_gpu() {
             size,
         );
         println!(
-            "{}×{}, {} sprites: sprites {sprite_time:.1} µs, tonemapping {tonemap_time:.1} µs",
+            "{}×{}, {} sprites: opaque {opaque:.1} µs, lighting {lighting:.1} µs, sprites lit \
+             {:.1} µs, tonemapping {tonemapping:.1} µs",
             size.0,
             size.1,
             sprites.instances().len(),
+            opaque + lighting,
         );
     }
 
     let camera = Placement::grid(FRAME_LEVEL_SIDE / 2, FRAME_LEVEL_SIDE / 2, 0).position();
     for count in FRAME_PARTICLE_COUNTS {
         insert_particles(&mut world, count, particle, camera, Vec2::ZERO);
-        let [sprite_time, _] = timestamps.frame_times(
+        let [opaque, lighting, transparency, _] = timestamps.frame_times(
             &gpu,
             &assets.assets,
             (&mut sprites, &mut tonemap),
@@ -404,11 +412,12 @@ fn draw_a_frame_on_the_gpu() {
         );
         println!(
             "{}×{}, {} sprites and {} particles of {PARTICLE_SIZE_PX} pixels: sprites and \
-             particles {sprite_time:.1} µs",
+             particles {:.1} µs",
             TARGET_SIZE.0,
             TARGET_SIZE.1,
             sprites.instances().len(),
             sprites.particle_instances().len(),
+            opaque + lighting + transparency,
         );
     }
 }

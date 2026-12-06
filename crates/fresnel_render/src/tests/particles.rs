@@ -135,7 +135,7 @@ fn opaque_sprite_in_front_hides_a_particle_and_one_behind_does_not() {
         );
         let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
         if sprite == IN_FRONT {
-            assert_eq!(pixels.at(32, 24), RED);
+            assert_eq!(pixels.at(32, 24), LIT_RED);
         } else {
             assert_close(pixels.at(32, 24), BLUE, "particle in front");
         }

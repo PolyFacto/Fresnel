@@ -36,20 +36,45 @@ pub(crate) struct SpriteInstance {
 
 /// The index of the depth map of the sprites without one, in [`SpriteTextures`].
 ///
-/// An index rather than an `Option`, which would make each sprite of the frame 4 bytes larger:
-/// a [`DrawItem`] fits in 64 bytes, one cache line.
+/// Indices rather than `Option`s, which would make each sprite of the frame larger.
 pub(crate) const NO_DEPTH_MAP: u32 = u32::MAX;
+
+/// The index of the normal map of the upright sprites without one, in [`SpriteTextures`]: they
+/// face the camera.
+pub(crate) const NO_NORMAL_MAP_UPRIGHT: u32 = u32::MAX;
+
+/// The index of the normal map of the flat sprites without one, in [`SpriteTextures`]: they face
+/// up the world.
+pub(crate) const NO_NORMAL_MAP_FLAT: u32 = u32::MAX - 1;
+
+/// The index of the ORM map of the sprites without one, in [`SpriteTextures`].
+pub(crate) const NO_ORM_MAP: u32 = u32::MAX;
+
+/// The index of the normal map of the sprites of `orientation` without one, in
+/// [`SpriteTextures`]: their default normal follows their orientation.
+pub(crate) fn no_normal_map(orientation: Orientation) -> u32 {
+    match orientation {
+        Orientation::Flat => NO_NORMAL_MAP_FLAT,
+        Orientation::Upright => NO_NORMAL_MAP_UPRIGHT,
+    }
+}
 
 /// The textures a sprite is drawn with, by the indices of their handles: the textures a batch
 /// shares.
 ///
-/// Ordered by image, then by depth map, the sprites without one last.
+/// Ordered by image, then by depth map, then by normal map, then by ORM map, the sprites without
+/// one of them last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SpriteTextures {
     /// The index of the handle of the image.
     pub(crate) image: u32,
     /// The index of the handle of the depth map, or [`NO_DEPTH_MAP`] for a sprite without one.
     pub(crate) depth_map: u32,
+    /// The index of the handle of the normal map, or [`no_normal_map`] of its orientation for a
+    /// sprite without one.
+    pub(crate) normal_map: u32,
+    /// The index of the handle of the ORM map, or [`NO_ORM_MAP`] for a sprite without one.
+    pub(crate) orm_map: u32,
 }
 
 /// A sprite to draw this frame, before sorting.
@@ -90,13 +115,13 @@ pub(crate) enum TransparentBatch {
 ///
 /// The sprites of a frame are in one total order, from the back to the front: by the depth of
 /// their world position, then flat before upright, then by image, then by depth map, then by
-/// entity. Each pixel of a sprite has its own depth, from the world position and the orientation
+/// normal map, then by ORM map, then by entity. Each pixel of a sprite has its own depth, from the world position and the orientation
 /// of the sprite (see [`Orientation`]), and from its depth map, and both passes compare these
 /// depths:
 ///
 /// - The opaque pass draws the opaque pixels of every sprite. The depth buffer puts them in
 ///   front of each other, so the sprites are only grouped by textures, one batch per image and
-///   depth map.
+///   maps.
 /// - The transparency pass then draws the semi-transparent pixels of every sprite, blended over
 ///   what is behind them. The depth buffer cannot order them, so the sprites are drawn back to
 ///   front. The groups of particles are drawn among them, each one as a whole, at the depth of
@@ -349,11 +374,18 @@ mod tests {
         ties
     }
 
-    /// The textures of a sprite of the image `image`, without a depth map.
+    /// The textures of a sprite of the image `image`, without a map.
     fn image(image: u32) -> SpriteTextures {
+        textures(image, NO_DEPTH_MAP, NO_NORMAL_MAP_UPRIGHT, NO_ORM_MAP)
+    }
+
+    /// The textures of a sprite of the image `image` and of the maps of these indices.
+    fn textures(image: u32, depth_map: u32, normal_map: u32, orm_map: u32) -> SpriteTextures {
         SpriteTextures {
             image,
-            depth_map: NO_DEPTH_MAP,
+            depth_map,
+            normal_map,
+            orm_map,
         }
     }
 
@@ -510,7 +542,8 @@ mod tests {
 
     #[test]
     fn sprites_are_grouped_by_image_and_depth_map() {
-        let textures = |image, depth_map| SpriteTextures { image, depth_map };
+        let textures =
+            |image, depth_map| textures(image, depth_map, NO_NORMAL_MAP_UPRIGHT, NO_ORM_MAP);
         let entities = entities(5);
         let mut sprites = SpriteBatches::default();
         for (i, (depth_map, entity)) in [4, NO_DEPTH_MAP, 3, 4, NO_DEPTH_MAP]
@@ -551,6 +584,54 @@ mod tests {
             drawn(&sprites, &transparent(&sprites)),
             [2.0, 0.0, 3.0, 1.0, 4.0]
         );
+    }
+
+    #[test]
+    fn sprites_are_grouped_by_normal_map_then_by_orm_map() {
+        let maps = [
+            (NO_NORMAL_MAP_UPRIGHT, 6),
+            (5, NO_ORM_MAP),
+            (5, 6),
+            (NO_NORMAL_MAP_FLAT, NO_ORM_MAP),
+            (5, 6),
+        ];
+        let mut sprites = SpriteBatches::default();
+        for (i, ((normal_map, orm_map), entity)) in
+            maps.into_iter().zip(entities(maps.len())).enumerate()
+        {
+            let x = f32::from(u8::try_from(i).unwrap());
+            let textures = textures(2, NO_DEPTH_MAP, normal_map, orm_map);
+            sprites.push(1.0, Orientation::Upright, textures, entity, instance(x));
+        }
+        sprites.build(&[]);
+        let batches: Vec<_> = sprites
+            .opaque()
+            .iter()
+            .map(|batch| {
+                let textures = batch.textures;
+                (textures.normal_map, textures.orm_map, batch.instances.len())
+            })
+            .collect();
+        assert_eq!(
+            batches,
+            [
+                (5, 6, 2),
+                (5, NO_ORM_MAP, 1),
+                (NO_NORMAL_MAP_FLAT, NO_ORM_MAP, 1),
+                (NO_NORMAL_MAP_UPRIGHT, 6, 1),
+            ]
+        );
+        assert_eq!(
+            drawn(&sprites, &transparent(&sprites)),
+            [2.0, 4.0, 1.0, 3.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn the_sprites_without_a_normal_map_follow_their_orientation() {
+        assert_eq!(no_normal_map(Orientation::Flat), NO_NORMAL_MAP_FLAT);
+        assert_eq!(no_normal_map(Orientation::Upright), NO_NORMAL_MAP_UPRIGHT);
+        assert_ne!(NO_NORMAL_MAP_FLAT, NO_NORMAL_MAP_UPRIGHT);
     }
 
     #[test]
@@ -709,8 +790,9 @@ mod tests {
     }
 
     #[test]
-    fn a_sprite_to_draw_fits_in_a_cache_line() {
-        assert_eq!(size_of::<DrawItem>(), 64);
+    fn a_sprite_to_draw_stays_small() {
+        // Its instance, 40 bytes, its four textures, its entity, its depth and its orientation.
+        assert_eq!(size_of::<DrawItem>(), 72);
     }
 
     #[test]

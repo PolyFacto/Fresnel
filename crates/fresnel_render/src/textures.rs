@@ -1,5 +1,5 @@
 //! The textures of the sprites, uploaded to the GPU once their asset is loaded, and again once
-//! it is reloaded: the images, and the depth maps.
+//! it is reloaded: the images, the depth maps, the normal maps and the ORM maps.
 
 use std::marker::PhantomData;
 
@@ -64,6 +64,46 @@ impl TextureKind for DepthMapKind {
     fn texels(map: &DepthMap, out: &mut Vec<u8>) {
         out.clear();
         out.extend(map.samples().iter().flat_map(|sample| sample.to_le_bytes()));
+    }
+}
+
+/// The normal maps of the sprites: images whose colours encode directions, linear, filtered
+/// (see `material.rs`).
+pub(crate) struct NormalMapKind;
+
+impl TextureKind for NormalMapKind {
+    type Asset = Image;
+    const LABEL: &'static str = "sprite normal map";
+    // Linear: the channels are components of a direction, not colours.
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+    fn size(map: &Image) -> (u32, u32) {
+        ImageKind::size(map)
+    }
+
+    fn texels(map: &Image, out: &mut Vec<u8>) {
+        // The filtering mixes the texels of the edge of a shape with those around it, as for the
+        // images: they take the values of their neighbours.
+        ImageKind::texels(map, out);
+    }
+}
+
+/// The ORM maps of the sprites: images whose channels hold the ambient occlusion, the roughness
+/// and the metallic, linear, filtered (see `material.rs`).
+pub(crate) struct OrmMapKind;
+
+impl TextureKind for OrmMapKind {
+    type Asset = Image;
+    const LABEL: &'static str = "sprite ORM map";
+    // Linear: the channels are values of the material, not colours.
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+    fn size(map: &Image) -> (u32, u32) {
+        ImageKind::size(map)
+    }
+
+    fn texels(map: &Image, out: &mut Vec<u8>) {
+        ImageKind::texels(map, out);
     }
 }
 

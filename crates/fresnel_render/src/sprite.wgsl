@@ -1,8 +1,16 @@
 // Draws the sprites: one instance per sprite, each a quad of 4 vertices in a triangle strip.
 //
 // The sprites are drawn twice. The opaque pass draws their opaque pixels, which the depth buffer
-// puts in front of each other (`opaque`). The transparency pass then draws their
-// semi-transparent pixels, back to front, blended over what is behind them (`transparent`).
+// puts in front of each other, into the buffers of the lighting, which the lighting pass then
+// lights (`opaque`, and `lighting.wgsl`). The transparency pass then draws their
+// semi-transparent pixels, back to front, lit as they are drawn by the same PBR model, and
+// blended over what is behind them (`transparent`). The PBR model, `pbr.wgsl`, is put before
+// this source.
+//
+// Each sprite has a normal map and an ORM map, of the size of its image, read at the same place
+// (`material.rs`). A sprite without a normal map is drawn with a map of one texel, which holds
+// the normal of its orientation, and a sprite without an ORM map with a map of one texel of the
+// default values.
 //
 // A sprite draws a region of its image, the whole image by default. The filtering reads the
 // neighbours of each pixel: it is kept inside the region, so that the frames around it in a
@@ -51,7 +59,20 @@ struct VertexOutput {
     @location(2) @interpolate(flat) region: vec4<f32>,
 }
 
-struct FragmentOutput {
+// What the opaque pass writes for each opaque pixel, into the buffers of the lighting.
+struct OpaqueOutput {
+    // The linear colour of the image, then 1: an opaque pixel is drawn here.
+    @location(0) albedo: vec4<f32>,
+    // The normal, in the space of the camera, encoded as in a normal map, then 1.
+    @location(1) normal: vec4<f32>,
+    // The ambient occlusion, the roughness and the metallic, then 1.
+    @location(2) orm: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+
+// What the transparency pass blends for each semi-transparent pixel.
+struct TransparentOutput {
+    // The light of the pixel, then its opacity.
     @location(0) color: vec4<f32>,
     @builtin(frag_depth) depth: f32,
 }
@@ -73,10 +94,17 @@ const DEPTH_MAP_ZERO: f32 = 32768.0;
 const DEPTH_MAP_SAMPLES_PER_TILE: f32 = 2048.0;
 
 @group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<uniform> ambient: Ambient;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 // The depth map of the sprite, of the size of its image, read texel by texel.
 @group(2) @binding(0) var depth_map: texture_2d<u32>;
+// The normal map of the sprite, of the size of its image, filtered as the image.
+@group(3) @binding(0) var normal_map: texture_2d<f32>;
+@group(3) @binding(1) var normal_sampler: sampler;
+// The ORM map of the sprite, of the size of its image, filtered as the image.
+@group(4) @binding(0) var orm_map: texture_2d<f32>;
+@group(4) @binding(1) var orm_sampler: sampler;
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32, instance: Instance) -> VertexOutput {
@@ -131,23 +159,47 @@ fn pixel_depth(in: VertexOutput) -> f32 {
     return buffer_depth(in.depth + depth_map_tiles(in));
 }
 
-// The opaque pass: draws the opaque pixels only.
+// The normal of the pixel at the texture coordinates `uv`, in the space of the camera.
+fn pixel_normal(uv: vec2<f32>) -> vec3<f32> {
+    return decode_normal(textureSample(normal_map, normal_sampler, uv).rgb);
+}
+
+// The ambient occlusion, the roughness and the metallic of the pixel at the texture coordinates
+// `uv`.
+fn pixel_orm(uv: vec2<f32>) -> vec3<f32> {
+    return textureSample(orm_map, orm_sampler, uv).rgb;
+}
+
+// The opaque pass: writes the opaque pixels only, into the buffers of the lighting.
 @fragment
-fn opaque(in: VertexOutput) -> FragmentOutput {
-    let color = textureSample(image, image_sampler, texture_coordinates(in));
+fn opaque(in: VertexOutput) -> OpaqueOutput {
+    let uv = texture_coordinates(in);
+    let color = textureSample(image, image_sampler, uv);
+    // Sampled before the discard: the derivatives of the filtering need every pixel of a quad.
+    let normal = pixel_normal(uv);
+    let orm = pixel_orm(uv);
     if color.a < OPAQUE_ALPHA {
         discard;
     }
-    return FragmentOutput(color, pixel_depth(in));
+    return OpaqueOutput(
+        vec4<f32>(color.rgb, 1.0),
+        vec4<f32>(encode_normal(normal), 1.0),
+        vec4<f32>(orm, 1.0),
+        pixel_depth(in),
+    );
 }
 
 // The transparency pass: draws the semi-transparent pixels only, the opaque ones being drawn
-// already.
+// already, lit as the lighting pass lights the opaque ones.
 @fragment
-fn transparent(in: VertexOutput) -> FragmentOutput {
-    let color = textureSample(image, image_sampler, texture_coordinates(in));
+fn transparent(in: VertexOutput) -> TransparentOutput {
+    let uv = texture_coordinates(in);
+    let color = textureSample(image, image_sampler, uv);
+    let normal = pixel_normal(uv);
+    let orm = pixel_orm(uv);
     if color.a >= OPAQUE_ALPHA || color.a < VISIBLE_ALPHA {
         discard;
     }
-    return FragmentOutput(color, pixel_depth(in));
+    let light = ambient_light(ambient, color.rgb, normal, orm);
+    return TransparentOutput(vec4<f32>(light, color.a), pixel_depth(in));
 }

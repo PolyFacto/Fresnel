@@ -1,26 +1,33 @@
 //! The passes that draw the sprites through the camera into the HDR target: the opaque pass,
-//! with a depth buffer, then the transparency pass, which draws the particles among the
-//! sprites.
+//! with a depth buffer, into the buffers of the lighting, the lighting pass, then the
+//! transparency pass, which draws the particles among the sprites.
 
 use std::collections::HashSet;
 use std::marker::PhantomData;
 
 use bytemuck::Pod;
-use fresnel_assets::{Assets, DepthMap, Handle, Image};
+use fresnel_assets::{Assets, Handle, Image};
 use fresnel_ecs::{Entity, World};
 use fresnel_math::WorldPos;
 use fresnel_spatial::SpatialIndex;
 
 use crate::batch::{
-    Batch, NO_DEPTH_MAP, SpriteBatches, SpriteInstance, SpriteTextures, TransparentBatch,
+    Batch, NO_DEPTH_MAP, NO_NORMAL_MAP_FLAT, NO_NORMAL_MAP_UPRIGHT, NO_ORM_MAP, SpriteBatches,
+    SpriteInstance, SpriteTextures, TransparentBatch, no_normal_map,
 };
 use crate::depth_map::DEPTH_MAP_ZERO;
-use crate::hdr::HDR_FORMAT;
+use crate::hdr::{HDR_FORMAT, before_toe};
+use crate::lighting::{
+    AmbientUniform, LIGHTING_BUFFER_FORMATS, LightingPass, ambient_layout_entry,
+};
+use crate::material::{DEFAULT_ORM, default_normal, normal_map_texel};
 use crate::particle_batch::{GroupShape, MAX_PARTICLES, ParticleBatches, ParticleInstance};
-use crate::textures::{DepthMapKind, GpuTexture, ImageKind, Textures};
+use crate::textures::{
+    DepthMapKind, GpuTexture, ImageKind, NormalMapKind, OrmMapKind, TextureKind, Textures,
+};
 use crate::view::{View, ViewUniform};
 use crate::visible::{ScreenRect, reach};
-use crate::{Blend, Camera, Particles, Region, RenderConfig, Sprite};
+use crate::{AmbientLight, Blend, Camera, Orientation, Particles, Region, RenderConfig, Sprite};
 
 /// The vertices of the quad of a sprite or of a particle, in a triangle strip.
 const QUAD_VERTICES: u32 = 4;
@@ -29,9 +36,18 @@ const QUAD_VERTICES: u32 = 4;
 pub(crate) const INITIAL_INSTANCES: usize = 1024;
 
 /// The source of the shader of the sprites, after the mapping of the depths into the depth
-/// buffer, which it shares with the particles.
-pub(crate) const SPRITE_SHADER: &str =
-    concat!(include_str!("depth.wgsl"), include_str!("sprite.wgsl"));
+/// buffer, which it shares with the particles, and the PBR model, which it shares with the
+/// lighting pass.
+pub(crate) const SPRITE_SHADER: &str = concat!(
+    include_str!("depth.wgsl"),
+    include_str!("pbr.wgsl"),
+    include_str!("sprite.wgsl"),
+);
+
+/// The bind groups of the pipelines of the sprites: the view and the ambient light, the image,
+/// the depth map, the normal map and the ORM map. One more than the 4 the default limits of wgpu
+/// give: the renderer asks for them (see `renderer::device_limits`).
+pub(crate) const SPRITE_BIND_GROUPS: u32 = 5;
 /// The source of the shader of the particles, after the mapping of the depths into the depth
 /// buffer, which it shares with the sprites.
 pub(crate) const PARTICLE_SHADER: &str =
@@ -57,6 +73,9 @@ const PARTICLE_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array!
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// The depth of the pixels no sprite covers: the back of the depth buffer, behind every sprite.
 const DEPTH_BACK: f32 = 0.0;
+/// What the buffers of the lighting hold where no opaque pixel is: an albedo of alpha `0.0`,
+/// which the lighting pass leaves to the background.
+const NO_OPAQUE_PIXEL: wgpu::Color = wgpu::Color::TRANSPARENT;
 
 /// sRGB values up to this one are on the linear segment of the sRGB curve.
 const SRGB_LINEAR_LIMIT: f64 = 0.040_45;
@@ -67,13 +86,15 @@ const SRGB_OFFSET: f64 = 0.055;
 /// The exponent of the power segment of the sRGB curve.
 const SRGB_GAMMA: f64 = 2.4;
 
-/// Draws the sprites of a world through its camera, and its particles among them.
+/// Draws the sprites of a world through its camera, lit by its [`AmbientLight`], and its
+/// particles among them.
 ///
 /// The opaque pass draws the opaque pixels of the sprites, which the depth buffer puts in front
-/// of each other, whatever the order they are drawn in. The transparency pass then draws the
-/// semi-transparent pixels and the groups of particles of the [`Particles`] of the world, sorted
-/// back to front and blended over what is behind them, and hidden by the opaque pixels in front
-/// of them.
+/// of each other, whatever the order they are drawn in, into the buffers of the lighting, which
+/// the lighting pass then lights into the HDR target. The transparency pass then draws the
+/// semi-transparent pixels, lit by the same model, and the groups of particles of the
+/// [`Particles`] of the world, sorted back to front and blended over what is behind them, and
+/// hidden by the opaque pixels in front of them.
 pub(crate) struct SpritePass {
     config: RenderConfig,
     opaque_pipeline: wgpu::RenderPipeline,
@@ -83,7 +104,10 @@ pub(crate) struct SpritePass {
     /// The pipeline of the particles of [`Blend::Additive`].
     additive_particle_pipeline: wgpu::RenderPipeline,
     depth: DepthBuffer,
+    lighting: LightingPass,
     view: ViewUniform,
+    /// The bind group of the view and of the ambient light, for the sprites.
+    sprite_frame: wgpu::BindGroup,
     /// Whether the world of the last [`prepare`](Self::prepare) had a camera, so that the view
     /// was written.
     has_camera: bool,
@@ -91,12 +115,20 @@ pub(crate) struct SpritePass {
     particle_instances: InstanceBuffer<ParticleInstance>,
     images: Textures<ImageKind>,
     depth_maps: Textures<DepthMapKind>,
+    normal_maps: Textures<NormalMapKind>,
+    orm_maps: Textures<OrmMapKind>,
     /// A depth map of one pixel that adds nothing, bound to the sprites without a depth map.
     no_depth_map: GpuTexture,
+    /// A normal map of one pixel facing up the world, bound to the flat sprites without a normal
+    /// map.
+    no_normal_map_flat: GpuTexture,
+    /// A normal map of one pixel facing the camera, bound to the upright sprites without a normal
+    /// map.
+    no_normal_map_upright: GpuTexture,
+    /// An ORM map of one pixel of the default values, bound to the sprites without an ORM map.
+    no_orm_map: GpuTexture,
     batches: SpriteBatches,
     particles: ParticleBatches,
-    /// The background, in the linear colours of the HDR target.
-    clear_color: wgpu::Color,
     /// Whether a world with several cameras was already reported, so that it is logged once.
     warned_cameras: bool,
     /// The images whose sprites or groups of particles drew a region out of them, by the index
@@ -105,9 +137,9 @@ pub(crate) struct SpritePass {
     /// Whether a frame with more than [`MAX_PARTICLES`] particles in view was already reported,
     /// so that it is logged once.
     warned_max_particles: bool,
-    /// The depth maps whose sprites drew an image of another size, by the index of their handle,
-    /// so that each one is logged once.
-    warned_depth_maps: HashSet<u32>,
+    /// The maps whose sprites drew an image of another size, by the label of their kind and the
+    /// index of their handle, so that each one is logged once.
+    warned_maps: HashSet<(&'static str, u32)>,
     /// The images whose sprites reached further than the reach of the configuration, by the
     /// index of their handle, so that each one is logged once.
     warned_reaches: HashSet<u32>,
@@ -134,13 +166,42 @@ impl SpritePass {
         );
         let images = Textures::new(device);
         let depth_maps = Textures::new(device);
-        let no_depth_map = depth_maps.create(device, queue, (1, 1), &DEPTH_MAP_ZERO.to_le_bytes());
+        let normal_maps = Textures::new(device);
+        let orm_maps = Textures::new(device);
+        let one_texel = (1, 1);
+        let no_depth_map =
+            depth_maps.create(device, queue, one_texel, &DEPTH_MAP_ZERO.to_le_bytes());
+        let [no_normal_map_flat, no_normal_map_upright] = [Orientation::Flat, Orientation::Upright]
+            .map(|orientation| {
+                let normal = default_normal(&config.projection, orientation);
+                normal_maps.create(device, queue, one_texel, &normal_map_texel(normal))
+            });
+        let no_orm_map = orm_maps.create(device, queue, one_texel, &DEFAULT_ORM);
+        let [red, green, blue] = before_toe(config.clear_color.map(srgb_to_linear));
+        let lighting = LightingPass::new(
+            device,
+            wgpu::Color {
+                r: red,
+                g: green,
+                b: blue,
+                a: 1.0,
+            },
+        );
         let view = ViewUniform::new(device);
+        let (sprite_frame_layout, sprite_frame) = sprite_frame(device, &view, &lighting);
+        let sprite_layouts = [
+            &sprite_frame_layout,
+            images.layout(),
+            depth_maps.layout(),
+            normal_maps.layout(),
+            orm_maps.layout(),
+        ];
+        debug_assert_eq!(sprite_layouts.len(), SPRITE_BIND_GROUPS as usize);
         let sprites = Pipelines::new(
             device,
             "sprites",
             SPRITE_SHADER,
-            &[view.layout(), images.layout(), depth_maps.layout()],
+            &sprite_layouts,
             &SPRITE_ATTRIBUTES,
             size_of::<SpriteInstance>(),
         );
@@ -152,49 +213,53 @@ impl SpritePass {
             &PARTICLE_ATTRIBUTES,
             size_of::<ParticleInstance>(),
         );
-        let [red, green, blue] = config.clear_color.map(srgb_to_linear);
         Self {
             config,
             opaque_pipeline: sprites.create(device, &OPAQUE),
             transparent_pipeline: sprites.create(device, &TRANSPARENT),
             alpha_particle_pipeline: particles.create(device, &ALPHA_PARTICLES),
             additive_particle_pipeline: particles.create(device, &ADDITIVE_PARTICLES),
-            depth: DepthBuffer::new(device, (1, 1)),
+            depth: DepthBuffer::new(device, one_texel),
+            lighting,
             view,
+            sprite_frame,
             has_camera: false,
             sprite_instances: InstanceBuffer::new(device, "sprite instances"),
             particle_instances: InstanceBuffer::new(device, "particle instances"),
             images,
             depth_maps,
+            normal_maps,
+            orm_maps,
             no_depth_map,
+            no_normal_map_flat,
+            no_normal_map_upright,
+            no_orm_map,
             batches: SpriteBatches::default(),
             particles: ParticleBatches::default(),
-            clear_color: wgpu::Color {
-                r: red,
-                g: green,
-                b: blue,
-                a: 1.0,
-            },
             warned_cameras: false,
             warned_regions: HashSet::new(),
             warned_max_particles: false,
-            warned_depth_maps: HashSet::new(),
+            warned_maps: HashSet::new(),
             warned_reaches: HashSet::new(),
         }
     }
 
-    /// Forgets the textures of the images and of the depth maps that the last update of `assets`
+    /// Forgets the textures of the images and of the maps that the last update of `assets`
     /// reloaded, so that the next [`prepare`](Self::prepare) uploads their new version.
     ///
     /// Called every frame, drawn or not: the next update of the assets forgets the reloads.
     pub(crate) fn forget_reloaded(&mut self, assets: &Assets) {
         self.images.forget_reloaded(assets);
         self.depth_maps.forget_reloaded(assets);
+        self.normal_maps.forget_reloaded(assets);
+        self.orm_maps.forget_reloaded(assets);
     }
 
-    /// Reads the camera, the sprites in view and the particles of `world`, uploads the images and
-    /// the depth maps not uploaded yet, and writes the buffers of the frame, for a target of
-    /// `target_size` pixels.
+    /// Reads the camera, the ambient light, the sprites in view and the particles of `world`,
+    /// uploads the images and the maps not uploaded yet, and writes the buffers of the frame, for
+    /// a target of `target_size` pixels.
+    ///
+    /// A world without an [`AmbientLight`] is lit by its default.
     ///
     /// When `world` holds a [`SpatialIndex`], the sprites are those of the entities it finds near
     /// the screen; otherwise, every sprite of `world` is looked at. Either way, only the sprites
@@ -210,6 +275,15 @@ impl SpritePass {
     ) {
         fresnel_profile::zone!("prepare sprites");
         self.depth.fit(device, target_size);
+        self.lighting.fit(device, target_size);
+        let ambient = world
+            .resource::<AmbientLight>()
+            .copied()
+            .unwrap_or_default();
+        self.lighting.write(
+            queue,
+            &AmbientUniform::new(&ambient, &self.config.projection),
+        );
         self.batches.clear();
         self.particles.clear();
         let camera = self.camera(world);
@@ -295,8 +369,8 @@ impl SpritePass {
         }
     }
 
-    /// Adds `sprite`, of `entity`, to the frame if its image and its depth map are loaded, and
-    /// it covers part of the screen.
+    /// Adds `sprite`, of `entity`, to the frame if its image and its maps are loaded, and it
+    /// covers part of the screen.
     fn add(&mut self, frame: &Frame<'_>, entity: Entity, sprite: &Sprite) {
         let Some(image) =
             self.images
@@ -305,23 +379,6 @@ impl SpritePass {
             return;
         };
         let image_size = image.size;
-        let depth_map = match sprite.depth_map {
-            None => NO_DEPTH_MAP,
-            Some(handle) => {
-                let Some(map) =
-                    self.depth_maps
-                        .get_or_upload(frame.device, frame.queue, frame.assets, handle)
-                else {
-                    return;
-                };
-                if map.size != image_size {
-                    let map_size = map.size;
-                    self.report_depth_map(frame.assets, sprite.image, handle, map_size);
-                    return;
-                }
-                handle.index()
-            }
-        };
         let projection = &self.config.projection;
         let Some((depth, instance)) = sprite.layout(projection, frame.camera, image_size) else {
             report_region(
@@ -333,9 +390,42 @@ impl SpritePass {
             );
             return;
         };
+        // Most of the sprites looked at are out of the screen: their maps are not looked at.
         if !frame.shown.overlaps(&instance) {
             return;
         }
+        let image = (sprite.image, image_size);
+        let warned = &mut self.warned_maps;
+        let Some(depth_map) = map_index(
+            &mut self.depth_maps,
+            warned,
+            frame,
+            image,
+            sprite.depth_map,
+            NO_DEPTH_MAP,
+        ) else {
+            return;
+        };
+        let Some(normal_map) = map_index(
+            &mut self.normal_maps,
+            warned,
+            frame,
+            image,
+            sprite.normal_map,
+            no_normal_map(sprite.orientation),
+        ) else {
+            return;
+        };
+        let Some(orm_map) = map_index(
+            &mut self.orm_maps,
+            warned,
+            frame,
+            image,
+            sprite.orm_map,
+            NO_ORM_MAP,
+        ) else {
+            return;
+        };
         let sprite_reach = reach(projection, sprite.placement.position(), &instance);
         if sprite_reach > self.config.sprite_reach {
             self.report_reach(frame.assets, sprite, sprite_reach);
@@ -343,6 +433,8 @@ impl SpritePass {
         let textures = SpriteTextures {
             image: sprite.image.index(),
             depth_map,
+            normal_map,
+            orm_map,
         };
         self.batches
             .push(depth, sprite.orientation, textures, entity, instance);
@@ -375,18 +467,25 @@ impl SpritePass {
 
     /// Records the drawing of the sprites and the particles prepared by
     /// [`prepare`](Self::prepare) into `target`, an HDR target, over the background: the opaque
-    /// pass, then the transparency pass.
+    /// pass, the lighting pass, then the transparency pass.
     pub(crate) fn encode(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
         fresnel_profile::zone!("encode sprites");
-        // The opaque pass clears the target and the depth buffer, even without a sprite.
+        self.encode_opaque(encoder);
+        self.encode_lighting(encoder, target);
+        self.encode_transparent(encoder, target);
+    }
+
+    /// Records the opaque pass, which draws the opaque pixels into the buffers of the lighting
+    /// and the depth buffer, both cleared first, even without a sprite.
+    pub(crate) fn encode_opaque(&self, encoder: &mut wgpu::CommandEncoder) {
+        let clear = wgpu::Operations {
+            load: wgpu::LoadOp::Clear(NO_OPAQUE_PIXEL),
+            store: wgpu::StoreOp::Store,
+        };
         let mut pass = begin_pass(
             encoder,
             OPAQUE.label,
-            target,
-            wgpu::Operations {
-                load: wgpu::LoadOp::Clear(self.clear_color),
-                store: wgpu::StoreOp::Store,
-            },
+            &self.lighting.targets().map(|view| (view, clear)),
             &self.depth.view,
             wgpu::Operations {
                 load: wgpu::LoadOp::Clear(DEPTH_BACK),
@@ -399,19 +498,36 @@ impl SpritePass {
                 self.draw_sprites(&mut pass, batch);
             }
         }
-        drop(pass);
+    }
 
+    /// Records the lighting pass, which lights the opaque pixels into `target`, an HDR target,
+    /// over the background.
+    pub(crate) fn encode_lighting(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+    ) {
+        self.lighting.encode(encoder, target);
+    }
+
+    /// Records the transparency pass, which draws the semi-transparent pixels and the particles
+    /// into `target`, an HDR target, if there are any.
+    pub(crate) fn encode_transparent(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+    ) {
         if self.batches.transparent().is_empty() {
             return;
         }
+        let load = wgpu::Operations {
+            load: wgpu::LoadOp::Load,
+            store: wgpu::StoreOp::Store,
+        };
         let mut pass = begin_pass(
             encoder,
             TRANSPARENT.label,
-            target,
-            wgpu::Operations {
-                load: wgpu::LoadOp::Load,
-                store: wgpu::StoreOp::Store,
-            },
+            &[(target, load)],
             &self.depth.view,
             // Read only: the depth buffer is not needed once the frame is drawn.
             wgpu::Operations {
@@ -442,7 +558,7 @@ impl SpritePass {
                             Blend::Alpha => &self.alpha_particle_pipeline,
                             Blend::Additive => &self.additive_particle_pipeline,
                         };
-                        self.use_pipeline(&mut pass, pipeline, &self.particle_instances);
+                        self.use_view(&mut pass, pipeline, &self.particle_instances);
                         in_use = Some(particles);
                     }
                     // Every batch was made from uploaded images, in `prepare`.
@@ -456,8 +572,22 @@ impl SpritePass {
         }
     }
 
-    /// Sets `pipeline` on `pass`, with the view and the instances of `instances`.
+    /// Sets `pipeline`, a pipeline of the sprites, on `pass`, with the view, the ambient light
+    /// and the instances of `instances`.
     fn use_pipeline<T: Pod>(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
+        instances: &InstanceBuffer<T>,
+    ) {
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &self.sprite_frame, &[]);
+        pass.set_vertex_buffer(0, instances.buffer().slice(..));
+    }
+
+    /// Sets `pipeline`, a pipeline of the particles, on `pass`, with the view and the instances
+    /// of `instances`.
+    fn use_view<T: Pod>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipeline: &wgpu::RenderPipeline,
@@ -470,40 +600,36 @@ impl SpritePass {
 
     /// Records the draw call of the sprites of `batch` into `pass`, whose pipeline draws sprites.
     fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch) {
+        let textures = batch.textures;
         // Every batch was made from uploaded textures, in `prepare`.
-        let Some(image) = self.images.get(batch.textures.image) else {
+        let Some(image) = self.images.get(textures.image) else {
             return;
         };
-        let depth_map = if batch.textures.depth_map == NO_DEPTH_MAP {
-            &self.no_depth_map
-        } else {
-            let Some(map) = self.depth_maps.get(batch.textures.depth_map) else {
-                return;
-            };
-            map
+        let depth_map = match textures.depth_map {
+            NO_DEPTH_MAP => Some(&self.no_depth_map),
+            index => self.depth_maps.get(index),
         };
-        pass.set_bind_group(1, &image.bind_group, &[]);
-        pass.set_bind_group(2, &depth_map.bind_group, &[]);
-        pass.draw(0..QUAD_VERTICES, batch.instances.clone());
-    }
-
-    /// Logs that a sprite of `image` has the depth map `map`, of `width` by `height` pixels, which
-    /// is not the size of the image, once per depth map.
-    fn report_depth_map(
-        &mut self,
-        assets: &Assets,
-        image: Handle<Image>,
-        map: Handle<DepthMap>,
-        (width, height): (u32, u32),
-    ) {
-        if self.warned_depth_maps.insert(map.index()) {
-            fresnel_log::error!(
-                "a sprite of {} has the depth map {}, of {width}×{height} pixels, which is not \
-                 the size of the image: it is not drawn",
-                assets.path(image).display(),
-                assets.path(map).display(),
-            );
+        let normal_map = match textures.normal_map {
+            NO_NORMAL_MAP_FLAT => Some(&self.no_normal_map_flat),
+            NO_NORMAL_MAP_UPRIGHT => Some(&self.no_normal_map_upright),
+            index => self.normal_maps.get(index),
+        };
+        let orm_map = match textures.orm_map {
+            NO_ORM_MAP => Some(&self.no_orm_map),
+            index => self.orm_maps.get(index),
+        };
+        let (Some(depth_map), Some(normal_map), Some(orm_map)) = (depth_map, normal_map, orm_map)
+        else {
+            return;
+        };
+        for (index, texture) in [image, depth_map, normal_map, orm_map]
+            .into_iter()
+            .enumerate()
+        {
+            let group = u32::try_from(index + 1).expect("a sprite has 4 textures");
+            pass.set_bind_group(group, &texture.bind_group, &[]);
         }
+        pass.draw(0..QUAD_VERTICES, batch.instances.clone());
     }
 
     /// Logs that a sprite of `sprite.image` reaches `sprite_reach` reference pixels from the
@@ -557,6 +683,68 @@ fn report_region(
     }
 }
 
+/// The bind group that gives the sprites the view, `view`, and the ambient light of `lighting`,
+/// and its layout.
+fn sprite_frame(
+    device: &wgpu::Device,
+    view: &ViewUniform,
+    lighting: &LightingPass,
+) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("sprite frame"),
+        entries: &[ViewUniform::layout_entry(0), ambient_layout_entry(1)],
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("sprite frame"),
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: view.buffer().as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: lighting.ambient().as_entire_binding(),
+            },
+        ],
+    });
+    (layout, bind_group)
+}
+
+/// The index the batches give to `map`, the map of a sprite of `image`, of `image_size` pixels,
+/// once it is uploaded to `maps`, or `none` for a sprite without a map.
+///
+/// Returns `None`, and the sprite is not drawn, while the map is loading, if it failed to load,
+/// if it is too large for the GPU, or if it is not the size of the image, which is logged once
+/// per map: `warned` holds the kinds and the indices of the handles of the maps already logged.
+fn map_index<K: TextureKind>(
+    maps: &mut Textures<K>,
+    warned: &mut HashSet<(&'static str, u32)>,
+    frame: &Frame<'_>,
+    (image, image_size): (Handle<Image>, (u32, u32)),
+    map: Option<Handle<K::Asset>>,
+    none: u32,
+) -> Option<u32> {
+    let Some(handle) = map else {
+        return Some(none);
+    };
+    let texture = maps.get_or_upload(frame.device, frame.queue, frame.assets, handle)?;
+    if texture.size != image_size {
+        let (width, height) = texture.size;
+        if warned.insert((K::LABEL, handle.index())) {
+            fresnel_log::error!(
+                "a sprite of {} has the {} {}, of {width}×{height} pixels, which is not the size \
+                 of the image: it is not drawn",
+                frame.assets.path(image).display(),
+                K::LABEL,
+                frame.assets.path(handle).display(),
+            );
+        }
+        return None;
+    }
+    Some(handle.index())
+}
+
 /// What differs between the pipelines of the sprites in each pass, and of the particles of each
 /// blending.
 struct PassSettings {
@@ -564,16 +752,20 @@ struct PassSettings {
     label: &'static str,
     /// The entry point of the fragment shader, which keeps the pixels the pass draws.
     fragment: &'static str,
-    /// How the pixels drawn are blended over the target.
+    /// The formats of the targets the pixels are drawn into.
+    targets: &'static [wgpu::TextureFormat],
+    /// How the pixels drawn are blended over the targets.
     blend: Option<wgpu::BlendState>,
     /// Whether the pixels drawn write their depth.
     depth_write: bool,
 }
 
-/// The opaque pass: its pixels replace those behind them, and write their depth.
+/// The opaque pass: its pixels replace those behind them in the buffers of the lighting, and
+/// write their depth.
 const OPAQUE: PassSettings = PassSettings {
     label: "opaque sprites",
     fragment: "opaque",
+    targets: &LIGHTING_BUFFER_FORMATS,
     blend: None,
     depth_write: true,
 };
@@ -583,6 +775,7 @@ const OPAQUE: PassSettings = PassSettings {
 const TRANSPARENT: PassSettings = PassSettings {
     label: "transparent sprites",
     fragment: "transparent",
+    targets: &[HDR_FORMAT],
     // The images are not premultiplied.
     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
     depth_write: false,
@@ -593,6 +786,7 @@ const TRANSPARENT: PassSettings = PassSettings {
 const ALPHA_PARTICLES: PassSettings = PassSettings {
     label: "alpha particles",
     fragment: "fragment",
+    targets: TRANSPARENT.targets,
     blend: TRANSPARENT.blend,
     depth_write: false,
 };
@@ -602,6 +796,7 @@ const ALPHA_PARTICLES: PassSettings = PassSettings {
 const ADDITIVE_PARTICLES: PassSettings = PassSettings {
     label: "additive particles",
     fragment: "fragment",
+    targets: TRANSPARENT.targets,
     blend: Some(wgpu::BlendState {
         color: wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::SrcAlpha,
@@ -657,8 +852,19 @@ impl<'a> Pipelines<'a> {
         }
     }
 
-    /// Creates the pipeline of `settings`, drawing into HDR targets, with the depth buffer.
+    /// Creates the pipeline of `settings`, with the depth buffer.
     fn create(&self, device: &wgpu::Device, settings: &PassSettings) -> wgpu::RenderPipeline {
+        let targets: Vec<_> = settings
+            .targets
+            .iter()
+            .map(|&format| {
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend: settings.blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })
+            })
+            .collect();
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(settings.label),
             layout: Some(&self.layout),
@@ -691,11 +897,7 @@ impl<'a> Pipelines<'a> {
                 module: &self.shader,
                 entry_point: Some(settings.fragment),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: settings.blend,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &targets,
             }),
             multiview_mask: None,
             cache: None,
@@ -703,23 +905,26 @@ impl<'a> Pipelines<'a> {
     }
 }
 
-/// Begins a pass of the sprites into `target` and the depth buffer `depth`.
-fn begin_pass<'encoder>(
+/// Begins a pass of the sprites into `targets`, each with its operations, and the depth buffer
+/// `depth`.
+fn begin_pass<'encoder, const TARGETS: usize>(
     encoder: &'encoder mut wgpu::CommandEncoder,
     label: &str,
-    target: &wgpu::TextureView,
-    target_ops: wgpu::Operations<wgpu::Color>,
+    targets: &[(&wgpu::TextureView, wgpu::Operations<wgpu::Color>); TARGETS],
     depth: &wgpu::TextureView,
     depth_ops: wgpu::Operations<f32>,
 ) -> wgpu::RenderPass<'encoder> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some(label),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: target,
+    let color_attachments = targets.map(|(view, ops)| {
+        Some(wgpu::RenderPassColorAttachment {
+            view,
             depth_slice: None,
             resolve_target: None,
-            ops: target_ops,
-        })],
+            ops,
+        })
+    });
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &color_attachments,
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: depth,
             depth_ops: Some(depth_ops),
