@@ -136,7 +136,8 @@ impl<'window> Renderer<'window> {
     ///
     /// The sprites and the background are drawn in HDR, then tonemapped to the screen: the
     /// colours whose brightest channel is at most 226, in sRGB, are shown as they are, and the
-    /// brighter ones are compressed, keeping their hue.
+    /// brighter ones are compressed, keeping their hue. When `world` holds a
+    /// [`PostProcess`](crate::PostProcess), the effects it turns on run around the tonemapping.
     ///
     /// The lines are drawn over the sprites, after the tonemapping, in their order, without
     /// depth (see [`Line`]): they keep their own colours. A line with an end that is not finite

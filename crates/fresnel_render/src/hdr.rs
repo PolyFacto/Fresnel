@@ -1,11 +1,21 @@
 //! The HDR target the sprites are drawn into, and the tonemapping that brings it back to the
-//! range of the screen.
+//! range of the screen, with the post-processing effects around it.
 //!
 //! The target holds linear colours in half floats, which keep the values above `1.0` that the
 //! lights add up to. The tonemapping is the Khronos PBR Neutral tonemapper, made to show the
 //! colours of the textures as they are: its toe removes the `0.04` of reflection that the PBR
 //! lighting adds to every surface, the colours whose brightest channel is then below `0.76` are
 //! kept, and the brighter ones are compressed towards `1.0`, keeping their hue.
+//!
+//! The same pass applies the effects of the [`PostProcess`] of the frame that are turned on: the
+//! exposure, the bloom drawn before it (`bloom.rs`) and the colour grading before the tonemapping,
+//! the vignette after it. Each one is skipped by a branch on its flag, the same for every pixel.
+
+use wgpu::util::DeviceExt;
+
+use crate::PostProcess;
+use crate::bloom::{BloomPass, fullscreen_pipeline, post_layout_entry};
+use crate::post::{PostUniform, flags};
 
 /// The format of the HDR target: linear colours in half floats, which every GPU draws, blends
 /// and samples.
@@ -20,35 +30,70 @@ pub(crate) const TRIANGLE_VERTICES: u32 = 3;
 /// The label of the pass of the tonemapping and of its pipeline.
 const LABEL: &str = "tonemap";
 
-/// The source of the shader of the tonemapping, after the vertex shader that covers the output.
+/// The source of the shader of the tonemapping, after the settings of the post-processing and the
+/// vertex shaders that cover the output.
 pub(crate) const TONEMAP_SHADER: &str = concat!(
+    include_str!("post.wgsl"),
     include_str!("fullscreen.wgsl"),
     include_str!("tonemap.wgsl")
 );
 
-/// Tonemaps the HDR target, which the passes before it draw into, to the output.
+/// Tonemaps the HDR target, which the passes before it draw into, to the output, with the
+/// post-processing effects of the frame.
 pub(crate) struct TonemapPass {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    sampler: wgpu::Sampler,
+    /// The uniform buffer of the settings of the post-processing, which the bloom reads too.
+    post: wgpu::Buffer,
+    /// The settings of the frame, as written into `post`.
+    uniform: PostUniform,
+    /// The scatter of the bloom of the frame.
+    scatter: f64,
+    bloom: BloomPass,
+    /// A texture of one black pixel, bound in place of the bloom until it is first turned on.
+    no_bloom: wgpu::TextureView,
     source: HdrTarget,
+    /// The bind group of the HDR target, the settings and the bloom.
+    bind_group: wgpu::BindGroup,
 }
 
 impl TonemapPass {
-    /// The tonemapping into outputs of `output_format`, which should be an sRGB format.
+    /// The tonemapping into outputs of `output_format`, which should be an sRGB format, with
+    /// every effect turned off.
     pub(crate) fn new(device: &wgpu::Device, output_format: wgpu::TextureFormat) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(LABEL),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    // Read one texel per pixel, without filtering.
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        // Read one texel per pixel, without filtering.
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                post_layout_entry(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(LABEL),
@@ -59,43 +104,89 @@ impl TonemapPass {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(LABEL),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
+        let pipeline = fullscreen_pipeline(
+            device,
+            &pipeline_layout,
+            &shader,
+            "fragment",
+            wgpu::ColorTargetState {
+                format: output_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: output_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
+        );
+        // Linear between the texels, clamped to the edges of the textures.
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some(LABEL),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..wgpu::SamplerDescriptor::default()
         });
-        let source = HdrTarget::new(device, &layout, (1, 1));
+        let uniform = PostUniform::new(&PostProcess::default());
+        let post = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("post-processing"),
+            contents: bytemuck::bytes_of(&uniform),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        // Zeroed: black.
+        let no_bloom = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no bloom"),
+                size: wgpu::Extent3d::default(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let source = HdrTarget::new(device, (1, 1));
+        let bloom = BloomPass::new(device, sampler.clone());
+        let bind_group = bind_group(device, &layout, &source.view, &post, &no_bloom, &sampler);
         Self {
             layout,
             pipeline,
+            sampler,
+            post,
+            uniform,
+            scatter: 0.0,
+            bloom,
+            no_bloom,
             source,
+            bind_group,
         }
     }
 
     /// Creates the HDR target again if the output is no longer `size` pixels.
     pub(crate) fn fit(&mut self, device: &wgpu::Device, size: (u32, u32)) {
         if size != self.source.size {
-            self.source = HdrTarget::new(device, &self.layout, size);
+            self.source = HdrTarget::new(device, size);
+            self.bind(device);
+        }
+    }
+
+    /// Writes the settings of `post` for the next frames, and creates the textures of the bloom
+    /// the first time it is turned on, or again for a new size of the HDR target.
+    pub(crate) fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        post: &PostProcess,
+    ) {
+        let uniform = PostUniform::new(post);
+        if uniform != self.uniform {
+            queue.write_buffer(&self.post, 0, bytemuck::bytes_of(&uniform));
+            self.uniform = uniform;
+        }
+        self.scatter = post.bloom.scatter();
+        if self.bloom_is_on()
+            && self
+                .bloom
+                .fit(device, &self.source.view, &self.post, self.source.size)
+        {
+            self.bind(device);
         }
     }
 
@@ -104,8 +195,33 @@ impl TonemapPass {
         &self.source.view
     }
 
-    /// Records the tonemapping of the HDR target into `output`, which it covers whole.
+    /// The bloom, for the tests.
+    #[cfg(test)]
+    pub(crate) fn bloom(&self) -> &BloomPass {
+        &self.bloom
+    }
+
+    /// Records the bloom of the HDR target, if it is turned on, then the tonemapping of the HDR
+    /// target, with the effects turned on, into `output`, which it covers whole.
     pub(crate) fn encode(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
+        self.encode_bloom(encoder);
+        self.encode_tonemap(encoder, output);
+    }
+
+    /// Records the bloom of the HDR target, if it is turned on.
+    pub(crate) fn encode_bloom(&self, encoder: &mut wgpu::CommandEncoder) {
+        if self.bloom_is_on() {
+            self.bloom.encode(encoder, self.scatter);
+        }
+    }
+
+    /// Records the tonemapping of the HDR target, with the effects turned on, into `output`,
+    /// which it covers whole, after the bloom.
+    pub(crate) fn encode_tonemap(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+    ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(LABEL),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -121,8 +237,25 @@ impl TonemapPass {
             ..wgpu::RenderPassDescriptor::default()
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.source.bind_group, &[]);
+        pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..TRIANGLE_VERTICES, 0..1);
+    }
+
+    /// Whether the bloom of the frame is turned on.
+    fn bloom_is_on(&self) -> bool {
+        self.uniform.flags() & flags::BLOOM != 0
+    }
+
+    /// Creates the bind group again, for a new HDR target or new textures of the bloom.
+    fn bind(&mut self, device: &wgpu::Device) {
+        self.bind_group = bind_group(
+            device,
+            &self.layout,
+            &self.source.view,
+            &self.post,
+            self.bloom.result().unwrap_or(&self.no_bloom),
+            &self.sampler,
+        );
     }
 }
 
@@ -143,21 +276,50 @@ pub(crate) fn before_toe(color: [f64; 3]) -> [f64; 3] {
     color.map(|channel| channel + offset)
 }
 
-/// The HDR target, as large as the output, and the bind group that gives it to the tonemapping.
+/// The bind group of the tonemapping: the HDR target `scene`, the settings `post`, the texture
+/// of the `bloom` and the `sampler` it is read through.
+fn bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    scene: &wgpu::TextureView,
+    post: &wgpu::Buffer,
+    bloom: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(LABEL),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(scene),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: post.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(bloom),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+/// The HDR target, as large as the output.
 struct HdrTarget {
     /// Its size, in pixels.
     size: (u32, u32),
     view: wgpu::TextureView,
-    bind_group: wgpu::BindGroup,
 }
 
 impl HdrTarget {
-    /// An HDR target of `size` pixels, read through bind groups of `layout`.
-    fn new(
-        device: &wgpu::Device,
-        layout: &wgpu::BindGroupLayout,
-        (width, height): (u32, u32),
-    ) -> Self {
+    /// An HDR target of `size` pixels.
+    fn new(device: &wgpu::Device, (width, height): (u32, u32)) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("hdr target"),
             size: wgpu::Extent3d {
@@ -173,19 +335,9 @@ impl HdrTarget {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("hdr target"),
-            layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            }],
-        });
         Self {
             size: (width, height),
-            view,
-            bind_group,
+            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
         }
     }
 }

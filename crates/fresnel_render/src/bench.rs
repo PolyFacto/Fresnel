@@ -1,6 +1,6 @@
 //! Measures the preparation of the sprites of a large level, through the spatial index and by a
 //! scan of every sprite, and the preparation of many particles, on the software adapter of the
-//! system, and the time the GPU spends on each pass of a frame.
+//! system, and the time the GPU spends on each pass of a frame, with each post-processing effect.
 //!
 //! The passes and the device of the tests are internal to the crate, which the benchmarks of
 //! `cargo bench` cannot reach: the measures are tests, ignored unless asked for. Run each one on
@@ -27,7 +27,8 @@ use crate::pass::SpritePass;
 use crate::test_support::{Gpu, TestAssets, index_positions};
 use crate::view::size_to_vec2;
 use crate::{
-    Blend, Camera, Orientation, Particle, ParticleGroup, Particles, Placement, RenderConfig, Sprite,
+    Blend, Bloom, Camera, ColorGrading, Exposure, Orientation, Particle, ParticleGroup, Particles,
+    Placement, PostProcess, RenderConfig, Sprite, Vignette,
 };
 
 /// The sides of the square levels measured, in tiles: 10,000, 100,000 and 1,000,000 tiles.
@@ -234,11 +235,11 @@ const FRAME_PARTICLE_COUNTS: [u32; 2] = [10_000, 100_000];
 const FRAMES_MEASURED: usize = 300;
 
 /// The timestamps of one frame: before the opaque pass, then after it, after the lighting, after
-/// the transparency pass and after the tonemapping.
-const TIMESTAMPS: u32 = 5;
+/// the transparency pass, after the bloom and after the tonemapping.
+const TIMESTAMPS: u32 = 6;
 
 /// The passes of a frame measured, between its timestamps: the opaque pass, the lighting, the
-/// transparency pass and the tonemapping.
+/// transparency pass, the bloom and the tonemapping, with the other effects.
 const PASSES: usize = TIMESTAMPS as usize - 1;
 
 /// Bytes of one timestamp.
@@ -298,19 +299,21 @@ impl Timestamps {
     }
 
     /// The median GPU time of each pass of `world`, drawn by `sprites` and `tonemap` into an
-    /// output of `width` by `height` pixels, in microseconds: the opaque pass, the lighting, the
-    /// transparency pass and the tonemapping.
+    /// output of `width` by `height` pixels, with the effects of `post`, in microseconds: the
+    /// opaque pass, the lighting, the transparency pass, the bloom and the tonemapping.
     fn frame_times(
         &self,
         gpu: &Gpu,
         assets: &Assets,
         (sprites, tonemap): (&mut SpritePass, &mut TonemapPass),
         world: &mut World,
+        post: &PostProcess,
         (width, height): (u32, u32),
     ) -> [f64; PASSES] {
         let (device, queue) = (gpu.device(), gpu.queue());
         gpu.prepare(sprites, world, assets, (width, height));
         tonemap.fit(device, (width, height));
+        tonemap.prepare(device, queue, post);
         let output = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("measured output"),
             size: wgpu::Extent3d {
@@ -339,8 +342,10 @@ impl Timestamps {
             encoder.write_timestamp(&self.queries, 2);
             sprites.encode_transparent(&mut encoder, tonemap.source());
             encoder.write_timestamp(&self.queries, 3);
-            tonemap.encode(&mut encoder, &output);
+            tonemap.encode_bloom(&mut encoder);
             encoder.write_timestamp(&self.queries, 4);
+            tonemap.encode_tonemap(&mut encoder, &output);
+            encoder.write_timestamp(&self.queries, 5);
             encoder.resolve_query_set(&self.queries, 0..TIMESTAMPS, &self.resolved, 0);
             encoder.copy_buffer_to_buffer(
                 &self.resolved,
@@ -367,6 +372,48 @@ impl Timestamps {
     }
 }
 
+/// The post-processing of the frames measured: none, each effect alone, then all of them.
+fn post_processes() -> [(&'static str, PostProcess); 6] {
+    let exposure = Exposure { ev: 0.5 };
+    let bloom = Bloom {
+        intensity: 0.5,
+        ..Bloom::default()
+    };
+    let color_grading = ColorGrading {
+        temperature: 0.2,
+        contrast: 0.1,
+        saturation: 0.1,
+        ..ColorGrading::default()
+    };
+    let vignette = Vignette {
+        intensity: 0.3,
+        ..Vignette::default()
+    };
+    let none = PostProcess::default();
+    [
+        ("no effect", none),
+        ("exposure", PostProcess { exposure, ..none }),
+        ("bloom", PostProcess { bloom, ..none }),
+        (
+            "colour grading",
+            PostProcess {
+                color_grading,
+                ..none
+            },
+        ),
+        ("vignette", PostProcess { vignette, ..none }),
+        (
+            "every effect",
+            PostProcess {
+                exposure,
+                bloom,
+                color_grading,
+                vignette,
+            },
+        ),
+    ]
+}
+
 #[test]
 #[ignore = "a measure on the GPU: run it in release, as the documentation of the module says"]
 fn draw_a_frame_on_the_gpu() {
@@ -383,31 +430,35 @@ fn draw_a_frame_on_the_gpu() {
     index_positions(&mut world);
 
     for size in SCREENS {
-        let [opaque, lighting, _, tonemapping] = timestamps.frame_times(
-            &gpu,
-            &assets.assets,
-            (&mut sprites, &mut tonemap),
-            &mut world,
-            size,
-        );
-        println!(
-            "{}×{}, {} sprites: opaque {opaque:.1} µs, lighting {lighting:.1} µs, sprites lit \
-             {:.1} µs, tonemapping {tonemapping:.1} µs",
-            size.0,
-            size.1,
-            sprites.instances().len(),
-            opaque + lighting,
-        );
+        for (name, post) in post_processes() {
+            let [opaque, lighting, _, bloom, tonemapping] = timestamps.frame_times(
+                &gpu,
+                &assets.assets,
+                (&mut sprites, &mut tonemap),
+                &mut world,
+                &post,
+                size,
+            );
+            println!(
+                "{}×{}, {} sprites, {name}: opaque {opaque:.1} µs, lighting {lighting:.1} µs, \
+                 sprites lit {:.1} µs, bloom {bloom:.1} µs, tonemapping {tonemapping:.1} µs",
+                size.0,
+                size.1,
+                sprites.instances().len(),
+                opaque + lighting,
+            );
+        }
     }
 
     let camera = Placement::grid(FRAME_LEVEL_SIDE / 2, FRAME_LEVEL_SIDE / 2, 0).position();
     for count in FRAME_PARTICLE_COUNTS {
         insert_particles(&mut world, count, particle, camera, Vec2::ZERO);
-        let [opaque, lighting, transparency, _] = timestamps.frame_times(
+        let [opaque, lighting, transparency, _, _] = timestamps.frame_times(
             &gpu,
             &assets.assets,
             (&mut sprites, &mut tonemap),
             &mut world,
+            &PostProcess::default(),
             TARGET_SIZE,
         );
         println!(
