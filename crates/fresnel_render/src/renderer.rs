@@ -4,8 +4,7 @@ use fresnel_assets::Assets;
 use fresnel_ecs::World;
 use fresnel_platform::Window;
 
-use crate::lines::LinePass;
-use crate::pass::SpritePass;
+use crate::frame::FramePasses;
 use crate::{Line, RenderConfig, RenderError, raw};
 
 /// How many frames the CPU may prepare ahead of the GPU: the usual trade between a steady frame
@@ -25,8 +24,7 @@ pub struct Renderer<'window> {
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface_config: wgpu::SurfaceConfiguration,
-    sprites: SpritePass,
-    lines: LinePass,
+    passes: FramePasses,
     /// Whether the surface could not be created again after it was lost, so that it is logged
     /// once.
     surface_lost_logged: bool,
@@ -84,8 +82,8 @@ impl<'window> Renderer<'window> {
             }))?;
 
         let capabilities = surface.get_capabilities(&adapter);
-        // The sprites are blended in linear colours, which an sRGB target turns back into the
-        // colours of the screen.
+        // The tonemapping writes linear colours, which an sRGB surface turns back into the
+        // colours of the screen, and the lines are blended in linear colours over them.
         let format = capabilities
             .formats
             .iter()
@@ -112,9 +110,7 @@ impl<'window> Renderer<'window> {
             view_formats: Vec::new(),
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
-        let projection = config.projection;
-        let sprites = SpritePass::new(&device, format, config);
-        let lines = LinePass::new(&device, format, projection, sprites.view_layout());
+        let passes = FramePasses::new(&device, format, config);
         let renderer = Self {
             window,
             instance,
@@ -122,8 +118,7 @@ impl<'window> Renderer<'window> {
             device,
             queue,
             surface_config,
-            sprites,
-            lines,
+            passes,
             surface_lost_logged: false,
         };
         renderer.configure();
@@ -141,15 +136,20 @@ impl<'window> Renderer<'window> {
     /// [`Assets::update`] is drawn in its new version. Without a camera, only the background
     /// is drawn. When the window is minimised, or the frame cannot be shown, nothing is drawn.
     ///
-    /// The lines are drawn over the sprites, in their order, without depth (see [`Line`]). A
-    /// line with an end that is not finite is not drawn; without a camera, no line is.
+    /// The sprites and the background are drawn in HDR, then tonemapped to the screen: the
+    /// colours whose brightest channel is at most 226, in sRGB, are shown as they are, and the
+    /// brighter ones are compressed, keeping their hue.
+    ///
+    /// The lines are drawn over the sprites, after the tonemapping, in their order, without
+    /// depth (see [`Line`]): they keep their own colours. A line with an end that is not finite
+    /// is not drawn; without a camera, no line is.
     ///
     /// It follows the size of the window: the view keeps the reference resolution scaled to
     /// fit, and shows more of the world in the other dimension.
     pub fn render(&mut self, world: &mut World, assets: &Assets, lines: &[Line]) {
         fresnel_profile::zone!("render");
         // Before any frame is skipped: the next update of the assets forgets the reloads.
-        self.sprites.forget_reloaded(assets);
+        self.passes.forget_reloaded(assets);
         let size = self.window.size_in_pixels();
         if size != (self.surface_config.width, self.surface_config.height) {
             (self.surface_config.width, self.surface_config.height) = size;
@@ -178,9 +178,8 @@ impl<'window> Renderer<'window> {
             }
         };
         let target_size = (self.surface_config.width, self.surface_config.height);
-        self.sprites
-            .prepare(&self.device, &self.queue, world, assets, target_size);
-        self.lines.prepare(&self.device, &self.queue, lines);
+        self.passes
+            .prepare(&self.device, &self.queue, world, assets, lines, target_size);
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -189,10 +188,7 @@ impl<'window> Renderer<'window> {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        self.sprites.encode(&mut encoder, &view);
-        if let Some(camera_view) = self.sprites.view() {
-            self.lines.encode(&mut encoder, &view, camera_view);
-        }
+        self.passes.encode(&mut encoder, &view);
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
         if suboptimal {

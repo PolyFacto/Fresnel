@@ -24,9 +24,12 @@
 //!   `SpatialIndex` of `fresnel_spatial`, they are found through it, near the screen, without
 //!   going through every sprite of the world: a sprite is then drawn only when its entity has a
 //!   `Position`. [`RenderConfig::sprite_reach`] says how far an image may reach from its position.
+//! - The sprites are drawn in HDR, then tonemapped to the screen by the Khronos PBR Neutral
+//!   tonemapper: the colours of the images are shown as they are up to a brightness of 226 in
+//!   sRGB, and the brighter ones are compressed, keeping their hue.
 //!
-//! - [`Line`]s between two world positions are drawn over the sprites, without depth, such as
-//!   the debug drawing of `fresnel_debug`.
+//! - [`Line`]s between two world positions are drawn over the sprites, without depth, after the
+//!   tonemapping, in their own colours, such as the debug drawing of `fresnel_debug`.
 //!
 //! How to draw from engine and game code is described in `docs/engine/procedures/render.md`.
 //!
@@ -73,6 +76,8 @@ mod bench;
 mod camera;
 mod config;
 mod error;
+mod frame;
+mod hdr;
 mod lines;
 mod pass;
 #[expect(

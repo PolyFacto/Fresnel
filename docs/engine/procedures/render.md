@@ -1,6 +1,6 @@
 # Render procedure
 
-This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, writing sprites and cameras in scenes, drawing each frame and only the sprites in view, drawing lines over the sprites, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
+This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, writing sprites and cameras in scenes, drawing each frame and only the sprites in view, drawing lines over the sprites, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, how the frame is drawn in HDR and tonemapped to the screen, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
 
 ## 1. Start the renderer
 
@@ -15,7 +15,7 @@ let mut renderer = fresnel_render::Renderer::new(&window, RenderConfig::new(proj
 |------------------|-----------------------------------------------------------------------------------------------|
 | `projection`     | The isometric projection of the art: the size of a tile and of one unit of height, in pixels  |
 | `reference_size` | The screen size the art is made for (see section 6). `DEFAULT_REFERENCE_SIZE`, 1920×1080      |
-| `clear_color`    | The colour of the pixels no sprite covers, in sRGB, as in an image. Black by default          |
+| `clear_color`    | The colour of the pixels no sprite covers, in sRGB, as in an image, tonemapped as the sprites are (see section 9). Black by default |
 | `vsync`          | Whether each frame waits for the refresh of the screen, which avoids tearing. On by default   |
 | `sprite_reach`   | How far the image of a sprite may reach from the ground under its position (see section 5). `DEFAULT_SPRITE_REACH`, 1080 reference pixels |
 
@@ -144,7 +144,7 @@ let outline = Line::new(WorldPos::ZERO, WorldPos::new(4.0, 0.0, 0.0), [240, 200,
 renderer.render(&mut world, &assets, &[outline]);
 ```
 
-A line goes from one world position, `from`, to another, `to`, projected by the isometric projection as the sprites are. Its `color` is in sRGB, as in an image, followed by its opacity, and is blended over what is behind it. The lines have no depth: they are drawn over every sprite, in their order, after the transparency pass. Each one is 2 reference pixels wide, scaled to the screen as the sprites are, and never thinner than one pixel of the screen; it goes half its width past each of its ends, so that two lines that meet at a corner leave no notch in it. A line with an end that is not finite is not drawn, and without a camera no line is. A frame draws at most `MAX_LINES` lines, about a million: the lines after them are not drawn, and a warning is logged once.
+A line goes from one world position, `from`, to another, `to`, projected by the isometric projection as the sprites are. Its `color` is in sRGB, as in an image, followed by its opacity, and is blended over what is behind it. The lines have no depth: they are drawn over every sprite, in their order, after the tonemapping (see section 9), so that they keep their own colours, even the brightest. Each one is 2 reference pixels wide, scaled to the screen as the sprites are, and never thinner than one pixel of the screen; it goes half its width past each of its ends, so that two lines that meet at a corner leave no notch in it. A line with an end that is not finite is not drawn, and without a camera no line is. A frame draws at most `MAX_LINES` lines, about a million: the lines after them are not drawn, and a warning is logged once.
 
 ## 6. Scale to the screen
 
@@ -202,7 +202,39 @@ A sprite whose world position is not finite covers no part of the screen, and is
 
 The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image are drawn by one draw call. The sprites of equal depth and orientation are grouped by image, so that they share batches.
 
-## 9. Choose the GPU
+## 9. HDR and tonemapping
+
+The opaque pass and the transparency pass draw into an HDR target, as large as the screen, then the tonemapping brings it back to the range of the screen, and the lines are drawn over the result:
+
+| Step         | Draws into     | What                                                                   |
+|--------------|----------------|------------------------------------------------------------------------|
+| Opaque       | The HDR target | The background, then the opaque pixels of the sprites (see section 8)  |
+| Transparency | The HDR target | The semi-transparent pixels of the sprites                             |
+| Tonemapping  | The screen     | Each pixel of the HDR target, brought back to the range of the screen  |
+| Lines        | The screen     | The lines, in their own colours (see section 5)                        |
+
+The HDR target holds linear colours in half floats (`Rgba16Float`), which every GPU draws, blends and samples: the values above `1.0` that the lights will add up to are kept, until the tonemapping. The images are 8-bit sRGB, so that a sprite alone never goes beyond `1.0`, until the lighting.
+
+The tonemapping is the [Khronos PBR Neutral](https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral) tonemapper, made to show the colours of the textures as they are, as Blender, three.js and Filament do:
+
+- A colour whose brightest channel is at most 226 in sRGB, `0.76` in linear values, is shown as it is: a sprite of such colours looks exactly like its image.
+- A brighter colour is compressed towards `1.0`, which it never reaches, keeping its hue, and fades slightly towards white as it grows brighter. A white of 255 is shown at 241, a pure red of 255 at (241, 33, 33), and a linear value of `2.0` at 251.
+
+Its toe is left out: it removes `0.04` from every colour, the reflection that the PBR lighting adds to every surface, and that the sprites do not have until the lighting comes. With it, the dark colours of the images would be drawn much darker: a grey of 56 at 25.
+
+A game that wants the whites of its images shown at 255 keeps the brightest channel of its art at most at 226, and lets the lights make it brighter, once they come. The exposure, which scales the HDR image before the tonemapping, is not applied: it is one of the post-processing effects (see [`overview.md`](../design/overview.md)), and comes with them.
+
+Measured on an NVIDIA GeForce RTX 4070 Ti, through Vulkan, for the floor of about 1,100 tiles of 128×64 pixels of section 5, in GPU time:
+
+| Screen    | Sprites, before | Sprites, in HDR | Tonemapping | Frame, before | Frame, in HDR |
+|-----------|-----------------|-----------------|-------------|---------------|---------------|
+| 1920×1080 | 114 µs          | 113 µs          | 13 µs       | 114 µs        | 126 µs        |
+| 1280×800  | 63 µs           | 61 µs           | 8 µs        | 63 µs         | 70 µs         |
+| 3840×2160 | 406 µs          | 441 µs          | 54 µs       | 406 µs        | 496 µs        |
+
+"Before" drew the sprites straight into the 8-bit sRGB target of the screen. The tonemapping reads 8 bytes and writes 4 for each pixel of the screen: its cost follows the size of the screen, not what it shows. The HDR target takes 8 bytes per pixel of the screen: 16 MiB at 1920×1080, 8 MiB on the 1280×800 screen of the Steam Deck.
+
+## 10. Choose the GPU
 
 The renderer picks the most powerful GPU that can draw into the window: on Windows through DirectX 12 or Vulkan, on Linux through Vulkan. The environment variables of wgpu choose another one:
 
@@ -215,19 +247,19 @@ The renderer picks the most powerful GPU that can draw into the window: on Windo
 
 On DirectX 12, the shaders are compiled by FXC, which every Windows ships. wgpu would otherwise use the first `dxcompiler.dll` it finds, which may be an old one installed by another program, such as the Vulkan SDK, and lose the device.
 
-## 10. See the frames in Tracy
+## 11. See the frames in Tracy
 
 When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, which selects the sprites in view, an `upload image` zone for each image uploaded, an `encode sprites` zone, which records the opaque pass and the transparency pass, and, on the frames that draw lines, a `prepare lines` and an `encode lines` zone.
 
-## 11. Test the crate
+## 12. Test the crate
 
 ```
 cargo test -p fresnel_render
 ```
 
-What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the sprites and the cameras written to and read from the formats of the ECS, and the defaults of a sprite read with its image only, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images, the projection, the colour and the ends not finite of the lines, and the shaders, which `naga` validates.
+What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the sprites and the cameras written to and read from the formats of the ECS, and the defaults of a sprite read with its image only, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images, the projection, the colour and the ends not finite of the lines, and the shaders, which `naga` validates, the tonemapping included.
 
-The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, the reload of an image, and the sprites in view: only the sprites of the entities of the index are drawn, a tall wall whose foot is below the screen is still drawn, unless the reach is shorter than the wall, and the index keeps the same sprites as a scan of every sprite, for many positions of the camera and sizes of the screen, and the lines: drawn over the sprites, their width and their ends, blended when semi-transparent, wider on a larger screen, and not drawn without a camera. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
+The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, the reload of an image, and the sprites in view: only the sprites of the entities of the index are drawn, a tall wall whose foot is below the screen is still drawn, unless the reach is shorter than the wall, and the index keeps the same sprites as a scan of every sprite, for many positions of the camera and sizes of the screen, the lines: drawn over the sprites, their width and their ends, blended when semi-transparent, wider on a larger screen, not drawn without a camera, and drawn in their own colours over the sprites tonemapped, and the tonemapping: every colour up to 226 drawn exactly as in its image, the brighter ones compressed as the formula of the Khronos specification says, keeping their hue, and HDR values written straight into the HDR target, up to the largest half float, compressed without being clipped, in the order of their brightness. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
 
 ```
 sudo apt-get install mesa-vulkan-drivers
@@ -235,13 +267,14 @@ sudo apt-get install mesa-vulkan-drivers
 
 The CI installs it too (see [`ci.yml`](../../../.github/workflows/ci.yml)).
 
-The preparation of a large level is measured by a test that is ignored unless asked for, since the benchmarks of `cargo bench` cannot reach the sprite pass and the device of the tests:
+Two measures are tests that are ignored unless asked for, since the benchmarks of `cargo bench` cannot reach the passes and the device of the tests. Each one runs on its own:
 
 ```
 cargo test -p fresnel_render --release -- --ignored --nocapture prepare_sprites_of_a_large_level
+cargo test -p fresnel_render --release -- --ignored --nocapture draw_a_frame_on_the_gpu
 ```
 
-It measures levels of 10,000, 100,000 and 1,000,000 tiles, through the index and by a scan, with [`criterion`](https://crates.io/crates/criterion). A change to the preparation of the sprites shows its numbers before and after, as [`rust.md`](../../../.github/conventions/rust.md) requires.
+The first measures the preparation of levels of 10,000, 100,000 and 1,000,000 tiles, through the index and by a scan, with [`criterion`](https://crates.io/crates/criterion), on the software adapter. The second measures the time the GPU spends on the sprites and on the tonemapping, from timestamps written between the passes, on the most powerful GPU of the machine, for the screens of section 9: the software adapter draws far slower than a GPU, and would say nothing of its cost. It needs a GPU that writes timestamps inside a command encoder, as those of NVIDIA, AMD and Intel do through Vulkan and DirectX 12. A change to the preparation of the sprites, or to the passes of the frame, shows its numbers before and after, as [`rust.md`](../../../.github/conventions/rust.md) requires.
 
 What only a real window and a real GPU show is checked by hand with the example, which draws a flat floor of tiles and an upright character walking around it, and the outline of the floor over them:
 

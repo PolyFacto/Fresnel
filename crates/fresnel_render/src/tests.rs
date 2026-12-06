@@ -6,14 +6,17 @@ use fresnel_ecs::World;
 use fresnel_math::{IsoProjection, Vec2, WorldPos};
 use fresnel_spatial::{Position, SpatialIndex};
 
+use crate::frame::FramePasses;
+use crate::pass::srgb_to_linear;
 use crate::test_support::{Gpu, TestAssets, index_positions};
 use crate::{Camera, Line, Orientation, Placement, Region, RenderConfig, Sprite};
 
-const RED: [u8; 4] = [255, 0, 0, 255];
-const BLUE: [u8; 4] = [0, 0, 255, 255];
+// The colours of the sprites stay at most `KEPT`: the tonemapping draws them as they are.
+const RED: [u8; 4] = [220, 0, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 220, 255];
 const BACKGROUND: [u8; 4] = [0, 0, 0, 255];
-const HALF_RED: [u8; 4] = [255, 0, 0, 128];
-const HALF_BLUE: [u8; 4] = [0, 0, 255, 128];
+const HALF_RED: [u8; 4] = [220, 0, 0, 128];
+const HALF_BLUE: [u8; 4] = [0, 0, 220, 128];
 /// A channel of an opaque colour half covered by another one is brighter than this, the blending
 /// being linear and the target sRGB.
 const MIXED: u8 = 150;
@@ -43,12 +46,12 @@ fn sprite_is_drawn_at_its_position_through_the_camera() {
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     let red = assets.load("red.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     // The camera is at the centre of the target, (32, 16), and so is the centre of the sprite.
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(red, WorldPos::ZERO));
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(
         pixels.row(14, 29..35),
         [BACKGROUND, RED, RED, RED, RED, BACKGROUND]
@@ -60,7 +63,7 @@ fn sprite_is_drawn_at_its_position_through_the_camera() {
     // Moving the camera by one tile along `x` moves the sprite by (-8, -4) pixels.
     let mut world = self::world(WorldPos::new(1.0, 0.0, 0.0));
     world.spawn(Sprite::new(red, WorldPos::ZERO));
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(
         pixels.row(10, 21..27),
         [BACKGROUND, RED, RED, RED, RED, BACKGROUND]
@@ -74,12 +77,12 @@ fn grid_sprite_is_drawn_at_the_centre_of_its_tile() {
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     let red = assets.load("red.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     // The centre of the tile (1, 0, 0) is (1.5, 0.5, 0), which projects to (8, 8).
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(red, Placement::grid(1, 0, 0)));
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(
         pixels.row(22, 37..43),
         [BACKGROUND, RED, RED, RED, RED, BACKGROUND]
@@ -94,7 +97,7 @@ fn larger_screen_scales_the_view_and_shows_more_of_the_world() {
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     let red = assets.load("red.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(red, WorldPos::ZERO));
@@ -103,7 +106,7 @@ fn larger_screen_scales_the_view_and_shows_more_of_the_world() {
 
     // The reference resolution fits twice in the width: each reference pixel covers 2×2
     // pixels, and the height shows 48 reference pixels instead of 32.
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, (128, 96));
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, (128, 96));
     assert_eq!(pixels.row(44, 59..69), {
         let mut row = vec![RED; 10];
         row[0] = BACKGROUND;
@@ -116,7 +119,7 @@ fn larger_screen_scales_the_view_and_shows_more_of_the_world() {
     assert_eq!(pixels.at(64, 88), RED);
 
     // At the reference resolution, the second sprite is out of the screen.
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(32, 31), BACKGROUND);
 }
 
@@ -129,14 +132,14 @@ const IN_FRONT: WorldPos = WorldPos::new(2.0, 2.0, 1.0);
 /// `IN_FRONT`, once with each order of the entities, and returns the pixel they share each time.
 fn draw_both_orders(
     gpu: &Gpu,
-    pass: &mut crate::pass::SpritePass,
+    frame: &mut FramePasses,
     assets: &TestAssets,
     behind: Handle<Image>,
     in_front: Handle<Image>,
 ) -> [[u8; 4]; 2] {
     draw_both_orders_at(
         gpu,
-        pass,
+        frame,
         assets,
         Sprite::new(behind, BEHIND),
         Sprite::new(in_front, IN_FRONT),
@@ -147,7 +150,7 @@ fn draw_both_orders(
 /// and returns the pixel (32, 24) each time.
 fn draw_both_orders_at(
     gpu: &Gpu,
-    pass: &mut crate::pass::SpritePass,
+    frame: &mut FramePasses,
     assets: &TestAssets,
     first: Sprite,
     second: Sprite,
@@ -157,7 +160,7 @@ fn draw_both_orders_at(
         for sprite in sprites {
             world.spawn(sprite);
         }
-        gpu.draw(pass, &mut world, &assets.assets, REFERENCE)
+        gpu.draw(frame, &mut world, &assets.assets, REFERENCE)
             .at(32, 24)
     })
 }
@@ -170,15 +173,15 @@ fn sprite_in_front_hides_the_one_behind_whatever_the_drawing_order() {
     assets.write("blue.png", 4, 4, BLUE);
     let red = assets.load("red.png");
     let blue = assets.load("blue.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     // Each order of the entities, and each order of the images, which the opaque pass draws in.
     assert_eq!(
-        draw_both_orders(gpu, &mut pass, &assets, red, blue),
+        draw_both_orders(gpu, &mut frame, &assets, red, blue),
         [BLUE; 2]
     );
     assert_eq!(
-        draw_both_orders(gpu, &mut pass, &assets, blue, red),
+        draw_both_orders(gpu, &mut frame, &assets, blue, red),
         [RED; 2]
     );
 }
@@ -191,9 +194,9 @@ fn semi_transparent_pixels_are_blended_over_the_opaque_ones_behind() {
     assets.write("glass.png", 4, 4, HALF_BLUE);
     let red = assets.load("red.png");
     let glass = assets.load("glass.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
-    for [red, _, blue, alpha] in draw_both_orders(gpu, &mut pass, &assets, red, glass) {
+    for [red, _, blue, alpha] in draw_both_orders(gpu, &mut frame, &assets, red, glass) {
         assert!(red > MIXED && blue > MIXED, "red and blue are mixed");
         assert_eq!(alpha, u8::MAX);
     }
@@ -207,10 +210,10 @@ fn opaque_pixels_hide_the_semi_transparent_ones_behind() {
     assets.write("red.png", 4, 4, RED);
     let glass = assets.load("glass.png");
     let red = assets.load("red.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     assert_eq!(
-        draw_both_orders(gpu, &mut pass, &assets, glass, red),
+        draw_both_orders(gpu, &mut frame, &assets, glass, red),
         [RED; 2]
     );
 }
@@ -223,13 +226,13 @@ fn semi_transparent_sprites_are_blended_back_to_front() {
     assets.write("blue_glass.png", 4, 4, HALF_BLUE);
     let red = assets.load("red_glass.png");
     let blue = assets.load("blue_glass.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     // The sprite drawn last, in front, covers half of the one behind it.
-    for [r, _, b, _] in draw_both_orders(gpu, &mut pass, &assets, red, blue) {
+    for [r, _, b, _] in draw_both_orders(gpu, &mut frame, &assets, red, blue) {
         assert!(b > r, "blue is in front");
     }
-    for [r, _, b, _] in draw_both_orders(gpu, &mut pass, &assets, blue, red) {
+    for [r, _, b, _] in draw_both_orders(gpu, &mut frame, &assets, blue, red) {
         assert!(r > b, "red is in front");
     }
 }
@@ -244,11 +247,11 @@ fn sprites_of_equal_depth_keep_one_order_in_both_passes() {
     assets.write("red.png", 4, 4, RED);
     let glass = assets.load("glass.png");
     let red = assets.load("red.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
     assert_eq!(
         draw_both_orders_at(
             gpu,
-            &mut pass,
+            &mut frame,
             &assets,
             Sprite::new(glass, BEHIND),
             Sprite::new(red, BEHIND)
@@ -262,10 +265,10 @@ fn sprites_of_equal_depth_keep_one_order_in_both_passes() {
     assets.write("glass.png", 4, 4, HALF_BLUE);
     let red = assets.load("red.png");
     let glass = assets.load("glass.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
     for [red, _, blue, alpha] in draw_both_orders_at(
         gpu,
-        &mut pass,
+        &mut frame,
         &assets,
         Sprite::new(glass, BEHIND),
         Sprite::new(red, BEHIND),
@@ -292,7 +295,7 @@ fn draw_character_and_floor(
     assets.write("floor.png", 16, 8, BLUE);
     let red = assets.load("red.png");
     let floor_image = assets.load("floor.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
     let character = Sprite::new(red, character).with_anchor(FEET);
     let floor = Sprite::new(floor_image, floor).with_orientation(Orientation::Flat);
     [[character, floor], [floor, character]].map(|sprites| {
@@ -300,7 +303,7 @@ fn draw_character_and_floor(
         for sprite in sprites {
             world.spawn(sprite);
         }
-        let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+        let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
         rows.clone().map(|y| pixels.at(32, y)).collect()
     })
 }
@@ -339,12 +342,12 @@ fn sprites_are_filtered() {
     let mut assets = TestAssets::new();
     assets.write_pixels("red_blue.png", 2, 1, &[RED, BLUE].concat());
     let image = assets.load("red_blue.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     // 16×8 pixels on the screen, from (24, 12).
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(image, WorldPos::ZERO).with_scale(8.0));
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(24, 16), RED);
     assert_eq!(pixels.at(39, 16), BLUE);
     let [red, _, blue, _] = pixels.at(31, 16);
@@ -364,13 +367,13 @@ fn region_draws_its_part_of_the_image() {
     let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     let sheet = red_blue_sheet(&mut assets);
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     // Each frame is drawn as a 4×4 sprite, centred on the camera, as a whole 4×4 image is.
     for (x, color) in [(0, RED), (4, BLUE)] {
         let mut world = world(WorldPos::ZERO);
         world.spawn(Sprite::new(sheet, WorldPos::ZERO).with_region(Region::new(x, 0, 4, 4)));
-        let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+        let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
         assert_eq!(
             pixels.row(14, 29..35),
             [BACKGROUND, color, color, color, color, BACKGROUND]
@@ -386,7 +389,7 @@ fn neighbouring_frames_do_not_bleed_into_a_region() {
     let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     let sheet = red_blue_sheet(&mut assets);
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     // A screen 1.5 times the reference resolution, and a scale that is not a whole number: the
     // filtering mixes the texels of each frame with their neighbours.
@@ -398,7 +401,7 @@ fn neighbouring_frames_do_not_bleed_into_a_region() {
                 .with_region(Region::new(x, 0, 4, 4))
                 .with_scale(2.5),
         );
-        let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, target);
+        let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, target);
         let mut drawn = 0;
         for y in 0..target.1 {
             for pixel in pixels.row(y, 0..target.0) {
@@ -419,11 +422,11 @@ fn region_out_of_the_image_is_not_drawn() {
     let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
     let sheet = red_blue_sheet(&mut assets);
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(sheet, WorldPos::ZERO).with_region(Region::new(6, 0, 4, 4)));
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(32, 16), BACKGROUND);
 }
 
@@ -434,19 +437,19 @@ fn nothing_but_the_background_without_camera_or_loaded_image() {
     assets.write("red.png", 4, 4, RED);
     let red = assets.load("red.png");
     let missing = assets.assets.load("missing.png");
-    let mut pass = gpu.sprite_pass(RenderConfig {
+    let mut frame = gpu.frame(RenderConfig {
         clear_color: [10, 20, 30],
         ..config()
     });
 
     let mut world = World::new();
     world.spawn(Sprite::new(red, WorldPos::ZERO));
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(32, 16), [10, 20, 30, 255]);
 
     let mut world = self::world(WorldPos::ZERO);
     world.spawn(Sprite::new(missing, WorldPos::ZERO));
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(32, 16), [10, 20, 30, 255]);
 }
 
@@ -456,16 +459,16 @@ fn reloaded_image_is_drawn_in_its_new_version() {
     let mut assets = TestAssets::new();
     assets.write("sprite.png", 4, 4, RED);
     let image = assets.load("sprite.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(image, WorldPos::ZERO));
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(32, 16), RED);
 
     // Larger, to check that the new size is drawn too.
     assets.write("sprite.png", 6, 6, BLUE);
     assets.wait_reload();
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.row(13, 28..36), {
         let mut row = vec![BLUE; 8];
         row[0] = BACKGROUND;
@@ -482,7 +485,7 @@ fn with_a_spatial_index_only_the_sprites_of_its_entities_are_drawn() {
     assets.write("blue.png", 4, 4, BLUE);
     let red = assets.load("red.png");
     let blue = assets.load("blue.png");
-    let mut pass = gpu.sprite_pass(config());
+    let mut frame = gpu.frame(config());
 
     // The red sprite has a position, at the centre of the target; the blue one has none, and
     // would be drawn around the pixel (40, 20).
@@ -493,13 +496,13 @@ fn with_a_spatial_index_only_the_sprites_of_its_entities_are_drawn() {
     ));
     world.spawn(Sprite::new(blue, WorldPos::new(1.0, 0.0, 0.0)));
     index_positions(&mut world);
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(32, 16), RED);
     assert_eq!(pixels.at(40, 20), BACKGROUND);
 
     // Without an index, every sprite is looked at.
     world.remove_resource::<SpatialIndex>();
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(32, 16), RED);
     assert_eq!(pixels.at(40, 20), BLUE);
 }
@@ -520,18 +523,18 @@ fn tall_sprite_whose_position_is_below_the_screen_is_drawn() {
         Sprite::new(wall, position).with_anchor(Vec2::new(0.5, 1.0)),
     ));
     index_positions(&mut world);
-    let mut pass = gpu.sprite_pass(config());
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let mut frame = gpu.frame(config());
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     for y in [0, 16, 31] {
         assert_eq!(pixels.at(32, y), RED, "row {y}");
     }
 
     // A reach shorter than the wall leaves its position out of the area the index is asked for.
-    let mut pass = gpu.sprite_pass(RenderConfig {
+    let mut frame = gpu.frame(RenderConfig {
         sprite_reach: 4.0,
         ..config()
     });
-    let pixels = gpu.draw(&mut pass, &mut world, &assets.assets, REFERENCE);
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(32, 16), BACKGROUND);
 }
 
@@ -613,21 +616,14 @@ fn line_is_drawn_over_the_sprites() {
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     let red = assets.load("red.png");
-    let mut pass = gpu.sprite_pass(config());
-    let mut lines = gpu.line_pass(&pass, &config());
+    let mut frame = gpu.frame(config());
 
     // The sprite covers the pixels (30, 14) to (33, 17). The line goes from (32, 16) to (48, 16),
     // 2 pixels wide, and 1 pixel further at each end: the pixels (31, 15) to (48, 16).
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(red, WorldPos::ZERO));
     let line = [line_to_the_right(BLUE)];
-    let pixels = gpu.draw_with_lines(
-        &mut pass,
-        Some((&mut lines, &line)),
-        &mut world,
-        &assets.assets,
-        REFERENCE,
-    );
+    let pixels = gpu.draw_with_lines(&mut frame, &line, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.row(15, 29..34), [BACKGROUND, RED, BLUE, BLUE, BLUE]);
     assert_eq!(pixels.row(16, 47..50), [BLUE, BLUE, BACKGROUND]);
     assert_eq!(pixels.at(40, 14), BACKGROUND);
@@ -642,19 +638,12 @@ fn semi_transparent_line_is_blended_over_the_sprites() {
     let mut assets = TestAssets::new();
     assets.write("red.png", 4, 4, RED);
     let red = assets.load("red.png");
-    let mut pass = gpu.sprite_pass(config());
-    let mut lines = gpu.line_pass(&pass, &config());
+    let mut frame = gpu.frame(config());
 
     let mut world = world(WorldPos::ZERO);
     world.spawn(Sprite::new(red, WorldPos::ZERO));
     let line = [line_to_the_right(HALF_BLUE)];
-    let pixels = gpu.draw_with_lines(
-        &mut pass,
-        Some((&mut lines, &line)),
-        &mut world,
-        &assets.assets,
-        REFERENCE,
-    );
+    let pixels = gpu.draw_with_lines(&mut frame, &line, &mut world, &assets.assets, REFERENCE);
     let [r, g, b, _] = pixels.at(33, 15);
     assert!(r > MIXED && b > MIXED && g == 0, "{:?}", pixels.at(33, 15));
 }
@@ -663,19 +652,12 @@ fn semi_transparent_line_is_blended_over_the_sprites() {
 fn line_width_follows_the_scale_of_the_screen() {
     let gpu = Gpu::shared();
     let assets = TestAssets::new();
-    let mut pass = gpu.sprite_pass(config());
-    let mut lines = gpu.line_pass(&pass, &config());
+    let mut frame = gpu.frame(config());
 
     // Twice the reference resolution: the line goes from (64, 32) to (96, 32), 4 pixels wide.
     let mut world = world(WorldPos::ZERO);
     let line = [line_to_the_right(BLUE)];
-    let pixels = gpu.draw_with_lines(
-        &mut pass,
-        Some((&mut lines, &line)),
-        &mut world,
-        &assets.assets,
-        (128, 64),
-    );
+    let pixels = gpu.draw_with_lines(&mut frame, &line, &mut world, &assets.assets, (128, 64));
     let column: Vec<_> = (29..35).map(|y| pixels.at(80, y)).collect();
     assert_eq!(column, [BACKGROUND, BLUE, BLUE, BLUE, BLUE, BACKGROUND]);
 }
@@ -684,18 +666,178 @@ fn line_width_follows_the_scale_of_the_screen() {
 fn without_a_camera_no_line_is_drawn() {
     let gpu = Gpu::shared();
     let assets = TestAssets::new();
-    let mut pass = gpu.sprite_pass(config());
-    let mut lines = gpu.line_pass(&pass, &config());
+    let mut frame = gpu.frame(config());
 
     let mut world = World::new();
     let line = [line_to_the_right(BLUE)];
-    let pixels = gpu.draw_with_lines(
-        &mut pass,
-        Some((&mut lines, &line)),
-        &mut world,
-        &assets.assets,
-        REFERENCE,
-    );
+    let pixels = gpu.draw_with_lines(&mut frame, &line, &mut world, &assets.assets, REFERENCE);
     assert_eq!(pixels.at(40, 15), BACKGROUND);
     assert_eq!(pixels.at(40, 16), BACKGROUND);
+}
+
+/// The brightest channel, in sRGB, of the colours the tonemapping draws as they are.
+const KEPT: u8 = 226;
+
+/// The Khronos PBR Neutral tonemapper without its toe, on linear values, as `tonemap.wgsl`
+/// computes it.
+fn pbr_neutral(color: [f64; 3]) -> [f64; 3] {
+    const START_COMPRESSION: f64 = 0.76;
+    const DESATURATION: f64 = 0.15;
+    let peak = color.into_iter().fold(0.0, f64::max);
+    if peak < START_COMPRESSION {
+        return color;
+    }
+    let shoulder = 1.0 - START_COMPRESSION;
+    let new_peak = 1.0 - shoulder * shoulder / (peak + shoulder - START_COMPRESSION);
+    let fade = 1.0 - 1.0 / (DESATURATION * (peak - new_peak) + 1.0);
+    color.map(|channel| {
+        let compressed = channel * new_peak / peak;
+        compressed + (new_peak - compressed) * fade
+    })
+}
+
+/// The sRGB channel of a linear value from 0 to 1, as an sRGB target stores it.
+fn linear_to_srgb(value: f64) -> u8 {
+    let encoded = if value <= 0.003_130_8 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    };
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a value from 0 to 1 times 255, rounded, fits in a `u8`"
+    )]
+    let channel = (encoded * 255.0).round() as u8;
+    channel
+}
+
+/// The pixel the tonemapping draws for the linear colour `color`, by the formula.
+fn tonemapped(color: [f64; 3]) -> [u8; 4] {
+    let [r, g, b] = pbr_neutral(color).map(linear_to_srgb);
+    [r, g, b, u8::MAX]
+}
+
+/// Checks that each channel of `drawn` is at most 1 away from `expected`: the GPU rounds the
+/// half floats of the HDR target and the sRGB curve its own way.
+fn assert_close(drawn: [u8; 4], expected: [u8; 4], what: &str) {
+    for (channel, (d, e)) in drawn.into_iter().zip(expected).enumerate() {
+        assert!(
+            d.abs_diff(e) <= 1,
+            "{what}: drew {drawn:?}, expected {expected:?}, channel {channel}"
+        );
+    }
+}
+
+#[test]
+fn colours_up_to_the_kept_brightness_are_drawn_as_in_their_image() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    // Three rows of `KEPT + 1` pixels, one per value `v` up to `KEPT`: greys, reds, and colours
+    // that mix green and blue.
+    let width = u32::from(KEPT) + 1;
+    let rows: [fn(u8) -> [u8; 4]; 3] = [
+        |v| [v, v, v, 255],
+        |v| [v, 0, 0, 255],
+        |v| [0, v, KEPT - v, 255],
+    ];
+    let pixels: Vec<u8> = rows
+        .iter()
+        .flat_map(|row| (0..=KEPT).flat_map(row))
+        .collect();
+    assets.write_pixels("ramp.png", width, 3, &pixels);
+    let ramp = assets.load("ramp.png");
+    let mut frame = gpu.frame(config());
+
+    // A target 256 pixels wide, at the scale of the reference resolution: the camera is at the
+    // pixel (128, 16), and the top left corner of the image, at (-8, 8, 0), at the pixel (0, 16).
+    let mut world = world(WorldPos::ZERO);
+    world.spawn(Sprite::new(ramp, WorldPos::new(-8.0, 8.0, 0.0)).with_anchor(Vec2::ZERO));
+    let drawn = gpu.draw(&mut frame, &mut world, &assets.assets, (256, 32));
+    for (y, row) in (16..).zip(rows) {
+        for v in 0..=KEPT {
+            assert_eq!(drawn.at(u32::from(v), y), row(v), "row {y}");
+        }
+    }
+}
+
+#[test]
+fn brighter_colours_are_compressed_and_keep_their_hue() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    let colors = [[255, 255, 255, 255], [255, 0, 0, 255], [240, 200, 60, 255]];
+    assets.write_pixels("bright.png", 3, 1, &colors.concat());
+    let bright = assets.load("bright.png");
+    let mut frame = gpu.frame(config());
+
+    let mut world = world(WorldPos::ZERO);
+    world.spawn(Sprite::new(bright, WorldPos::ZERO).with_anchor(Vec2::ZERO));
+    let drawn = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
+    for (x, [r, g, b, _]) in (32..).zip(colors) {
+        let expected = tonemapped([r, g, b].map(srgb_to_linear));
+        assert_close(drawn.at(x, 16), expected, "pixel {x}");
+    }
+    // White is drawn below white, and red stays the brightest channel of the red pixel.
+    assert_eq!(drawn.at(32, 16), [241, 241, 241, 255]);
+    let [r, g, b, _] = drawn.at(33, 16);
+    assert!(r > g && g == b, "{:?}", drawn.at(33, 16));
+}
+
+#[test]
+fn hdr_colours_above_one_are_tonemapped_without_clipping() {
+    let gpu = Gpu::shared();
+    let mut tonemap = gpu.tonemap_pass();
+    let greys = [
+        0.0, 0.01, 0.25, 0.5, 0.75, 0.8, 1.0, 1.5, 2.0, 4.0, 16.0, 256.0, 65_504.0,
+    ];
+    let colors = [
+        [4.0, 2.0, 1.0],
+        [8.0, 0.0, 0.0],
+        [0.9, 0.1, 0.1],
+        [0.2, 3.0, 0.5],
+    ];
+    let values: Vec<[f64; 3]> = greys.iter().map(|&v| [v; 3]).chain(colors).collect();
+    let drawn = gpu.tonemap(&mut tonemap, &values);
+
+    for (value, pixel) in values.iter().zip(&drawn) {
+        assert_close(*pixel, tonemapped(*value), &format!("{value:?}"));
+    }
+    // The greys grow with the value, and the values above 1 stay apart up to 4.
+    for pair in drawn[..greys.len()].windows(2) {
+        assert!(pair[0][0] <= pair[1][0], "{drawn:?}");
+    }
+    let at = |value: f64| {
+        drawn[greys
+            .iter()
+            .position(|v| v.total_cmp(&value).is_eq())
+            .unwrap()][0]
+    };
+    assert!(
+        at(1.0) < at(1.5) && at(1.5) < at(2.0) && at(2.0) < at(4.0),
+        "{drawn:?}"
+    );
+    assert!(at(4.0) < u8::MAX, "{drawn:?}");
+    // A colour keeps the order of its channels.
+    let [r, g, b, _] = drawn[greys.len()];
+    assert!(r > g && g > b, "{:?}", drawn[greys.len()]);
+}
+
+#[test]
+fn line_keeps_its_colour_over_the_tonemapped_sprites() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    let white = [255, 255, 255, 255];
+    assets.write("white.png", 4, 4, white);
+    let image = assets.load("white.png");
+    let mut frame = gpu.frame(config());
+
+    // The line crosses the sprite on the row 15, from the pixel 31; the sprite covers the rows
+    // 14 to 17, and the columns 30 to 33.
+    let mut world = world(WorldPos::ZERO);
+    world.spawn(Sprite::new(image, WorldPos::ZERO));
+    let line = [line_to_the_right(white)];
+    let pixels = gpu.draw_with_lines(&mut frame, &line, &mut world, &assets.assets, REFERENCE);
+    assert_eq!(pixels.at(33, 15), white);
+    assert_eq!(pixels.at(40, 16), white);
+    assert_eq!(pixels.at(33, 17), [241, 241, 241, 255]);
 }
