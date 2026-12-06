@@ -15,6 +15,7 @@ mod lighting;
 mod lights;
 mod particles;
 mod post;
+mod reflections;
 
 const RED: [u8; 4] = [220, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 220, 255];

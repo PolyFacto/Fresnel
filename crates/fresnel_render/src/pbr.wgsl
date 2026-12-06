@@ -1,7 +1,8 @@
 // The metallic-roughness PBR model, as glTF, which lights the opaque pixels of the sprites, in the
-// lighting pass (`lighting.wgsl`), and their semi-transparent pixels (`sprite.wgsl`), alike. It
-// is put before the source of both shaders (`SPRITE_SHADER` in `pass.rs` and `LIGHTING_SHADER`
-// in `lighting.rs`).
+// lighting pass (`lighting.wgsl`), and their semi-transparent pixels (`sprite.wgsl`), alike, and
+// weighs the reflections (`reflections.wgsl`). It is put before the source of these shaders
+// (`SPRITE_SHADER` in `pass.rs`, `LIGHTING_SHADER` in `lighting.rs` and `REFLECTION_SHADER` in
+// `reflections.rs`).
 //
 // The directions are in the space of the camera: `x` to the right of the screen, `y` up the
 // screen, `z` towards the camera. The camera is orthographic: the direction towards it is `+z`
@@ -11,7 +12,9 @@
 // `ambient.rs`). The diffuse light a surface gets from it is exact for a Lambertian surface. The
 // light a surface reflects comes from its mirror direction, from a horizon that the roughness
 // widens, weighed by the analytic approximation of the split sum of Karis, without a texture.
-// The ambient occlusion darkens both.
+// The ambient occlusion darkens both. Where the screen-space reflections (`reflections.wgsl`)
+// find what an opaque pixel reflects, it replaces the light of the ambient light from its mirror
+// direction, weighed alike.
 //
 // The dynamic lights (`lights.wgsl`) light a surface from one direction each, by the BRDF of
 // glTF: the GGX distribution, the height-correlated visibility of Smith and the Fresnel of
@@ -88,26 +91,44 @@ fn reflected_share(reflectance: vec3<f32>, roughness: f32, facing: f32) -> vec3<
     return reflectance * scale_bias.x + scale_bias.y;
 }
 
-// The light a pixel of `albedo`, the linear colour of its image, of `normal`, in the space of
-// the camera, and of `orm`, the ambient occlusion, the roughness and the metallic of its ORM map,
-// sends towards the camera, lit by `ambient`.
+// The reflectance at normal incidence of a surface of `albedo`, the linear colour of its image,
+// and of `metallic`.
+fn reflectance_of(albedo: vec3<f32>, metallic: f32) -> vec3<f32> {
+    return mix(vec3<f32>(DIELECTRIC_REFLECTANCE), albedo, metallic);
+}
+
+// The share of the light from its mirror direction that a pixel of `albedo`, the linear colour
+// of its image, of `normal`, in the space of the camera, and of `orm`, the ambient occlusion,
+// the roughness and the metallic of its ORM map, reflects towards the camera, before the ambient
+// occlusion.
+fn mirror_share(albedo: vec3<f32>, normal: vec3<f32>, orm: vec3<f32>) -> vec3<f32> {
+    let facing = max(dot(normal, TOWARDS_CAMERA), MIN_FACING);
+    return reflected_share(reflectance_of(albedo, orm.b), orm.g, facing);
+}
+
+// The light of the ambient light that a surface of `normal`, in the space of the camera, and of
+// `roughness` reflects from around its mirror direction: what the screen-space reflections
+// (`reflections.wgsl`) replace where they find what the surface reflects.
+fn mirror_ambient(ambient: Ambient, normal: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let mirror = reflect(-TOWARDS_CAMERA, normal);
+    let horizon = mix(MIRROR_HORIZON, 1.0, roughness);
+    return hemisphere(ambient, mirror, horizon);
+}
+
+// The light a pixel of `albedo`, `normal` and `orm`, as in `mirror_share`, sends towards the
+// camera, lit by `ambient`.
 fn ambient_light(ambient: Ambient, albedo: vec3<f32>, normal: vec3<f32>, orm: vec3<f32>) -> vec3<f32> {
     let occlusion = orm.r;
-    let roughness = orm.g;
     let metallic = orm.b;
-    let facing = max(dot(normal, TOWARDS_CAMERA), MIN_FACING);
-    let reflectance = mix(vec3<f32>(DIELECTRIC_REFLECTANCE), albedo, metallic);
-    let reflected = reflected_share(reflectance, roughness, facing);
+    let reflected = mirror_share(albedo, normal, orm);
     // A Lambertian surface gets from the hemisphere the light of the direction of its normal,
     // seen through the widest horizon.
     let diffuse = albedo * (1.0 - metallic) * (1.0 - reflected) * hemisphere(ambient, normal, 1.0);
-    let mirror = reflect(-TOWARDS_CAMERA, normal);
-    let horizon = mix(MIRROR_HORIZON, 1.0, roughness);
-    let specular = reflected * hemisphere(ambient, mirror, horizon);
+    let specular = reflected * mirror_ambient(ambient, normal, orm.g);
     return (diffuse + specular) * occlusion;
 }
 
-// The light a pixel of `albedo`, `normal` and `orm`, as in `ambient_light`, sends towards the
+// The light a pixel of `albedo`, `normal` and `orm`, as in `mirror_share`, sends towards the
 // camera, lit from the direction `to_light`, of length 1, by a light of `radiance`.
 //
 // The radiance of a light is the one that makes a white Lambertian surface facing it look
@@ -136,7 +157,7 @@ fn direct_light(
     let distribution = alpha2 / (PI * spread * spread);
     let visibility = 0.5 / (lit * sqrt(facing * facing * (1.0 - alpha2) + alpha2)
         + facing * sqrt(lit * lit * (1.0 - alpha2) + alpha2));
-    let reflectance = mix(vec3<f32>(DIELECTRIC_REFLECTANCE), albedo, metallic);
+    let reflectance = reflectance_of(albedo, metallic);
     let grazing = 1.0 - camera_half;
     let grazing2 = grazing * grazing;
     let fresnel = reflectance + (1.0 - reflectance) * (grazing2 * grazing2 * grazing);

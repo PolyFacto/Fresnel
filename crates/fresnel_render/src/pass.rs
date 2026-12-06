@@ -1,6 +1,6 @@
 //! The passes that draw the sprites through the camera into the HDR target: the opaque pass,
-//! with a depth buffer, into the buffers of the lighting, the lighting pass, then the
-//! transparency pass, which draws the particles among the sprites.
+//! with a depth buffer, into the buffers of the lighting, the lighting pass, the reflections,
+//! then the transparency pass, which draws the particles among the sprites.
 
 use std::collections::HashSet;
 use std::marker::PhantomData;
@@ -9,6 +9,7 @@ use bytemuck::Pod;
 use fresnel_assets::{Assets, Handle, Image};
 use fresnel_ecs::{Entity, World};
 use fresnel_math::WorldPos;
+use fresnel_math::glam::Mat3;
 use fresnel_spatial::SpatialIndex;
 
 use crate::batch::{
@@ -23,6 +24,7 @@ use crate::lighting::{
 use crate::lights::{FrameLights, LightBuffers, LightSpace};
 use crate::material::{DEFAULT_ORM, default_normal, normal_map_texel};
 use crate::particle_batch::{GroupShape, MAX_PARTICLES, ParticleBatches, ParticleInstance};
+use crate::reflections::{ReflectionInputs, ReflectionPass};
 use crate::textures::{
     DepthMapKind, GpuTexture, ImageKind, NormalMapKind, OrmMapKind, TextureKind, Textures,
 };
@@ -93,7 +95,8 @@ const SRGB_GAMMA: f64 = 2.4;
 ///
 /// The opaque pass draws the opaque pixels of the sprites, which the depth buffer puts in front
 /// of each other, whatever the order they are drawn in, into the buffers of the lighting, which
-/// the lighting pass then lights into the HDR target. The transparency pass then draws the
+/// the lighting pass then lights into the HDR target. The smooth opaque pixels reflect what is
+/// around them on the screen (see `reflections.rs`). The transparency pass then draws the
 /// semi-transparent pixels, lit by the same model, and the groups of particles of the
 /// [`Particles`] of the world, sorted back to front and blended over what is behind them, and
 /// hidden by the opaque pixels in front of them.
@@ -107,6 +110,7 @@ pub(crate) struct SpritePass {
     additive_particle_pipeline: wgpu::RenderPipeline,
     depth: DepthBuffer,
     lighting: LightingPass,
+    reflections: ReflectionPass,
     /// The lights of the frame, gathered from the world.
     lights: FrameLights,
     /// The buffers the shaders read the lights of the frame from.
@@ -241,6 +245,7 @@ impl SpritePass {
             additive_particle_pipeline: particles.create(device, &ADDITIVE_PARTICLES),
             depth,
             lighting,
+            reflections: ReflectionPass::new(device),
             lights: FrameLights::default(),
             light_buffers,
             view,
@@ -311,11 +316,31 @@ impl SpritePass {
         self.particles.clear();
         let camera = self.camera(world);
         self.has_camera = camera.is_some();
-        if let Some(camera) = camera {
-            self.prepare_view(device, queue, world, assets, target_size, camera);
+        let to_pixel = if let Some(camera) = camera {
+            Some(self.prepare_view(device, queue, world, assets, target_size, camera))
         } else {
             self.lights.clear(target_size);
-        }
+            None
+        };
+        // Without an ORM map, every opaque pixel is fully rough, and reflects nothing.
+        let smooth = to_pixel.filter(|_| {
+            self.batches
+                .opaque()
+                .iter()
+                .any(|batch| batch.textures.orm_map != NO_ORM_MAP)
+        });
+        self.reflections.prepare(
+            device,
+            queue,
+            smooth,
+            target_size,
+            &ReflectionInputs {
+                ambient: self.lighting.ambient(),
+                buffers: self.lighting.targets(),
+                depth: &self.depth.view,
+            },
+            resized,
+        );
         let grown = self.light_buffers.write(device, queue, &self.lights);
         if resized || grown {
             self.lighting
@@ -331,7 +356,9 @@ impl SpritePass {
     }
 
     /// Prepares the frame seen from the camera at `camera`: the sprites in view, the lights that
-    /// reach the screen and the particles, for a target of `target_size` pixels.
+    /// reach the screen and the particles, for a target of `target_size` pixels. Returns the
+    /// matrix that turns a direction of the space of the camera into the pixels and the depth it
+    /// moves by (see [`LightSpace::to_pixel`]).
     fn prepare_view(
         &mut self,
         device: &wgpu::Device,
@@ -340,7 +367,7 @@ impl SpritePass {
         assets: &Assets,
         target_size: (u32, u32),
         camera: WorldPos,
-    ) {
+    ) -> Mat3 {
         let projection = self.config.projection;
         let view = View::new(
             target_size,
@@ -385,6 +412,7 @@ impl SpritePass {
             .write(device, queue, self.batches.instances());
         self.particle_instances
             .write(device, queue, self.particles.instances());
+        space.to_pixel()
     }
 
     /// Lays out the particles of `particles` whose image is loaded and may cover part of the
@@ -525,6 +553,7 @@ impl SpritePass {
         fresnel_profile::zone!("encode sprites");
         self.encode_opaque(encoder);
         self.encode_lighting(encoder, target);
+        self.encode_reflections(encoder, target);
         self.encode_transparent(encoder, target);
     }
 
@@ -554,13 +583,30 @@ impl SpritePass {
     }
 
     /// Records the lighting pass, which lights the opaque pixels into `target`, an HDR target,
-    /// over the background.
+    /// over the background, or into the lit image of the reflections if the frame has any.
     pub(crate) fn encode_lighting(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
     ) {
-        self.lighting.encode(encoder, target);
+        self.lighting
+            .encode(encoder, self.reflections.lit_image().unwrap_or(target));
+    }
+
+    /// Records the reflections of the smooth opaque pixels into `target`, the HDR target the
+    /// lighting pass was given, if the frame has any.
+    pub(crate) fn encode_reflections(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+    ) {
+        self.reflections.encode(encoder, target);
+    }
+
+    /// The reflections, for the tests.
+    #[cfg(test)]
+    pub(crate) fn reflections(&self) -> &ReflectionPass {
+        &self.reflections
     }
 
     /// Records the transparency pass, which draws the semi-transparent pixels and the particles

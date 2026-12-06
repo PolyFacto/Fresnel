@@ -1,7 +1,8 @@
 //! Measures the preparation of the sprites of a large level, through the spatial index and by a
 //! scan of every sprite, and the preparation of many particles, on the software adapter of the
 //! system, the time the GPU spends on each pass of a frame, with each post-processing effect,
-//! and the cost of many dynamic lights, on the CPU and on the GPU.
+//! the cost of many dynamic lights, on the CPU and on the GPU, and the cost of the screen-space
+//! reflections, on the GPU.
 //!
 //! The passes and the device of the tests are internal to the crate, which the benchmarks of
 //! `cargo bench` cannot reach: the measures are tests, ignored unless asked for. Run each one on
@@ -12,6 +13,7 @@
 //! cargo test -p fresnel_render --release -- --ignored --nocapture prepare_many_particles
 //! cargo test -p fresnel_render --release -- --ignored --nocapture draw_a_frame_on_the_gpu
 //! cargo test -p fresnel_render --release -- --ignored --nocapture draw_many_lights
+//! cargo test -p fresnel_render --release -- --ignored --nocapture draw_reflections
 //! ```
 
 use std::hint::black_box;
@@ -237,11 +239,11 @@ const FRAME_PARTICLE_COUNTS: [u32; 2] = [10_000, 100_000];
 const FRAMES_MEASURED: usize = 300;
 
 /// The timestamps of one frame: before the opaque pass, then after it, after the lighting, after
-/// the transparency pass, after the bloom and after the tonemapping.
-const TIMESTAMPS: u32 = 6;
+/// the reflections, after the transparency pass, after the bloom and after the tonemapping.
+const TIMESTAMPS: u32 = 7;
 
 /// The passes of a frame measured, between its timestamps: the opaque pass, the lighting, the
-/// transparency pass, the bloom and the tonemapping, with the other effects.
+/// reflections, the transparency pass, the bloom and the tonemapping, with the other effects.
 const PASSES: usize = TIMESTAMPS as usize - 1;
 
 /// Bytes of one timestamp.
@@ -302,7 +304,8 @@ impl Timestamps {
 
     /// The median GPU time of each pass of `world`, drawn by `sprites` and `tonemap` into an
     /// output of `width` by `height` pixels, with the effects of `post`, in microseconds: the
-    /// opaque pass, the lighting, the transparency pass, the bloom and the tonemapping.
+    /// opaque pass, the lighting, the reflections, the transparency pass, the bloom and the
+    /// tonemapping.
     fn frame_times(
         &self,
         gpu: &Gpu,
@@ -342,12 +345,14 @@ impl Timestamps {
             encoder.write_timestamp(&self.queries, 1);
             sprites.encode_lighting(&mut encoder, tonemap.source());
             encoder.write_timestamp(&self.queries, 2);
-            sprites.encode_transparent(&mut encoder, tonemap.source());
+            sprites.encode_reflections(&mut encoder, tonemap.source());
             encoder.write_timestamp(&self.queries, 3);
-            tonemap.encode_bloom(&mut encoder);
+            sprites.encode_transparent(&mut encoder, tonemap.source());
             encoder.write_timestamp(&self.queries, 4);
-            tonemap.encode_tonemap(&mut encoder, &output);
+            tonemap.encode_bloom(&mut encoder);
             encoder.write_timestamp(&self.queries, 5);
+            tonemap.encode_tonemap(&mut encoder, &output);
+            encoder.write_timestamp(&self.queries, 6);
             encoder.resolve_query_set(&self.queries, 0..TIMESTAMPS, &self.resolved, 0);
             encoder.copy_buffer_to_buffer(
                 &self.resolved,
@@ -433,7 +438,7 @@ fn draw_a_frame_on_the_gpu() {
 
     for size in SCREENS {
         for (name, post) in post_processes() {
-            let [opaque, lighting, _, bloom, tonemapping] = timestamps.frame_times(
+            let [opaque, lighting, _, _, bloom, tonemapping] = timestamps.frame_times(
                 &gpu,
                 &assets.assets,
                 (&mut sprites, &mut tonemap),
@@ -455,7 +460,7 @@ fn draw_a_frame_on_the_gpu() {
     let camera = Placement::grid(FRAME_LEVEL_SIDE / 2, FRAME_LEVEL_SIDE / 2, 0).position();
     for count in FRAME_PARTICLE_COUNTS {
         insert_particles(&mut world, count, particle, camera, Vec2::ZERO);
-        let [opaque, lighting, transparency, _, _] = timestamps.frame_times(
+        let [opaque, lighting, _, transparency, _, _] = timestamps.frame_times(
             &gpu,
             &assets.assets,
             (&mut sprites, &mut tonemap),
@@ -543,7 +548,7 @@ fn draw_many_lights() {
                 spawn_lights(&mut world, count, reach, camera, size);
                 index_positions(&mut world);
                 let prepare = prepare_time(&gpu, &mut sprites, &mut world, &assets.assets, size);
-                let [_, lighting, _, _, _] = timestamps.frame_times(
+                let [_, lighting, _, _, _, _] = timestamps.frame_times(
                     &gpu,
                     &assets.assets,
                     (&mut sprites, &mut tonemap),
@@ -555,6 +560,77 @@ fn draw_many_lights() {
                 println!(
                     "{width}×{height}, {count} lights of reach {reach}: prepare {prepare:.1} µs, \
                      lighting {lighting:.1} µs",
+                );
+            }
+        }
+    }
+}
+
+/// The ORM maps of the floors whose reflections are measured: none, fully rough, a satin metal,
+/// whose reflections are blurred, and a polished metal.
+const FLOOR_ORMS: [(&str, Option<[u8; 4]>); 4] = [
+    ("no ORM map", None),
+    ("rough", Some([255, 255, 0, 255])),
+    ("satin metal", Some([255, 90, 255, 255])),
+    ("polished metal", Some([255, 0, 255, 255])),
+];
+
+/// The tiles between two pillars standing on the floors whose reflections are measured, along
+/// each axis.
+const PILLAR_SPACING: i32 = 3;
+
+#[test]
+#[ignore = "a measure on the GPU: run it in release, as the documentation of the module says"]
+fn draw_reflections() {
+    let gpu = Gpu::timed();
+    let mut assets = TestAssets::new();
+    assets.write("floor.png", 128, 64, [128, 128, 128, 255]);
+    assets.write("pillar.png", 64, 192, [200, 60, 40, 255]);
+    let floor = assets.load("floor.png");
+    let pillar = assets.load("pillar.png");
+    let mut sprites = gpu.sprite_pass(RenderConfig::new(projection()));
+    let mut tonemap = TonemapPass::new(gpu.device(), OUTPUT_FORMAT);
+    let timestamps = Timestamps::new(gpu.device(), gpu.queue());
+
+    for (i, (name, orm)) in FLOOR_ORMS.into_iter().enumerate() {
+        let orm_map = orm.map(|texel| {
+            let file = format!("orm_{i}.png");
+            assets.write(&file, 128, 64, texel);
+            assets.load(&file)
+        });
+        for pillars in [false, true] {
+            let mut world = level(FRAME_LEVEL_SIDE, floor);
+            if let Some(orm_map) = orm_map {
+                for sprite in world.query::<&mut Sprite>() {
+                    *sprite = sprite.with_orm_map(orm_map);
+                }
+            }
+            if pillars {
+                for x in (0..FRAME_LEVEL_SIDE).step_by(PILLAR_SPACING as usize) {
+                    for y in (0..FRAME_LEVEL_SIDE).step_by(PILLAR_SPACING as usize) {
+                        let placement = Placement::grid(x, y, 0);
+                        world.spawn((
+                            Position::new(placement.position()),
+                            Sprite::new(pillar, placement).with_anchor(Vec2::new(0.5, 1.0)),
+                        ));
+                    }
+                }
+            }
+            index_positions(&mut world);
+            for size in SCREENS {
+                let [_, lighting, reflections, _, _, _] = timestamps.frame_times(
+                    &gpu,
+                    &assets.assets,
+                    (&mut sprites, &mut tonemap),
+                    &mut world,
+                    &PostProcess::default(),
+                    size,
+                );
+                let (width, height) = size;
+                let pillared = if pillars { ", with pillars" } else { "" };
+                println!(
+                    "{width}×{height}, floor {name}{pillared}: lighting {lighting:.1} µs, \
+                     reflections {reflections:.1} µs",
                 );
             }
         }

@@ -1,7 +1,7 @@
 // The vertex shaders of the passes that cover the whole target with one triangle, such as the
-// lighting, the bloom and the tonemapping. It is put before their source (`LIGHTING_SHADER` in
-// `lighting.rs`, `BLOOM_SHADER` in `bloom.rs` and `TONEMAP_SHADER` in `hdr.rs`), which draw 3
-// vertices.
+// lighting, the reflections, the bloom and the tonemapping. It is put before their source
+// (`LIGHTING_SHADER` in `lighting.rs`, `REFLECTION_SHADER` in `reflections.rs`, `BLOOM_SHADER` in
+// `bloom.rs` and `TONEMAP_SHADER` in `hdr.rs`), which draw 3 vertices.
 
 // The corner of the triangle of the vertex `index`: (0, 0), (2, 0) and (0, 2), for the vertices
 // 0, 1 and 2.
