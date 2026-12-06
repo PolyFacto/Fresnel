@@ -15,7 +15,9 @@ use crate::raw::{self, Deque, Injector, JobRef, Scope, Steal, Stealer};
 const DEQUE_CAPACITY: usize = 4096;
 /// Jobs the injector holds before the jobs spawned outside the workers run right away instead.
 const INJECTOR_CAPACITY: usize = 4096;
-/// Rounds an idle worker looks for jobs, yielding between them, before it goes to sleep.
+/// Rounds an idle worker looks for jobs, yielding between them, before it goes to sleep: a few
+/// tens of microseconds. Waking a sleeping worker takes the operating system tens of microseconds
+/// more, but looking longer would use the CPU while there is no work.
 const IDLE_ROUNDS_BEFORE_SLEEP: u32 = 64;
 
 /// The settings of a [`JobSystem`].

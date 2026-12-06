@@ -10,8 +10,10 @@ use fresnel_render::Particle;
 
 use crate::random::Random;
 
-/// The particles a job handles: enough work to be worth a thread (see `jobs.md`), a few tens of
-/// microseconds, and few enough that a large emitter spreads over every worker.
+/// The particles a job handles: enough work to be worth waking a sleeping worker, which takes
+/// tens of microseconds (see `jobs.md`), and few enough that a large emitter spreads over every
+/// worker. Smaller jobs, measured down to 1,024 particles, made the emitters of a few thousand
+/// particles slower.
 pub(crate) const PARTICLES_PER_JOB: usize = 16_384;
 
 /// Below this drag step, the drag times the time of the frame, the motion uses the series of its

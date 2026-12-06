@@ -10,5 +10,9 @@ publish.workspace = true
 # Shows the workers and the jobs in Tracy.
 fresnel_profile = { path = "../fresnel_profile" }
 
+[[bench]]
+name = "wake"
+harness = false
+
 [lints]
 workspace = true
