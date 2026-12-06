@@ -92,10 +92,11 @@ const CAMERA_GLIDE_PERIOD_S: f32 = 16.0;
 /// The local volume at the right end of the glide of the camera: a circle, which fades out
 /// beyond it, darker, colder and greyer than the rest of the floor.
 const COLD_RADIUS_TILES: f32 = 1.0;
-const COLD_BLEND_TILES: f32 = 2.0;
-const COLD_EV: f32 = -1.0;
-const COLD_TEMPERATURE: f32 = -0.6;
-const COLD_SATURATION: f32 = -0.5;
+const COLD_BLEND_TILES: f32 = 3.0;
+/// Half a stop darker than the global volume, so that the frame changes gently.
+const COLD_EV: f32 = 0.0;
+const COLD_TEMPERATURE: f32 = -0.4;
+const COLD_SATURATION: f32 = -0.3;
 
 /// The keys that turn the effects on and off, in the order of [`Effects`].
 const EFFECT_KEYS: [Key; 4] = [Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4];
