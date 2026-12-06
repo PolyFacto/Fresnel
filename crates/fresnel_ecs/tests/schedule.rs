@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fresnel_ecs::{Component, Entity, Query, Res, ResMut, Resource, Schedule, World};
+use fresnel_ecs::{Component, Entity, Jobs, Query, Res, ResMut, Resource, Schedule, World};
 use fresnel_jobs::{JobConfig, JobSystem};
 
 #[derive(Debug, PartialEq)]
@@ -177,6 +177,42 @@ fn systems_that_do_not_conflict_run_in_parallel() {
     schedule.run(&mut world, &jobs);
 
     assert_eq!(met.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_system_spreads_its_work_over_the_jobs_of_the_schedule() {
+    let jobs = job_system();
+    let mut world = World::new();
+    for _ in 0..2 {
+        world.spawn(Position(0));
+    }
+    let arrived = Arc::new(AtomicUsize::new(0));
+    let met = Arc::new(AtomicUsize::new(0));
+
+    // Each entity is moved by its own job: both jobs only finish if they run at the same time.
+    let mut schedule = Schedule::new();
+    {
+        let (arrived, met) = (Arc::clone(&arrived), Arc::clone(&met));
+        schedule.add_system(move |mut query: Query<&mut Position>, jobs: Jobs| {
+            let (arrived, met) = (&*arrived, &*met);
+            jobs.scope(|s| {
+                for position in &mut query {
+                    s.spawn(move || {
+                        position.0 += 1;
+                        if meet(arrived, 2) {
+                            met.fetch_add(1, Ordering::SeqCst);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    // The job system is no data of the world: a system that only uses it conflicts with none.
+    schedule.add_system(|_jobs: Jobs| {});
+    schedule.run(&mut world, &jobs);
+
+    assert_eq!(met.load(Ordering::SeqCst), 2);
+    assert!(world.query::<&Position>().all(|position| position.0 == 1));
 }
 
 fn spawn_ball(world: &mut World) {
