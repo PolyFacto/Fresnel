@@ -358,9 +358,11 @@ impl Live {
             self.velocities
                 .push(spawn.velocity + spawn.spread * random.signed_vec3());
             let lifetime = random.between(spawn.lifetime.0, spawn.lifetime.1);
-            // An endless lifetime, or the `0 × ∞` of a range that ends at infinity, never ends.
+            // An endless lifetime, or the `0 × ∞` of a range that ends at infinity, never ends. A
+            // lifetime so short that its inverse is infinite ends at the next frame, without the
+            // `∞ × 0` of a frame of no time.
             let rate = if lifetime.is_finite() {
-                lifetime.recip()
+                lifetime.recip().min(f32::MAX)
             } else {
                 0.0
             };

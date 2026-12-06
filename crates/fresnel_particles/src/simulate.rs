@@ -35,8 +35,9 @@ use crate::live::PARTICLES_PER_JOB;
 ///
 /// # Panics
 ///
-/// Panics if iterating `emitters` gives other emitters each time. Resumes the panic of a job, if
-/// one panicked.
+/// Panics if the last iteration of `emitters` gives more emitters with particles than the one
+/// before. Resumes the panic of a job, if one panicked. Iterating `emitters` in another order
+/// each time panics or draws particles of the wrong emitters: a query does not.
 pub fn simulate_particles<E>(
     emitters: &mut E,
     particles: &mut Particles,

@@ -116,6 +116,7 @@ pub use crate::depth_map::{
 };
 pub use crate::error::RenderError;
 pub use crate::lines::{Line, MAX_LINES};
+pub use crate::particle_batch::MAX_PARTICLES;
 pub use crate::particles::{Blend, Particle, ParticleGroup, Particles};
 pub use crate::renderer::Renderer;
 pub use crate::sprite::{Orientation, Placement, Region, Sprite};

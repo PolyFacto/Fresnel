@@ -41,7 +41,8 @@ const DEFAULT_COLOR: ([f32; 4], [f32; 4]) = ([1.0; 4], [1.0; 4]);
 ///
 /// The settings are its public fields, set by `Emitter::new` and the `with_` methods, and
 /// changed by the game at any time: they apply to the particles born from then on, except the
-/// acceleration, the drag, the look and the blend, which apply to every particle.
+/// image, the region, the acceleration, the drag, the look and the blend, which apply to every
+/// particle.
 ///
 /// Like the sprite, the emitter is part of the presentation: snapshots leave it out.
 ///

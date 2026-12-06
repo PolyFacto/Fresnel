@@ -27,7 +27,7 @@ The emitter is part of the presentation, like the sprite: snapshots leave it out
 
 ## 2. Its settings
 
-The settings are the public fields of the emitter. `Emitter::new(image)` gives them their defaults, and a `with_` method changes each of them: `with_region`, `with_blend`, `with_rate`, `with_max_particles`, `with_position`, `with_spawn_radius`, `with_lifetime(min, max)`, `with_velocity(velocity, spread)`, `with_acceleration`, `with_drag`, `with_rotation(min, max)`, `with_spin(min, max)`, `with_size(start, end)` and `with_color(start, end)`. A system can change them at any time: they apply to the particles born from then on, except the acceleration, the drag, the size, the colour and the blend, which apply to every particle.
+The settings are the public fields of the emitter. `Emitter::new(image)` gives them their defaults, and a `with_` method changes each of them: `with_region`, `with_blend`, `with_rate`, `with_max_particles`, `with_position`, `with_spawn_radius`, `with_lifetime(min, max)`, `with_velocity(velocity, spread)`, `with_acceleration`, `with_drag`, `with_rotation(min, max)`, `with_spin(min, max)`, `with_size(start, end)` and `with_color(start, end)`. A system can change them at any time: they apply to the particles born from then on, except the image, the region, the acceleration, the drag, the size, the colour and the blend, which apply to every particle.
 
 | Field             | Use                                                                                                                                                  | Default            |
 |-------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------|
@@ -106,13 +106,13 @@ The simulation runs on the job system (see [`jobs.md`](jobs.md)), through the `J
 
 When all the emitters hold fewer particles than one job is worth, they are simulated on the thread of the system, without waking the workers.
 
-The game inserts the `Particles` resource, and adds a system to its frame schedule that calls `simulate_particles` with the emitters, the particles, the job system, the projection of the game and the time of the frame:
+The game inserts the `Particles` resource, and adds a system to its frame schedule that calls `simulate_particles` with the emitters, the particles, the job system, the projection of the game and the time of the frame, here the `Time` of `fresnel_engine` (see [`engine.md`](engine.md)):
 
 ```rust
 world.insert_resource(Particles::new());
-frame.add_system(
-    move |mut emitters: Query<&mut Emitter>, mut particles: ResMut<Particles>, jobs: Jobs, time: Res<FrameTime>| {
-        simulate_particles(&mut emitters, &mut particles, &jobs, &projection, time.delta);
+app.add_frame_system(
+    move |mut emitters: Query<&mut Emitter>, mut particles: ResMut<Particles>, jobs: Jobs, time: Res<Time>| {
+        simulate_particles(&mut emitters, &mut particles, &jobs, &projection, time.delta());
     },
 );
 ```

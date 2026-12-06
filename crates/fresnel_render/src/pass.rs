@@ -16,7 +16,7 @@ use crate::batch::{
 };
 use crate::depth_map::DEPTH_MAP_ZERO;
 use crate::hdr::HDR_FORMAT;
-use crate::particle_batch::{GroupShape, ParticleBatches, ParticleInstance};
+use crate::particle_batch::{GroupShape, MAX_PARTICLES, ParticleBatches, ParticleInstance};
 use crate::textures::{DepthMapKind, GpuTexture, ImageKind, Textures};
 use crate::view::{View, ViewUniform};
 use crate::visible::{ScreenRect, reach};
@@ -102,6 +102,9 @@ pub(crate) struct SpritePass {
     /// The images whose sprites or groups of particles drew a region out of them, by the index
     /// of their handle, so that each one is logged once.
     warned_regions: HashSet<u32>,
+    /// Whether a frame with more than [`MAX_PARTICLES`] particles in view was already reported,
+    /// so that it is logged once.
+    warned_max_particles: bool,
     /// The depth maps whose sprites drew an image of another size, by the index of their handle,
     /// so that each one is logged once.
     warned_depth_maps: HashSet<u32>,
@@ -174,6 +177,7 @@ impl SpritePass {
             },
             warned_cameras: false,
             warned_regions: HashSet::new(),
+            warned_max_particles: false,
             warned_depth_maps: HashSet::new(),
             warned_reaches: HashSet::new(),
         }
@@ -283,6 +287,12 @@ impl SpritePass {
                 Some((group.image.index(), shape))
             },
         );
+        if self.particles.overflowed() && !self.warned_max_particles {
+            fresnel_log::warn!(
+                "a frame draws more than {MAX_PARTICLES} particles in view: those in front of                  them are not drawn"
+            );
+            self.warned_max_particles = true;
+        }
     }
 
     /// Adds `sprite`, of `entity`, to the frame if its image and its depth map are loaded, and

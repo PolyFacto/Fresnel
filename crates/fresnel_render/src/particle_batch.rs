@@ -11,6 +11,10 @@ use crate::view::size_to_vec2;
 use crate::visible::ScreenRect;
 use crate::{Blend, Particle, ParticleGroup, Particles, Region};
 
+/// The most particles a frame draws, about two million: those after them, from the back to the
+/// front, are not drawn. 112 MiB of instances, below the 256 MiB of a buffer every GPU accepts.
+pub const MAX_PARTICLES: usize = 1 << 21;
+
 /// A particle as the shader reads it from the instance buffer: an image facing the camera,
 /// centred on a point of the screen.
 #[repr(C)]
@@ -153,6 +157,8 @@ pub(crate) struct ParticleBatches {
     order: Vec<GroupOrder>,
     runs: Vec<ParticleRun>,
     instances: Vec<ParticleInstance>,
+    /// Whether the frame holds more particles in view than [`MAX_PARTICLES`].
+    overflowed: bool,
 }
 
 impl ParticleBatches {
@@ -161,6 +167,13 @@ impl ParticleBatches {
         self.order.clear();
         self.runs.clear();
         self.instances.clear();
+        self.overflowed = false;
+    }
+
+    /// Whether the last frame laid out held more particles in view than [`MAX_PARTICLES`], the
+    /// last of which were left out.
+    pub(crate) fn overflowed(&self) -> bool {
+        self.overflowed
     }
 
     /// Lays out the particles of `particles` that cover part of `shown`, seen by a camera at
@@ -168,7 +181,8 @@ impl ParticleBatches {
     ///
     /// `shape_of` gives the index of the handle of the image of a group and the shape of its
     /// particles, or `None` when the group is not drawn, such as when its image is not loaded.
-    /// It is called once per group. A group none of whose particles is drawn is left out.
+    /// It is called once per group. A group none of whose particles is drawn is left out, and so
+    /// are the particles after the first [`MAX_PARTICLES`] in view.
     pub(crate) fn build(
         &mut self,
         particles: &Particles,
@@ -201,8 +215,10 @@ impl ParticleBatches {
                 shape,
             };
             let start = self.instances.len();
+            let mut drawn = list.iter().filter_map(|particle| layout.instance(particle));
             self.instances
-                .extend(list.iter().filter_map(|particle| layout.instance(particle)));
+                .extend(drawn.by_ref().take(MAX_PARTICLES - start));
+            self.overflowed |= drawn.next().is_some();
             if self.instances.len() > start {
                 self.runs.push(ParticleRun {
                     depth: order.depth,
@@ -440,6 +456,31 @@ mod tests {
         assert_eq!(asked, 3);
         assert_eq!(batches.runs(), []);
         assert_eq!(batches.instances(), []);
+    }
+
+    #[test]
+    fn particles_beyond_the_most_a_frame_draws_are_left_out() {
+        let mut particles = Particles::new();
+        // The back group fills the frame but one particle; the front one gets that one only.
+        particles
+            .push_group(
+                group(image_handle(), Blend::Additive, WorldPos::ZERO),
+                MAX_PARTICLES - 1,
+            )
+            .fill(particle(WorldPos::ZERO, 1.0));
+        let front = WorldPos::new(0.5, 0.5, 0.0);
+        particles
+            .push_group(group(image_handle(), Blend::Additive, front), 3)
+            .fill(particle(front, 1.0));
+        let mut batches = build(&particles);
+        assert_eq!(batches.instances().len(), MAX_PARTICLES);
+        assert!(batches.overflowed());
+        // The next frame forgets it.
+        particles.clear();
+        batches.build(&particles, &projection(), WorldPos::ZERO, &shown(), |_| {
+            None
+        });
+        assert!(!batches.overflowed());
     }
 
     #[test]
