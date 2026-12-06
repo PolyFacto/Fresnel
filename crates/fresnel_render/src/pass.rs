@@ -448,7 +448,8 @@ impl SpritePass {
         );
         if self.particles.overflowed() && !self.warned_max_particles {
             fresnel_log::warn!(
-                "a frame draws more than {MAX_PARTICLES} particles in view: those in front of                  them are not drawn"
+                "a frame draws more than {MAX_PARTICLES} particles in view: those in front of them \
+                 are not drawn"
             );
             self.warned_max_particles = true;
         }
@@ -730,7 +731,9 @@ impl SpritePass {
     fn report_reach(&mut self, assets: &Assets, sprite: &Sprite, sprite_reach: f32) {
         if self.warned_reaches.insert(sprite.image.index()) {
             fresnel_log::warn!(
-                "a sprite of {} reaches {sprite_reach} reference pixels from the ground under its                  position, further than the sprite reach of {}: it may vanish near the edges of                  the screen",
+                "a sprite of {} reaches {sprite_reach} reference pixels from the ground under its \
+                 position, further than the sprite reach of {}: it may vanish near the \
+                 edges of the screen",
                 assets.path(sprite.image).display(),
                 self.config.sprite_reach,
             );
