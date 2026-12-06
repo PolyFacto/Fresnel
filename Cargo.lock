@@ -670,9 +670,12 @@ dependencies = [
  "fresnel_assets",
  "fresnel_ecs",
  "fresnel_jobs",
+ "fresnel_log",
  "fresnel_math",
+ "fresnel_platform",
  "fresnel_profile",
  "fresnel_render",
+ "png",
  "serde",
  "tempfile",
 ]

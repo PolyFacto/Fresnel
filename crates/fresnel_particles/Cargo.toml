@@ -25,6 +25,12 @@ serde = { version = "1.0.229", features = ["derive"] }
 [dev-dependencies]
 # Measures the simulation of growing numbers of particles. Its plots are not needed.
 criterion = { version = "0.8.2", default-features = false }
+# The log file of the example.
+fresnel_log = { path = "../fresnel_log" }
+# The window the example draws into.
+fresnel_platform = { path = "../fresnel_platform" }
+# The images of the example, written as PNG files.
+png = "0.18.1"
 # The folders of assets the tests read their images from.
 tempfile = "3.27.0"
 

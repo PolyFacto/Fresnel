@@ -1,6 +1,6 @@
 # Particles procedure
 
-This document describes how the engine emits particles, through the `fresnel_particles` crate (see [`overview.md`](../design/overview.md)): many small images, such as sparks, smoke or dust, drawn among the sprites without being entities of their own. It covers adding an emitter to an entity, its settings, writing it in a scene, bursts, when the particles are simulated, how they are drawn, how an emitter follows its entity, how to see them in Tracy, and how to test and measure the crate.
+This document describes how the engine emits particles, through the `fresnel_particles` crate (see [`overview.md`](../design/overview.md)): many small images, such as sparks, smoke or dust, drawn among the sprites without being entities of their own. It covers adding an emitter to an entity, its settings, writing it in a scene, bursts, when the particles are simulated, how they are drawn, how an emitter follows its entity, how to see them in Tracy, and how to test, measure and see the crate.
 
 ## 1. Add an emitter
 
@@ -159,3 +159,11 @@ The benchmark measures one frame of the simulation, at 60 frames per second, wit
 | 1,000,000 | 17 ms      | 10 ms       |
 
 At 10,000 particles, the simulation stays on one thread (see section 5). Beyond, it is bound by the bandwidth of the memory more than by the cores: each particle is read and written several times per frame.
+
+What only a real window and a real GPU show is checked by hand with the example, which draws a floor with a pillar in its middle, and an emitter of each kind around it:
+
+```
+cargo run -p fresnel_particles --example particles
+```
+
+The sparks of the fountain, added to what is behind them, glow brighter where they overlap, fall under gravity, and are hidden by the pillar while the fountain circles behind it. The smoke of the chimney, blended by its opacity, rises, grows, turns and fades out. The magic drifts slowly around its centre, slowed by its drag. `Space` bursts 300 sparks above the centre of the floor, and `Escape` or the close button quits. The example writes its images, and its log file, to the `fresnel_particles_example` folder of the temporary folder of the system.
