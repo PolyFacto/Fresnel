@@ -1,8 +1,8 @@
 # Animation procedure
 
-This document describes how the engine animates sprites, through the `fresnel_anim` crate (see [`overview.md`](../design/overview.md)). It covers drawing a sprite sheet, writing an animation file, playing an animation on an entity, writing it in a scene, switching it and turning the entity, when the engine plays the animations, their hot reload, how to see them in Tracy, and how to test the crate.
+This document describes how the engine animates sprites, through the `fresnel_anim` crate (see [`overview.md`](../design/overview.md)). It covers drawing a sprite sheet and its depth sheet, writing an animation file, playing an animation on an entity, writing it in a scene, switching it and turning the entity, when the engine plays the animations, their hot reload, how to see them in Tracy, and how to test the crate.
 
-## 1. Draw a sprite sheet
+## 1. Draw a sprite sheet and its depth sheet
 
 The frames of an animation are stored in one image, its sprite sheet: a grid of cells of the same size, from the top left corner of the image, without gaps.
 
@@ -18,6 +18,8 @@ The frames of an animation are stored in one image, its sprite sheet: a grid of 
 
 The sprites are filtered: each frame is drawn without the pixels of the frames around it (see [`render.md`](render.md)). The images are HD, so a frame is drawn at the size of its cell, at the scale of its sprite.
 
+An animation can also have a depth sheet: the depth maps of its frames, laid out as its sprite sheet, in a 16-bit grey PNG image of the same size (see [`render.md`](render.md), section 8, for their encoding). Each frame shown then has its own depths, in each direction: a pre-rendered object, such as a door that opens or a character rendered from a 3D model, hides and is hidden by what stands around it as the frame shown does. The depth sheet is rendered from the model with the sprite sheet.
+
 ## 2. Write an animation file
 
 An animation is an asset of its own (see [`assets.md`](assets.md)): a file of extension `.anim`, written in [RON](https://github.com/ron-rs/ron), which the engine reads with the `AnimationLoader`:
@@ -25,6 +27,7 @@ An animation is an asset of its own (see [`assets.md`](assets.md)): a file of ex
 ```ron
 (
     sheet: "hero/walk.png",
+    depth_sheet: Some("hero/walk_depth.png"),
     frame_size: (128, 192),
     directions: 8,
     frames: 12,
@@ -36,6 +39,7 @@ An animation is an asset of its own (see [`assets.md`](assets.md)): a file of ex
 | Field               | Value                                                                                                            | Default |
 |---------------------|------------------------------------------------------------------------------------------------------------------|---------|
 | `sheet`             | The path of the sprite sheet, relative to the root folder of the assets, as every path given to `Assets::load`   |         |
+| `depth_sheet`       | `Some` with the path of the depth sheet, of the size of the sprite sheet, or `None` for none (see section 3)     | `None`  |
 | `frame_size`        | The width and the height of one cell, in pixels                                                                  |         |
 | `directions`        | The number of rows of the sheet, at least 1                                                                      | `1`     |
 | `frames`            | The number of columns of the sheet, at least 1                                                                   |         |
@@ -58,9 +62,11 @@ world.spawn((
 ));
 ```
 
-Each frame, the animator advances its time, then sets the `image` of the sprite to the sheet of the animation and its `region` to the frame shown, in the direction the entity faces. The other fields of the sprite, its depth map, its normal map, its ORM map, its placement, its anchor, its scale and its orientation, stay the game's: the anchor is a fraction of the frame, the feet of a character at `(0.5, 1.0)`.
+Each frame, the animator advances its time, then sets the `image` of the sprite to the sheet of the animation and its `region` to the frame shown, in the direction the entity faces. An animation with a depth sheet also sets the `depth_map` of the sprite to it: the region gives the depths of the frame shown. The other fields of the sprite, its normal map, its ORM map, its placement, its anchor, its scale and its orientation, stay the game's: the anchor is a fraction of the frame, the feet of a character at `(0.5, 1.0)`.
 
-Until the animation and its sheet are loaded, its time does not run, and the sprite shows its own image: the image given to `Sprite::new`, such as a standing pose, or the first frame on its own. A game that waits for its assets to load before spawning, behind a loading screen, never shows it.
+An animation without a depth sheet leaves the sprite the depth map the game gave it, if any, which must then be the size of its sheet (see [`render.md`](render.md)). After an animation with a depth sheet, it gives it back: the animator keeps the depth map the sprite had before its first depth sheet, and sets it again when an animation without one plays. A character can thus mix animations with and without depth sheets.
+
+Until the animation, its sheet and its depth sheet are loaded, its time does not run, and the sprite shows its own image and depth map: those given to the `Sprite`, such as a standing pose, or the first frame on its own. The same goes when one of them fails to load, and the error is logged. A game that waits for its assets to load before spawning, behind a loading screen, never shows it.
 
 | Field or method         | Use                                                                                                            |
 |-------------------------|----------------------------------------------------------------------------------------------------------------|
@@ -87,7 +93,8 @@ A scene and a save hold the animator under the name `animator`, next to the spri
 ```
 
 - The formats hold what the animator plays, its `animation`, its `speed` and its `facing`, and not where it is: an animator read plays its animation from its start.
-- `speed` and `facing` can be left out: they take the values `Animator::new` gives them.
+- They also hold, as `game_depth_map`, the depth map of the game the animator keeps while it shows a depth sheet, written by a save so that it is given back after it is read: `Kept(Some("hero/standing_depth.png"))`, or `Kept(None)` when the game gave the sprite none. It is `OnSprite` when the animator shows no depth sheet. The sprite holds the depth sheet shown, as its `depth_map`.
+- `speed`, `facing` and `game_depth_map` can be left out: they take the values `Animator::new` gives them, `OnSprite` for `game_depth_map`.
 
 ## 4. Switch the animation and turn the entity
 
@@ -103,7 +110,7 @@ fn animate_hero(mut heroes: Query<(&mut Animator, &Hero)>, animations: Res<HeroA
 }
 ```
 
-- `play` with the animation already played does nothing: a system can call it every frame without starting the animation again. Another animation starts from its first frame, then advances by the time of the frame it is switched in. Until the sheet of the new animation is loaded, the sprite keeps the frame it shows, and the new animation waits at its start: an animation played once is never over before it is seen.
+- `play` with the animation already played does nothing: a system can call it every frame without starting the animation again. Another animation starts from its first frame, then advances by the time of the frame it is switched in. Until the sheets of the new animation are loaded, the sprite keeps the frame and the depths it shows, and the new animation waits at its start: an animation played once is never over before it is seen.
 - `facing` is a direction of the ground plane, in world units: `+x` and `+y`, whatever its length. The animation shows the row of its sheet closest to it. A zero `facing` keeps the last direction shown, so a game can copy the velocity of a character into it: the character stays turned the way it walked when it stops.
 - Changing `facing` keeps the time of the animation: a character that turns while it walks does not start its step again.
 
@@ -123,10 +130,10 @@ play_animations(world.query::<(&mut Animator, &mut Sprite)>(), &mut assets, delt
 
 ## 6. Hot reload
 
-With the hot reload of the assets (see [`assets.md`](assets.md)), editing an animation file or its sheet shows the change on the next frames, without restarting the game:
+With the hot reload of the assets (see [`assets.md`](assets.md)), editing an animation file, its sheet or its depth sheet shows the change on the next frames, without restarting the game:
 
-- an animation file reloaded keeps the time of its animators, and its sheet is asked for again, in case its path changed;
-- a sheet reloaded is drawn in its new version, as any image (see [`render.md`](render.md));
+- an animation file reloaded keeps the time of its animators, and its sheet and its depth sheet are asked for again, in case their paths changed: an animation file that loses its depth sheet gives the sprites the depth map of the game back;
+- a sheet reloaded is drawn in its new version, as any image, and a depth sheet as any depth map (see [`render.md`](render.md));
 - an animation reloaded with fewer frames or directions stays within them: its animators bring their time within its new duration, and show the row closest to the direction they face, or its last row if they face none and showed a row it no longer has.
 
 ## 7. See the animations in Tracy
@@ -139,4 +146,4 @@ When profiling is enabled (see [`profile.md`](profile.md)), each frame shows an 
 cargo test -p fresnel_anim
 ```
 
-The tests need no window and no GPU. They read animation files, valid and not, and check the frame shown over time, in a loop and once, the region of each frame and direction, and the row chosen for each direction faced. Others write animation files and sheets to a temporary folder, load them through the assets, and play them on sprites: the frames shown over time, the direction kept when turning, switching to another animation, an animation played once that finishes, the speed, a sprite left as it is until its animation and sheet load, an animation file reloaded with another sheet, and the animators written to and read from the formats of the ECS.
+The tests need no window and no GPU. They read animation files, valid and not, and check the frame shown over time, in a loop and once, the region of each frame and direction, and the row chosen for each direction faced. Others write animation files, sheets and depth sheets to a temporary folder, load them through the assets, and play them on sprites: the frames shown over time, the direction kept when turning, switching to another animation, an animation played once that finishes, the speed, a sprite left as it is until its animation and its sheets load, an animation file reloaded with another sheet, the depth sheet shown with the frame and the direction, the depth map of the game kept without a depth sheet and given back after one, an animation file reloaded with and without a depth sheet, a depth sheet reloaded, and the animators written to and read from the formats of the ECS, with the depth map of the game they keep.

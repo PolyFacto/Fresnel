@@ -1,5 +1,5 @@
-//! The animation asset: frames of a sprite sheet, their timing and their directions, read from
-//! an animation file by the [`AnimationLoader`].
+//! The animation asset: frames of a sprite sheet and of its depth sheet, their timing and their
+//! directions, read from an animation file by the [`AnimationLoader`].
 
 use std::f32::consts::TAU;
 use std::fmt;
@@ -41,11 +41,15 @@ pub enum PlayMode {
 /// directions, down-right, down, down-left, left, up-left, up, up-right, right. With 4
 /// directions, the rows face the 4 directions of the grid.
 ///
+/// An animation can have a [`depth_sheet`](Self::depth_sheet): the
+/// [`DepthMap`](fresnel_assets::DepthMap)s of its frames, laid out as its sheet, of the same size.
+///
 /// An animation is read from an animation file by the [`AnimationLoader`], and played on a
 /// sprite by an [`Animator`](crate::Animator).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animation {
     sheet: PathBuf,
+    depth_sheet: Option<PathBuf>,
     frame_size: (u32, u32),
     directions: u32,
     frames: u32,
@@ -61,6 +65,14 @@ impl Animation {
     #[must_use]
     pub fn sheet(&self) -> &Path {
         &self.sheet
+    }
+
+    /// The path of the depth sheet, relative to the root folder of the assets, or `None` for an
+    /// animation without one. The depth sheet holds the depth map of each frame, at the same place
+    /// as the frame in the sheet, and is the size of the sheet.
+    #[must_use]
+    pub fn depth_sheet(&self) -> Option<&Path> {
+        self.depth_sheet.as_deref()
     }
 
     /// The size of one frame, a cell of the sheet, in pixels.
@@ -178,6 +190,8 @@ fn f32_to_u32(value: f32) -> u32 {
 #[serde(deny_unknown_fields)]
 struct AnimationFile {
     sheet: PathBuf,
+    #[serde(default)]
+    depth_sheet: Option<PathBuf>,
     frame_size: (u32, u32),
     #[serde(default = "default_directions")]
     directions: u32,
@@ -218,6 +232,7 @@ impl TryFrom<AnimationFile> for Animation {
         }
         Ok(Self {
             sheet: file.sheet,
+            depth_sheet: file.depth_sheet,
             frame_size: file.frame_size,
             directions: file.directions,
             frames: file.frames,
@@ -313,6 +328,7 @@ mod tests {
     fn animation(frames: u32, directions: u32, mode: PlayMode) -> Animation {
         Animation {
             sheet: PathBuf::from("sheet.png"),
+            depth_sheet: None,
             frame_size: (10, 20),
             directions,
             frames,
@@ -326,6 +342,7 @@ mod tests {
         let animation = parse(
             r#"(
                 sheet: "hero/walk.png",
+                depth_sheet: Some("hero/walk_depth.png"),
                 frame_size: (128, 192),
                 directions: 8,
                 frames: 12,
@@ -335,6 +352,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(animation.sheet(), Path::new("hero/walk.png"));
+        assert_eq!(
+            animation.depth_sheet(),
+            Some(Path::new("hero/walk_depth.png"))
+        );
         assert_eq!(animation.frame_size(), (128, 192));
         assert_eq!(animation.directions(), 8);
         assert_eq!(animation.frames(), 12);
@@ -344,11 +365,12 @@ mod tests {
     }
 
     #[test]
-    fn file_defaults_to_one_direction_looping() {
+    fn file_defaults_to_one_direction_looping_without_depth_sheet() {
         let animation = parse(
             r#"(sheet: "torch.png", frame_size: (32, 64), frames: 4, frame_duration_ms: 41.5)"#,
         )
         .unwrap();
+        assert_eq!(animation.depth_sheet(), None);
         assert_eq!(animation.directions(), 1);
         assert_eq!(animation.mode(), PlayMode::Loop);
         assert_eq!(animation.frame_duration(), Duration::from_micros(41_500));

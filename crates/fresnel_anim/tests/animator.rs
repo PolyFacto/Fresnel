@@ -1,16 +1,17 @@
-//! Tests of the animators: animation files and sprite sheets written to a temporary folder,
-//! loaded by the assets, and played on sprites, and animators written to and read from the formats
-//! of the ECS.
+//! Tests of the animators: animation files, sprite sheets and depth sheets written to a temporary
+//! folder, loaded by the assets, and played on sprites, and animators written to and read from the
+//! formats of the ECS.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fresnel_anim::{Animation, AnimationLoader, Animator, play_animations};
-use fresnel_assets::{AssetConfig, Assets, Handle, Image, LoadState};
+use fresnel_assets::{AssetConfig, Assets, DepthMap, Handle, Image, LoadState};
 use fresnel_ecs::{TypeRegistry, World};
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_math::{Vec2, WorldPos};
-use fresnel_render::{Region, Sprite};
+use fresnel_render::{DEPTH_MAP_ZERO, Region, Sprite};
 use tempfile::TempDir;
 
 /// How long a test waits for an asset to load, or to reload.
@@ -49,12 +50,47 @@ impl TestAssets {
         std::fs::write(self.folder.path().join(name), bytes).unwrap();
     }
 
+    /// Writes a depth map of `width` by `height` pixels, each adding `sample` to the depth of its
+    /// pixel, to `name`: a 16-bit grey PNG image.
+    fn write_depth_map(&self, name: &str, width: u32, height: u32, sample: u16) {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder.set_color(png::ColorType::Grayscale);
+            encoder.set_depth(png::BitDepth::Sixteen);
+            let mut writer = encoder.write_header().unwrap();
+            let pixels: Vec<u8> =
+                std::iter::repeat_n(sample.to_be_bytes(), (width * height) as usize)
+                    .flatten()
+                    .collect();
+            writer.write_image_data(&pixels).unwrap();
+        }
+        std::fs::write(self.folder.path().join(name), bytes).unwrap();
+    }
+
     /// Writes an animation of `sheet`, of `frames` frames of 4×4 pixels and 100 ms for
     /// `directions` directions, played as `mode`, to `name`.
     fn write_animation(&self, name: &str, sheet: &str, frames: u32, directions: u32, mode: &str) {
+        self.write_animation_with_depth(name, sheet, None, frames, directions, mode);
+    }
+
+    /// Writes the animation of [`write_animation`](Self::write_animation), with the depth sheet
+    /// `depth_sheet`, if any.
+    fn write_animation_with_depth(
+        &self,
+        name: &str,
+        sheet: &str,
+        depth_sheet: Option<&str>,
+        frames: u32,
+        directions: u32,
+        mode: &str,
+    ) {
+        let depth_sheet = depth_sheet.map_or(String::new(), |depth_sheet| {
+            format!("depth_sheet: Some({depth_sheet:?}), ")
+        });
         let text = format!(
-            "(sheet: {sheet:?}, frame_size: (4, 4), directions: {directions}, frames: {frames}, \
-             frame_duration_ms: {}, mode: {mode})",
+            "(sheet: {sheet:?}, {depth_sheet}frame_size: (4, 4), directions: {directions}, \
+             frames: {frames}, frame_duration_ms: {}, mode: {mode})",
             FRAME.as_millis()
         );
         std::fs::write(self.folder.path().join(name), text).unwrap();
@@ -301,6 +337,173 @@ fn animators_of_a_world_are_played() {
     assert_eq!(sprite.region, Some(cell(1, 0)));
 }
 
+/// The walk of [`Hero`] with a depth sheet: `deep_walk.anim`, of the sheet `walk.png` and of the
+/// depth sheet `walk_depth.png`, and `standing_depth.png`, the depth map the game gives the
+/// sprites.
+struct DeepHero {
+    hero: Hero,
+    deep_walk: Handle<Animation>,
+    depth_sheet: Handle<DepthMap>,
+    standing_depth: Handle<DepthMap>,
+}
+
+impl DeepHero {
+    fn new() -> Self {
+        let mut hero = Hero::new();
+        hero.assets
+            .write_depth_map("walk_depth.png", 12, 16, DEPTH_MAP_ZERO + 1);
+        hero.assets
+            .write_depth_map("standing_depth.png", 4, 4, DEPTH_MAP_ZERO);
+        hero.assets.write_animation_with_depth(
+            "deep_walk.anim",
+            "walk.png",
+            Some("walk_depth.png"),
+            3,
+            4,
+            "Loop",
+        );
+        let deep_walk = hero.assets.load("deep_walk.anim");
+        let depth_sheet = hero.assets.load("walk_depth.png");
+        let standing_depth = hero.assets.load("standing_depth.png");
+        Self {
+            hero,
+            deep_walk,
+            depth_sheet,
+            standing_depth,
+        }
+    }
+
+    /// A sprite of the standing image and its depth map, animated by `animator`.
+    fn entity(&self, animator: Animator) -> (Animator, Sprite) {
+        let (animator, sprite) = self.hero.entity(animator);
+        (animator, sprite.with_depth_map(self.standing_depth))
+    }
+}
+
+#[test]
+fn depth_sheet_gives_the_depths_of_the_frame_shown() {
+    let mut deep = DeepHero::new();
+    let mut entity = deep.entity(Animator::new(deep.deep_walk).with_facing(Vec2::new(0.0, 2.0)));
+    deep.hero.play(&mut entity, Duration::from_millis(150));
+    // The region of the sprite is the frame shown, in the direction faced, of both sheets.
+    assert_eq!(entity.1.image, deep.hero.sheet);
+    assert_eq!(entity.1.depth_map, Some(deep.depth_sheet));
+    assert_eq!(entity.1.region, Some(cell(1, 1)));
+
+    entity.0.facing = Vec2::new(-1.0, 0.0);
+    deep.hero.play(&mut entity, Duration::from_millis(100));
+    assert_eq!(entity.1.depth_map, Some(deep.depth_sheet));
+    assert_eq!(entity.1.region, Some(cell(2, 2)));
+}
+
+#[test]
+fn animation_without_depth_sheet_leaves_the_depth_map_of_the_game() {
+    let mut deep = DeepHero::new();
+    let mut entity = deep.entity(Animator::new(deep.hero.walk));
+    deep.hero.play(&mut entity, Duration::from_millis(150));
+    assert_eq!(entity.1.image, deep.hero.sheet);
+    assert_eq!(entity.1.depth_map, Some(deep.standing_depth));
+
+    // Given back after an animation with a depth sheet.
+    entity.0.play(deep.deep_walk);
+    deep.hero.play(&mut entity, Duration::ZERO);
+    assert_eq!(entity.1.depth_map, Some(deep.depth_sheet));
+    entity.0.play(deep.hero.walk);
+    deep.hero.play(&mut entity, Duration::ZERO);
+    assert_eq!(entity.1.depth_map, Some(deep.standing_depth));
+
+    // A sprite the game gave no depth map gets none back.
+    let mut entity = deep.hero.entity(Animator::new(deep.deep_walk));
+    deep.hero.play(&mut entity, Duration::ZERO);
+    assert_eq!(entity.1.depth_map, Some(deep.depth_sheet));
+    entity.0.play(deep.hero.walk);
+    deep.hero.play(&mut entity, Duration::ZERO);
+    assert_eq!(entity.1.depth_map, None);
+}
+
+#[test]
+fn sprite_is_left_as_it_is_until_the_depth_sheet_loads() {
+    let mut deep = DeepHero::new();
+    deep.hero.assets.write_animation_with_depth(
+        "shallow.anim",
+        "walk.png",
+        Some("lost_depth.png"),
+        3,
+        4,
+        "Loop",
+    );
+    let shallow = deep.hero.assets.load::<Animation>("shallow.anim");
+    let mut entity = deep.entity(Animator::new(shallow));
+    deep.hero.play(&mut entity, Duration::from_millis(100));
+    // The handle the animator asked for: asking again gives the same one.
+    let lost = deep.hero.assets.assets.load::<DepthMap>("lost_depth.png");
+    deep.hero.assets.wait("lost_depth.png fails", |assets| {
+        assets.state(lost) == LoadState::Failed
+    });
+    deep.hero.play(&mut entity, Duration::from_millis(100));
+    assert_eq!(entity.1.image, deep.hero.standing);
+    assert_eq!(entity.1.region, None);
+    assert_eq!(entity.1.depth_map, Some(deep.standing_depth));
+    assert_eq!(entity.0.time(), Duration::ZERO);
+
+    // Switching from a depth sheet to an animation whose depth sheet is not loaded keeps the
+    // frame and the depths shown.
+    entity.0.play(deep.deep_walk);
+    deep.hero.play(&mut entity, Duration::from_millis(150));
+    entity.0.play(shallow);
+    deep.hero.play(&mut entity, Duration::from_millis(100));
+    assert_eq!(entity.1.depth_map, Some(deep.depth_sheet));
+    assert_eq!(entity.1.region, Some(cell(1, 0)));
+}
+
+#[test]
+fn reloaded_animation_and_depth_sheet_show_their_new_depths() {
+    let mut deep = DeepHero::new();
+    let mut entity = deep.entity(Animator::new(deep.hero.walk));
+    deep.hero.play(&mut entity, Duration::ZERO);
+    assert_eq!(entity.1.depth_map, Some(deep.standing_depth));
+
+    let walk = deep.hero.walk;
+    let reload = |deep: &mut DeepHero, depth_sheet| {
+        deep.hero.assets.write_animation_with_depth(
+            "walk.anim",
+            "walk.png",
+            depth_sheet,
+            3,
+            4,
+            "Loop",
+        );
+        // Waits for the version written, rather than the reload of an earlier write.
+        deep.hero.assets.wait("walk.anim reloads", |assets| {
+            assets
+                .reloaded::<Animation>()
+                .any(|reloaded| reloaded == walk)
+                && assets.get(walk).unwrap().depth_sheet() == depth_sheet.map(Path::new)
+        });
+    };
+    reload(&mut deep, Some("walk_depth.png"));
+    deep.hero.play(&mut entity, Duration::ZERO);
+    assert_eq!(entity.1.depth_map, Some(deep.depth_sheet));
+    reload(&mut deep, None);
+    deep.hero.play(&mut entity, Duration::ZERO);
+    assert_eq!(entity.1.depth_map, Some(deep.standing_depth));
+
+    // The depth sheet itself reloads, as any depth map, under the same handle.
+    entity.0.play(deep.deep_walk);
+    deep.hero.play(&mut entity, Duration::ZERO);
+    deep.hero
+        .assets
+        .write_depth_map("walk_depth.png", 12, 16, DEPTH_MAP_ZERO + 2);
+    let depth_sheet = deep.depth_sheet;
+    deep.hero.assets.wait("walk_depth.png reloads", |assets| {
+        assets
+            .get(depth_sheet)
+            .is_some_and(|map| map.samples()[0] == DEPTH_MAP_ZERO + 2)
+    });
+    deep.hero.play(&mut entity, Duration::ZERO);
+    assert_eq!(entity.1.depth_map, Some(depth_sheet));
+}
+
 fn animator_types() -> TypeRegistry {
     let mut types = TypeRegistry::new();
     types
@@ -346,6 +549,60 @@ fn animators_go_through_both_formats_and_play_from_the_start() {
         .reading(|| copy.read_binary(&bytes, &animator_types()))
         .unwrap();
     assert_eq!(only_animator(&mut copy), animator);
+}
+
+#[test]
+fn animators_showing_a_depth_sheet_go_through_both_formats_with_the_depth_map_of_the_game() {
+    let mut deep = DeepHero::new();
+    let mut entity = deep.entity(Animator::new(deep.deep_walk));
+    deep.hero.play(&mut entity, Duration::from_millis(150));
+    assert_eq!(entity.1.depth_map, Some(deep.depth_sheet));
+    let mut world = World::new();
+    world.spawn(entity);
+
+    let text = deep.hero.assets.assets.writing(|| world.to_text()).unwrap();
+    assert!(text.contains(r#"animation: "deep_walk.anim""#), "{text}");
+    assert!(
+        text.contains(r#"game_depth_map: Kept(Some("standing_depth.png"))"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"depth_map: Some("walk_depth.png")"#),
+        "{text}"
+    );
+    let bytes = deep
+        .hero
+        .assets
+        .assets
+        .writing(|| world.to_binary())
+        .unwrap();
+    let mut text_copy = World::new();
+    deep.hero
+        .assets
+        .assets
+        .reading(|| text_copy.read_text(&text, &animator_types()))
+        .unwrap();
+    let mut binary_copy = World::new();
+    deep.hero
+        .assets
+        .assets
+        .reading(|| binary_copy.read_binary(&bytes, &animator_types()))
+        .unwrap();
+    for mut copy in [text_copy, binary_copy] {
+        // Switched to an animation without a depth sheet, the sprite read gets back the depth map
+        // of the game.
+        let mut entities: Vec<(Animator, Sprite)> = copy
+            .query::<(&Animator, &Sprite)>()
+            .map(|(animator, sprite)| (animator.clone(), *sprite))
+            .collect();
+        let [entity] = &mut entities[..] else {
+            panic!("one entity is read, not {}", entities.len());
+        };
+        assert_eq!(entity.1.depth_map, Some(deep.depth_sheet));
+        entity.0.play(deep.hero.walk);
+        deep.hero.play(entity, Duration::ZERO);
+        assert_eq!(entity.1.depth_map, Some(deep.standing_depth));
+    }
 }
 
 #[test]

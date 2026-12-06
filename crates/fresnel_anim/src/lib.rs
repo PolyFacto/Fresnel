@@ -1,12 +1,14 @@
 //! Sprite animation of the Fresnel engine: frames of a sprite sheet, played on a sprite.
 //!
 //! - An [`Animation`] is an asset, read from an animation file by the [`AnimationLoader`]: the
-//!   path of its sprite sheet, the size of its frames, how many frames and directions the sheet
-//!   holds, how long each frame lasts, and whether it loops or plays once. The sheet is a grid,
-//!   one row per direction and one column per frame. Editing the file reloads it.
+//!   path of its sprite sheet, and of its depth sheet if it has one, the size of its frames, how
+//!   many frames and directions the sheet holds, how long each frame lasts, and whether it loops
+//!   or plays once. The sheet is a grid, one row per direction and one column per frame, and the
+//!   depth sheet holds the depth map of each frame at the same place. Editing the file reloads it.
 //! - An [`Animator`] is a component that plays an animation on the
-//!   [`Sprite`](fresnel_render::Sprite) of its entity, in the direction the entity faces. A
-//!   system switches it to another animation with [`Animator::play`].
+//!   [`Sprite`](fresnel_render::Sprite) of its entity, in the direction the entity faces: its
+//!   image, its region and, with a depth sheet, its depth map. A system switches it to another
+//!   animation with [`Animator::play`].
 //! - [`play_animations`] advances the animators and shows their frame, once per frame: the
 //!   engine runs it in the frame schedule.
 //!

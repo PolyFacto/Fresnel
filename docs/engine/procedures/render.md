@@ -217,7 +217,7 @@ The depth of a tile is the one of `IsoProjection::depth`, a distance along the d
 - **Both passes.** The opaque pixels write their depth, map included, into the depth buffer, and the semi-transparent pixels compare theirs with it. The transparency pass still sorts whole sprites, by the depth of their world position.
 - **Not drawn.** A sprite is not drawn while its depth map is loading, if it failed to load, or if it is not the size of the image. `fresnel_assets` logs the loads that fail, and the renderer a depth map of another size, once per depth map. A sprite without a depth map is drawn as before.
 - **Hot reload.** A depth map reloaded is uploaded again by the next `render`, as an image is (see section 7).
-- **Animations.** The animator changes the image and the region of a sprite, not its depth map (see [`anim.md`](anim.md)): an animated sprite keeps the depth map of the game, which must be the size of each of its sheets.
+- **Animations.** An animation can have a depth sheet, the depth maps of its frames laid out as its sprite sheet: while it plays, the animator sets the depth map of the sprite to it, so that each frame shown has its own depths. An animation without one leaves the depth map of the game, which must then be the size of its sheet (see [`anim.md`](anim.md)).
 
 The sprites are drawn in two passes:
 
