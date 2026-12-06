@@ -21,6 +21,20 @@ const BLUE: [u8; 4] = [0, 0, 220, 255];
 /// (`lighting::the_default_light_shows_the_images_almost_as_they_are` checks them).
 const LIT_RED: [u8; 4] = [219, 5, 5, 255];
 const LIT_BLUE: [u8; 4] = [5, 5, 219, 255];
+
+/// `pixel`, or `LIT_RED` or `LIT_BLUE` if it is one away from it at most in each channel: the
+/// software adapters light the pixels at different precisions, and round the lit colours
+/// differently. The red, 218.67, is shown at 219 by WARP and at 218 by lavapipe.
+pub(crate) fn as_lit(pixel: [u8; 4]) -> [u8; 4] {
+    [LIT_RED, LIT_BLUE]
+        .into_iter()
+        .find(|lit| {
+            lit.iter()
+                .zip(pixel)
+                .all(|(&lit, channel)| lit.abs_diff(channel) <= 1)
+        })
+        .unwrap_or(pixel)
+}
 const BACKGROUND: [u8; 4] = [0, 0, 0, 255];
 const HALF_RED: [u8; 4] = [220, 0, 0, 128];
 const HALF_BLUE: [u8; 4] = [0, 0, 220, 128];

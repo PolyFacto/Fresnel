@@ -407,7 +407,7 @@ fn reloaded_maps_are_drawn_in_their_new_version() {
         .at(32, 16);
 
     assets.write("normal.png", 4, 4, normal_map_texel(-up));
-    assets.wait_reload();
+    assets.wait_image(normal, normal_map_texel(-up));
     let facing_down = gpu
         .draw(&mut frame, &mut world, &assets.assets, REFERENCE)
         .at(32, 16);
@@ -417,7 +417,7 @@ fn reloaded_maps_are_drawn_in_their_new_version() {
     );
 
     assets.write("orm.png", 4, 4, [0, 255, 0, 255]);
-    assets.wait_reload();
+    assets.wait_image(orm, [0, 255, 0, 255]);
     let occluded = gpu
         .draw(&mut frame, &mut world, &assets.assets, REFERENCE)
         .at(32, 16);

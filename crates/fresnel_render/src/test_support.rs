@@ -15,6 +15,7 @@ use crate::frame::FramePasses;
 use crate::hdr::TonemapPass;
 use crate::pass::SpritePass;
 use crate::renderer::device_limits;
+use crate::tests::as_lit;
 use crate::{Line, RenderConfig, depth_map_sample};
 
 /// The format of the targets of the tests: the one the colours of the images round-trip
@@ -95,6 +96,26 @@ impl TestAssets {
         }
         assert_eq!(self.assets.state(handle), LoadState::Loaded, "{name}");
         handle
+    }
+
+    /// Updates the assets until the update that reloads `handle` with `texel` as its first
+    /// texel, so that the renderer sees it reloaded: the watcher may report the files written
+    /// before it later, and their reloads come first.
+    pub(crate) fn wait_image(&mut self, handle: Handle<Image>, texel: [u8; 4]) {
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < LOAD_TIMEOUT, "the image was not reloaded");
+            std::thread::sleep(POLL_INTERVAL);
+            self.assets.update();
+            let reloaded = self.assets.reloaded::<Image>().any(|image| image == handle);
+            let first = self
+                .assets
+                .get(handle)
+                .map(|image| image.pixels()[..4].to_vec());
+            if reloaded && first.as_deref() == Some(&texel[..]) {
+                return;
+            }
+        }
     }
 
     /// Updates the assets until an update reloads an image or a depth map.
@@ -381,12 +402,15 @@ pub(crate) struct Pixels {
 }
 
 impl Pixels {
-    /// The colour of the pixel `(x, y)`: red, green, blue and alpha.
+    /// The colour of the pixel `(x, y)`: red, green, blue and alpha, given as the lit colour of
+    /// the tests it is one away from, if any (see [`as_lit`]).
     pub(crate) fn at(&self, x: u32, y: u32) -> [u8; 4] {
         let start = ((y * self.width + x) * PIXEL_BYTES) as usize;
-        self.pixels[start..start + PIXEL_BYTES as usize]
-            .try_into()
-            .unwrap()
+        as_lit(
+            self.pixels[start..start + PIXEL_BYTES as usize]
+                .try_into()
+                .unwrap(),
+        )
     }
 
     /// The colours of the pixels of the row `y`, from `x` included to `end` excluded.
