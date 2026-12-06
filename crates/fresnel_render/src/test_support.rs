@@ -11,7 +11,8 @@ use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_spatial::{Position, SpatialConfig, SpatialIndex};
 use tempfile::TempDir;
 
-use crate::lines::LinePass;
+use crate::frame::FramePasses;
+use crate::hdr::TonemapPass;
 use crate::pass::SpritePass;
 use crate::{Line, RenderConfig};
 
@@ -126,6 +127,42 @@ impl Gpu {
         GPU.get_or_init(Self::new)
     }
 
+    /// A device on the most powerful GPU of the machine, which writes timestamps between the
+    /// passes, to measure them.
+    ///
+    /// Its own instance: it is used only by the measures, which run alone.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no adapter is found, or if it cannot write timestamps between the passes.
+    pub(crate) fn timed() -> Self {
+        let instance = crate::renderer::new_instance();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..wgpu::RequestAdapterOptions::default()
+        }))
+        .unwrap();
+        let info = adapter.get_info();
+        println!("measured on {} ({:?})", info.name, info.backend);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::TIMESTAMP_QUERY
+                | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+            ..wgpu::DeviceDescriptor::default()
+        }))
+        .expect("the adapter cannot write timestamps between the passes");
+        Self { device, queue }
+    }
+
+    /// The device, for the measures.
+    pub(crate) fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// The queue of the device, for the measures.
+    pub(crate) fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
     fn new() -> Self {
         let instance = crate::renderer::new_instance();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -141,20 +178,15 @@ impl Gpu {
         Self { device, queue }
     }
 
-    /// A sprite pass set up by `config`, drawing into the targets of the tests.
+    /// A sprite pass set up by `config`, to prepare sprites without drawing them.
     pub(crate) fn sprite_pass(&self, config: RenderConfig) -> SpritePass {
-        SpritePass::new(&self.device, TARGET_FORMAT, config)
+        SpritePass::new(&self.device, config)
     }
 
-    /// A line pass for the art of `config`, reading the view of `sprites`, drawing into the
-    /// targets of the tests.
-    pub(crate) fn line_pass(&self, sprites: &SpritePass, config: &RenderConfig) -> LinePass {
-        LinePass::new(
-            &self.device,
-            TARGET_FORMAT,
-            config.projection,
-            sprites.view_layout(),
-        )
+    /// The passes of a frame set up by `config`, drawing into the targets of the tests, as the
+    /// renderer draws into the window.
+    pub(crate) fn frame(&self, config: RenderConfig) -> FramePasses {
+        FramePasses::new(&self.device, TARGET_FORMAT, config)
     }
 
     /// Prepares the sprites of `world` with `pass` for a target of `target_size` pixels, without
@@ -179,26 +211,71 @@ impl Gpu {
             .unwrap();
     }
 
-    /// Draws `world` with `pass` into a target of `width` by `height` pixels, and reads it back.
+    /// Draws `world` with `frame` into a target of `target_size` pixels, and reads it back.
     pub(crate) fn draw(
         &self,
-        pass: &mut SpritePass,
+        frame: &mut FramePasses,
         world: &mut World,
         assets: &Assets,
         target_size: (u32, u32),
     ) -> Pixels {
-        self.draw_with_lines(pass, None, world, assets, target_size)
+        self.draw_with_lines(frame, &[], world, assets, target_size)
     }
 
-    /// Draws `world` with `pass`, then the lines given with their pass, as the renderer does,
-    /// into a target of `width` by `height` pixels, and reads it back.
+    /// Draws `world`, then `lines` over it, with `frame`, as the renderer does, into a target of
+    /// `target_size` pixels, and reads it back.
     pub(crate) fn draw_with_lines(
         &self,
-        pass: &mut SpritePass,
-        mut lines: Option<(&mut LinePass, &[Line])>,
+        frame: &mut FramePasses,
+        lines: &[Line],
         world: &mut World,
         assets: &Assets,
+        target_size: (u32, u32),
+    ) -> Pixels {
+        frame.forget_reloaded(assets);
+        frame.prepare(&self.device, &self.queue, world, assets, lines, target_size);
+        self.record_and_read(target_size, |encoder, target| frame.encode(encoder, target))
+    }
+
+    /// Tonemaps one pixel of each HDR colour of `colors`, in linear values, with `tonemap`, and
+    /// reads the pixels back.
+    pub(crate) fn tonemap(&self, tonemap: &mut TonemapPass, colors: &[[f64; 3]]) -> Vec<[u8; 4]> {
+        tonemap.fit(&self.device, (1, 1));
+        colors
+            .iter()
+            .map(|&[r, g, b]| {
+                self.record_and_read((1, 1), |encoder, target| {
+                    // Clearing the HDR target writes any value, even above 1.
+                    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: tonemap.source(),
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        ..wgpu::RenderPassDescriptor::default()
+                    }));
+                    tonemap.encode(encoder, target);
+                })
+                .at(0, 0)
+            })
+            .collect()
+    }
+
+    /// The tonemapping into the targets of the tests.
+    pub(crate) fn tonemap_pass(&self) -> TonemapPass {
+        TonemapPass::new(&self.device, TARGET_FORMAT)
+    }
+
+    /// Records with `record` the drawing into a target of `width` by `height` pixels, submits it,
+    /// and reads the target back.
+    fn record_and_read(
+        &self,
         (width, height): (u32, u32),
+        record: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
     ) -> Pixels {
         let size = wgpu::Extent3d {
             width,
@@ -224,18 +301,11 @@ impl Gpu {
             mapped_at_creation: false,
         });
 
-        self.prepare(pass, world, assets, (width, height));
-        if let Some((line_pass, lines)) = &mut lines {
-            line_pass.prepare(&self.device, &self.queue, lines);
-        }
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        pass.encode(&mut encoder, &view);
-        if let (Some((line_pass, _)), Some(camera_view)) = (&lines, pass.view()) {
-            line_pass.encode(&mut encoder, &view, camera_view);
-        }
+        record(&mut encoder, &view);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -285,4 +355,15 @@ impl Pixels {
     pub(crate) fn row(&self, y: u32, x: std::ops::Range<u32>) -> Vec<[u8; 4]> {
         x.map(|x| self.at(x, y)).collect()
     }
+}
+
+/// Checks that the WGSL shader `source` is valid, without a GPU.
+pub(crate) fn assert_valid_wgsl(source: &str) {
+    let module = naga::front::wgsl::parse_str(source).unwrap();
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap();
 }

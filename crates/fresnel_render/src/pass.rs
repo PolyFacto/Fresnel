@@ -1,5 +1,5 @@
-//! The passes that draw the sprites through the camera into a target: the opaque pass, with a
-//! depth buffer, then the transparency pass.
+//! The passes that draw the sprites through the camera into the HDR target: the opaque pass,
+//! with a depth buffer, then the transparency pass.
 
 use std::collections::HashSet;
 
@@ -9,6 +9,7 @@ use fresnel_math::WorldPos;
 use fresnel_spatial::SpatialIndex;
 
 use crate::batch::{Batch, SpriteBatches, SpriteInstance};
+use crate::hdr::HDR_FORMAT;
 use crate::textures::Textures;
 use crate::view::{View, ViewUniform};
 use crate::visible::{ScreenRect, reach};
@@ -54,7 +55,7 @@ pub(crate) struct SpritePass {
     instance_capacity: usize,
     textures: Textures,
     batches: SpriteBatches,
-    /// The background, in the linear colours of the target.
+    /// The background, in the linear colours of the HDR target.
     clear_color: wgpu::Color,
     /// Whether a world with several cameras was already reported, so that it is logged once.
     warned_cameras: bool,
@@ -78,13 +79,8 @@ struct Frame<'a> {
 }
 
 impl SpritePass {
-    /// The pass of the sprites of a game set up by `config`, drawing into targets of
-    /// `target_format`.
-    pub(crate) fn new(
-        device: &wgpu::Device,
-        target_format: wgpu::TextureFormat,
-        config: RenderConfig,
-    ) -> Self {
+    /// The pass of the sprites of a game set up by `config`, drawing into HDR targets.
+    pub(crate) fn new(device: &wgpu::Device, config: RenderConfig) -> Self {
         let (width, height) = config.reference_size;
         assert!(
             width > 0 && height > 0,
@@ -98,8 +94,7 @@ impl SpritePass {
             bind_group_layouts: &[Some(view.layout()), Some(textures.layout())],
             immediate_size: 0,
         });
-        let pipeline =
-            |settings| create_pipeline(device, &shader, &layout, target_format, &settings);
+        let pipeline = |settings| create_pipeline(device, &shader, &layout, &settings);
         let [red, green, blue] = config.clear_color.map(srgb_to_linear);
         Self {
             config,
@@ -251,7 +246,7 @@ impl SpritePass {
     }
 
     /// Records the drawing of the sprites prepared by [`prepare`](Self::prepare) into `target`,
-    /// over the background: the opaque pass, then the transparency pass.
+    /// an HDR target, over the background: the opaque pass, then the transparency pass.
     pub(crate) fn encode(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
         fresnel_profile::zone!("encode sprites");
         // The opaque pass clears the target and the depth buffer, even without a sprite.
@@ -385,12 +380,11 @@ const TRANSPARENT: PassSettings = PassSettings {
     depth_write: false,
 };
 
-/// Creates the pipeline of a pass of the sprites, drawing into targets of `target_format`.
+/// Creates the pipeline of a pass of the sprites, drawing into HDR targets.
 fn create_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
-    target_format: wgpu::TextureFormat,
     settings: &PassSettings,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -430,7 +424,7 @@ fn create_pipeline(
             entry_point: Some(settings.fragment),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: target_format,
+                format: HDR_FORMAT,
                 blend: settings.blend,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -547,12 +541,6 @@ mod tests {
 
     #[test]
     fn shader_is_valid_wgsl() {
-        let module = naga::front::wgsl::parse_str(include_str!("sprite.wgsl")).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
-        )
-        .validate(&module)
-        .unwrap();
+        crate::test_support::assert_valid_wgsl(include_str!("sprite.wgsl"));
     }
 }
