@@ -16,10 +16,13 @@
 //! - The opaque pixels of the sprites are drawn with a depth buffer: the pixel in front hides the
 //!   one behind it, whatever the order they are drawn in. The depth of each pixel follows the
 //!   world position of its sprite and its [`Orientation`]: a flat sprite, such as a floor, lies
-//!   on the ground, and an upright one, such as a character, stands on it. The semi-transparent
-//!   pixels are then drawn in a second pass, back to front, blended over what is behind them.
-//! - The sprites are drawn in batches: the consecutive sprites that share an image are drawn by
-//!   one draw call.
+//!   on the ground, and an upright one, such as a character, stands on it. A sprite can also have
+//!   a `DepthMap` of `fresnel_assets`, which adds its own depth to each pixel, so that a wall
+//!   several tiles long hides what is behind it along its whole length: its encoding is
+//!   [`DEPTH_MAP_ZERO`] and [`DEPTH_MAP_SAMPLES_PER_TILE`]. The semi-transparent pixels are then
+//!   drawn in a second pass, back to front, blended over what is behind them.
+//! - The sprites are drawn in batches: the consecutive sprites that share an image and a depth
+//!   map are drawn by one draw call.
 //! - Only the sprites whose image covers part of the screen are drawn. When the world holds a
 //!   `SpatialIndex` of `fresnel_spatial`, they are found through it, near the screen, without
 //!   going through every sprite of the world: a sprite is then drawn only when its entity has a
@@ -75,6 +78,7 @@ mod batch;
 mod bench;
 mod camera;
 mod config;
+mod depth_map;
 mod error;
 mod frame;
 mod hdr;
@@ -98,6 +102,9 @@ mod visible;
 
 pub use crate::camera::Camera;
 pub use crate::config::{DEFAULT_REFERENCE_SIZE, DEFAULT_SPRITE_REACH, RenderConfig};
+pub use crate::depth_map::{
+    DEPTH_MAP_SAMPLES_PER_TILE, DEPTH_MAP_ZERO, depth_map_sample, depth_map_tiles,
+};
 pub use crate::error::RenderError;
 pub use crate::lines::{Line, MAX_LINES};
 pub use crate::renderer::Renderer;

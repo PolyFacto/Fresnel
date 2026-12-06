@@ -1,6 +1,6 @@
 # Render procedure
 
-This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, writing sprites and cameras in scenes, drawing each frame and only the sprites in view, drawing lines over the sprites, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites and the order they are drawn in, how the frame is drawn in HDR and tonemapped to the screen, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
+This document describes how the engine draws the world, through the `fresnel_render` crate (see [`overview.md`](../design/overview.md)). It covers starting the renderer on a window, how it follows the size of the window, placing the camera, drawing sprites on the grid or freely, drawing a region of an image, writing sprites and cameras in scenes, drawing each frame and only the sprites in view, drawing lines over the sprites, how the reference resolution is scaled to the screen, how the images are filtered and reloaded, the depth of the pixels of the sprites, their depth maps and the order they are drawn in, how the frame is drawn in HDR and tonemapped to the screen, choosing the GPU, seeing the frames in Tracy, and how to test the crate.
 
 ## 1. Start the renderer
 
@@ -54,13 +54,14 @@ In a world that holds a `SpatialIndex`, as the worlds of `fresnel_engine` all do
 | Field         | Use                                                                                                                                     |
 |---------------|-----------------------------------------------------------------------------------------------------------------------------------------|
 | `image`       | The `Handle<Image>` drawn                                                                                                               |
+| `depth_map`   | `None`, by default; or `Some(Handle<DepthMap>)`, the depth map of the image, which adds its own depth to each pixel (see section 8)      |
 | `region`      | The part of the image drawn: `None`, the whole image, by default; or `Some(Region)`, a rectangle of it, such as a frame of a sprite sheet |
 | `placement`   | `Placement::Grid { x, y, z }`, the centre of the tile `(x, y)` at the height `z`, in whole tiles; or `Placement::Free(position)`, anywhere |
 | `anchor`      | The point of the image, or of its region, placed on the position, as a fraction of its size: the centre `(0.5, 0.5)` by default, the feet `(0.5, 1.0)` |
 | `scale`       | How many reference pixels one pixel of the image covers. `1.0` by default, for images made for the reference resolution                |
 | `orientation` | `Orientation::Upright`, standing, such as a character or a wall, by default; or `Orientation::Flat`, lying on the ground, such as a floor (see section 8) |
 
-`Sprite::new` takes a `Placement`, or a `WorldPos` for a free position. `with_region`, `with_anchor`, `with_scale` and `with_orientation` change the region, the anchor, the scale and the orientation.
+`Sprite::new` takes a `Placement`, or a `WorldPos` for a free position. `with_depth_map`, `with_region`, `with_anchor`, `with_scale` and `with_orientation` change the depth map, the region, the anchor, the scale and the orientation.
 
 The anchor of an upright sprite is the point where it stands on the ground: the feet of a character, the foot of a wall. Its pixels below the anchor are behind the floor under it, so the anchor of a character is the lowest point of its image.
 
@@ -90,11 +91,16 @@ A scene and a save hold the sprites under the name `sprite`, and the cameras und
     region: Some((x: 0, y: 0, width: 96, height: 128)),
     anchor: (0.5, 0.9375),
 ),
+"sprite": (
+    image: "images/wall.png",
+    depth_map: Some("images/wall_depth.png"),
+    anchor: (0.5, 0.6667),
+),
 "camera": (position: (8.0, 8.0, 0.0)),
 ```
 
 - Only the `image` of a sprite is needed: the fields left out take the values `Sprite::new` gives them, and the `placement` is the origin of the world, until the game loop copies the `Position` of the entity into it. A sprite of a scene is therefore placed by the `position` of its entity.
-- A `placement` is written `Grid(x: 3, y: 2, z: 0)` or `Free((3.4, 2.7, 0.0))`, an `orientation` `Upright` or `Flat`.
+- A `placement` is written `Grid(x: 3, y: 2, z: 0)` or `Free((3.4, 2.7, 0.0))`, an `orientation` `Upright` or `Flat`, and a `depth_map` as the path of its file, in `Some(...)`.
 - A save writes every field.
 
 ## 5. Draw each frame
@@ -167,7 +173,7 @@ The images are filtered: they stay smooth at any factor. They are drawn without 
 - **Edges.** Before an image is uploaded, each fully transparent pixel next to a visible one takes the mean colour of its visible neighbours, and stays transparent. The filtering mixes each pixel with its neighbours: without it, the colour of the transparent pixels, often black or white, would show as a fringe around the sprite.
 - **Regions.** The filtering of a region never reads the pixels around it: the shader keeps it half a pixel inside the edges of the region, so that the frames next to it in a sprite sheet do not bleed into it, at any scale. The edges are prepared over the whole image, though: a fully transparent pixel on the edge of a frame can take the colour of the visible pixel of the frame next to it, and show it faintly when it is filtered with the visible pixels of its own frame. Frames whose visible pixels stay one pixel away from the edges of their cell avoid it.
 - **Size.** An image wider or higher than the largest texture the GPU accepts, 16384 pixels on most of them, is not drawn, and the error is logged.
-- **Hot reload.** When `fresnel_assets` reloads an image (see [`assets.md`](assets.md)), the next `render` uploads it again, and its sprites are drawn in the new version, at its new size.
+- **Hot reload.** When `fresnel_assets` reloads an image (see [`assets.md`](assets.md)), the next `render` uploads it again, and its sprites are drawn in the new version, at its new size. The depth maps are reloaded the same way.
 
 ## 8. Draw order
 
@@ -178,7 +184,34 @@ Each pixel of a sprite has a depth: of two sprites on the same pixel, the one wh
 | `Flat`      | The one of the point under it on the horizontal plane of the sprite, at its height       | The lower, the closer             |
 | `Upright`   | The one of the point at its height above the anchor, on a plane facing the camera        | The higher, the closer            |
 
-A character standing on a floor is thus in front of the floor above its feet, wherever the centres of the tiles are. A floor raised in front of it, such as a step, still hides its feet. On the row of its anchor, an upright sprite has the depth of the floor under it, and stays in front. A wall running along `x` or `y` is diagonal on the screen, and its depth changes along its length, which the plane facing the camera ignores: the rule is exact only for wall pieces about one tile wide, until the depth maps. Such a piece, or a crate, is anchored on the centre of its base, so that it sorts with what stands around it: anchored on its bottom corner, it would hide a character standing in front of its faces. The bottom of its front faces is then below its anchor, behind a flat sprite under it: a game draws nothing flat under it, no floor tile, nor the top of a crate it is stacked on, as the `scene_walk` demo does (see [`engine.md`](engine.md)). The per-pixel depth maps of the HD sprites, which will add to this depth, come with the renders of the 3D models.
+A character standing on a floor is thus in front of the floor above its feet, wherever the centres of the tiles are. A floor raised in front of it, such as a step, still hides its feet. On the row of its anchor, an upright sprite has the depth of the floor under it, and stays in front. A wall running along `x` or `y` is diagonal on the screen, and its depth changes along its length, which the plane facing the camera ignores: without a depth map, the rule is exact only for wall pieces about one tile wide. Such a piece, or a crate, is anchored on the centre of its base, so that it sorts with what stands around it: anchored on its bottom corner, it would hide a character standing in front of its faces. The bottom of its front faces is then below its anchor, behind a flat sprite under it: a game draws nothing flat under it, no floor tile, nor the top of a crate it is stacked on, as the `scene_walk` demo does (see [`engine.md`](engine.md)).
+
+### Depth maps
+
+A sprite can have a depth map, which adds its own depth to each of its pixels, on top of the depth of the table above: a wall several tiles long, diagonal on the screen, then hides a character behind it, and is hidden by a character in front of it, along its whole length. A depth map is rendered from the 3D model with its image (see [`overview.md`](../design/overview.md)), and loaded as a `DepthMap` of `fresnel_assets` (see [`assets.md`](assets.md)):
+
+```rust
+let wall = assets.load::<Image>("sprites/wall.png");
+let wall_depth = assets.load::<DepthMap>("sprites/wall_depth.png");
+world.spawn((Position::new(position), Sprite::new(wall, position).with_depth_map(wall_depth)));
+```
+
+| Encoding  | Value                                                                                                                                     |
+|-----------|-------------------------------------------------------------------------------------------------------------------------------------------|
+| File      | A 16-bit grey PNG file, without alpha, of the size of the image. Any other file fails to load                                             |
+| Sample    | The depth added to the pixel of the image at the same place, in tiles: `(sample - 32768) / 2048`                                          |
+| Zero      | `32768`, `DEPTH_MAP_ZERO`: adds nothing. A depth map all of it draws its sprite as without one                                            |
+| Precision | `1/2048` of a tile, `DEPTH_MAP_SAMPLES_PER_TILE` samples per tile, finer than the ties between sprites (see below)                        |
+| Range     | From `-16` tiles, the sample `0`, to just under `+16` tiles, the sample `65535`. A sample above `32768` moves its pixel towards the camera |
+
+The depth of a tile is the one of `IsoProjection::depth`, a distance along the direction of the camera: the depth map of a pixel holds the depth of the point of the model under it, minus the depth the sprite gives the pixel, from its position and its orientation. `depth_map_sample` gives the sample of a depth, rounded to the nearest one and clamped to the range, and `depth_map_tiles` the depth of a sample. With the projection of section 1, the depth map of a wall running along `x` or `y` adds about 0.87 tile per tile from its anchor: the range holds a wall about 36 tiles long, anchored on the centre of its base.
+
+- **Pixels.** The depth of a pixel is the one of the texel of the depth map under it, without filtering: mixing the depths of two texels across the edge of a shape would give a depth that neither has. The depth does not depend on the `scale` of the sprite, which only changes how many pixels of the screen its image covers.
+- **Regions.** A sprite that draws a region of its image takes the samples of the same region of its depth map: each frame of a sprite sheet has its own depths, and the depths of the frames next to it never reach it.
+- **Both passes.** The opaque pixels write their depth, map included, into the depth buffer, and the semi-transparent pixels compare theirs with it. The transparency pass still sorts whole sprites, by the depth of their world position.
+- **Not drawn.** A sprite is not drawn while its depth map is loading, if it failed to load, or if it is not the size of the image. `fresnel_assets` logs the loads that fail, and the renderer a depth map of another size, once per depth map. A sprite without a depth map is drawn as before.
+- **Hot reload.** A depth map reloaded is uploaded again by the next `render`, as an image is (see section 7).
+- **Animations.** The animator changes the image and the region of a sprite, not its depth map (see [`anim.md`](anim.md)): an animated sprite keeps the depth map of the game, which must be the size of each of its sheets.
 
 The sprites are drawn in two passes:
 
@@ -191,7 +224,7 @@ A pixel of alpha 0 is drawn by neither. A semi-transparent pixel is blended over
 
 The depth buffer measures a distance from the camera. The depth of the world has no bounds: the shader brings it into the range of the buffer by a function that grows slower and slower away from the camera, so that no sprite is ever cut, and depths a hundred-thousandth of a tile apart stay apart around the camera, which the screen shows.
 
-Each frame sorts its sprites from the back to the front: by the depth of their world position, then flat before upright, then by image, then by entity. Two sprites can have pixels of exactly the same depth, which each pass would order its own way. The ties are broken by moving sprites towards the camera by a small fraction of a pixel (`TIE_DEPTH_TILES` in `batch.rs`, a thousandth of a tile):
+Each frame sorts its sprites from the back to the front: by the depth of their world position, then flat before upright, then by image, then by depth map, then by entity. Two sprites can have pixels of exactly the same depth, which each pass would order its own way. The ties are broken by moving sprites towards the camera by a small fraction of a pixel (`TIE_DEPTH_TILES` in `batch.rs`, a thousandth of a tile):
 
 - Two sprites of the same depth and orientation, such as two sprites at the same position, are moved once for each sprite of the same depth and orientation before them in the order of the frame. Both passes then put them in that order: of two sprites of equal depth, the one whose image was first loaded later is in front; of two sprites of equal depth and image, the order of their `Entity` handles decides.
 - An upright sprite is moved once more, which keeps it in front of the floor on the row of its anchor.
@@ -200,7 +233,7 @@ Two flat sprites at the same height but at different positions, such as a mark p
 
 A sprite whose world position is not finite covers no part of the screen, and is not drawn (see section 5).
 
-The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image are drawn by one draw call. The sprites of equal depth and orientation are grouped by image, so that they share batches.
+The sprites are drawn in batches: the consecutive sprites, in the order of the pass, that share an image and a depth map are drawn by one draw call. The sprites of equal depth and orientation are grouped by image, then by depth map, so that they share batches. The sprites without a depth map share one of a single sample that adds nothing.
 
 ## 9. HDR and tonemapping
 
@@ -249,7 +282,7 @@ On DirectX 12, the shaders are compiled by FXC, which every Windows ships. wgpu 
 
 ## 11. See the frames in Tracy
 
-When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, which selects the sprites in view, an `upload image` zone for each image uploaded, an `encode sprites` zone, which records the opaque pass and the transparency pass, and, on the frames that draw lines, a `prepare lines` and an `encode lines` zone.
+When profiling is enabled (see [`profile.md`](profile.md)), each call to `render` shows up as a `render` zone, holding a `prepare sprites` zone, which selects the sprites in view, an `upload texture` zone for each image or depth map uploaded, an `encode sprites` zone, which records the opaque pass and the transparency pass, and, on the frames that draw lines, a `prepare lines` and an `encode lines` zone.
 
 ## 12. Test the crate
 
@@ -257,9 +290,9 @@ When profiling is enabled (see [`profile.md`](profile.md)), each call to `render
 cargo test -p fresnel_render
 ```
 
-What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the sprites and the cameras written to and read from the formats of the ECS, and the defaults of a sprite read with its image only, the depth of the pixels of the flat and of the upright sprites, the ties between sprites, their order and their batches in each pass, the edges of the images, the projection, the colour and the ends not finite of the lines, and the shaders, which `naga` validates, the tonemapping included.
+What needs no GPU is tested on its own: the scaling of the reference resolution, the view of the camera, the rectangle of the screen it shows, the area of the ground under it and the reach of a sprite, the placements, the size, the anchor and the texture coordinates of the regions, and the regions that do not fit their image, the sprites and the cameras written to and read from the formats of the ECS, and the defaults of a sprite read with its image only, the depth of the pixels of the flat and of the upright sprites, the encoding of the depth maps, the same in the shader, the ties between sprites, their order and their batches in each pass, by image and by depth map, the edges of the images, the projection, the colour and the ends not finite of the lines, and the shaders, which `naga` validates, the tonemapping included.
 
-The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the filtering, the reload of an image, and the sprites in view: only the sprites of the entities of the index are drawn, a tall wall whose foot is below the screen is still drawn, unless the reach is shorter than the wall, and the index keeps the same sprites as a scan of every sprite, for many positions of the camera and sizes of the screen, the lines: drawn over the sprites, their width and their ends, blended when semi-transparent, wider on a larger screen, not drawn without a camera, and drawn in their own colours over the sprites tonemapped, and the tonemapping: every colour up to 226 drawn exactly as in its image, the brighter ones compressed as the formula of the Khronos specification says, keeping their hue, and HDR values written straight into the HDR target, up to the largest half float, compressed without being clipped, in the order of their brightness. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
+The other tests draw into a texture and read its pixels back, on the software adapter of the system, which draws without a GPU: WARP on Windows, lavapipe on Linux. They check the position of the sprites through the camera, on the grid and freely, the region of a sprite sheet drawn, the frame next to it that never bleeds into it at a scale that is not a whole number, and a region out of its image, not drawn, the scaling to a larger screen, the order of the sprites, a character standing on a floor whose tile is closer than its feet and behind a raised floor, the semi-transparent pixels blended over the sprites behind them and hidden by those in front, the depth maps: generated in the tests, they move the opaque and the semi-transparent pixels, a depth map that adds nothing draws as without one, a region takes the depths of its own frame at a scale that is not a whole number, a wall four tiles long with its depth map hides the characters behind it and is hidden by those in front of it along its whole length, which it does not without one, a depth map that is not the size of its image, or failed to load, draws nothing, and a reloaded depth map is drawn in its new version, the filtering, the reload of an image, and the sprites in view: only the sprites of the entities of the index are drawn, a tall wall whose foot is below the screen is still drawn, unless the reach is shorter than the wall, and the index keeps the same sprites as a scan of every sprite, for many positions of the camera and sizes of the screen, the lines: drawn over the sprites, their width and their ends, blended when semi-transparent, wider on a larger screen, not drawn without a camera, and drawn in their own colours over the sprites tonemapped, and the tonemapping: every colour up to 226 drawn exactly as in its image, the brighter ones compressed as the formula of the Khronos specification says, keeping their hue, and HDR values written straight into the HDR target, up to the largest half float, compressed without being clipped, in the order of their brightness. They run in parallel on one device, opened by the first of them and shared by all: the Vulkan loader of Linux crashes when several instances are used from parallel threads. On Linux, lavapipe is part of the Vulkan drivers of Mesa; on Ubuntu and Debian:
 
 ```
 sudo apt-get install mesa-vulkan-drivers

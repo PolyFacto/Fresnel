@@ -8,10 +8,12 @@
 // neighbours of each pixel: it is kept inside the region, so that the frames around it in a
 // sprite sheet do not bleed into it (`texture_coordinates`).
 //
-// Each pixel of a sprite has its own depth, which varies only along the height of the screen,
-// linearly: the depth of a flat sprite grows downwards, the one of an upright sprite upwards
-// (`Orientation` in `sprite.rs`). It is computed at the corners of the quad and interpolated,
-// then brought into the range of the depth buffer by the fragment shader.
+// Each pixel of a sprite has its own depth. Its position and its orientation give it a depth that
+// varies only along the height of the screen, linearly: the depth of a flat sprite grows
+// downwards, the one of an upright sprite upwards (`Orientation` in `sprite.rs`). It is computed
+// at the corners of the quad and interpolated. The fragment shader adds the depth of the depth
+// map of the sprite under the pixel (`depth_map.rs`), then brings the sum into the range of the
+// depth buffer. A sprite without a depth map is drawn with a map of one sample that adds nothing.
 
 // How the reference pixels around the camera map to the pixels of the target: `View` in
 // `view.rs`.
@@ -68,10 +70,16 @@ const VISIBLE_ALPHA: f32 = HALF_ALPHA_STEP;
 // from its middle (`buffer_depth`). Around the camera, the buffer tells apart depths about
 // 1e-5 tiles apart, far less than the ties broken by `TIE_DEPTH_TILES` in `batch.rs`.
 const DEPTH_SPREAD_TILES: f32 = 64.0;
+// The sample of a depth map that adds nothing: `DEPTH_MAP_ZERO` in `depth_map.rs`.
+const DEPTH_MAP_ZERO: f32 = 32768.0;
+// How many samples of a depth map make one tile: `DEPTH_MAP_SAMPLES_PER_TILE` in `depth_map.rs`.
+const DEPTH_MAP_SAMPLES_PER_TILE: f32 = 2048.0;
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
+// The depth map of the sprite, of the size of its image, read texel by texel.
+@group(2) @binding(0) var depth_map: texture_2d<u32>;
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32, instance: Instance) -> VertexOutput {
@@ -111,6 +119,30 @@ fn texture_coordinates(in: VertexOutput) -> vec2<f32> {
     return clamp(in.uv, in.region.xy + half_texel, in.region.zw - half_texel);
 }
 
+// The depth the depth map adds to the pixel, in tiles: the one of its texel under the pixel, kept
+// inside the region. The depths are not filtered: mixing the depths of two texels across the
+// edge of a shape would give a depth that neither has.
+fn depth_map_tiles(in: VertexOutput) -> f32 {
+    let size = vec2<i32>(textureDimensions(depth_map));
+    let map_size = vec2<f32>(size);
+    // The region is in whole texels: rounding removes the error of the texture coordinates.
+    let first = vec2<i32>(round(in.region.xy * map_size));
+    let last = vec2<i32>(round(in.region.zw * map_size)) - 1;
+    // The second clamp keeps the single texel of the map of the sprites without a depth map.
+    let texel = clamp(
+        clamp(vec2<i32>(floor(in.uv * map_size)), first, last),
+        vec2<i32>(0),
+        size - 1,
+    );
+    let sample = f32(textureLoad(depth_map, texel, 0).r);
+    return (sample - DEPTH_MAP_ZERO) / DEPTH_MAP_SAMPLES_PER_TILE;
+}
+
+// The depth of the pixel in the depth buffer.
+fn pixel_depth(in: VertexOutput) -> f32 {
+    return buffer_depth(in.depth + depth_map_tiles(in));
+}
+
 // The opaque pass: draws the opaque pixels only.
 @fragment
 fn opaque(in: VertexOutput) -> FragmentOutput {
@@ -118,7 +150,7 @@ fn opaque(in: VertexOutput) -> FragmentOutput {
     if color.a < OPAQUE_ALPHA {
         discard;
     }
-    return FragmentOutput(color, buffer_depth(in.depth));
+    return FragmentOutput(color, pixel_depth(in));
 }
 
 // The transparency pass: draws the semi-transparent pixels only, the opaque ones being drawn
@@ -129,5 +161,5 @@ fn transparent(in: VertexOutput) -> FragmentOutput {
     if color.a >= OPAQUE_ALPHA || color.a < VISIBLE_ALPHA {
         discard;
     }
-    return FragmentOutput(color, buffer_depth(in.depth));
+    return FragmentOutput(color, pixel_depth(in));
 }

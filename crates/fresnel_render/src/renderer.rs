@@ -110,7 +110,7 @@ impl<'window> Renderer<'window> {
             view_formats: Vec::new(),
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
-        let passes = FramePasses::new(&device, format, config);
+        let passes = FramePasses::new(&device, &queue, format, config);
         let renderer = Self {
             window,
             instance,

@@ -58,7 +58,7 @@ world.spawn((
 ));
 ```
 
-Each frame, the animator advances its time, then sets the `image` of the sprite to the sheet of the animation and its `region` to the frame shown, in the direction the entity faces. The other fields of the sprite, its placement, its anchor, its scale and its orientation, stay the game's: the anchor is a fraction of the frame, the feet of a character at `(0.5, 1.0)`.
+Each frame, the animator advances its time, then sets the `image` of the sprite to the sheet of the animation and its `region` to the frame shown, in the direction the entity faces. The other fields of the sprite, its depth map, its placement, its anchor, its scale and its orientation, stay the game's: the anchor is a fraction of the frame, the feet of a character at `(0.5, 1.0)`.
 
 Until the animation and its sheet are loaded, its time does not run, and the sprite shows its own image: the image given to `Sprite::new`, such as a standing pose, or the first frame on its own. A game that waits for its assets to load before spawning, behind a loading screen, never shows it.
 
