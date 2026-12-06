@@ -136,6 +136,34 @@ pub enum Orientation {
     Upright,
 }
 
+impl Orientation {
+    /// How much the depth of the pixels of a sprite of this orientation grows from one reference
+    /// pixel to the one below it on the screen, in tiles, through `projection`.
+    ///
+    /// The depth of a pixel varies only along the height of the screen: along its width, a flat
+    /// sprite and an upright one both stay at the same distance from the camera. The pixel whose
+    /// centre is `dy` reference pixels below the anchor of a sprite of scale `1.0` has the depth
+    /// of the world position of the sprite, [`IsoProjection::depth`], plus `dy` times the slope.
+    /// A tool that renders the [`DepthMap`] of a model stores, for each pixel, the depth of the
+    /// point of the model under it minus that depth.
+    #[must_use]
+    pub fn depth_slope(self, projection: &IsoProjection) -> f32 {
+        match self {
+            // The point of the ground under the pixel below, at any height.
+            Self::Flat => {
+                let below = projection.to_world(ScreenPos::new(0.0, 1.0), 0.0);
+                projection.depth(below) - projection.depth(WorldPos::ZERO)
+            }
+            // One unit of height raises a point by `-to_screen(Z).y` pixels: the pixel below is
+            // that much lower.
+            Self::Upright => {
+                let up = WorldPos(Vec3::Z);
+                projection.depth(up) / projection.to_screen(up).0.y
+            }
+        }
+    }
+}
+
 /// An image drawn at a world position, through the isometric projection of the game.
 ///
 /// The image is filtered, so it stays smooth at any scale of the screen. A sprite whose image is
@@ -349,7 +377,7 @@ impl Sprite {
         let size = region_size * self.scale;
         let anchor_px = self.anchor * size;
         let origin = projection.to_screen(position).0 - anchor_px;
-        let slope = depth_slope(projection, self.orientation);
+        let slope = self.orientation.depth_slope(projection);
         let anchor_depth = projection.depth(WorldPos(position.0 - camera.0));
         let uv_min = region_origin / image_size_px;
         let uv_max = (region_origin + region_size) / image_size_px;
@@ -365,27 +393,6 @@ impl Sprite {
                 uv: [uv_min.x, uv_min.y, uv_max.x, uv_max.y],
             },
         ))
-    }
-}
-
-/// How much the depth of the pixels of a sprite of `orientation` grows from one reference pixel
-/// to the one below it on the screen, in tiles.
-///
-/// The depth of a pixel varies only along the height of the screen: along its width, a flat
-/// sprite and an upright one both stay at the same distance from the camera.
-fn depth_slope(projection: &IsoProjection, orientation: Orientation) -> f32 {
-    match orientation {
-        // The point of the ground under the pixel below, at any height.
-        Orientation::Flat => {
-            let below = projection.to_world(ScreenPos::new(0.0, 1.0), 0.0);
-            projection.depth(below) - projection.depth(WorldPos::ZERO)
-        }
-        // One unit of height raises a point by `-to_screen(Z).y` pixels: the pixel below is that
-        // much lower.
-        Orientation::Upright => {
-            let up = WorldPos(Vec3::Z);
-            projection.depth(up) / projection.to_screen(up).0.y
-        }
     }
 }
 

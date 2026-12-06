@@ -13,7 +13,6 @@
 //! screen and its depth (see [`LightSpace`]), in the space of the camera, the space of the
 //! normals, measured in tiles.
 
-use std::f32::consts::FRAC_1_SQRT_2;
 use std::num::NonZero;
 
 use bytemuck::{Pod, Zeroable};
@@ -22,7 +21,7 @@ use fresnel_math::glam::Mat3;
 use fresnel_math::{IsoProjection, ScreenPos, Vec2, Vec3, WorldPos};
 use fresnel_spatial::{GroundRect, SpatialIndex};
 
-use crate::material::world_up;
+use crate::material::world_to_camera;
 use crate::pass::srgb_to_linear;
 use crate::view::{View, size_to_vec2};
 use crate::visible::ScreenRect;
@@ -93,7 +92,8 @@ pub(crate) struct GpuLight {
 ///
 /// The space of the camera is the space of the normals: `x` to the right of the screen, `y` up
 /// the screen, `z` towards the camera. It is turned from the world by the angle the camera looks
-/// down from (see [`world_up`]), and measured in tiles, so that distances are those of the world.
+/// down from (see [`world_to_camera`]), and measured in tiles, so that distances are those of the
+/// world.
 pub(crate) struct LightSpace {
     projection: IsoProjection,
     /// The world position of the camera.
@@ -178,20 +178,6 @@ fn tiles_of((width, height): (u32, u32)) -> [u32; 2] {
         width.div_ceil(LIGHT_TILE_PX),
         height.div_ceil(LIGHT_TILE_PX),
     ]
-}
-
-/// Turns a direction of the world into the space of the camera: the diagonal of the ground that
-/// goes to the right of the screen goes along `x`, up the world goes up and towards the camera,
-/// as [`world_up`] says, and the diagonal that goes down the screen goes down and towards the
-/// camera, square to both.
-pub(crate) fn world_to_camera(projection: &IsoProjection) -> Mat3 {
-    let up = world_up(projection);
-    let (cosine, sine) = (up.y, up.z);
-    // The world axes `x` and `y` are half the diagonal to the right, plus and minus half the
-    // diagonal down the screen.
-    let right = Vec3::X * FRAC_1_SQRT_2;
-    let down_the_screen = Vec3::new(0.0, -sine, cosine) * FRAC_1_SQRT_2;
-    Mat3::from_cols(right + down_the_screen, down_the_screen - right, up)
 }
 
 /// The tiles a light covers, from its first to its last, included, across and down.
@@ -611,6 +597,7 @@ mod tests {
     use fresnel_spatial::{Position, SpatialConfig};
 
     use super::*;
+    use crate::material::world_up;
 
     /// The screen of the tests, the default reference resolution.
     const TARGET: (u32, u32) = (1920, 1080);
@@ -636,23 +623,6 @@ mod tests {
             let [x, y, z] = [i % 5, i / 5 % 5, i / 25].map(|v| f32::from(v) * 1.7 - 3.4);
             Vec3::new(x, y, z * 0.5)
         })
-    }
-
-    #[test]
-    fn the_camera_space_is_turned_from_the_world_and_keeps_distances() {
-        let projection = projection();
-        let to_camera = world_to_camera(&projection);
-        for (axis, other) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z), (Vec3::Z, Vec3::X)] {
-            assert!(((to_camera * axis).length() - 1.0).abs() < 1e-6);
-            assert!((to_camera * axis).dot(to_camera * other).abs() < 1e-6);
-        }
-        assert!((to_camera * Vec3::Z - world_up(&projection)).length() < 1e-6);
-        // The diagonal of the ground to the right of the screen goes along `x`.
-        let right = to_camera * (Vec3::X - Vec3::Y).normalize();
-        assert!((right - Vec3::X).length() < 1e-6);
-        // Lower on the screen is down the screen, and towards the camera.
-        let down = to_camera * (Vec3::X + Vec3::Y);
-        assert!(down.y < 0.0 && down.z > 0.0, "{down}");
     }
 
     #[test]

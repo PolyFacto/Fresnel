@@ -8,8 +8,7 @@ use super::lighting::{
     DIELECTRIC_REFLECTANCE, GREY, MIN_FACING, Triple, decode, dot, rgb, scaled, to_triple,
 };
 use super::*;
-use crate::lights::world_to_camera;
-use crate::material::world_up;
+use crate::material::{world_to_camera, world_up};
 use crate::view::size_to_vec2;
 use crate::{AmbientLight, DEFAULT_ORM, Light, LightKind, normal_map_texel};
 
