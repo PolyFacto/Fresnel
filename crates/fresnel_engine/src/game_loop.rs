@@ -146,7 +146,7 @@ mod tests {
     use fresnel_jobs::JobConfig;
     use fresnel_math::WorldPos;
     use fresnel_platform::Key;
-    use fresnel_render::{Placement, Sprite};
+    use fresnel_render::{Light, Placement, Sprite};
     use std::sync::Arc;
 
     use fresnel_math::Vec2;
@@ -156,7 +156,7 @@ mod tests {
     use super::*;
     use crate::Position;
     use crate::app::{add_engine_frame_end, add_engine_tick_end, engine_schedules};
-    use crate::interpolation::interpolate_sprites;
+    use crate::interpolation::{interpolate_lights, interpolate_sprites};
 
     /// What the systems of the tests saw.
     #[derive(Default)]
@@ -295,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn sprites_are_drawn_between_the_last_two_ticks() {
+    fn sprites_and_lights_are_drawn_between_the_last_two_ticks() {
         let jobs = jobs();
         let mut assets = Assets::new(
             Arc::new(JobSystem::new(JobConfig { worker_count: 0 }).unwrap()),
@@ -310,10 +310,14 @@ mod tests {
             Sprite::new(image, Placement::grid(0, 0, 0)),
         ));
         let tile = world.spawn(Sprite::new(image, Placement::grid(4, 4, 0)));
+        let torch = world.spawn((Position::new(WorldPos::ZERO), Light::default()));
+        let lamp = world.spawn(Light::default().with_position(WorldPos::new(4.0, 4.0, 0.0)));
         let mut tick = Schedule::new();
         tick.add_system(move_east);
         let mut frame = Schedule::new();
-        frame.add_system(interpolate_sprites);
+        frame
+            .add_system(interpolate_sprites)
+            .add_system(interpolate_lights);
         let mut game = GameLoop::new(world, Input::new(), tick, frame);
 
         // Two ticks move the walker from 0 to 2: the frame, a quarter of a tick after the
@@ -325,10 +329,16 @@ mod tests {
             panic!("the walker is placed freely, not {placement:?}");
         };
         assert!((drawn.0 - WorldPos::new(1.25, 0.0, 0.0).0).length() < 1e-3);
-        // A sprite without a position keeps its placement.
+        let lit_from = world.get::<Light>(torch).unwrap().position;
+        assert!((lit_from.0 - WorldPos::new(1.25, 0.0, 0.0).0).length() < 1e-3);
+        // A sprite or a light without a position keeps its own.
         assert_eq!(
             world.get::<Sprite>(tile).unwrap().placement,
             Placement::grid(4, 4, 0)
+        );
+        assert_eq!(
+            world.get::<Light>(lamp).unwrap().position,
+            WorldPos::new(4.0, 4.0, 0.0)
         );
     }
 
