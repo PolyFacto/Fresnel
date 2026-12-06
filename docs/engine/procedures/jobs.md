@@ -1,6 +1,6 @@
 # Jobs procedure
 
-This document describes how to run work in parallel from the engine, through the `fresnel_jobs` crate (see [`overview.md`](../design/overview.md)). It covers starting the job system, spawning jobs and waiting for them, what happens when a job panics, how to see the jobs in Tracy, and how to test the crate.
+This document describes how to run work in parallel from the engine, through the `fresnel_jobs` crate (see [`overview.md`](../design/overview.md)). It covers starting the job system, spawning jobs and waiting for them, what happens when a job panics, how to see the jobs in Tracy, how to test the crate, and how long the workers take to wake up.
 
 ## 1. Start the job system
 
@@ -31,6 +31,7 @@ jobs.scope(|s| {
 - A job can spawn more jobs in the same scope, through the scope it captures: `s.spawn(move || ...)`.
 - A job can open a scope of its own: the thread that waits for a scope runs other jobs meanwhile, and wakes up for new jobs while it sleeps, so nested scopes do not block the workers.
 - A job is a piece of work worth a thread: a system, a chunk of entities, a pass. It is not one entity, tile or pixel: each job costs an allocation and a trip through a queue.
+- A scope is worth its jobs when their work takes more than about a hundred microseconds. Workers with nothing to do sleep after a few tens of microseconds, and a sleeping worker takes tens of microseconds to wake up (see [Measure the wake latency](#6-measure-the-wake-latency)): below that, the work runs faster on the calling thread alone.
 - A job does not block on a lock or on I/O: it would hold a worker that other jobs need.
 
 ## 3. Panics
@@ -63,3 +64,15 @@ MIRIFLAGS="-Zmiri-many-seeds=0..16" cargo +nightly miri test -p fresnel_jobs --t
 In PowerShell, set the variable first: `$env:MIRIFLAGS = "-Zmiri-many-seeds=0..16"`.
 
 The full suite over many seeds is slow, so the CI runs it every night rather than on each pull request (see [`rust.md`](../../../.github/conventions/rust.md)).
+
+## 6. Measure the wake latency
+
+A worker that finds no job looks for one for a few tens of microseconds, then sleeps until a job is spawned. Waking it is up to the operating system, which takes tens of microseconds, sometimes milliseconds when its core is busy. The benchmark of the crate measures it:
+
+```
+cargo bench -p fresnel_jobs
+```
+
+It runs scopes of one job per thread, from workers asleep then from workers awake, and prints the percentiles of when the first job, half of the jobs and all of them started. On a desktop CPU of 16 threads, every thread runs its job after about 4 µs from workers awake, and after about 90 µs from workers asleep (medians).
+
+Keeping the workers awake longer would lower that latency, but they would use the CPU while the engine has nothing for them, which costs battery on a handheld.
