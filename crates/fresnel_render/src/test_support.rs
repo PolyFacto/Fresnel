@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use fresnel_assets::{AssetConfig, Assets, Handle, Image, LoadState};
+use fresnel_assets::{Asset, AssetConfig, Assets, DepthMap, Handle, Image, LoadState};
 use fresnel_ecs::{Entity, World};
 use fresnel_jobs::{JobConfig, JobSystem};
 use fresnel_spatial::{Position, SpatialConfig, SpatialIndex};
@@ -14,7 +14,7 @@ use tempfile::TempDir;
 use crate::frame::FramePasses;
 use crate::hdr::TonemapPass;
 use crate::pass::SpritePass;
-use crate::{Line, RenderConfig};
+use crate::{Line, RenderConfig, depth_map_sample};
 
 /// The format of the targets of the tests: the one the colours of the images round-trip
 /// through exactly.
@@ -52,9 +52,40 @@ impl TestAssets {
         write_png(&self.folder.path().join(name), width, height, pixels);
     }
 
+    /// Writes a depth map of `width` by `height` samples to `name`, as a 16-bit grey PNG file.
+    pub(crate) fn write_depth_map(&self, name: &str, width: u32, height: u32, samples: &[u16]) {
+        let data: Vec<u8> = samples.iter().flat_map(|s| s.to_be_bytes()).collect();
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder.set_color(png::ColorType::Grayscale);
+            encoder.set_depth(png::BitDepth::Sixteen);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&data).unwrap();
+        }
+        std::fs::write(self.folder.path().join(name), bytes).unwrap();
+    }
+
+    /// Writes a depth map of `width` by `height` samples to `name`, each one adding `tiles` of
+    /// depth to its pixel.
+    pub(crate) fn write_even_depth_map(&self, name: &str, width: u32, height: u32, tiles: f32) {
+        let samples = vec![depth_map_sample(tiles); (width * height) as usize];
+        self.write_depth_map(name, width, height, &samples);
+    }
+
     /// Loads the image `name` and waits until it is loaded.
     pub(crate) fn load(&mut self, name: &str) -> Handle<Image> {
-        let handle = self.assets.load::<Image>(name);
+        self.load_as(name)
+    }
+
+    /// Loads the depth map `name` and waits until it is loaded.
+    pub(crate) fn load_depth_map(&mut self, name: &str) -> Handle<DepthMap> {
+        self.load_as(name)
+    }
+
+    /// Loads the asset `name` and waits until it is loaded.
+    fn load_as<T: Asset>(&mut self, name: &str) -> Handle<T> {
+        let handle = self.assets.load::<T>(name);
         let start = Instant::now();
         while self.assets.state(handle) == LoadState::Loading {
             assert!(start.elapsed() < LOAD_TIMEOUT, "{name} did not load");
@@ -65,14 +96,16 @@ impl TestAssets {
         handle
     }
 
-    /// Updates the assets until an update reloads an image.
+    /// Updates the assets until an update reloads an image or a depth map.
     pub(crate) fn wait_reload(&mut self) {
         let start = Instant::now();
         loop {
-            assert!(start.elapsed() < LOAD_TIMEOUT, "no image was reloaded");
+            assert!(start.elapsed() < LOAD_TIMEOUT, "nothing was reloaded");
             std::thread::sleep(POLL_INTERVAL);
             self.assets.update();
-            if self.assets.reloaded::<Image>().next().is_some() {
+            if self.assets.reloaded::<Image>().next().is_some()
+                || self.assets.reloaded::<DepthMap>().next().is_some()
+            {
                 return;
             }
         }
@@ -180,13 +213,13 @@ impl Gpu {
 
     /// A sprite pass set up by `config`, to prepare sprites without drawing them.
     pub(crate) fn sprite_pass(&self, config: RenderConfig) -> SpritePass {
-        SpritePass::new(&self.device, config)
+        SpritePass::new(&self.device, &self.queue, config)
     }
 
     /// The passes of a frame set up by `config`, drawing into the targets of the tests, as the
     /// renderer draws into the window.
     pub(crate) fn frame(&self, config: RenderConfig) -> FramePasses {
-        FramePasses::new(&self.device, TARGET_FORMAT, config)
+        FramePasses::new(&self.device, &self.queue, TARGET_FORMAT, config)
     }
 
     /// Prepares the sprites of `world` with `pass` for a target of `target_size` pixels, without

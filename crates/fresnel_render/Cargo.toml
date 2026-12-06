@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 # Casts the instances of the sprites to the bytes of a GPU buffer.
 bytemuck = { version = "1.25.2", features = ["derive"] }
-# Reads the images of the sprites, and lists the images reloaded.
+# Reads the images and the depth maps of the sprites, and lists those reloaded.
 fresnel_assets = { path = "../fresnel_assets" }
 # Reads the cameras and the sprites from the world.
 fresnel_ecs = { path = "../fresnel_ecs" }
@@ -42,7 +42,7 @@ fresnel_assets = { path = "../fresnel_assets", features = ["hot_reload"] }
 fresnel_jobs = { path = "../fresnel_jobs" }
 # Checks the shader without a GPU.
 naga = { version = "31.0.1", features = ["wgsl-in"] }
-# The images of the tests and of the example, written as PNG files.
+# The images and the depth maps of the tests and of the example, written as PNG files.
 png = "0.18.1"
 # The folders of images the tests write.
 tempfile = "3.27.0"

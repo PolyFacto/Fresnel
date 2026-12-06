@@ -3,14 +3,15 @@
 
 use std::collections::HashSet;
 
-use fresnel_assets::Assets;
+use fresnel_assets::{Assets, DepthMap, Handle, Image};
 use fresnel_ecs::{Entity, World};
 use fresnel_math::WorldPos;
 use fresnel_spatial::SpatialIndex;
 
-use crate::batch::{Batch, SpriteBatches, SpriteInstance};
+use crate::batch::{Batch, NO_DEPTH_MAP, SpriteBatches, SpriteInstance, SpriteTextures};
+use crate::depth_map::DEPTH_MAP_ZERO;
 use crate::hdr::HDR_FORMAT;
-use crate::textures::Textures;
+use crate::textures::{DepthMapKind, GpuTexture, ImageKind, Textures};
 use crate::view::{View, ViewUniform};
 use crate::visible::{ScreenRect, reach};
 use crate::{Camera, RenderConfig, Sprite};
@@ -53,7 +54,10 @@ pub(crate) struct SpritePass {
     instance_buffer: wgpu::Buffer,
     /// How many instances the instance buffer holds.
     instance_capacity: usize,
-    textures: Textures,
+    images: Textures<ImageKind>,
+    depth_maps: Textures<DepthMapKind>,
+    /// A depth map of one pixel that adds nothing, bound to the sprites without a depth map.
+    no_depth_map: GpuTexture,
     batches: SpriteBatches,
     /// The background, in the linear colours of the HDR target.
     clear_color: wgpu::Color,
@@ -62,6 +66,9 @@ pub(crate) struct SpritePass {
     /// The images whose sprites drew a region out of them, by the index of their handle, so that
     /// each one is logged once.
     warned_regions: HashSet<u32>,
+    /// The depth maps whose sprites drew an image of another size, by the index of their handle,
+    /// so that each one is logged once.
+    warned_depth_maps: HashSet<u32>,
     /// The images whose sprites reached further than the reach of the configuration, by the
     /// index of their handle, so that each one is logged once.
     warned_reaches: HashSet<u32>,
@@ -80,18 +87,24 @@ struct Frame<'a> {
 
 impl SpritePass {
     /// The pass of the sprites of a game set up by `config`, drawing into HDR targets.
-    pub(crate) fn new(device: &wgpu::Device, config: RenderConfig) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, config: RenderConfig) -> Self {
         let (width, height) = config.reference_size;
         assert!(
             width > 0 && height > 0,
             "the reference resolution must not be empty, got {width}×{height}"
         );
-        let textures = Textures::new(device);
+        let images = Textures::new(device);
+        let depth_maps = Textures::new(device);
+        let no_depth_map = depth_maps.create(device, queue, (1, 1), &DEPTH_MAP_ZERO.to_le_bytes());
         let view = ViewUniform::new(device);
         let shader = device.create_shader_module(wgpu::include_wgsl!("sprite.wgsl"));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sprites"),
-            bind_group_layouts: &[Some(view.layout()), Some(textures.layout())],
+            bind_group_layouts: &[
+                Some(view.layout()),
+                Some(images.layout()),
+                Some(depth_maps.layout()),
+            ],
             immediate_size: 0,
         });
         let pipeline = |settings| create_pipeline(device, &shader, &layout, &settings);
@@ -109,7 +122,9 @@ impl SpritePass {
                 INITIAL_INSTANCES,
             ),
             instance_capacity: INITIAL_INSTANCES,
-            textures,
+            images,
+            depth_maps,
+            no_depth_map,
             batches: SpriteBatches::default(),
             clear_color: wgpu::Color {
                 r: red,
@@ -119,20 +134,23 @@ impl SpritePass {
             },
             warned_cameras: false,
             warned_regions: HashSet::new(),
+            warned_depth_maps: HashSet::new(),
             warned_reaches: HashSet::new(),
         }
     }
 
-    /// Forgets the textures of the images that the last update of `assets` reloaded, so that the
-    /// next [`prepare`](Self::prepare) uploads their new version.
+    /// Forgets the textures of the images and of the depth maps that the last update of `assets`
+    /// reloaded, so that the next [`prepare`](Self::prepare) uploads their new version.
     ///
     /// Called every frame, drawn or not: the next update of the assets forgets the reloads.
     pub(crate) fn forget_reloaded(&mut self, assets: &Assets) {
-        self.textures.forget_reloaded(assets);
+        self.images.forget_reloaded(assets);
+        self.depth_maps.forget_reloaded(assets);
     }
 
-    /// Reads the camera and the sprites in view of `world`, uploads the images not uploaded yet,
-    /// and writes the buffers of the frame, for a target of `target_size` pixels.
+    /// Reads the camera and the sprites in view of `world`, uploads the images and the depth maps
+    /// not uploaded yet, and writes the buffers of the frame, for a target of `target_size`
+    /// pixels.
     ///
     /// When `world` holds a [`SpatialIndex`], the sprites are those of the entities it finds near
     /// the screen; otherwise, every sprite of `world` is looked at. Either way, only the sprites
@@ -197,17 +215,35 @@ impl SpritePass {
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(instances));
     }
 
-    /// Adds `sprite`, of `entity`, to the frame if its image is loaded and covers part of the
-    /// screen.
+    /// Adds `sprite`, of `entity`, to the frame if its image and its depth map are loaded, and
+    /// it covers part of the screen.
     fn add(&mut self, frame: &Frame<'_>, entity: Entity, sprite: &Sprite) {
         let Some(image) =
-            self.textures
+            self.images
                 .get_or_upload(frame.device, frame.queue, frame.assets, sprite.image)
         else {
             return;
         };
+        let image_size = image.size;
+        let depth_map = match sprite.depth_map {
+            None => NO_DEPTH_MAP,
+            Some(handle) => {
+                let Some(map) =
+                    self.depth_maps
+                        .get_or_upload(frame.device, frame.queue, frame.assets, handle)
+                else {
+                    return;
+                };
+                if map.size != image_size {
+                    let map_size = map.size;
+                    self.report_depth_map(frame.assets, sprite.image, handle, map_size);
+                    return;
+                }
+                handle.index()
+            }
+        };
         let projection = &self.config.projection;
-        let Some((depth, instance)) = sprite.layout(projection, frame.camera, image.size) else {
+        let Some((depth, instance)) = sprite.layout(projection, frame.camera, image_size) else {
             self.report_region(frame.assets, sprite);
             return;
         };
@@ -218,13 +254,12 @@ impl SpritePass {
         if sprite_reach > self.config.sprite_reach {
             self.report_reach(frame.assets, sprite, sprite_reach);
         }
-        self.batches.push(
-            depth,
-            sprite.orientation,
-            sprite.image.index(),
-            entity,
-            instance,
-        );
+        let textures = SpriteTextures {
+            image: sprite.image.index(),
+            depth_map,
+        };
+        self.batches
+            .push(depth, sprite.orientation, textures, entity, instance);
     }
 
     /// The instances of the sprites the last [`prepare`](Self::prepare) kept, in the order of
@@ -306,11 +341,21 @@ impl SpritePass {
         pass.set_bind_group(0, self.view.bind_group(), &[]);
         pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
         for batch in batches {
-            // Every batch was made from an uploaded texture, in `prepare`.
-            if let Some(image) = self.textures.get(batch.texture) {
-                pass.set_bind_group(1, &image.bind_group, &[]);
-                pass.draw(0..QUAD_VERTICES, batch.instances.clone());
-            }
+            // Every batch was made from uploaded textures, in `prepare`.
+            let Some(image) = self.images.get(batch.textures.image) else {
+                continue;
+            };
+            let depth_map = if batch.textures.depth_map == NO_DEPTH_MAP {
+                &self.no_depth_map
+            } else {
+                let Some(map) = self.depth_maps.get(batch.textures.depth_map) else {
+                    continue;
+                };
+                map
+            };
+            pass.set_bind_group(1, &image.bind_group, &[]);
+            pass.set_bind_group(2, &depth_map.bind_group, &[]);
+            pass.draw(0..QUAD_VERTICES, batch.instances.clone());
         }
     }
 
@@ -322,6 +367,25 @@ impl SpritePass {
                  not drawn",
                 assets.path(sprite.image).display(),
                 sprite.region,
+            );
+        }
+    }
+
+    /// Logs that a sprite of `image` has the depth map `map`, of `width` by `height` pixels, which
+    /// is not the size of the image, once per depth map.
+    fn report_depth_map(
+        &mut self,
+        assets: &Assets,
+        image: Handle<Image>,
+        map: Handle<DepthMap>,
+        (width, height): (u32, u32),
+    ) {
+        if self.warned_depth_maps.insert(map.index()) {
+            fresnel_log::error!(
+                "a sprite of {} has the depth map {}, of {width}×{height} pixels, which is not \
+                 the size of the image: it is not drawn",
+                assets.path(image).display(),
+                assets.path(map).display(),
             );
         }
     }

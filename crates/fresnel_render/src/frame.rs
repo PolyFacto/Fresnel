@@ -24,10 +24,11 @@ impl FramePasses {
     /// should be an sRGB format.
     pub(crate) fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         output_format: wgpu::TextureFormat,
         config: RenderConfig,
     ) -> Self {
-        let sprites = SpritePass::new(device, config);
+        let sprites = SpritePass::new(device, queue, config);
         let tonemap = TonemapPass::new(device, output_format);
         let lines = LinePass::new(
             device,
@@ -42,8 +43,8 @@ impl FramePasses {
         }
     }
 
-    /// Forgets the textures of the images that the last update of `assets` reloaded (see
-    /// [`SpritePass::forget_reloaded`]).
+    /// Forgets the textures of the images and of the depth maps that the last update of `assets`
+    /// reloaded (see [`SpritePass::forget_reloaded`]).
     pub(crate) fn forget_reloaded(&mut self, assets: &Assets) {
         self.sprites.forget_reloaded(assets);
     }

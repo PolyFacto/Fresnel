@@ -1,7 +1,7 @@
 //! Tests that draw into a target and read its pixels back, on the software adapter of the
 //! system: WARP on Windows, lavapipe on Linux.
 
-use fresnel_assets::{Handle, Image};
+use fresnel_assets::{DepthMap, Handle, Image};
 use fresnel_ecs::World;
 use fresnel_math::{IsoProjection, Vec2, WorldPos};
 use fresnel_spatial::{Position, SpatialIndex};
@@ -9,7 +9,7 @@ use fresnel_spatial::{Position, SpatialIndex};
 use crate::frame::FramePasses;
 use crate::pass::srgb_to_linear;
 use crate::test_support::{Gpu, TestAssets, index_positions};
-use crate::{Camera, Line, Orientation, Placement, Region, RenderConfig, Sprite};
+use crate::{Camera, Line, Orientation, Placement, Region, RenderConfig, Sprite, depth_map_sample};
 
 // The colours of the sprites stay at most `KEPT`: the tonemapping draws them as they are.
 const RED: [u8; 4] = [220, 0, 0, 255];
@@ -155,13 +155,25 @@ fn draw_both_orders_at(
     first: Sprite,
     second: Sprite,
 ) -> [[u8; 4]; 2] {
+    draw_both_orders_at_pixel(gpu, frame, assets, [first, second], (32, 24))
+}
+
+/// Draws a world holding the sprites `first` and `second`, once with each order of the entities,
+/// and returns the pixel `(x, y)` each time.
+fn draw_both_orders_at_pixel(
+    gpu: &Gpu,
+    frame: &mut FramePasses,
+    assets: &TestAssets,
+    [first, second]: [Sprite; 2],
+    (x, y): (u32, u32),
+) -> [[u8; 4]; 2] {
     [[first, second], [second, first]].map(|sprites| {
         let mut world = world(WorldPos::ZERO);
         for sprite in sprites {
             world.spawn(sprite);
         }
         gpu.draw(frame, &mut world, &assets.assets, REFERENCE)
-            .at(32, 24)
+            .at(x, y)
     })
 }
 
@@ -334,6 +346,285 @@ fn raised_floor_in_front_hides_the_character() {
     for drawn in draw_character_and_floor(character, floor, 8..20) {
         assert_eq!(drawn, column);
     }
+}
+
+/// How far the depth maps of the tests move a sprite, in tiles: far more than the ties between
+/// sprites of equal depth, and less than the tile between `BEHIND` and `IN_FRONT`.
+const MOVED_TILES: f32 = 0.5;
+
+/// Writes red and blue images of 4×4 pixels, and a depth map of their size for each depth of
+/// `tiles`, all into new assets; loads the images in the order `blue_first` says.
+fn red_blue_and_depth_maps(
+    blue_first: bool,
+    blue: [u8; 4],
+    tiles: &[f32],
+) -> (
+    TestAssets,
+    Handle<Image>,
+    Handle<Image>,
+    Vec<Handle<DepthMap>>,
+) {
+    let mut assets = TestAssets::new();
+    assets.write("red.png", 4, 4, RED);
+    assets.write("blue.png", 4, 4, blue);
+    let (red, blue) = if blue_first {
+        let blue = assets.load("blue.png");
+        (assets.load("red.png"), blue)
+    } else {
+        let red = assets.load("red.png");
+        (red, assets.load("blue.png"))
+    };
+    let maps = tiles
+        .iter()
+        .enumerate()
+        .map(|(i, &tiles)| {
+            let name = format!("depth_{i}.png");
+            assets.write_even_depth_map(&name, 4, 4, tiles);
+            assets.load_depth_map(&name)
+        })
+        .collect();
+    (assets, red, blue, maps)
+}
+
+#[test]
+fn depth_map_moves_the_opaque_pixels() {
+    let gpu = Gpu::shared();
+    // Of two sprites at the same position, the blue one is moved by its depth map, whichever
+    // image the ties put in front.
+    for blue_first in [false, true] {
+        let (assets, red, blue, maps) =
+            red_blue_and_depth_maps(blue_first, BLUE, &[MOVED_TILES, -MOVED_TILES]);
+        let mut frame = gpu.frame(config());
+        let red = Sprite::new(red, BEHIND);
+        let closer = Sprite::new(blue, BEHIND).with_depth_map(maps[0]);
+        let further = Sprite::new(blue, BEHIND).with_depth_map(maps[1]);
+        assert_eq!(
+            draw_both_orders_at(gpu, &mut frame, &assets, red, closer),
+            [BLUE; 2]
+        );
+        assert_eq!(
+            draw_both_orders_at(gpu, &mut frame, &assets, red, further),
+            [RED; 2]
+        );
+    }
+}
+
+#[test]
+fn depth_map_moves_the_semi_transparent_pixels() {
+    let gpu = Gpu::shared();
+    for blue_first in [false, true] {
+        let (assets, red, glass, maps) =
+            red_blue_and_depth_maps(blue_first, HALF_BLUE, &[MOVED_TILES, -MOVED_TILES]);
+        let mut frame = gpu.frame(config());
+        let red = Sprite::new(red, BEHIND);
+        let closer = Sprite::new(glass, BEHIND).with_depth_map(maps[0]);
+        let further = Sprite::new(glass, BEHIND).with_depth_map(maps[1]);
+        for [red, _, blue, alpha] in draw_both_orders_at(gpu, &mut frame, &assets, red, closer) {
+            assert!(red > MIXED && blue > MIXED, "red and blue are mixed");
+            assert_eq!(alpha, u8::MAX);
+        }
+        assert_eq!(
+            draw_both_orders_at(gpu, &mut frame, &assets, red, further),
+            [RED; 2]
+        );
+    }
+}
+
+#[test]
+fn depth_map_that_adds_nothing_draws_as_without_one() {
+    let gpu = Gpu::shared();
+    for blue_first in [false, true] {
+        let (assets, red, blue, maps) = red_blue_and_depth_maps(blue_first, BLUE, &[0.0]);
+        let mut frame = gpu.frame(config());
+        let red = Sprite::new(red, BEHIND);
+        let blue = Sprite::new(blue, BEHIND);
+        assert_eq!(
+            draw_both_orders_at(gpu, &mut frame, &assets, red, blue.with_depth_map(maps[0])),
+            draw_both_orders_at(gpu, &mut frame, &assets, red, blue),
+        );
+    }
+}
+
+#[test]
+fn region_takes_the_depths_of_its_own_frame() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    assets.write("red.png", 4, 4, RED);
+    assets.write("sheet.png", 8, 4, BLUE);
+    // The left frame is moved away from the camera, the right one towards it.
+    let row = [
+        [depth_map_sample(-MOVED_TILES); 4],
+        [depth_map_sample(MOVED_TILES); 4],
+    ]
+    .concat();
+    assets.write_depth_map("sheet_depth.png", 8, 4, &row.repeat(4));
+    let red = assets.load("red.png");
+    let sheet = assets.load("sheet.png");
+    let depth = assets.load_depth_map("sheet_depth.png");
+    let mut frame = gpu.frame(config());
+
+    // A screen 1.5 times the reference resolution, and a scale that is not a whole number: the
+    // depths of the frame next to a region never reach its edges.
+    let target = (96, 48);
+    for (x, color, other) in [(0, RED, BLUE), (4, BLUE, RED)] {
+        let mut world = world(WorldPos::ZERO);
+        world.spawn(Sprite::new(red, WorldPos::ZERO).with_scale(2.5));
+        world.spawn(
+            Sprite::new(sheet, WorldPos::ZERO)
+                .with_depth_map(depth)
+                .with_region(Region::new(x, 0, 4, 4))
+                .with_scale(2.5),
+        );
+        let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, target);
+        let mut drawn = 0;
+        for y in 0..target.1 {
+            for pixel in pixels.row(y, 0..target.0) {
+                assert!(
+                    pixel == color || pixel == BACKGROUND,
+                    "{pixel:?}: the sprite of {other:?} shows in front of the one of {color:?}"
+                );
+                drawn += usize::from(pixel == color);
+            }
+        }
+        assert_eq!(drawn, 15 * 15);
+    }
+}
+
+/// The wall of the tests of the depth maps: upright, two tiles on each side of the origin along
+/// `x`, at `y = 0`, and one unit high, so that its face covers the screen positions from
+/// (-16, -16) to (16, 8). Returns its image and its depth map, of 32×24 pixels, the top left
+/// corner of the image at (-16, -16), and the anchor of the image: the origin.
+fn wall_image_and_depth_map() -> (Vec<u8>, Vec<u16>, Vec2) {
+    const SIZE: (u32, u32) = (32, 24);
+    let projection = config().projection;
+    let mut pixels = Vec::new();
+    let mut samples = Vec::new();
+    for j in 0..SIZE.1 {
+        for i in 0..SIZE.0 {
+            // The screen position of the centre of the pixel, and the point of the face of the
+            // wall there: tiles of 16×8 pixels and 8 pixels per unit of height.
+            let x = f32::from(u16::try_from(i).unwrap()) - 16.0 + 0.5;
+            let y = f32::from(u16::try_from(j).unwrap()) - 16.0 + 0.5;
+            let face = WorldPos::new(x / 8.0, 0.0, (x / 2.0 - y) / 8.0);
+            let on_face = (0.0..=1.0).contains(&face.0.z);
+            pixels.extend(if on_face { BLUE } else { [0; 4] });
+            // The depth the wall standing upright gives the row, at its height above the anchor.
+            let plane = projection.depth(WorldPos::new(0.0, 0.0, -y / 8.0));
+            let true_depth = projection.depth(face);
+            samples.push(depth_map_sample(if on_face {
+                true_depth - plane
+            } else {
+                0.0
+            }));
+        }
+    }
+    (pixels, samples, Vec2::new(0.5, 16.0 / 24.0))
+}
+
+#[test]
+fn wall_with_its_depth_map_hides_what_is_behind_it_along_its_whole_length() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    let (pixels, samples, anchor) = wall_image_and_depth_map();
+    assets.write_pixels("wall.png", 32, 24, &pixels);
+    assets.write_depth_map("wall_depth.png", 32, 24, &samples);
+    assets.write("hero.png", 4, 8, RED);
+    let wall_image = assets.load("wall.png");
+    let wall_depth = assets.load_depth_map("wall_depth.png");
+    let hero = assets.load("hero.png");
+    let mut frame = gpu.frame(config());
+    let flat_wall = Sprite::new(wall_image, WorldPos::ZERO).with_anchor(anchor);
+    let wall = flat_wall.with_depth_map(wall_depth);
+
+    // A character half a tile behind the wall, at `x` along it, stands at the screen position
+    // (8x + 4, 4x - 2): its image covers the columns 8x + 2 to 8x + 5, and the rows 4x - 10 to
+    // 4x - 3. The wall covers the rows 4x - 6 to 4x + 1 of the column 8x + 4.
+    for x in [-2_i8, -1, 0, 1] {
+        let behind = Sprite::new(hero, WorldPos::new(f32::from(x), -0.5, 0.0)).with_anchor(FEET);
+        let column = u32::try_from(32 + 8 * i32::from(x) + 4).unwrap();
+        let row = |sy: i32| u32::try_from(16 + 4 * i32::from(x) + sy).unwrap();
+        let hidden =
+            draw_both_orders_at_pixel(gpu, &mut frame, &assets, [wall, behind], (column, row(-4)));
+        assert_eq!(hidden, [BLUE; 2], "behind the wall at {x}");
+        let above =
+            draw_both_orders_at_pixel(gpu, &mut frame, &assets, [wall, behind], (column, row(-8)));
+        assert_eq!(above, [RED; 2], "above the wall at {x}");
+        // Without its depth map, the wall is a plane facing the camera: the characters behind its
+        // right end are in front of it.
+        let without = draw_both_orders_at_pixel(
+            gpu,
+            &mut frame,
+            &assets,
+            [flat_wall, behind],
+            (column, row(-4)),
+        );
+        assert_eq!(
+            without,
+            [if x > 0 { RED } else { BLUE }; 2],
+            "at {x}, without"
+        );
+    }
+
+    // A character half a tile in front of the wall, at `x` along it, stands at the screen
+    // position (8x - 4, 4x + 2): its image covers the rows 4x - 6 to 4x + 1, and the wall the
+    // rows 4x - 10 to 4x - 3 of the column 8x - 4.
+    for x in [-1_i8, 0, 1, 2] {
+        let in_front = Sprite::new(hero, WorldPos::new(f32::from(x), 0.5, 0.0)).with_anchor(FEET);
+        let pixel = (
+            u32::try_from(32 + 8 * i32::from(x) - 4).unwrap(),
+            u32::try_from(16 + 4 * i32::from(x) - 4).unwrap(),
+        );
+        let shown = draw_both_orders_at_pixel(gpu, &mut frame, &assets, [wall, in_front], pixel);
+        assert_eq!(shown, [RED; 2], "in front of the wall at {x}");
+        // Without its depth map, the left end of the wall hides the characters in front of it.
+        let without =
+            draw_both_orders_at_pixel(gpu, &mut frame, &assets, [flat_wall, in_front], pixel);
+        assert_eq!(
+            without,
+            [if x < 0 { BLUE } else { RED }; 2],
+            "at {x}, without"
+        );
+    }
+}
+
+#[test]
+fn sprite_whose_depth_map_is_not_the_size_of_its_image_is_not_drawn() {
+    let gpu = Gpu::shared();
+    let mut assets = TestAssets::new();
+    assets.write("red.png", 4, 4, RED);
+    assets.write_even_depth_map("small.png", 4, 3, 0.0);
+    let red = assets.load("red.png");
+    let small = assets.load_depth_map("small.png");
+    let missing = assets.assets.load::<DepthMap>("missing.png");
+    let mut frame = gpu.frame(config());
+
+    for depth_map in [small, missing] {
+        let mut world = world(WorldPos::ZERO);
+        world.spawn(Sprite::new(red, WorldPos::ZERO).with_depth_map(depth_map));
+        let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
+        assert_eq!(pixels.at(32, 16), BACKGROUND);
+    }
+}
+
+#[test]
+fn reloaded_depth_map_is_drawn_in_its_new_version() {
+    let gpu = Gpu::shared();
+    let (mut assets, red, blue, maps) = red_blue_and_depth_maps(false, BLUE, &[-MOVED_TILES]);
+    let mut frame = gpu.frame(config());
+    let mut world = world(WorldPos::ZERO);
+    world.spawn(Sprite::new(red, BEHIND));
+    world.spawn(Sprite::new(blue, BEHIND).with_depth_map(maps[0]));
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
+    assert_eq!(pixels.at(32, 24), RED);
+
+    assets.write_even_depth_map("depth_0.png", 4, 4, MOVED_TILES);
+    // The watcher may first report the write of the first version, written just before it.
+    let moved = depth_map_sample(MOVED_TILES);
+    while assets.assets.get(maps[0]).unwrap().samples()[0] != moved {
+        assets.wait_reload();
+    }
+    let pixels = gpu.draw(&mut frame, &mut world, &assets.assets, REFERENCE);
+    assert_eq!(pixels.at(32, 24), BLUE);
 }
 
 #[test]

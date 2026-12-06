@@ -32,6 +32,24 @@ pub(crate) struct SpriteInstance {
     pub(crate) uv: [f32; 4],
 }
 
+/// The index of the depth map of the sprites without one, in [`SpriteTextures`].
+///
+/// An index rather than an `Option`, which would make each sprite of the frame 4 bytes larger:
+/// a [`DrawItem`] fits in 64 bytes, one cache line.
+pub(crate) const NO_DEPTH_MAP: u32 = u32::MAX;
+
+/// The textures a sprite is drawn with, by the indices of their handles: the textures a batch
+/// shares.
+///
+/// Ordered by image, then by depth map, the sprites without one last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SpriteTextures {
+    /// The index of the handle of the image.
+    pub(crate) image: u32,
+    /// The index of the handle of the depth map, or [`NO_DEPTH_MAP`] for a sprite without one.
+    pub(crate) depth_map: u32,
+}
+
 /// A sprite to draw this frame, before sorting.
 #[derive(Clone, Copy, Debug)]
 struct DrawItem {
@@ -41,18 +59,18 @@ struct DrawItem {
     /// How the sprite stands in the world: of two sprites of equal depth, the upright one is in
     /// front.
     orientation: Orientation,
-    /// The index of the handle of the image, which names its texture.
-    texture: u32,
-    /// The entity of the sprite, which tells apart the sprites of equal depth and image.
+    /// The textures of the sprite.
+    textures: SpriteTextures,
+    /// The entity of the sprite, which tells apart the sprites of equal depth and textures.
     entity: Entity,
     instance: SpriteInstance,
 }
 
-/// One draw call: consecutive instances that share a texture.
+/// One draw call: consecutive instances that share their textures.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Batch {
-    /// The index of the handle of the image, which names its texture.
-    pub(crate) texture: u32,
+    /// The textures of the instances.
+    pub(crate) textures: SpriteTextures,
     /// The instances drawn, in the instance buffer.
     pub(crate) instances: Range<u32>,
 }
@@ -60,12 +78,14 @@ pub(crate) struct Batch {
 /// The sprites of a frame, grouped into batches for the two passes that draw them.
 ///
 /// The sprites of a frame are in one total order, from the back to the front: by the depth of
-/// their world position, then flat before upright, then by image, then by entity. Each pixel of
-/// a sprite has its own depth, from the world position and the orientation of the sprite (see
-/// [`Orientation`]), and both passes compare these depths:
+/// their world position, then flat before upright, then by image, then by depth map, then by
+/// entity. Each pixel of a sprite has its own depth, from the world position and the orientation
+/// of the sprite (see [`Orientation`]), and from its depth map, and both passes compare these
+/// depths:
 ///
 /// - The opaque pass draws the opaque pixels of every sprite. The depth buffer puts them in
-///   front of each other, so the sprites are only grouped by texture, one batch per texture.
+///   front of each other, so the sprites are only grouped by textures, one batch per image and
+///   depth map.
 /// - The transparency pass then draws the semi-transparent pixels of every sprite, blended over
 ///   what is behind them. The depth buffer cannot order them, so the sprites are drawn back to
 ///   front.
@@ -105,14 +125,14 @@ impl SpriteBatches {
         &mut self,
         depth: f32,
         orientation: Orientation,
-        texture: u32,
+        textures: SpriteTextures,
         entity: Entity,
         instance: SpriteInstance,
     ) {
         self.items.push(DrawItem {
             depth,
             orientation,
-            texture,
+            textures,
             entity,
             instance,
         });
@@ -122,15 +142,15 @@ impl SpriteBatches {
     /// the transparency pass and for the opaque pass.
     ///
     /// The sprites are ordered from the back to the front by depth, then flat before upright,
-    /// then by texture index, then by entity: of two sprites of equal depth and orientation, the
-    /// one of the greater texture index is in front, in both passes. A non-finite depth only
+    /// then by textures, then by entity: of two sprites of equal depth and orientation, the one
+    /// of the greater image index is in front, in both passes. A non-finite depth only
     /// moves its own sprite to the back or to the front of the transparency pass.
     pub(crate) fn build(&mut self) {
         self.items.sort_unstable_by(|a, b| {
             a.depth
                 .total_cmp(&b.depth)
                 .then(a.orientation.cmp(&b.orientation))
-                .then(a.texture.cmp(&b.texture))
+                .then(a.textures.cmp(&b.textures))
                 .then(a.entity.cmp(&b.entity))
         });
         for run in self.items.chunk_by_mut(|a, b| {
@@ -145,19 +165,19 @@ impl SpriteBatches {
         }
         Self::append(&self.items, &mut self.instances, &mut self.transparent);
 
-        self.items.sort_unstable_by_key(|item| item.texture);
+        self.items.sort_unstable_by_key(|item| item.textures);
         Self::append(&self.items, &mut self.instances, &mut self.opaque);
     }
 
     /// Appends `items` to `instances`, in their order, and groups the consecutive ones that
-    /// share a texture into one batch each.
+    /// share their textures into one batch each.
     fn append(items: &[DrawItem], instances: &mut Vec<SpriteInstance>, batches: &mut Vec<Batch>) {
         let mut start = instance_index(instances.len());
         instances.extend(items.iter().map(|item| item.instance));
-        for run in items.chunk_by(|a, b| a.texture == b.texture) {
+        for run in items.chunk_by(|a, b| a.textures == b.textures) {
             let end = start + instance_index(run.len());
             batches.push(Batch {
-                texture: run[0].texture,
+                textures: run[0].textures,
                 instances: start..end,
             });
             start = end;
@@ -226,7 +246,7 @@ mod tests {
     fn build_oriented(items: &[(f32, Orientation, u32, f32)]) -> SpriteBatches {
         let mut batches = SpriteBatches::default();
         for (&(depth, orientation, texture, x), entity) in items.iter().zip(entities(items.len())) {
-            batches.push(depth, orientation, texture, entity, instance(x));
+            batches.push(depth, orientation, image(texture), entity, instance(x));
         }
         batches.build();
         batches
@@ -258,8 +278,19 @@ mod tests {
         ties
     }
 
+    /// The textures of a sprite of the image `image`, without a depth map.
+    fn image(image: u32) -> SpriteTextures {
+        SpriteTextures {
+            image,
+            depth_map: NO_DEPTH_MAP,
+        }
+    }
+
     fn batch(texture: u32, instances: Range<u32>) -> Batch {
-        Batch { texture, instances }
+        Batch {
+            textures: image(texture),
+            instances,
+        }
     }
 
     #[test]
@@ -325,7 +356,13 @@ mod tests {
                 ordered.reverse();
             }
             for (texture, entity, x) in ordered {
-                sprites.push(1.0, Orientation::Upright, texture, entity, instance(x));
+                sprites.push(
+                    1.0,
+                    Orientation::Upright,
+                    image(texture),
+                    entity,
+                    instance(x),
+                );
             }
             sprites.build();
             assert_eq!(drawn(&sprites, sprites.transparent()), [3.0, 1.0, 2.0, 0.0]);
@@ -398,10 +435,61 @@ mod tests {
     }
 
     #[test]
+    fn sprites_are_grouped_by_image_and_depth_map() {
+        let textures = |image, depth_map| SpriteTextures { image, depth_map };
+        let entities = entities(5);
+        let mut sprites = SpriteBatches::default();
+        for (i, (depth_map, entity)) in [4, NO_DEPTH_MAP, 3, 4, NO_DEPTH_MAP]
+            .into_iter()
+            .zip(entities)
+            .enumerate()
+        {
+            let x = f32::from(u8::try_from(i).unwrap());
+            sprites.push(
+                1.0,
+                Orientation::Upright,
+                textures(2, depth_map),
+                entity,
+                instance(x),
+            );
+        }
+        sprites.build();
+        let expected = |start| {
+            [
+                Batch {
+                    textures: textures(2, 3),
+                    instances: start..start + 1,
+                },
+                Batch {
+                    textures: textures(2, 4),
+                    instances: start + 1..start + 3,
+                },
+                Batch {
+                    textures: textures(2, NO_DEPTH_MAP),
+                    instances: start + 3..start + 5,
+                },
+            ]
+        };
+        assert_eq!(sprites.transparent(), expected(0));
+        assert_eq!(sprites.opaque(), expected(5));
+        // By depth map, the sprites without one last, then by entity.
+        assert_eq!(
+            drawn(&sprites, sprites.transparent()),
+            [2.0, 0.0, 3.0, 1.0, 4.0]
+        );
+    }
+
+    #[test]
     fn clear_forgets_the_previous_frame() {
         let mut sprites = build(&[(0.0, 0, 0.0), (1.0, 1, 1.0)]);
         sprites.clear();
-        sprites.push(0.0, Orientation::Flat, 4, entities(1)[0], instance(9.0));
+        sprites.push(
+            0.0,
+            Orientation::Flat,
+            image(4),
+            entities(1)[0],
+            instance(9.0),
+        );
         sprites.build();
         assert_eq!(sprites.instances(), [instance(9.0), instance(9.0)]);
         assert_eq!(sprites.transparent(), [batch(4, 0..1)]);
@@ -414,6 +502,11 @@ mod tests {
         assert_eq!(sprites.instances(), []);
         assert_eq!(sprites.opaque(), []);
         assert_eq!(sprites.transparent(), []);
+    }
+
+    #[test]
+    fn a_sprite_to_draw_fits_in_a_cache_line() {
+        assert_eq!(size_of::<DrawItem>(), 64);
     }
 
     #[test]
