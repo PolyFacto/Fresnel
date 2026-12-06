@@ -3,6 +3,9 @@
 //!
 //! The encodings are repeated in `pbr.wgsl` and `sprite.wgsl`, which read the maps.
 
+use std::f32::consts::FRAC_1_SQRT_2;
+
+use fresnel_math::glam::Mat3;
 use fresnel_math::{IsoProjection, Vec3, WorldPos};
 
 use crate::Orientation;
@@ -57,6 +60,27 @@ pub(crate) fn world_up(projection: &IsoProjection) -> Vec3 {
     Vec3::new(0.0, (1.0 - sine * sine).sqrt(), sine)
 }
 
+/// Turns a direction of the world into the space of the camera, the space of the normal maps
+/// (see [`normal_map_texel`]).
+///
+/// The diagonal of the ground that goes to the right of the screen goes along `x`, up the world
+/// goes up and towards the camera, by the angle the camera looks down from, and the diagonal that
+/// goes down the screen goes down and towards the camera, square to both. The camera looks down
+/// on the ground at the angle whose sine is the height of a tile on the screen divided by its
+/// width: up the world is `(0, 0.87, 0.5)` for tiles twice as wide as high. The matrix is a
+/// rotation: it keeps lengths and angles. A tool that renders the normal map of a model turns the
+/// normals of its surface with it before encoding them.
+#[must_use]
+pub fn world_to_camera(projection: &IsoProjection) -> Mat3 {
+    let up = world_up(projection);
+    let (cosine, sine) = (up.y, up.z);
+    // The world axes `x` and `y` are half the diagonal to the right, plus and minus half the
+    // diagonal down the screen.
+    let right = Vec3::X * FRAC_1_SQRT_2;
+    let down_the_screen = Vec3::new(0.0, -sine, cosine) * FRAC_1_SQRT_2;
+    Mat3::from_cols(right + down_the_screen, down_the_screen - right, up)
+}
+
 /// The normal of the sprites of `orientation` without a normal map, in the space of the camera:
 /// up the world for a flat sprite, and towards the camera for an upright one, as the planes of
 /// their depths (see [`Orientation`]).
@@ -97,6 +121,23 @@ mod tests {
     fn tiles_higher_than_wide_are_seen_from_above() {
         let projection = IsoProjection::new(Vec2::new(64.0, 128.0), 64.0);
         assert_eq!(world_up(&projection), Vec3::Z);
+    }
+
+    #[test]
+    fn the_camera_space_is_turned_from_the_world_and_keeps_distances() {
+        let projection = IsoProjection::new(Vec2::new(128.0, 64.0), 64.0);
+        let to_camera = world_to_camera(&projection);
+        for (axis, other) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z), (Vec3::Z, Vec3::X)] {
+            assert!(((to_camera * axis).length() - 1.0).abs() < 1e-6);
+            assert!((to_camera * axis).dot(to_camera * other).abs() < 1e-6);
+        }
+        assert!((to_camera * Vec3::Z - world_up(&projection)).length() < 1e-6);
+        // The diagonal of the ground to the right of the screen goes along `x`.
+        let right = to_camera * (Vec3::X - Vec3::Y).normalize();
+        assert!((right - Vec3::X).length() < 1e-6);
+        // Lower on the screen is down the screen, and towards the camera.
+        let down = to_camera * (Vec3::X + Vec3::Y);
+        assert!(down.y < 0.0 && down.z > 0.0, "{down}");
     }
 
     #[test]
