@@ -100,8 +100,7 @@ mod tests {
 
     /// The first line of the pointer Git LFS checks out in place of a file whose content it has
     /// not fetched, as the checkout of the CI does.
-    const LFS_POINTER_START: &str = "version https://git-lfs.github.com/spec/v1
-";
+    const LFS_POINTER_START: &str = "version https://git-lfs.github.com/spec/v1\n";
 
     /// Whether `committed`, a file as checked out, is `bytes`: the file itself, or the Git LFS
     /// pointer to it, which gives its SHA-256 and its size.
@@ -170,18 +169,10 @@ mod tests {
         let bytes = b"abc";
         // The SHA-256 of "abc", from FIPS 180-2.
         let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        let pointer = format!(
-            "{LFS_POINTER_START}oid sha256:{hash}
-size 3
-"
-        );
+        let pointer = format!("{LFS_POINTER_START}oid sha256:{hash}\nsize 3\n");
         assert!(is_committed_as(pointer.as_bytes(), bytes));
         assert!(!is_committed_as(pointer.as_bytes(), b"abd"));
-        let wrong_size = format!(
-            "{LFS_POINTER_START}oid sha256:{hash}
-size 4
-"
-        );
+        let wrong_size = format!("{LFS_POINTER_START}oid sha256:{hash}\nsize 4\n");
         assert!(!is_committed_as(wrong_size.as_bytes(), bytes));
         assert!(is_committed_as(bytes, bytes));
         assert!(!is_committed_as(b"abd", bytes));
