@@ -1118,6 +1118,31 @@ fn hdr_colours_above_one_are_tonemapped_without_clipping() {
 }
 
 #[test]
+fn hdr_colours_beyond_the_largest_half_float_are_tonemapped_as_it() {
+    let gpu = Gpu::shared();
+    let mut tonemap = gpu.tonemap_pass();
+    // Infinite channels, and a value beyond the largest half float, which the HDR target holds as
+    // an infinite one.
+    let values = [
+        [f64::INFINITY; 3],
+        [f64::INFINITY, 1.0, 0.2],
+        [f64::INFINITY, f64::INFINITY, 0.0],
+        [1e6; 3],
+    ];
+    let drawn = gpu.tonemap(&mut tonemap, &values);
+
+    for (value, pixel) in values.iter().zip(&drawn) {
+        let largest = value.map(|channel| channel.min(65_504.0));
+        assert_close(*pixel, tonemapped(largest), &format!("{value:?}"));
+        // The brightest light is shown as the brightest colour, not as black.
+        assert!(
+            pixel[..3].iter().all(|&channel| channel >= 250),
+            "{value:?}: {pixel:?}"
+        );
+    }
+}
+
+#[test]
 fn line_keeps_its_colour_over_the_tonemapped_sprites() {
     let gpu = Gpu::shared();
     let mut assets = TestAssets::new();

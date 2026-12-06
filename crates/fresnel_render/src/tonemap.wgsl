@@ -81,6 +81,10 @@ fn fragment(covered: Covered) -> @location(0) vec4<f32> {
     if (post.flags & FLAG_BLOOM) != 0u {
         color += textureSampleLevel(bloom, linear_clamp, covered.uv, 0.0).rgb * post.bloom.rgb;
     }
+    // A pixel beyond the largest half float, infinite in the HDR target or made so by the
+    // exposure, is shown as the largest half float is: infinite, it would make the grading and the
+    // compression compute `inf - inf` and `inf * 0`, values that are not numbers, drawn black.
+    color = min(color, vec3<f32>(HALF_MAX));
     if (post.flags & FLAG_GRADING) != 0u {
         color = grade(color);
     }

@@ -8,6 +8,11 @@ const FLAG_BLOOM: u32 = 2u;
 const FLAG_GRADING: u32 = 4u;
 const FLAG_VIGNETTE: u32 = 8u;
 
+// The largest value a half float holds, as the HDR target and the textures of the bloom do: the
+// light beyond it, infinite in the target, is brought back to it before the effects compute with
+// it, so that it is shown as the brightest finite light instead of as values that are not numbers.
+const HALF_MAX: f32 = 65504.0;
+
 struct Post {
     // The effects turned on, from the `FLAG_*` constants.
     flags: u32,

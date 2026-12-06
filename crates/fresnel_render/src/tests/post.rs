@@ -274,6 +274,57 @@ fn bloom_of_an_infinite_sprite_does_not_spread_over_the_screen() {
 }
 
 #[test]
+fn infinite_pixels_go_through_every_effect_as_the_largest_half_float() {
+    let gpu = Gpu::shared();
+    let mut tonemap = gpu.tonemap_pass();
+    let post = PostProcess {
+        exposure: Exposure { ev: 1.0 },
+        bloom: Bloom {
+            intensity: 1.0,
+            ..Bloom::default()
+        },
+        color_grading: ColorGrading {
+            temperature: 0.3,
+            contrast: 0.5,
+            saturation: -0.5,
+            ..ColorGrading::default()
+        },
+        vignette: Vignette {
+            intensity: 0.5,
+            ..Vignette::default()
+        },
+    };
+    for largest in [[65_504.0; 3], [65_504.0, 1.0, 0.2]] {
+        let infinite = largest.map(|channel| {
+            if channel > 1.0 {
+                f64::INFINITY
+            } else {
+                channel
+            }
+        });
+        let expected = gpu
+            .post_process(&mut tonemap, &post, largest, SCREEN)
+            .exact();
+        let drawn = gpu
+            .post_process(&mut tonemap, &post, infinite, SCREEN)
+            .exact();
+        for (x, y) in [(0, 0), (63, 31), (10, 16), (32, 16)] {
+            assert_eq!(
+                drawn.at(x, y),
+                expected.at(x, y),
+                "{infinite:?} at ({x}, {y})"
+            );
+        }
+        // The centre, where the vignette does not reach, is drawn as the brightest colour.
+        let centre = drawn.at(32, 16);
+        assert!(
+            centre[..3].iter().all(|&channel| channel >= 250),
+            "{centre:?}"
+        );
+    }
+}
+
+#[test]
 fn bloom_spreads_the_light_of_a_bright_sprite_around_it() {
     let gpu = Gpu::shared();
     let mut assets = TestAssets::new();
