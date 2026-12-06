@@ -5,7 +5,9 @@
 //! lights add up to. The tonemapping is the Khronos PBR Neutral tonemapper, made to show the
 //! colours of the textures as they are: its toe removes the `0.04` of reflection that the PBR
 //! lighting adds to every surface, the colours whose brightest channel is then below `0.76` are
-//! kept, and the brighter ones are compressed towards `1.0`, keeping their hue.
+//! kept, and the brighter ones are compressed towards `1.0`, keeping their hue. A pixel beyond
+//! the largest half float, infinite in the target, is shown as the largest half float is, the
+//! brightest colour, instead of the black its values that are not numbers would give.
 //!
 //! The same pass applies the effects of the [`PostProcess`] of the frame that are turned on: the
 //! exposure, the bloom drawn before it (`bloom.rs`) and the colour grading before the tonemapping,

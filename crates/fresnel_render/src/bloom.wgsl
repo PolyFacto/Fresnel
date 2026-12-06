@@ -9,10 +9,6 @@
 
 // Keeps the divisions of the threshold away from zero.
 const EPSILON: f32 = 1e-5;
-// The largest value a half float holds: the light that blooms is kept below it, so that a pixel
-// beyond it, made infinite by the exposure or by many particles added up, blooms as a very bright
-// one instead of spreading infinities, then NaNs, over the whole chain.
-const HALF_MAX: f32 = 65504.0;
 
 // A sample of the source at `uv`, moved by `offset` texels of the source.
 fn tap(uv: vec2<f32>, offset: vec2<f32>) -> vec3<f32> {
@@ -77,6 +73,9 @@ fn prefilter(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     var sum = vec3<f32>(0.0);
     var total = 0.0;
     for (var index = 0; index < 5; index += 1) {
+        // Kept below the largest half float, so that a pixel beyond it, made infinite by the
+        // exposure or by many particles added up, blooms as a very bright one instead of
+        // spreading infinities, then NaNs, over the whole chain.
         let exposed = min(boxes[index] * post.exposure, vec3<f32>(HALF_MAX));
         let weight = box_weights[index] * karis_weight(exposed);
         sum += exposed * weight;
