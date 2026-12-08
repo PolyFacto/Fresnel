@@ -1,0 +1,13 @@
+[package]
+name = "fresnel_core"
+description = "Foundation of the Fresnel engine: math, base types, logging, profiling, allocators."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

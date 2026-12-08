@@ -38,6 +38,11 @@
 | `fresnel_editor` | Editor (egui), separate binary |
 | `fresnel_tools` | Command-line tools (atlas packing, asset cooking) |
 
+All crates live in `crates/<name>/` inside a single Cargo workspace. The root `Cargo.toml` owns the shared package
+metadata (one version for the whole engine), the `[workspace.dependencies]` list and the lint configuration that
+enforces the [coding conventions](../process/coding-conventions.md); every member crate opts in with
+`[lints] workspace = true`. The toolchain version is pinned in `rust-toolchain.toml`.
+
 The exact split will be adjusted during the first implementation. Hard rule: the simulation crates must never depend
 on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that a headless server can be built.
 
