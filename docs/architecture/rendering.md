@@ -304,6 +304,12 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   logs the frames per second, sprites, draw calls, the main thread's CPU zones and the GPU passes every 2 s. Motion must be smooth at any frame rate (try a
   limit of 30, 144, and above the display's refresh rate), nearer sprites must cover farther ones, and the
   pillars must not shimmer as the camera drifts.
+- `cargo run -p fresnel_platform --example sprite_stress --features profiling --release [-- <enemies>] [--measure]`:
+  the horde of the simulation's stress scene (10,000 enemies by default) drawn as sprites, VSync off. Keys 1 to 5
+  replace it with 1,000 to 200,000 enemies, V switches VSync, C switches the camera between the whole arena and
+  close behind the hero, M (or `--measure`) measures 10,000, 50,000 and 100,000 enemies and logs the figures
+  ([performance.md](../performance.md#sprite-stress-demo)). The horde must move smoothly close behind the hero at
+  any frame rate, and the hero's aura must clear the enemies it touches.
 - Profiling overlay: any of these demos with `--features profiling`, then F3. The panel must be sharp and readable
   at 1280×800 and in fullscreen at every resolution (4K included), its graph must move every frame and its figures
   twice per second; F3 again hides it.

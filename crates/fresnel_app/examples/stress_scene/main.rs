@@ -30,6 +30,8 @@ const SEED: u64 = 0x5EED;
 const MEASURED_TICKS: u64 = 600;
 /// Zone of a whole tick (`docs/architecture/app.md`).
 const TICK_ZONE: &str = "app.tick";
+/// Stage in which the app records where each entity stood when the tick began (`docs/architecture/app.md`).
+const TRACK_ZONE: &str = "app.track_positions";
 /// Zone in which the stage applies its commands (`docs/architecture/ecs.md`).
 const COMMANDS_ZONE: &str = "ecs.commands";
 /// Zone of a worker running jobs, and the part of it spent waiting (`docs/architecture/jobs.md`).
@@ -62,7 +64,7 @@ impl ZoneSamples {
 
     /// Adds the total time of the zone over `frame`.
     fn record(&mut self, frame: &FrameProfile) {
-        self.nanos.push(zone_total_nanos(frame, self.name));
+        self.nanos.push(frame.zone_nanos(self.name));
     }
 
     fn mean_micros(&self) -> f64 {
@@ -82,22 +84,11 @@ impl ZoneSamples {
     }
 }
 
-/// Total time of the zones named `name` over `frame`, on every thread, in nanoseconds.
-fn zone_total_nanos(frame: &FrameProfile, name: &str) -> u64 {
-    frame
-        .threads()
-        .iter()
-        .flat_map(|thread| thread.zones())
-        .filter(|zone| zone.name() == name)
-        .map(|zone| zone.duration_nanos())
-        .sum()
-}
-
 /// What one run measured.
 struct Measurement {
     worker_count: usize,
     tick: ZoneSamples,
-    /// The systems, then the commands.
+    /// The positions' tracking, the systems, then the commands.
     parts: Vec<ZoneSamples>,
     busy: ZoneSamples,
     wait: ZoneSamples,
@@ -114,8 +105,9 @@ fn measure(enemy_count: u32, jobs: &JobSystem) -> Measurement {
     let mut measurement = Measurement {
         worker_count: jobs.worker_count(),
         tick: ZoneSamples::new(TICK_ZONE),
-        parts: horde::SYSTEMS
+        parts: [TRACK_ZONE]
             .into_iter()
+            .chain(horde::SYSTEMS)
             .chain([COMMANDS_ZONE])
             .map(ZoneSamples::new)
             .collect(),

@@ -18,12 +18,18 @@ A horde of enemies in an arena, run headless at 60 ticks per second: the work of
 | `ai.steer` | Each enemy chases the hero when close, wanders otherwise, and keeps away from the neighbours found in the 3×3 cells around it | Interactions between entities, a heavy parallel loop |
 | `physics.move` | Integrates velocities, stays in the arena | A light parallel loop |
 
+Before the game's stages, the app records where each enemy stood when the tick began (`app.track_positions`):
+enemies stand at the engine's `Position`, which a window draws between two ticks ([app.md](architecture/app.md#positions-and-interpolation)).
+A stage before the horde's applies the orders to replace it (`horde.spawn`): the first tick spawns the horde,
+and the windowed demo changes its size that way.
+
 - **Steady cost.** The arena grows with the horde (one enemy per square meter), enemies roam where they spawned and
   the dead come back elsewhere: the density, hence the work per enemy, stays the same at any size and from one
   tick to the next. After a warm-up of 300 ticks (enemies spawned at random spread apart), consecutive blocks of
   300 ticks differ by less than 5 %, at 10,000 as at 100,000 enemies.
 - **Deterministic.** The same seed gives the same horde on any number of workers (`tests/stress_determinism.rs`):
   every run measures the same ticks.
+- **Drawn too.** The [sprite stress demo](#sprite-stress-demo) runs the same horde in a window.
 
 ## How to measure
 
@@ -125,6 +131,30 @@ What it means for the games:
 - `combat.deaths` (a sequential scan) takes longer on 16 workers than on one: it runs while steering keeps every
   core busy, sharing a core with it. It is not on the tick's critical path.
 
+### Engine positions ([#40](https://github.com/PolyFacto/Fresnel/issues/40), December 2026)
+
+Same machine and commands as M1. The enemies now stand at the engine's `Position` (where they stand and where
+they stood when the tick began) instead of a position of the scene's own, so that a window can draw them moving
+smoothly: the app copies every position before each tick. Every game with moving entities pays that copy.
+
+Tick time, `cargo bench -p fresnel_app --bench stress_tick`, and change from the previous baseline (criterion,
+against a baseline recorded on the same machine just before the change):
+
+| Enemies | 1 worker | 16 workers | Share of the 60 Hz budget (16 workers) |
+|---|---|---|---|
+| 10,000 | 1.40 ms (−0.8 %, noise) | 0.322 ms (+7.2 %) | 2 % |
+| 100,000 | 14.8 ms (−1.2 %, noise) | 1.78 ms (+3.8 %) | 11 % |
+
+The copy itself, `app.track_positions` in the `stress_scene` demo, mean over 600 ticks: 50 µs on 1 worker and
+28 µs on 16 at 10,000 enemies; 292 µs and 73 µs at 100,000 (3 ns per enemy on one core).
+
+What it means for the games:
+
+- **Smooth motion costs 2 to 4 % of a tick**, 7 % at 10,000 enemies on 16 workers, where waking the workers
+  for one more short pass costs about as much as the copy. 0.2 % of a 60 Hz frame there.
+- On one worker the change is within the noise, although the copy costs about 3 % of the tick there: two runs
+  differ by up to 4 % (see [How to measure](#how-to-measure)).
+
 ## Sprite preparation
 
 The CPU side of the sprite renderer ([rendering.md](architecture/rendering.md#sprites)): the presentation system
@@ -159,4 +189,53 @@ What it means for the games:
   much as the work.
 - The sprite demo draws 5,000 sprites in 16 draw calls at the display's refresh rate (360 Hz with VSync on an
   RTX 4070 Ti, 1280×720).
+
+## Sprite stress demo
+
+The engine's whole frame in a window: the [simulation stress scene](#simulation-stress-scene) at 60 ticks per
+second, every enemy drawn as a sprite of one atlas (a pillar at each corner of the arena makes a second texture),
+VSync off. Code: `crates/fresnel_platform/examples/sprite_stress/`.
+
+| Command | Gives |
+|---|---|
+| `cargo run -p fresnel_platform --example sprite_stress --features profiling --release -- --measure` | For 10,000, 50,000 then 100,000 enemies: the 300 warm-up ticks of the stress scene, then 600 ticks of frames measured. Frames per second, frame time (mean, 99th percentile), time of a simulation tick (`app.tick`), preparation of the sprites per frame (`render.prepare`), GPU time per frame (`render.gpu_frame_ns`), draw calls; then a table of them |
+
+Measured with the camera over the whole arena (enemies a few pixels wide), at the default window size. Frames
+run one tick at most (a tick every 1/60 s): at hundreds of frames per second, most frames run none, and the 99th
+percentile is a frame that ran one. Keys 1 to 5 replace the horde (1,000 to 200,000 enemies), C moves the camera
+close behind the hero, F3 shows the overlay: see [rendering.md](architecture/rendering.md#verification).
+
+### M2 — First pixels (December 2026)
+
+Intel Core i9-9900K (8 cores, 16 threads, 3.6 GHz), 64 GB of RAM, NVIDIA GeForce RTX 4070 Ti through Vulkan
+(driver 616.92), Windows 11, rustc 1.100.1, release profile with `profiling`, window of 1280×720 pixels, VSync
+off. One run of `--measure`:
+
+| Enemies | FPS | Frame, mean | Frame, 99th percentile | Tick | Preparation | GPU | Draw calls |
+|---|---|---|---|---|---|---|---|
+| 10,000 | 1,134 | 0.88 ms | 1.31 ms | 0.34 ms | 0.36 ms | 0.015 ms | 6 |
+| 50,000 | 342 | 2.92 ms | 4.40 ms | 1.12 ms | 1.76 ms | 0.034 ms | 7 |
+| 100,000 | 151 | 6.64 ms | 10.4 ms | 2.36 ms | 4.25 ms | 0.058 ms | 7 |
+
+Three runs gave 1,134 to 1,171 FPS at 10,000 enemies, 342 to 382 at 50,000 and 151 to 172 at 100,000: the
+windowed figures vary by about 10 % from one run to the next, more than the benchmarks.
+
+Minimum-spec hardware of [ADR 0011](decisions/0011-hardware-targets.md) (GTX 1050 Ti class, Steam Deck): **not
+measured yet**, none at hand.
+
+What it means for the games:
+
+- **The M2 goal is met with a wide margin**: 10,000 moving sprites cost under 1 ms per frame, 100,000 still run
+  at 150 FPS or more on this machine.
+- **The CPU makes the frame, the GPU is idle**: 0.06 ms of GPU at 100,000 sprites, which cover few pixels in
+  this view. Scenes filling the screen with large or overlapping sprites, and the lighting of M4, will cost GPU
+  time: measured with each rendering milestone.
+- **The preparation of the sprites is the largest cost**, every frame: 4.3 ms at 100,000, about twice the tick
+  but paid at every frame where the tick is paid 60 times per second. It runs slower here than in its benchmark
+  (3.0 ms): the frame's other work shares the cores and their caches. Its sort is the lead to follow
+  ([Sprite preparation](#sprite-preparation)) if a game needs more.
+- **The tick is 10 to 30 % slower than headless** (2.0 to 2.4 ms against 1.8 ms at 100,000), for the same reason.
+- **At 60 FPS, a frame runs one tick and one preparation**: 6.6 ms of 16.7 at 100,000 enemies on this machine,
+  under 1 ms at 10,000. The Steam Deck has half the cores, slower ones: the scale of a horde game (about 10,000)
+  should hold there with room to spare; 100,000 likely not. To confirm on the hardware.
 

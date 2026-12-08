@@ -33,6 +33,9 @@ frames. The profile then holds:
   with `profile_set!` is set again every frame. Call sites sharing a name are summed;
 - the GPU timings of the render passes (`gpu_zones()`), see [GPU timings](#gpu-timings).
 
+`zone_nanos(name)`, on the profile or on one thread's, gives the total time of the zones of that name (a system,
+a stage, `app.tick`): what demos and tools report.
+
 A zone still open at collection time (spanning the frame boundary) is reported by the frame in which it ends.
 
 ## `profiling` feature

@@ -615,6 +615,7 @@ dependencies = [
  "fresnel_ecs",
  "fresnel_input",
  "fresnel_jobs",
+ "fresnel_physics",
  "fresnel_render",
  "gilrs",
  "winit",

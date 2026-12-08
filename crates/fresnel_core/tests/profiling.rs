@@ -87,10 +87,20 @@ fn each_thread_reports_its_own_zones(frame: &mut FrameProfile) {
     }
     collect_frame(frame);
 
+    let mut jobs_nanos = 0;
     for name in WORKER_NAMES {
         let worker = thread_named(frame, name).expect("each worker is reported");
         assert_eq!(zone_tree(worker), [("job", 0); ZONES_PER_WORKER]);
+        let worker_nanos = worker
+            .zones()
+            .iter()
+            .map(|zone| zone.duration_nanos())
+            .sum();
+        assert_eq!(worker.zone_nanos("job"), worker_nanos);
+        jobs_nanos += worker_nanos;
     }
+    assert_eq!(frame.zone_nanos("job"), jobs_nanos);
+    assert_eq!(frame.zone_nanos("no such zone"), 0);
     assert!(
         thread_named(frame, &current_thread_label())
             .expect("main thread stays registered")
