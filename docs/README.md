@@ -3,6 +3,7 @@
 | Document | Content |
 |---|---|
 | [vision.md](vision.md) | Studio, goals, target games |
+| [roadmap.md](roadmap.md) | Engine milestones |
 | [architecture/overview.md](architecture/overview.md) | Engine overview: crates, ECS, job system, physics |
 | [architecture/rendering.md](architecture/rendering.md) | Rendering pipeline: G-buffer, PBR, deferred, shadows, reflections, GI, post-processing |
 | [architecture/volumes.md](architecture/volumes.md) | Generic volume system (post-processing, fog, audio, triggers) |
@@ -13,6 +14,7 @@
 | [asset-pipeline.md](asset-pipeline.md) | From Blender to the game: multi-layer rendering, atlases, compression |
 | [process/workflow.md](process/workflow.md) | Git and PR workflow |
 | [process/autonomy.md](process/autonomy.md) | What Claude may do alone, propose, or never do |
+| [process/coding-conventions.md](process/coding-conventions.md) | Rust coding conventions |
 | [decisions/](decisions/README.md) | Numbered architecture decision records |
 | [open-questions.md](open-questions.md) | Topics still to discuss and settle |
 

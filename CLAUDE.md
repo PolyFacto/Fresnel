@@ -29,6 +29,10 @@ you write all the code and you are responsible for its quality.
 ## Working rhythm
 
 - **One conversation = one task** (feature, change, fix). Keeps conversations short and focused.
+- Tasks are GitHub issues, grouped in milestones (see [`docs/roadmap.md`](docs/roadmap.md)). The founder typically
+  starts a conversation with "On fait #N": read the issue (`gh issue view N`), then propose the plan.
+- Keep the project board in sync: move the issue to *In progress* when starting, *In review* when the PR is open.
+  The PR description contains `Closes #N`.
 - Each task ends with a PR. Anything worth remembering goes into `docs/` or `CLAUDE.md`, not into the conversation.
 - At the end of a task, summarize in French in the conversation: what changed, how to test it.
 - Visible features are validated through **demos**, not code review.
@@ -52,6 +56,7 @@ The repository is **public** but **proprietary** (all rights reserved, see `LICE
 
 ## Technical rules
 
+- **Follow [`docs/process/coding-conventions.md`](docs/process/coding-conventions.md)** for all Rust code.
 - Stable Rust, edition 2024. Multi-crate Cargo workspace (see [`docs/architecture/overview.md`](docs/architecture/overview.md)).
 - **Dependencies**: allowlist in [`docs/decisions/0003-dependency-policy.md`](docs/decisions/0003-dependency-policy.md).
   Any new crate requires approval. ECS, job system, physics, game UI, audio mixing are **built in-house**.
@@ -65,9 +70,10 @@ The repository is **public** but **proprietary** (all rights reserved, see `LICE
 
 - [`docs/README.md`](docs/README.md) — index
 - [`docs/vision.md`](docs/vision.md) — studio, goals, target games
+- [`docs/roadmap.md`](docs/roadmap.md) — milestones
 - [`docs/architecture/`](docs/architecture/) — engine architecture
 - [`docs/editor.md`](docs/editor.md) — editor, gizmos, game UI editor
 - [`docs/asset-pipeline.md`](docs/asset-pipeline.md) — Blender → G-buffer sprites → atlases
-- [`docs/process/`](docs/process/) — workflow, autonomy
+- [`docs/process/`](docs/process/) — workflow, autonomy, coding conventions
 - [`docs/decisions/`](docs/decisions/) — architecture decision records
 - [`docs/open-questions.md`](docs/open-questions.md) — topics still to settle
