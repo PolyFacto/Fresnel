@@ -144,7 +144,7 @@ A system is a function, or a closure, whose parameters (up to 8) say what it rea
   The order never depends on the threads.
 - **Stages** run one after the other, in the order they were added; each applies its systems' commands before
   the next starts. Simulation and presentation are separate schedules: the fixed-timestep loop runs the first
-  0..n times per frame, the second once ([ADR 0018](../decisions/0018-system-scheduling.md)).
+  0..n times per frame, the second once ([ADR 0018](../decisions/0018-system-scheduling.md), [app.md](app.md)).
 - **Heavy systems** also split their own loop (`&JobSystem` parameter and `par_for_each_mut`): a frame never ends
   before its longest system.
 - **Errors**: a stage whose systems need a resource the world does not hold fails with

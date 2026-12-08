@@ -1,0 +1,24 @@
+[package]
+name = "fresnel_app"
+description = "Application skeleton of the Fresnel engine: fixed-timestep simulation decoupled from presentation, headless runs, input command streams, seeded random number streams."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Simulation side of the engine: never depends on rendering, audio, UI or the editor (docs/architecture/overview.md),
+# so that a dedicated server builds without them.
+[dependencies]
+fresnel_core.workspace = true
+fresnel_ecs.workspace = true
+fresnel_jobs.workspace = true
+
+[features]
+# Frame and tick zones, tick counters (docs/architecture/app.md), through fresnel_core's profiling.
+profiling = ["fresnel_core/profiling"]

@@ -1,5 +1,6 @@
 //! A long, seeded sequence of random operations, checked against a plain model of what the world should hold.
 
+use fresnel_core::Rng;
 use fresnel_ecs::{Entity, QueryState, World};
 
 use crate::common::{Frozen, Health, Team, scaled};
@@ -10,26 +11,21 @@ const OPERATION_COUNT: usize = scaled(20_000, 500);
 const CHECK_INTERVAL: usize = scaled(500, 100);
 /// Seed of the operation sequence: the test is the same at every run.
 const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
-/// The three shifts of Marsaglia's xorshift64 generator.
-const XORSHIFT_SHIFTS: (u32, u32, u32) = (13, 7, 17);
 /// Number of distinct operations [`step`] chooses from.
 const OPERATION_KINDS: u64 = 8;
 
-/// A small deterministic random generator (xorshift64): tests must not depend on OS randomness.
-struct Random(u64);
+/// The test's random draws, from a seeded generator: tests must not depend on OS randomness.
+struct Random(Rng);
 
 impl Random {
     fn next(&mut self) -> u64 {
-        let (left, right, last) = XORSHIFT_SHIFTS;
-        self.0 ^= self.0 << left;
-        self.0 ^= self.0 >> right;
-        self.0 ^= self.0 << last;
-        self.0
+        self.0.next_u64()
     }
 
     /// A number in `0..bound`.
     fn below(&mut self, bound: usize) -> usize {
-        (self.next() % bound as u64) as usize
+        let bound = u32::try_from(bound).expect("the model holds fewer than 2^32 entities");
+        self.0.below(bound) as usize
     }
 
     fn health(&mut self) -> Health {
@@ -201,7 +197,7 @@ impl Model {
 
 #[test]
 fn random_operations_match_the_model() {
-    let mut random = Random(SEED);
+    let mut random = Random(Rng::new(SEED, 0));
     let mut model = Model::new();
     for operation in 1..=OPERATION_COUNT {
         model.step(&mut random);
