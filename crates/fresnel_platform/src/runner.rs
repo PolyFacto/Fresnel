@@ -8,7 +8,7 @@ use fresnel_core::math::Vec2;
 #[cfg(feature = "profiling")]
 use fresnel_core::profile::collect_frame;
 use fresnel_core::{debug, info, profile_count, profile_scope};
-use fresnel_input::{Actions, ButtonInput};
+use fresnel_input::{Actions, ButtonInput, InputDevice};
 use fresnel_jobs::JobSystem;
 use fresnel_render::Renderer;
 use winit::application::ApplicationHandler;
@@ -22,6 +22,8 @@ use crate::clock::FrameClock;
 use crate::error::Error;
 #[cfg(feature = "profiling")]
 use crate::frame_profile::LastFrameProfile;
+#[cfg(feature = "dev")]
+use crate::gamepads::Gamepads;
 use crate::pacing::{FrameLimiter, FramePacing};
 use crate::settings::WindowSettings;
 use crate::shortcut::is_fullscreen_toggle;
@@ -54,12 +56,15 @@ pub(crate) struct Runner<'a> {
     pacing: FramePacing,
     limiter: FrameLimiter,
     is_alt_held: bool,
+    /// The gamepads, in development builds, if the system lets them be read.
+    #[cfg(feature = "dev")]
+    gamepads: Option<Gamepads>,
     error: Option<Error>,
 }
 
 impl<'a> Runner<'a> {
     /// The runner of `app`, to which it adds the renderer's presentation systems (after the game's) and, with
-    /// the `profiling` feature, the [`LastFrameProfile`] resource.
+    /// the `profiling` feature, the [`LastFrameProfile`] resource. With the `dev` feature, opens the gamepads.
     pub(crate) fn new(app: &'a mut App, jobs: &'a JobSystem, settings: WindowSettings) -> Self {
         fresnel_render::add_render_systems(app);
         #[cfg(feature = "profiling")]
@@ -73,6 +78,8 @@ impl<'a> Runner<'a> {
             limiter: FrameLimiter::new(settings.pacing.max_frame_rate),
             settings,
             is_alt_held: false,
+            #[cfg(feature = "dev")]
+            gamepads: Gamepads::new(),
             error: None,
         }
     }
@@ -111,8 +118,13 @@ impl<'a> Runner<'a> {
         self.collect_profile();
     }
 
-    /// Runs the app's frame with the real time since the previous one; returns whether it succeeded.
+    /// Runs the app's frame with the real time since the previous one, after reporting the gamepads' events;
+    /// returns whether it succeeded.
     fn run_app_frame(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        #[cfg(feature = "dev")]
+        if let Some(gamepads) = &mut self.gamepads {
+            gamepads.poll(self.app.world_mut().resource_mut::<Actions>());
+        }
         let elapsed = self.clock.lap(Instant::now());
         match self.app.frame(elapsed, self.jobs) {
             Ok(_) => true,
@@ -209,24 +221,39 @@ impl<'a> Runner<'a> {
             WindowEvent::MouseInput { state, button, .. } => {
                 self.report_button(ButtonInput::Mouse(button), state);
             }
-            WindowEvent::Focused(false) => {
-                debug!("window lost the focus: every button released");
-                if let Some(actions) = self.app.world_mut().resource_mut::<Actions>() {
-                    actions.release_all();
-                }
-            }
+            WindowEvent::Focused(is_focused) => self.set_focused(is_focused),
             _ => {}
         }
     }
 
-    /// Reports a button that went up or down to the game's actions, if it has some.
+    /// Reports a button that went up or down to the game's actions, if it has some: the keyboard and the mouse
+    /// become the last device used.
     fn report_button(&mut self, input: ButtonInput, state: ElementState) {
         let Some(actions) = self.app.world_mut().resource_mut::<Actions>() else {
             return;
         };
         match state {
-            ElementState::Pressed => actions.press(input),
+            ElementState::Pressed => {
+                actions.press(input);
+                actions.set_last_device(InputDevice::KeyboardMouse);
+            }
             ElementState::Released => actions.release(input),
+        }
+    }
+
+    /// The window gained or lost the focus: without it, the gamepads are ignored, and every button held is
+    /// released, since the window will not hear them go up.
+    fn set_focused(&mut self, is_focused: bool) {
+        #[cfg(feature = "dev")]
+        if let Some(gamepads) = &mut self.gamepads {
+            gamepads.set_focused(is_focused);
+        }
+        if is_focused {
+            return;
+        }
+        debug!("window lost the focus: every button released");
+        if let Some(actions) = self.app.world_mut().resource_mut::<Actions>() {
+            actions.release_all();
         }
     }
 

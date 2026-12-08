@@ -1,5 +1,5 @@
-//! Input of the Fresnel engine: the player's keyboard and mouse as **actions** (`jump`, `move`), through
-//! **bindings** that are data, which the game can change while it runs.
+//! Input of the Fresnel engine: the player's keyboard, mouse and gamepads as **actions** (`jump`, `move`),
+//! through **bindings** that are data, which the game can change while it runs.
 //!
 //! Gameplay reads actions, never keys. The app's input schedule, run before each tick, reads them through the
 //! [`Actions`] resource and sends the game's commands to the simulation, which never reads input itself
@@ -44,9 +44,10 @@
 //! schedule.add_system(world, stage, "gameplay.send_commands", send_commands);
 //! ```
 //!
-//! `fresnel_platform` reports the keys and mouse buttons of its window to [`Actions`]. Keys are physical
-//! (where they stand on the keyboard), so bindings made on one layout work on every layout. The cursor's
-//! position is the window's (`fresnel_platform::WindowState`).
+//! `fresnel_platform` reports the keys and mouse buttons of its window to [`Actions`], and the gamepads in
+//! development builds. Keys are physical (where they stand on the keyboard), so bindings made on one layout work
+//! on every layout; gamepad buttons are named by their place too ([`GamepadButton::South`] is A on Xbox, ✕ on
+//! PlayStation). The cursor's position is the window's (`fresnel_platform::WindowState`).
 //!
 //! Design notes: `docs/architecture/input.md`.
 
@@ -56,13 +57,15 @@ mod action;
 mod actions;
 mod binding;
 mod button_state;
+mod gamepad;
 
 use fresnel_app::{App, Phase};
 use fresnel_ecs::World;
 
 pub use action::{AxisAction, ButtonAction};
 pub use actions::Actions;
-pub use binding::{Bindings, ButtonAxis, ButtonInput};
+pub use binding::{AxisInput, Bindings, ButtonAxis, ButtonInput};
+pub use gamepad::{GamepadButton, GamepadKind, GamepadStick, InputDevice};
 /// Mouse buttons, as [`ButtonInput::Mouse`] names them.
 pub use winit::event::MouseButton;
 /// Keys, by their place on the keyboard, as [`ButtonInput::Key`] names them.

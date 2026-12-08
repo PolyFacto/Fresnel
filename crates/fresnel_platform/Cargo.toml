@@ -22,9 +22,13 @@ fresnel_ecs.workspace = true
 fresnel_input.workspace = true
 fresnel_jobs.workspace = true
 fresnel_render.workspace = true
+gilrs = { workspace = true, optional = true }
 winit.workspace = true
 
 [features]
+# Development builds only: gamepads through gilrs (docs/architecture/input.md#gamepads). Release builds leave it off;
+# they will read gamepads through Steam Input.
+dev = ["dep:gilrs"]
 # Event handling and frame limiter zones and counters (docs/architecture/platform.md), the app's frame and tick
 # zones, the renderer's zones, and the collection of the frame profile once per displayed frame, through
 # fresnel_core's profiling.

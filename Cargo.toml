@@ -33,6 +33,10 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 # Window and its events (fresnel_platform), keys and mouse buttons (fresnel_input). Default features: X11 and Wayland on Linux, and raw-window-handle 0.6
 # for the GPU surface.
 winit = "0.30.13"
+# Gamepads in development builds only (ADR 0003, ADR 0028): fresnel_platform's `dev` feature. Release builds will
+# rely on Steam Input. Default features: Windows.Gaming.Input on Windows, which reads PlayStation controllers too
+# (XInput only reads Xbox ones). Needs libudev on Linux.
+gilrs = "0.11.2"
 # GPU access behind fresnel_render (ADR 0002). Only the native backends of the target platforms (ADR 0008):
 # Vulkan everywhere, DX12 as Windows' fallback (ADR 0024). No GL, Metal or web backends. Shaders are written in
 # WGSL (ADR 0025).
