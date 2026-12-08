@@ -19,6 +19,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0012](0012-multiplayer-ready-architecture.md) | Multiplayer-ready architecture (server-authoritative, listen + dedicated) | Accepted |
 | [0013](0013-modding-support.md) | Modding support | Accepted |
 | [0014](0014-localization.md) | Localization: full Unicode, CJK included | Accepted |
+| [0015](0015-profiling-and-metrics.md) | Profiling and in-game metrics | Accepted |
 
 ## Template
 
