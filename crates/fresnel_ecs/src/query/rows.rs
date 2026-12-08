@@ -90,8 +90,7 @@ pub(super) unsafe fn rows<'w, Q: QueryData>(
 /// Calls `body` on the item of every row of the `matched` archetypes, among the world's `archetypes`, in
 /// parallel on `jobs`.
 ///
-/// The archetypes are split in halves recursively, each half running as a job; each archetype's rows are then
-/// split into batches of `batch_len` rows.
+/// Each archetype's rows are split into batches of `batch_len` rows.
 ///
 /// # Safety
 ///
@@ -106,6 +105,118 @@ pub(super) unsafe fn for_each_parallel<'w, Q, F>(
     Q: QueryData,
     F: Fn(QueryItem<'w, Q>) + Sync,
 {
+    let each_archetype = |rows: Rows<'w, Q>, ()| {
+        jobs.parallel_for_split(rows, batch_len, |_, rows| rows.for_each(body));
+    };
+    // SAFETY: forwarded to the caller.
+    unsafe { for_each_archetype::<Q, _, _>(jobs, archetypes, matched, (), &each_archetype) };
+}
+
+/// Writes `map` of the item of every row of the `matched` archetypes, among the world's `archetypes`, into
+/// `out`, in parallel on `jobs`: `out[i]` receives the value of the `i`-th row [`rows`] yields.
+///
+/// Each archetype's rows are split into batches of `batch_len` rows, each with its slots of `out`, which holds
+/// one slot per row ([`row_count`]).
+///
+/// # Safety
+///
+/// As [`rows`].
+pub(super) unsafe fn map_parallel<'w, Q, T, M>(
+    jobs: &JobSystem,
+    archetypes: &'w [Archetype],
+    matched: &[Matched<Q::Plan>],
+    batch_len: usize,
+    out: &mut [T],
+    map: &M,
+) where
+    Q: QueryData,
+    T: Send,
+    M: Fn(QueryItem<'w, Q>) -> T + Sync,
+{
+    let each_archetype = |rows: Rows<'w, Q>, out: &mut [T]| {
+        let rows = RowsInto { rows, out };
+        jobs.parallel_for_split(rows, batch_len, |_, batch| {
+            for (item, slot) in batch.rows.zip(batch.out) {
+                *slot = map(item);
+            }
+        });
+    };
+    // SAFETY: forwarded to the caller.
+    unsafe { for_each_archetype::<Q, _, _>(jobs, archetypes, matched, out, &each_archetype) };
+}
+
+/// Number of rows of the `matched` archetypes, among the world's `archetypes`.
+pub(super) fn row_count<P>(archetypes: &[Archetype], matched: &[Matched<P>]) -> usize {
+    matched
+        .iter()
+        .map(|matched| archetypes[matched.archetype.index()].table().len())
+        .sum()
+}
+
+/// What a parallel loop over rows writes, cut along with them: nothing, or one slot per row.
+trait RowOutput: Send + Sized {
+    /// The output of the rows before `mid`, and of the rows from `mid` on.
+    fn split_at(self, mid: usize) -> (Self, Self);
+}
+
+impl RowOutput for () {
+    fn split_at(self, _mid: usize) -> (Self, Self) {
+        ((), ())
+    }
+}
+
+impl<T: Send> RowOutput for &mut [T] {
+    fn split_at(self, mid: usize) -> (Self, Self) {
+        self.split_at_mut(mid)
+    }
+}
+
+/// A run of rows and the slots their values go to, cut together.
+struct RowsInto<'w, 'o, Q: QueryData, T> {
+    rows: Rows<'w, Q>,
+    out: &'o mut [T],
+}
+
+impl<Q: QueryData, T: Send> Splittable for RowsInto<'_, '_, Q, T> {
+    fn item_count(&self) -> usize {
+        self.rows.len
+    }
+
+    fn split_at(self, mid: usize) -> (Self, Self) {
+        let (rows_before, rows_after) = self.rows.split_at(mid);
+        let (out_before, out_after) = self.out.split_at_mut(mid);
+        (
+            Self {
+                rows: rows_before,
+                out: out_before,
+            },
+            Self {
+                rows: rows_after,
+                out: out_after,
+            },
+        )
+    }
+}
+
+/// Calls `each_archetype` with the rows of every one of the `matched` archetypes, among the world's
+/// `archetypes`, and their part of `out`, in parallel on `jobs`.
+///
+/// The archetypes are split in halves recursively, each half running as a job, `out` cut at the same row.
+///
+/// # Safety
+///
+/// As [`rows`].
+unsafe fn for_each_archetype<'w, Q, O, E>(
+    jobs: &JobSystem,
+    archetypes: &'w [Archetype],
+    matched: &[Matched<Q::Plan>],
+    out: O,
+    each_archetype: &E,
+) where
+    Q: QueryData,
+    O: RowOutput,
+    E: Fn(Rows<'w, Q>, O) + Sync,
+{
     match matched {
         [] => {}
         [only] => {
@@ -113,15 +224,32 @@ pub(super) unsafe fn for_each_parallel<'w, Q, F>(
             // SAFETY: forwarded to the caller; the halves of a split hold distinct archetypes, so each
             // archetype's rows are taken once.
             let rows = unsafe { Rows::<Q>::new(only.plan, table) };
-            jobs.parallel_for_split(rows, batch_len, |_, rows| rows.for_each(body));
+            each_archetype(rows, out);
         }
         _ => {
             let (before, after) = matched.split_at(matched.len() / 2);
+            let (out_before, out_after) = out.split_at(row_count(archetypes, before));
             jobs.join(
                 // SAFETY: forwarded to the caller, for a part of the archetypes each.
-                || unsafe { for_each_parallel::<Q, F>(jobs, archetypes, before, batch_len, body) },
+                || unsafe {
+                    for_each_archetype::<Q, O, E>(
+                        jobs,
+                        archetypes,
+                        before,
+                        out_before,
+                        each_archetype,
+                    )
+                },
                 // SAFETY: as above.
-                || unsafe { for_each_parallel::<Q, F>(jobs, archetypes, after, batch_len, body) },
+                || unsafe {
+                    for_each_archetype::<Q, O, E>(
+                        jobs,
+                        archetypes,
+                        after,
+                        out_after,
+                        each_archetype,
+                    )
+                },
             );
         }
     }

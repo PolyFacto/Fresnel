@@ -19,6 +19,7 @@ publish = false
 fresnel_core = { path = "crates/fresnel_core" }
 fresnel_jobs = { path = "crates/fresnel_jobs" }
 fresnel_ecs = { path = "crates/fresnel_ecs" }
+fresnel_physics = { path = "crates/fresnel_physics" }
 
 # Benchmarks only (dev-dependency, ADR 0016). Default features off: no plotting, no rayon.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }

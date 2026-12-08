@@ -7,22 +7,22 @@
 //! | System | Reads | Writes |
 //! |---|---|---|
 //! | `hero.move` | `SimulationTime`, `Arena` | `Hero` |
-//! | `spatial.bucket` | `Position` | `SpatialGrid` |
+//! | `spatial.bucket` | `Position` | `EnemyGrid` |
 //! | `combat.contact` | `Position`, `Hero`, `SimulationTime` | `Health` |
 //! | `combat.deaths` | `Health`, `Arena` | `RngStream<SpawnRng>`, commands (despawn, spawn) |
-//! | `ai.steer` | `Position`, `SpatialGrid`, `Hero`, `SimulationTime` | `Velocity`, `Wander` |
+//! | `ai.steer` | `Position`, `EnemyGrid`, `Hero`, `SimulationTime` | `Velocity`, `Wander` |
 //! | `physics.move` | `Velocity`, `Arena`, `SimulationTime` | `Position` |
 //!
 //! The hero circles the arena. Each enemy chases the hero when close, wanders around where it spawned
-//! otherwise, and keeps away from the neighbours it finds in the spatial grid. Enemies inside the hero's aura
-//! lose health, and every enemy that dies comes back at a random point of the arena. The population and its
-//! density stay the same, so a tick costs about the same as the next once the enemies have spread apart (after
-//! [`WARMUP_TICKS`]), and the work per enemy is the same at any size.
+//! otherwise, and keeps away from the neighbours it finds in the engine's spatial grid (`fresnel_physics`).
+//! Enemies inside the hero's aura lose health, and every enemy that dies comes back at a random point of the
+//! arena. The population and its density stay the same, so a tick costs about the same as the next once the
+//! enemies have spread apart (after [`WARMUP_TICKS`]), and the work per enemy is the same at any size.
 //!
 //! No order is written: the schedule derives it from the parameters. `hero.move` and `spatial.bucket` start
 //! together; `combat.contact`, then `combat.deaths`, follow the hero while `ai.steer` waits for the hero and the
-//! grid; `physics.move` waits for every system that reads positions. Steering, damage and movement also split
-//! their own loop over the workers.
+//! grid; `physics.move` waits for every system that reads positions. The grid rebuild, steering, damage and
+//! movement also split their own work over the workers.
 
 use std::f32::consts::TAU;
 
@@ -30,6 +30,7 @@ use fresnel_app::{App, AppSettings, RngStream, RngStreamName, SimulationTime};
 use fresnel_core::Rng;
 use fresnel_ecs::{Commands, Component, Entity, Query, Res, ResMut, Resource, World};
 use fresnel_jobs::JobSystem;
+use fresnel_physics::{GroundPoint, SpatialGrid};
 
 /// The stage's name, which is also its profiling zone.
 pub const STAGE: &str = "horde.simulation";
@@ -79,7 +80,7 @@ const AURA_DAMAGE_PER_S: f32 = 200.0;
 const FULL_HEALTH: f32 = 100.0;
 /// Enemies per batch of the steering's parallel loop: a few microseconds of work each.
 const STEER_BATCH_LEN: usize = 256;
-/// Enemies per batch of the light parallel loops (movement, damage).
+/// Enemies per batch of the light parallel loops (gathering positions, movement, damage).
 const LIGHT_BATCH_LEN: usize = 4_096;
 
 /// Randomness of where enemies appear.
@@ -95,6 +96,15 @@ pub struct Position {
     pub y_m: f32,
 }
 impl Component for Position {}
+
+impl Position {
+    fn ground(self) -> GroundPoint {
+        GroundPoint {
+            x_m: self.x_m,
+            y_m: self.y_m,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Velocity {
@@ -163,69 +173,24 @@ struct Hero {
 }
 impl Resource for Hero {}
 
-/// The enemies' positions, bucketed by cell of a uniform grid over the arena: the enemies near a point are
-/// found by looking at a few cells instead of the whole horde.
-///
-/// Rebuilt every tick by a counting sort: no allocation once its vectors have grown.
-struct SpatialGrid {
-    columns: usize,
-    rows: usize,
-    /// Index in `points` of each cell's first point, cells in row-major order; one more entry than cells, the
-    /// last holding the number of points. The points of cell `c` are `points[cell_starts[c]..cell_starts[c + 1]]`.
-    cell_starts: Vec<u32>,
-    /// Every position, grouped by cell.
-    points: Vec<Position>,
+/// The enemies' positions, bucketed by cell of a grid over the arena.
+struct EnemyGrid {
+    /// The positions, gathered from the enemies in query order before being bucketed.
+    positions: Vec<GroundPoint>,
+    grid: SpatialGrid,
 }
-impl Resource for SpatialGrid {}
+impl Resource for EnemyGrid {}
 
-impl SpatialGrid {
+impl EnemyGrid {
     /// An empty grid covering `arena`.
     fn new(arena: Arena) -> Self {
-        let columns = (arena.side_m / CELL_SIDE_M).ceil().max(1.0) as usize;
+        let far_corner = GroundPoint {
+            x_m: arena.side_m,
+            y_m: arena.side_m,
+        };
         Self {
-            columns,
-            rows: columns,
-            cell_starts: vec![0; columns * columns + 1],
-            points: Vec::new(),
-        }
-    }
-
-    /// Column and row of the cell holding `position`; positions outside the grid go to the nearest cell.
-    fn cell_of(&self, position: Position) -> (usize, usize) {
-        // `as` saturates: a negative coordinate gives the first column or row.
-        let column = ((position.x_m / CELL_SIDE_M) as usize).min(self.columns - 1);
-        let row = ((position.y_m / CELL_SIDE_M) as usize).min(self.rows - 1);
-        (column, row)
-    }
-
-    fn cell_index(&self, position: Position) -> usize {
-        let (column, row) = self.cell_of(position);
-        row * self.columns + column
-    }
-
-    /// Buckets the positions `positions()` yields; it must yield the same positions at each call.
-    fn rebuild<'p, I: Iterator<Item = &'p Position>>(&mut self, positions: impl Fn() -> I) {
-        let cell_count = self.cell_starts.len() - 1;
-        // Count the points of each cell...
-        self.cell_starts.fill(0);
-        for position in positions() {
-            let cell = self.cell_index(*position);
-            self.cell_starts[cell] += 1;
-        }
-        // ... turn the counts into the end of each cell's range...
-        let mut end = 0;
-        for start in &mut self.cell_starts[..cell_count] {
-            end += *start;
-            *start = end;
-        }
-        self.cell_starts[cell_count] = end;
-        // ... then fill each range from its end: once filled, each entry holds the start of its cell.
-        self.points.clear();
-        self.points.resize(end as usize, Position::default());
-        for position in positions() {
-            let cell = self.cell_index(*position);
-            self.cell_starts[cell] -= 1;
-            self.points[self.cell_starts[cell] as usize] = *position;
+            positions: Vec::new(),
+            grid: SpatialGrid::new(GroundPoint::default(), far_corner, CELL_SIDE_M),
         }
     }
 
@@ -234,15 +199,9 @@ impl SpatialGrid {
     ///
     /// A point at exactly `position` is the enemy itself and pushes nothing.
     fn separation(&self, position: Position) -> (f32, f32) {
-        let (column, row) = self.cell_of(position);
-        let first_column = column.saturating_sub(1);
-        let last_column = (column + 1).min(self.columns - 1);
         let mut push = (0.0, 0.0);
-        for neighbour_row in row.saturating_sub(1)..=(row + 1).min(self.rows - 1) {
-            // Cells of a row are consecutive in `points`: the three cells are one slice.
-            let first = self.cell_starts[neighbour_row * self.columns + first_column] as usize;
-            let end = self.cell_starts[neighbour_row * self.columns + last_column + 1] as usize;
-            for other in &self.points[first..end] {
+        for run in self.grid.runs_near(position.ground(), SEPARATION_RADIUS_M) {
+            for other in run {
                 let away_x_m = position.x_m - other.x_m;
                 let away_y_m = position.y_m - other.y_m;
                 let distance_sq = away_x_m * away_x_m + away_y_m * away_y_m;
@@ -300,8 +259,12 @@ fn move_hero(time: Res<SimulationTime>, arena: Res<Arena>, mut hero: ResMut<Hero
     };
 }
 
-fn bucket(enemies: Query<&Position>, mut grid: ResMut<SpatialGrid>) {
-    grid.rebuild(|| enemies.iter());
+fn bucket(enemies: Query<&Position>, mut grid: ResMut<EnemyGrid>, jobs: &JobSystem) {
+    let EnemyGrid { positions, grid } = &mut *grid;
+    enemies.par_map_into(jobs, LIGHT_BATCH_LEN, positions, |position| {
+        position.ground()
+    });
+    grid.rebuild(jobs, positions);
 }
 
 fn contact(
@@ -337,7 +300,7 @@ fn deaths(
 
 fn steer(
     mut enemies: Query<(&Position, &mut Velocity, &mut Wander)>,
-    grid: Res<SpatialGrid>,
+    grid: Res<EnemyGrid>,
     hero: Res<Hero>,
     time: Res<SimulationTime>,
     jobs: &JobSystem,
@@ -394,7 +357,7 @@ pub fn app(seed: u64, enemy_count: u32) -> App {
     let world = app.world_mut();
     world.insert_resource(arena);
     world.insert_resource(Hero::default());
-    world.insert_resource(SpatialGrid::new(arena));
+    world.insert_resource(EnemyGrid::new(arena));
     spawn_horde(world, arena, enemy_count);
 
     let (schedule, world) = app.simulation_mut();

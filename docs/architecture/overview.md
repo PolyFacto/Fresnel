@@ -80,7 +80,9 @@ on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that 
 
 Initial scope, suited to 2.5D:
 - ground-plane collisions (circles, capsules, boxes, polygons) taking height into account;
-- **spatial grid broadphase**, built for thousands of entities;
+- **spatial grid broadphase**, built for thousands of entities: implemented, rebuilt in parallel every tick with a
+  result independent of the threads;
 - simple response (separation, sliding); rigid-body dynamics only if a game needs it.
 
-To be refined with the first game.
+To be refined with the first game. Details: [physics.md](physics.md),
+[ADR 0021](../decisions/0021-physics-crate-and-parallel-spatial-grid.md).

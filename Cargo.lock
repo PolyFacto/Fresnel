@@ -171,6 +171,7 @@ dependencies = [
  "fresnel_core",
  "fresnel_ecs",
  "fresnel_jobs",
+ "fresnel_physics",
 ]
 
 [[package]]
@@ -196,6 +197,15 @@ dependencies = [
  "criterion",
  "fresnel_core",
  "loom",
+]
+
+[[package]]
+name = "fresnel_physics"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "fresnel_core",
+ "fresnel_jobs",
 ]
 
 [[package]]

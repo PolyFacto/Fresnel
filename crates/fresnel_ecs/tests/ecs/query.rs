@@ -335,3 +335,32 @@ fn parallel_read_only_iteration_sees_every_entity() {
         );
     });
 }
+
+#[test]
+fn parallel_map_follows_iteration_order() {
+    for_each_pool_and_batch(|jobs, batch_len| {
+        let mut world = parallel_world();
+        let mut query = QueryState::<(Entity, &Health), Without<Frozen>>::new(&mut world);
+        // Longer than needed: the map shrinks it.
+        let mut mapped = vec![(None, 0); PARALLEL_ENTITY_COUNT];
+        query.par_map_into(&world, jobs, batch_len, &mut mapped, |(entity, health)| {
+            (Some(entity), health.0)
+        });
+        let expected: Vec<_> = query
+            .iter(&world)
+            .map(|(entity, health)| (Some(entity), health.0))
+            .collect();
+        assert_eq!(expected.len(), PARALLEL_ENTITY_COUNT / 2);
+        assert!(mapped == expected, "batch {batch_len}");
+    });
+}
+
+#[test]
+fn parallel_map_of_no_entity_empties_the_output() {
+    let jobs = pool(1);
+    let mut world = parallel_world();
+    let mut query = QueryState::<&Position>::new(&mut world);
+    let mut mapped = vec![0_u32; 3];
+    query.par_map_into(&world, &jobs, 1, &mut mapped, |_| 1);
+    assert!(mapped.is_empty());
+}
