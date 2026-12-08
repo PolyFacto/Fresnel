@@ -2,8 +2,10 @@
 //! [`App`] once per displayed frame (ADR 0019).
 //!
 //! [`run`] opens a window as [`WindowSettings`] describe, then runs the app's [`frame`](App::frame) once per
-//! displayed frame with the frame's real duration, until the window is closed. The app's simulation keeps its
-//! fixed timestep; its presentation reads the window through the [`WindowState`] resource.
+//! displayed frame with the frame's real duration, and renders it through the window's
+//! [`Renderer`](fresnel_render::Renderer), until the window is closed. The app's simulation keeps its fixed
+//! timestep; its presentation reads the window through the [`WindowState`] resource, and sets VSync and the
+//! frame rate limit through the [`FramePacing`] resource.
 //!
 //! ```no_run
 //! use fresnel_app::{App, AppSettings};
@@ -27,8 +29,8 @@
 //! # Features
 //!
 //! - `profiling`: records a zone per window event handled (`platform.event`) and counts them
-//!   (`platform.events`), enables the app's zones, and collects the frame profile after each frame, through
-//!   `fresnel_core`'s profiling.
+//!   (`platform.events`), records the frame limiter's wait (`platform.frame_limit`), enables the app's and the
+//!   renderer's zones, and collects the frame profile after each frame, through `fresnel_core`'s profiling.
 //!
 //! Design notes: `docs/architecture/platform.md`.
 
@@ -36,6 +38,7 @@
 
 mod clock;
 mod error;
+mod pacing;
 mod runner;
 mod settings;
 mod shortcut;
@@ -46,6 +49,7 @@ use fresnel_jobs::JobSystem;
 use winit::event_loop::EventLoop;
 
 pub use error::Error;
+pub use pacing::FramePacing;
 pub use settings::{WindowMode, WindowSettings};
 pub use state::WindowState;
 
@@ -55,7 +59,8 @@ use crate::runner::Runner;
 /// window is closed.
 ///
 /// Each frame lasts the real time since the previous one; the app turns it into simulation ticks. Before the
-/// first frame, the world holds the [`WindowState`] resource, kept up to date as the window changes.
+/// first frame, the world holds the [`WindowState`] resource, kept up to date as the window changes, and the
+/// [`FramePacing`] resource, applied after each frame that changes it.
 ///
 /// Call it from the main thread, once per process: the OS event loop cannot run elsewhere, nor twice.
 ///
@@ -64,6 +69,7 @@ use crate::runner::Runner;
 /// - [`Error::EventLoop`] if the OS event loop cannot be created (no display server, a second event loop in
 ///   the process) or fails.
 /// - [`Error::Window`] if the OS refuses to create the window.
+/// - [`Error::Render`] if no GPU can draw into the window, or if the GPU stops working: the window is closed.
 /// - [`Error::Frame`] if a frame fails (see [`App::frame`]): the window is closed after it.
 ///
 /// # Panics

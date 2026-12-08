@@ -1,6 +1,7 @@
 # Rendering architecture
 
-> See also: [ADR 0004 (pre-rendered 2.5D)](../decisions/0004-pre-rendered-2-5d-sprites.md), [ADR 0005 (deferred + PBR)](../decisions/0005-deferred-pbr.md).
+> Crate `fresnel_render`. See also: [ADR 0002 (wgpu)](../decisions/0002-wgpu.md), [ADR 0004 (pre-rendered 2.5D)](../decisions/0004-pre-rendered-2-5d-sprites.md),
+> [ADR 0005 (deferred + PBR)](../decisions/0005-deferred-pbr.md), [ADR 0024 (GPU device and surface)](../decisions/0024-gpu-device-surface-and-frame-pacing.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -50,6 +51,69 @@ Exact formats will be chosen during implementation (compactness vs precision).
 7. **HDR post-processing**, driven by [volumes](volumes.md): physically based bloom, exposure, tonemapping,
    color grading (LUT), vignette, film grain, chromatic aberration, distortion.
 8. Game **UI**.
+
+## GPU device and surface
+
+Implemented ([issue #33](https://github.com/PolyFacto/Fresnel/issues/33)). Games never see wgpu: the windowed
+runner of `fresnel_platform` owns the `Renderer`, and games describe what to draw through resources.
+
+| Resource | Meaning | Default |
+|---|---|---|
+| `ClearColor` | The color each frame starts from, linear RGB from 0 to 1 | Black (also without the resource) |
+
+VSync and the frame rate limit are the platform's `FramePacing` resource ([platform.md](platform.md)).
+
+### GPU choice
+
+At startup the renderer lists the GPUs that can present to the window and takes the best kind first (discrete,
+integrated, virtual, other, software last), then **Vulkan before DX12**. Each candidate is logged at debug level,
+the chosen GPU at info level (name, kind, API, driver). The `FRESNEL_GPU_BACKEND` environment variable (`vulkan` or
+`dx12`) restricts the choice to one API. Only the Vulkan and DX12 backends are compiled; DX12 compiles shaders with
+FXC, never with a DXC found on the `PATH` ([ADR 0024](../decisions/0024-gpu-device-surface-and-frame-pacing.md)).
+
+The device asks for the WebGPU default limits and no optional feature: what the minimum target supports
+([ADR 0011](../decisions/0011-hardware-targets.md)). Features ask for more when they need it.
+
+### Surface
+
+| Setting | Value |
+|---|---|
+| Format | The first sRGB format the surface offers: shaders write linear colors, the hardware encodes them |
+| Present mode | VSync on: `Fifo`. Off: `Immediate`, else `Mailbox`, else `Fifo` |
+| Frames in flight | 2 (a third would add a frame of input latency) |
+
+| Event | Behavior |
+|---|---|
+| Window resized | The surface is configured to the new size |
+| Window minimized (size zero) | Nothing is configured nor drawn until it has an area again |
+| VSync switched | The surface is configured with the new present mode, logged |
+| Surface outdated or suboptimal | Configured again (after presenting, for a suboptimal one) |
+| Surface lost | Created again for the same window, then configured |
+| No image in time, window occluded | The frame is skipped (`render.skipped_frames`) |
+| GPU device lost | `render` returns `Error::DeviceLost`; the window closes and `run` returns the error |
+
+### Frame
+
+`Renderer::render(&world)`: checks the device, acquires the surface's image, records a pass clearing it to
+`ClearColor`, submits, presents. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
+that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
+
+### Profiling
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `render.acquire` | Zone | Acquiring the frame's image; includes waiting for the display with VSync on |
+| `render.submit` | Zone | Recording and submitting the frame's GPU work |
+| `render.present` | Zone | Presenting the image |
+| `render.skipped_frames` | Counter | Frames skipped for want of an image |
+
+GPU timings per pass come with [issue #38](https://github.com/PolyFacto/Fresnel/issues/38).
+
+### Verification
+
+Unit tests cover the GPU ranking, the backend variable, the present mode and format choices, and `block_on`. CI
+runners have no GPU: the window demo (`cargo run -p fresnel_platform --example window`) covers the rest, on
+Windows through Vulkan and DX12, and on Linux through Vulkan.
 
 ## Quality scaling
 

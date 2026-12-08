@@ -14,6 +14,9 @@ Topics to discuss. Once settled, a topic moves to `decisions/` or to the relevan
   ([ADR 0016](decisions/0016-benchmark-tooling.md)). Options: a dedicated machine running `cargo bench` against a
   stored baseline, or instruction counting (deterministic, Linux only, needs Valgrind). To settle once the ECS and job
   system have benchmarks worth guarding.
+- [ ] **DXC on DX12** ([ADR 0024](decisions/0024-gpu-device-surface-and-frame-pacing.md)): DX12 compiles shaders
+  with FXC (Shader Model 5.1). If a feature needs Shader Model 6 on DX12, choose between wgpu's `static-dxc`
+  feature (a larger binary) and shipping `dxcompiler.dll` and `dxil.dll` beside the game.
 - [ ] **Audio** details: streaming, adaptive music.
 - [ ] **Crash reports from players**: release builds log a panic backtrace only when `RUST_BACKTRACE` is set. Shipping
   readable backtraces needs symbols (kept in the binary, or stored per build and resolved on our side) and a way for
