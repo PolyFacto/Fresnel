@@ -4,12 +4,23 @@
 //! profiling zones and counters, and allocators. It depends on no other Fresnel crate, and stays free of
 //! rendering, audio, input and windowing so that the simulation can run headless
 //! (see `docs/architecture/overview.md`).
+//!
+//! # Features
+//!
+//! - `profiling`: CPU timing zones and per-frame counters ([`profile_scope!`], [`profile_count!`],
+//!   [`profile_set!`], and the `profile` module that collects them). Disabled by default: without it the
+//!   macros expand to nothing and the `profile` module does not exist.
 
-// `unsafe` is denied crate-wide; the only exception is the console FFI of `log::console`, which opts in
-// explicitly with a documented `allow`.
+// `unsafe` is denied crate-wide. The exceptions opt in explicitly with a documented `allow`: the console FFI
+// of `log::console`, and the timestamp counter read of `profile::ticks`.
 #![deny(unsafe_code)]
 
+mod clock;
 mod error;
 pub mod log;
+#[cfg(feature = "profiling")]
+pub mod profile;
+mod profile_macros;
+mod thread_label;
 
 pub use error::Error;

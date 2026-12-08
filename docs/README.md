@@ -6,6 +6,7 @@
 | [roadmap.md](roadmap.md) | Engine milestones |
 | [architecture/overview.md](architecture/overview.md) | Engine overview: crates, ECS, job system, physics |
 | [architecture/logging.md](architecture/logging.md) | Engine logging: macros, filtering, outputs |
+| [architecture/profiling.md](architecture/profiling.md) | CPU profiling zones and per-frame counters |
 | [architecture/rendering.md](architecture/rendering.md) | Rendering pipeline: G-buffer, PBR, deferred, shadows, reflections, GI, post-processing |
 | [architecture/volumes.md](architecture/volumes.md) | Generic volume system (post-processing, fog, audio, triggers) |
 | [architecture/scripting.md](architecture/scripting.md) | Luau scripting and hot reload |

@@ -44,9 +44,14 @@ pinned in `rust-toolchain.toml`. Each job runs, in order:
 |---|---|
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Lint (all features) | `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` |
 | Test | `cargo test --workspace --locked` |
+| Test (all features) | `cargo test --workspace --all-features --locked` |
 | Documentation | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked` |
+| Documentation (all features) | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked` |
 
+- Lint, test and documentation run with default features (what games ship) and with all features (development
+  tooling such as `profiling`, otherwise never compiled).
 - `--all-targets` also lints tests, benchmarks and examples; `--locked` fails if `Cargo.lock` is out of date.
 - Build artifacts are cached with `Swatinem/rust-cache`; only `main` writes the cache, pull requests reuse it.
 - Third-party actions are pinned to a full commit SHA, never to a tag. Updating one is a CI configuration change (🟡).

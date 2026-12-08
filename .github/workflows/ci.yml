@@ -59,12 +59,23 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
 
+      # Lint, test and documentation run twice: with default features, as games ship, and with all features
+      # (profiling and other development tooling), whose code is otherwise never compiled.
       # `--locked` fails if Cargo.lock is out of date instead of silently updating it.
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Lint (all features)
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
       - name: Test
         run: cargo test --workspace --locked
 
+      - name: Test (all features)
+        run: cargo test --workspace --all-features --locked
+
       - name: Documentation
         run: cargo doc --workspace --no-deps --locked
+
+      - name: Documentation (all features)
+        run: cargo doc --workspace --no-deps --all-features --locked
