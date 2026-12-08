@@ -1,13 +1,13 @@
 //! A long, seeded sequence of random operations, checked against a plain model of what the world should hold.
 
-use fresnel_ecs::{Entity, Query, World};
+use fresnel_ecs::{Entity, QueryState, World};
 
-use crate::common::{Frozen, Health, Team};
+use crate::common::{Frozen, Health, Team, scaled};
 
 /// Operations run by the test.
-const OPERATION_COUNT: usize = 20_000;
+const OPERATION_COUNT: usize = scaled(20_000, 500);
 /// Every this many operations, every entity is checked against the model.
-const CHECK_INTERVAL: usize = 500;
+const CHECK_INTERVAL: usize = scaled(500, 100);
 /// Seed of the operation sequence: the test is the same at every run.
 const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 /// The three shifts of Marsaglia's xorshift64 generator.
@@ -64,13 +64,13 @@ struct Model {
     despawned: Vec<Entity>,
     /// A query over every entity, created with the world and reused throughout: its cache of archetypes is
     /// updated as operations create them.
-    query: Query<Everything>,
+    query: QueryState<Everything>,
 }
 
 impl Model {
     fn new() -> Self {
         let mut world = World::new();
-        let query = Query::new(&mut world);
+        let query = QueryState::new(&mut world);
         Self {
             world,
             live: Vec::new(),

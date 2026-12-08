@@ -22,6 +22,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0015](0015-profiling-and-metrics.md) | Profiling and in-game metrics | Accepted |
 | [0016](0016-benchmark-tooling.md) | Benchmark tooling: criterion | Accepted |
 | [0017](0017-job-system.md) | Job system: lock-free work stealing, scoped jobs, explicit pool | Accepted |
+| [0018](0018-system-scheduling.md) | Systems and scheduling: access from parameter types, conflict order by addition, audited `unsafe` core | Accepted |
 
 ## Template
 

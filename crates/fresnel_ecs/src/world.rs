@@ -11,6 +11,7 @@ use crate::column::{typed, typed_mut};
 use crate::component::{Component, ComponentId, Components};
 use crate::entity::{Entities, Entity, Location};
 use crate::error::Error;
+use crate::resource::{Resource, Resources};
 use crate::table::MovedRow;
 
 /// The id the next world gets.
@@ -28,7 +29,7 @@ impl WorldId {
     }
 }
 
-/// A set of entities and their components.
+/// A set of entities and their components, and the world's resources.
 ///
 /// ```
 /// use fresnel_ecs::{Component, World};
@@ -53,6 +54,7 @@ pub struct World {
     components: Components,
     archetypes: Archetypes,
     bundles: Bundles,
+    resources: Resources,
 }
 
 impl Default for World {
@@ -63,6 +65,7 @@ impl Default for World {
             components: Components::default(),
             archetypes: Archetypes::default(),
             bundles: Bundles::default(),
+            resources: Resources::default(),
         }
     }
 }
@@ -196,8 +199,34 @@ impl World {
         Some(&mut typed_mut::<C>(table.column_mut(column))[location.row()])
     }
 
+    /// Stores `resource`, and returns the value of the same type it replaces, if any.
+    pub fn insert_resource<R: Resource>(&mut self, resource: R) -> Option<R> {
+        self.resources.insert(resource)
+    }
+
+    /// Takes the resource of type `R` out of the world, if it holds one.
+    pub fn remove_resource<R: Resource>(&mut self) -> Option<R> {
+        self.resources.remove()
+    }
+
+    /// The resource of type `R`, or `None` if the world does not hold one.
+    #[must_use]
+    pub fn resource<R: Resource>(&self) -> Option<&R> {
+        self.resources.get()
+    }
+
+    /// The resource of type `R`, or `None` if the world does not hold one.
+    #[must_use]
+    pub fn resource_mut<R: Resource>(&mut self) -> Option<&mut R> {
+        self.resources.get_mut()
+    }
+
     pub(crate) fn id(&self) -> WorldId {
         self.id
+    }
+
+    pub(crate) fn components(&self) -> &Components {
+        &self.components
     }
 
     pub(crate) fn components_mut(&mut self) -> &mut Components {
@@ -208,8 +237,12 @@ impl World {
         &self.archetypes
     }
 
-    pub(crate) fn archetypes_mut(&mut self) -> &mut Archetypes {
-        &mut self.archetypes
+    pub(crate) fn resources(&self) -> &Resources {
+        &self.resources
+    }
+
+    pub(crate) fn resources_mut(&mut self) -> &mut Resources {
+        &mut self.resources
     }
 
     /// Where `entity` is stored.
@@ -276,7 +309,7 @@ mod tests {
         let mut world = World::new();
         world.spawn((Position, Velocity));
         world.spawn((Velocity, Position));
-        assert_eq!(world.archetypes.len(), 1);
+        assert_eq!(world.archetypes.as_slice().len(), 1);
     }
 
     #[test]
@@ -285,11 +318,11 @@ mod tests {
         let entity = world.spawn((Position,));
         world.insert(entity, Velocity).expect("alive");
         world.remove::<Velocity>(entity).expect("alive");
-        let archetypes = world.archetypes.len();
+        let archetypes = world.archetypes.as_slice().len();
         for _ in 0..3 {
             world.insert(entity, Velocity).expect("alive");
             world.remove::<Velocity>(entity).expect("alive");
         }
-        assert_eq!(world.archetypes.len(), archetypes);
+        assert_eq!(world.archetypes.as_slice().len(), archetypes);
     }
 }

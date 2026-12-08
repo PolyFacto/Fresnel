@@ -7,7 +7,8 @@ use crate::component::{Component, ComponentId, Components};
 
 use sealed::Matches;
 
-/// Which entities a [`Query`](crate::Query) visits, beyond those its data needs.
+/// Which entities a [`Query`](crate::Query) or a [`QueryState`](crate::QueryState) visits, beyond those its data
+/// needs.
 ///
 /// | Type | Entities visited |
 /// |---|---|
@@ -27,12 +28,12 @@ pub trait QueryFilter: Matches {}
 /// ```
 /// # struct Position; impl fresnel_ecs::Component for Position {}
 /// # struct Enemy; impl fresnel_ecs::Component for Enemy {}
-/// use fresnel_ecs::{Query, With, World};
+/// use fresnel_ecs::{QueryState, With, World};
 ///
 /// let mut world = World::new();
 /// world.spawn((Position, Enemy));
 /// world.spawn((Position,));
-/// let mut enemies = Query::<&Position, With<Enemy>>::new(&mut world);
+/// let mut enemies = QueryState::<&Position, With<Enemy>>::new(&mut world);
 /// assert_eq!(enemies.iter(&world).count(), 1);
 /// ```
 pub struct With<C>(PhantomData<C>);
@@ -42,12 +43,12 @@ pub struct With<C>(PhantomData<C>);
 /// ```
 /// # struct Position; impl fresnel_ecs::Component for Position {}
 /// # struct Frozen; impl fresnel_ecs::Component for Frozen {}
-/// use fresnel_ecs::{Query, Without, World};
+/// use fresnel_ecs::{QueryState, Without, World};
 ///
 /// let mut world = World::new();
 /// world.spawn((Position, Frozen));
 /// world.spawn((Position,));
-/// let mut free = Query::<&Position, Without<Frozen>>::new(&mut world);
+/// let mut free = QueryState::<&Position, Without<Frozen>>::new(&mut world);
 /// assert_eq!(free.iter(&world).count(), 1);
 /// ```
 pub struct Without<C>(PhantomData<C>);

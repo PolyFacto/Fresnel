@@ -78,14 +78,9 @@ impl Archetypes {
         &self.archetypes
     }
 
-    /// Every archetype, in id order: archetype `id` is at [`ArchetypeId::index`].
-    pub(crate) fn as_mut_slice(&mut self) -> &mut [Archetype] {
-        &mut self.archetypes
-    }
-
     /// The archetypes created after the first `count`, in id order.
     ///
-    /// Archetypes are never removed, so a reader that remembers [`Archetypes::len`] sees only the new ones the
+    /// Archetypes are never removed, so a reader that remembers how many it examined sees only the new ones the
     /// next time.
     pub(crate) fn created_since(
         &self,
@@ -214,11 +209,6 @@ impl Archetypes {
         source
             .table
             .move_row(row, &mut destination.table, destination_column)
-    }
-
-    /// Number of archetypes.
-    pub(crate) fn len(&self) -> usize {
-        self.archetypes.len()
     }
 }
 

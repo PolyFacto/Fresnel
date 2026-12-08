@@ -1,6 +1,6 @@
 //! Tables: the rows of one archetype, one contiguous column per component.
 
-use crate::column::Column;
+use crate::column::{Column, ColumnCell};
 use crate::entity::Entity;
 
 /// The entities of one archetype and their components, in rows.
@@ -13,7 +13,7 @@ use crate::entity::Entity;
 /// private, so it cannot be named outside the crate.
 pub struct Table {
     entities: Vec<Entity>,
-    columns: Box<[Box<dyn Column>]>,
+    columns: Box<[ColumnCell]>,
 }
 
 /// Result of moving a row from one table to another.
@@ -26,7 +26,7 @@ pub(crate) struct MovedRow {
 
 impl Table {
     /// An empty table with these columns.
-    pub(crate) fn new(columns: Box<[Box<dyn Column>]>) -> Self {
+    pub(crate) fn new(columns: Box<[ColumnCell]>) -> Self {
         Self {
             entities: Vec::new(),
             columns,
@@ -43,23 +43,33 @@ impl Table {
         &self.entities
     }
 
-    /// The entity of each row, and the columns, borrowed together.
-    pub(crate) fn parts_mut(&mut self) -> (&[Entity], &mut [Box<dyn Column>]) {
-        (&self.entities, &mut self.columns)
-    }
-
     /// Column `index`.
     pub(crate) fn column(&self, index: usize) -> &dyn Column {
-        &*self.columns[index]
+        &**self.columns[index].get()
     }
 
     /// Column `index`.
     pub(crate) fn column_mut(&mut self, index: usize) -> &mut dyn Column {
-        &mut *self.columns[index]
+        &mut **self.columns[index].get_mut()
+    }
+
+    /// Column `index`, written through a shared reference to the table.
+    ///
+    /// # Safety
+    ///
+    /// As [`SharedCell::get_unchecked_mut`](crate::cell::SharedCell::get_unchecked_mut): while the returned
+    /// reference is alive, no other reference to the column may exist or be created.
+    #[allow(
+        clippy::mut_from_ref,
+        reason = "the caller guarantees exclusive access: see the safety contract"
+    )]
+    pub(crate) unsafe fn column_unchecked_mut(&self, index: usize) -> &mut dyn Column {
+        // SAFETY: forwarded to the caller.
+        unsafe { &mut **self.columns[index].get_unchecked_mut() }
     }
 
     /// Appends a row for `entity` and returns the columns, to which the caller pushes one value each.
-    pub(crate) fn push_row(&mut self, entity: Entity) -> &mut [Box<dyn Column>] {
+    pub(crate) fn push_row(&mut self, entity: Entity) -> &mut [ColumnCell] {
         self.entities.push(entity);
         &mut self.columns
     }
@@ -67,7 +77,7 @@ impl Table {
     /// Drops the values of `row` and returns the entity moved into its place, if any.
     pub(crate) fn drop_row(&mut self, row: usize) -> Option<Entity> {
         for column in &mut self.columns {
-            column.drop_row(row);
+            column.get_mut().drop_row(row);
         }
         self.swap_remove_entity(row)
     }
@@ -86,7 +96,9 @@ impl Table {
     ) -> MovedRow {
         for (index, column) in self.columns.iter_mut().enumerate() {
             if let Some(destination_index) = destination_column(index) {
-                column.move_row(row, destination.column_mut(destination_index));
+                column
+                    .get_mut()
+                    .move_row(row, destination.column_mut(destination_index));
             }
         }
         let entity = self.entities[row];

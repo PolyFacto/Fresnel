@@ -3,7 +3,7 @@
 use std::any::{self, TypeId};
 use std::collections::HashMap;
 
-use crate::column::{Column, new_column};
+use crate::column::{ColumnCell, new_column};
 use crate::index::to_u32;
 
 /// Data that can be attached to an entity.
@@ -30,6 +30,14 @@ pub trait Component: Send + Sync + 'static {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ComponentId(u32);
 
+impl ComponentId {
+    /// The id at `index` of a registry, for tests that need ids without registering types.
+    #[cfg(test)]
+    pub(crate) const fn from_index(index: u32) -> Self {
+        Self(index)
+    }
+}
+
 /// Sorts `ids` and returns a component that appears in it more than once, if any.
 pub(crate) fn sort_finding_duplicate(ids: &mut [ComponentId]) -> Option<ComponentId> {
     ids.sort_unstable();
@@ -46,7 +54,7 @@ pub(crate) fn sort_finding_duplicate(ids: &mut [ComponentId]) -> Option<Componen
 pub struct ComponentInfo {
     type_id: TypeId,
     name: &'static str,
-    new_column: fn() -> Box<dyn Column>,
+    new_column: fn() -> ColumnCell,
 }
 
 impl ComponentInfo {
@@ -65,7 +73,7 @@ impl ComponentInfo {
     }
 
     /// An empty column for this component.
-    pub(crate) fn new_column(&self) -> Box<dyn Column> {
+    pub(crate) fn new_column(&self) -> ColumnCell {
         (self.new_column)()
     }
 }
