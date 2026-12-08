@@ -15,6 +15,9 @@ Topics to discuss. Once settled, a topic moves to `decisions/` or to the relevan
 ## Technical
 
 - [ ] **Audio** details: streaming, adaptive music.
+- [ ] **Crash reports from players**: release builds log a panic backtrace only when `RUST_BACKTRACE` is set. Shipping
+  readable backtraces needs symbols (kept in the binary, or stored per build and resolved on our side) and a way for
+  players to send the log; to settle before the first public build. Native crashes (not panics) are not logged at all.
 
 ## Game
 

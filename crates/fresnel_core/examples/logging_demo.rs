@@ -1,4 +1,5 @@
-//! Logging demo: every level on the colored console and in a log file, plus a rate-limited message.
+//! Logging demo: every level on the colored console and in a log file, a rate-limited message, and a worker
+//! thread whose panic is written to the log while the demo keeps running.
 //!
 //! Run with `cargo run -p fresnel_core --example logging_demo`. Set `FRESNEL_LOG` (e.g. `warn`) to change the
 //! filter.
@@ -17,6 +18,8 @@ const FRAME_COUNT: u32 = 50;
 const FRAME_DURATION: Duration = Duration::from_millis(20);
 /// Minimum time between two reports of the repeated warning.
 const REPORT_INTERVAL: Duration = Duration::from_millis(250);
+/// Name of the worker thread that panics.
+const PANICKING_WORKER: &str = "asset-worker";
 
 fn main() -> Result<(), fresnel_core::Error> {
     fresnel_core::log::init(LogConfig {
@@ -38,6 +41,14 @@ fn main() -> Result<(), fresnel_core::Error> {
             "sprite missing at frame {frame}"
         );
         thread::sleep(FRAME_DURATION);
+    }
+
+    let worker = thread::Builder::new()
+        .name(PANICKING_WORKER.to_owned())
+        .spawn(|| panic!("simulated crash: atlas page {} missing", 3))
+        .expect("the demo can spawn a thread");
+    if worker.join().is_err() {
+        fresnel_core::info!("`{PANICKING_WORKER}` crashed; its panic is in the log above");
     }
 
     fresnel_core::info!("log file written to `{}`", Path::new(LOG_FILE).display());

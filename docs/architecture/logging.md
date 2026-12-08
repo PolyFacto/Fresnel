@@ -1,6 +1,7 @@
 # Logging
 
-> Living document. Implemented in `fresnel_core::log` ([issue #5](https://github.com/PolyFacto/Fresnel/issues/5)).
+> Living document. Implemented in `fresnel_core::log` ([issue #5](https://github.com/PolyFacto/Fresnel/issues/5), panics:
+> [issue #16](https://github.com/PolyFacto/Fresnel/issues/16)).
 
 ## Goals
 
@@ -67,7 +68,26 @@ interleave. Messages are formatted outside of any lock, so code formatting a mes
 A dedicated writer thread would lower the cost of emitted records, at the price of losing the last lines on a crash;
 it will only be considered if measurements show logging I/O in frame time.
 
+## Panics
+
+The first successful `init` installs a panic hook (once per process), so the log a player sends with a bug report
+contains the crash. For every panic it writes one `ERROR` record from the panicking thread, then calls the previously
+installed hook (by default the standard message on standard error, which `cargo test` and other tools rely on):
+
+```text
+2026-12-08T10:15:32.123Z ERROR [asset-worker] panic: panicked at src/assets/atlas.rs:48:19: atlas page 3 missing
+stack backtrace:
+  12: game::assets::load_atlas
+             at ./src/assets/atlas.rs:48
+```
+
+- The record **bypasses the filter**: a crash is written even when logging is set to `off`.
+- **Backtrace**: always captured in development builds, in release builds only when `RUST_BACKTRACE` is set. Like the
+  standard short backtrace, it leaves out the panic hook frames and the thread start-up frames.
+- If an output itself panics while writing a record, the hook skips the log on that thread (writing again would wait
+  forever on the locks it holds); the previous hook still reports the panic.
+- With the console output enabled, a panic shows twice in the terminal: the `ERROR` line, then the standard message.
+
 ## Not covered yet
 
-- Writing panics to the log file (follow-up issue).
 - Log file rotation, in-editor log panel, in-game console: added with the features that need them.
