@@ -15,6 +15,11 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0008](0008-platforms.md) | Platforms: Windows x64 and Linux | Accepted |
 | [0009](0009-luau-scripting.md) | Luau scripting with hot reload | Accepted |
 | [0010](0010-scene-format.md) | Scene format: RON source, cooked binary for release | Accepted |
+| [0011](0011-hardware-targets.md) | Hardware and performance targets (GTX 1050 Ti, 60 FPS, Steam Deck Verified) | Accepted |
+| [0012](0012-multiplayer-ready-architecture.md) | Multiplayer-ready architecture (server-authoritative, listen + dedicated) | Accepted |
+| [0013](0013-modding-support.md) | Modding support | Accepted |
+| [0014](0014-localization.md) | Localization: full Unicode, CJK included | Accepted |
+| [0015](0015-profiling-and-metrics.md) | Profiling and in-game metrics | Accepted |
 
 ## Template
 

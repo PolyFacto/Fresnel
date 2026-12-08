@@ -5,12 +5,17 @@ Topics to discuss. Once settled, a topic moves to `decisions/` or to the relevan
 ## Dependencies (pending approval)
 
 - [ ] **Image decoding**, **math** (in-house or `glam`).
+- [ ] **Text shaping and fonts** (CJK, see ADR 0014): e.g. `rustybuzz` for shaping, in-house glyph atlas.
+- [ ] **External profiler**: Tracy integration (`tracy-client`, development builds only)?
+- [ ] **Localization format**: string tables in RON, or Fluent (`fluent`) for plural/gender rules.
 
 ## Technical
 
-- [ ] **Isometric angle**: true isometric (30°) or 2:1 dimetric (≈ 26.57°, most common in games)?
-- [ ] **Minimum hardware** (GPU, Steam Deck as an explicit target?).
 - [ ] **Audio** details: streaming, adaptive music.
+
+## Process
+
+- [ ] **Engine roadmap**: order of the work, GitHub milestones.
 
 ## Game
 

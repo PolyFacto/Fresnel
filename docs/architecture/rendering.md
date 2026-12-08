@@ -16,8 +16,12 @@ Consequences:
 ## Projections
 
 The camera is **orthographic** with a configurable angle: isometric (main projection), top-down, side view.
-Sprites must be rendered in Blender **at the same angle** as the game camera.
-The exact isometric angle is still open (see [open-questions.md](../open-questions.md)).
+**The camera angle is a per-project setting** (elevation, and yaw if needed), not an engine constant.
+Each game picks its own: e.g. ≈ 30° elevation (2:1 dimetric, the classic "game isometric"), ≈ 35.26° (true isometric),
+or steeper for more ground readability. Lower angles show more of characters and walls; higher angles show more ground.
+Sprites must be rendered in Blender **at the project's angle**: the render script reads it from the project settings.
+Changing the angle mid-project means re-rendering all assets (automated, but costly in time), so each game should
+settle its angle early, ideally by prototyping with greybox primitives.
 
 ## G-buffer (proposal)
 
@@ -46,6 +50,12 @@ Exact formats will be chosen during implementation (compactness vs precision).
 7. **HDR post-processing**, driven by [volumes](volumes.md): physically based bloom, exposure, tonemapping,
    color grading (LUT), vignette, film grain, chromatic aberration, distortion.
 8. Game **UI**.
+
+## Quality scaling
+
+Per [ADR 0011](../decisions/0011-hardware-targets.md): every costly stage above has a scalable path, exposed through
+presets (Low / Medium / High / Ultra) and per-effect options. Low targets GTX 1050 Ti-class GPUs and the Steam Deck
+at 60 FPS; Ultra carries the full visual ambition. Each rendering milestone includes its Low-tier implementation.
 
 ## Rendering milestones (indicative order)
 

@@ -10,6 +10,11 @@
 3. **In-house core**, external crates at the edges (see the dependency policy).
 4. **The game drives the engine**: no feature without a concrete need.
 5. **Rust for the core and performance, Luau for gameplay** (see [scripting.md](scripting.md)).
+6. **Simulation separated from presentation.** The game simulation runs at a fixed timestep and can run headless
+   (dedicated server), without rendering, audio or input ([ADR 0012](../decisions/0012-multiplayer-ready-architecture.md)).
+7. **Data-driven content**, loaded through a layered virtual file system that mods can extend ([ADR 0013](../decisions/0013-modding-support.md)).
+8. **No hard-coded user-facing text**: everything goes through localized string tables ([ADR 0014](../decisions/0014-localization.md)).
+9. **Measured, not assumed**: every system ships with its profiling zones and counters ([ADR 0015](../decisions/0015-profiling-and-metrics.md)).
 
 ## Crate layout (proposal)
 
@@ -23,15 +28,18 @@
 | `fresnel_render` | Rendering layer on top of wgpu: G-buffer, lighting, post-processing |
 | `fresnel_physics` | Collisions and dynamics |
 | `fresnel_volumes` | Generic volume system |
-| `fresnel_assets` | Loading, atlases, hot reload |
+| `fresnel_assets` | Layered virtual file system (mods), loading, atlases, hot reload |
+| `fresnel_net` | Transport abstraction, replication (later, see ADR 0012) |
+| `fresnel_loc` | String tables, language selection |
 | `fresnel_audio` | Spatial audio, mixer, buses |
 | `fresnel_script` | Luau integration, bindings, script hot reload |
-| `fresnel_ui` | Game UI (in-house) |
+| `fresnel_ui` | Game UI (in-house), Unicode text shaping and rendering |
 | `fresnel_steam` | Steamworks integration |
 | `fresnel_editor` | Editor (egui), separate binary |
 | `fresnel_tools` | Command-line tools (atlas packing, asset cooking) |
 
-The exact split will be adjusted during the first implementation.
+The exact split will be adjusted during the first implementation. Hard rule: the simulation crates must never depend
+on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that a headless server can be built.
 
 ## ECS (in-house)
 

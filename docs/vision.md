@@ -10,7 +10,8 @@ The engine code is written by Claude.
 
 **Fresnel**, named after the lens that makes lighthouses shine. A proprietary engine built to:
 
-- **ship games on Steam** (Windows x64 and Linux);
+- **ship games on Steam** (Windows x64 and Linux), playable from modest PCs to the **Steam Deck** (Verified-ready),
+  with a high-end look on powerful machines;
 - deliver **stylish 2.5D rendering**: HD sprites (no pixel art) lit like 3D;
 - support a **dark fantasy** mood: deep darkness, intense points of light, believable materials.
 
