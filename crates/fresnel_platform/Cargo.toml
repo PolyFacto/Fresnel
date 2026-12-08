@@ -13,11 +13,13 @@ publish.workspace = true
 workspace = true
 
 # Presentation side: drives fresnel_app, which never depends on this crate (ADR 0019), so that headless runs and
-# a dedicated server build without windowing. Owns the renderer of its window (ADR 0024).
+# a dedicated server build without windowing. Owns the renderer of its window (ADR 0024), and reports its keys and
+# mouse buttons to the game's actions (fresnel_input).
 [dependencies]
 fresnel_app.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
+fresnel_input.workspace = true
 fresnel_jobs.workspace = true
 fresnel_render.workspace = true
 winit.workspace = true

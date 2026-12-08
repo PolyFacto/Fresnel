@@ -26,7 +26,7 @@
 | `fresnel_ecs` | Archetype-based ECS |
 | `fresnel_app` | Application loop: fixed-timestep simulation, presentation once per frame, headless runs, input commands, random streams |
 | `fresnel_platform` | Window and its events (on top of `winit`), windowed runner driving the app once per displayed frame and owning the window's renderer, frame pacing; later time and file system |
-| `fresnel_input` | Keyboard, mouse, gamepads, action mapping |
+| `fresnel_input` | The player's buttons as actions through rebindable bindings, each press seen once by the ticks and once by the frames: keyboard and mouse; gamepads next |
 | `fresnel_render` | Rendering layer on top of wgpu: GPU choice, the window's surface, G-buffer, lighting, post-processing; knows neither `winit` nor the platform |
 | `fresnel_physics` | Collisions and dynamics |
 | `fresnel_volumes` | Generic volume system |
@@ -53,8 +53,9 @@ on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that 
 - An `App` owns the world, a **simulation** schedule run at a fixed timestep (60 Hz by default, counted in
   integers, at most 8 ticks per frame), and a **presentation** schedule run once per frame with an
   interpolation factor.
-- Headless runs execute the simulation alone. Input reaches it as commands stamped with a tick; randomness comes
-  from seeded, named streams.
+- Headless runs execute the simulation alone. Input reaches it as commands, sent by an **input** schedule run
+  before each tick of a frame, which reads the player's actions ([input.md](input.md)); randomness comes from
+  seeded, named streams.
 - `fresnel_platform` drives it in a window: one frame per displayed frame, with its measured duration
   ([platform.md](platform.md), [ADR 0023](../decisions/0023-window-and-windowed-runner.md)).
 - Details: [app.md](app.md), [ADR 0019](../decisions/0019-main-loop.md).

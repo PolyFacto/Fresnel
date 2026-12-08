@@ -8,12 +8,14 @@ use fresnel_core::math::Vec2;
 #[cfg(feature = "profiling")]
 use fresnel_core::profile::collect_frame;
 use fresnel_core::{debug, info, profile_count, profile_scope};
+use fresnel_input::{Actions, ButtonInput};
 use fresnel_jobs::JobSystem;
 use fresnel_render::Renderer;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{KeyEvent, WindowEvent};
+use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
 use crate::clock::FrameClock;
@@ -195,7 +197,36 @@ impl<'a> Runner<'a> {
             } if is_fullscreen_toggle(physical_key, state, repeat, self.is_alt_held) => {
                 self.toggle_mode();
             }
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(key),
+                        state,
+                        ..
+                    },
+                ..
+            } => self.report_button(ButtonInput::Key(key), state),
+            WindowEvent::MouseInput { state, button, .. } => {
+                self.report_button(ButtonInput::Mouse(button), state);
+            }
+            WindowEvent::Focused(false) => {
+                debug!("window lost the focus: every button released");
+                if let Some(actions) = self.app.world_mut().resource_mut::<Actions>() {
+                    actions.release_all();
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Reports a button that went up or down to the game's actions, if it has some.
+    fn report_button(&mut self, input: ButtonInput, state: ElementState) {
+        let Some(actions) = self.app.world_mut().resource_mut::<Actions>() else {
+            return;
+        };
+        match state {
+            ElementState::Pressed => actions.press(input),
+            ElementState::Released => actions.release(input),
         }
     }
 

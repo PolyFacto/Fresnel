@@ -63,6 +63,8 @@ adding any system. Simulation systems never read these resources
 | Alt+Enter (either Enter key) | Toggles windowed and borderless fullscreen on the monitor the window is on; key repeat ignored |
 | Minimize, occlusion | `is_visible()` turns `false`; frames keep running at a 60 Hz pace |
 | Cursor moves over the window, or leaves it | `cursor_position()` follows |
+| Key or mouse button goes down or up | Reported to the game's `Actions`, if it has some ([input.md](input.md)); Alt+Enter is not |
+| Focus lost | Every button held is released in `Actions`: the window will not hear them go up |
 | Close | The loop stops after the current frame; `run` returns |
 
 Pausing the game when the window is minimized or loses focus is the game's decision: in a multiplayer game,
@@ -120,6 +122,8 @@ sprite demo logs the renderer's counters; the profiling overlay,
   60 per second whatever the frame rate, including while the window is minimized. Every 5 seconds it switches to
   the next pacing (VSync on; off without limit; off at most 144 FPS; on at most 30 FPS): the frame rate logged
   must follow. `FRESNEL_GPU_BACKEND=vulkan` or `dx12` picks the graphics API.
+- Input demo (`--example input`, [input.md](input.md#verification)): keys and mouse buttons reach the game's
+  actions at every frame pacing, and none stays held after the window loses the focus.
 - Camera demo (`--example camera`, [rendering.md](rendering.md#verification)): the cursor position, converted to
   the world, must land exactly under the cursor at every window size.
 
@@ -133,5 +137,5 @@ sprite demo logs the renderer's counters; the profiling overlay,
   would avoid it; not worth it until a game suffers from it.
 - No exclusive fullscreen; Alt+Enter cannot be rebound; no way yet for the game to switch modes from a settings
   menu (with the first settings menu).
-- Keyboard, mouse buttons and gamepad input for the game: [input.md](input.md) (M2). The cursor position is
-  the window's, for aiming and pointing; actions are built on top of it.
+- Gamepads: [input.md](input.md#gamepads-next). The cursor position is the window's, for aiming and pointing;
+  the game's input schedule converts it to the world.

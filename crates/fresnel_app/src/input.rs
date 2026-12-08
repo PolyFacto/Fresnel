@@ -1,25 +1,28 @@
-//! Input commands: what players ask for, stamped with the tick that consumes it (ADR 0012).
+//! Input commands: what players ask for, each seen by the next tick that runs (ADR 0012).
 
-use std::collections::VecDeque;
+use std::mem;
 
 use fresnel_ecs::{Resource, World};
 
-/// The commands of type `C` sent to the simulation, a resource; systems read those of the running tick with
-/// `Res<InputCommands<C>>`.
+/// The commands of type `C` sent to the simulation, a resource; simulation systems read those of the running
+/// tick with `Res<InputCommands<C>>`.
 ///
 /// Gameplay never reads a key or a button: player input becomes commands (`Move { direction }`,
-/// `UseAbility { slot }`, defined by the game), sent with [`App::send_input`](crate::App::send_input). Each
-/// command is stamped with the tick that will consume it, and is seen by that tick only, so the simulation
-/// stays independent of when the input was read. The same commands, received from the network or a replay
-/// file, will drive the simulation the same way.
+/// `UseAbility { slot }`, defined by the game). The systems of the app's input schedule, which turn the
+/// player's actions into commands before each tick, [`send`](Self::send) them through
+/// `ResMut<InputCommands<C>>`; [`App::send_input`](crate::App::send_input) sends one from outside the
+/// schedules. A command is seen by the next tick that runs, and by that tick only, so the simulation stays
+/// independent of when the input was read. The same commands, received from the network or a replay file, will
+/// drive the simulation the same way.
 ///
-/// A provisional form: it holds the commands of one local player; player identity and the conversion from
-/// input actions come with input handling (M2) and networking.
+/// A provisional form: it holds the commands of one local player; player identity comes with networking.
 pub struct InputCommands<C> {
-    /// Commands not yet consumed, with the tick that consumes them, in the order sent (ticks never decrease).
-    queue: VecDeque<(u64, C)>,
-    /// How many commands at the front of `queue` belong to the running tick.
-    current_len: usize,
+    /// The commands of the running tick, in the order sent.
+    current: Vec<C>,
+    /// The commands of the next tick, in the order sent.
+    next: Vec<C>,
+    /// The tick that sees `current`, once a tick has begun.
+    current_tick: Option<u64>,
 }
 
 impl<C: Send + Sync + 'static> Resource for InputCommands<C> {}
@@ -27,37 +30,34 @@ impl<C: Send + Sync + 'static> Resource for InputCommands<C> {}
 impl<C> InputCommands<C> {
     pub(crate) fn new() -> Self {
         Self {
-            queue: VecDeque::new(),
-            current_len: 0,
+            current: Vec::new(),
+            next: Vec::new(),
+            current_tick: None,
         }
     }
 
     /// The commands of the running tick, in the order they were sent.
     pub fn current(&self) -> impl ExactSizeIterator<Item = &C> {
-        self.queue
-            .range(..self.current_len)
-            .map(|(_, command)| command)
+        self.current.iter()
     }
 
-    /// Queues `command` for `tick`, which is never before the tick of a command already queued.
-    pub(crate) fn push(&mut self, tick: u64, command: C) {
-        debug_assert!(
-            self.queue.back().is_none_or(|&(last, _)| last <= tick),
-            "input commands are queued in tick order"
-        );
-        self.queue.push_back((tick, command));
+    /// Sends `command` to the next tick that runs, after the commands already sent to it.
+    ///
+    /// Simulation systems never send commands: they come from the player, through the input schedule.
+    pub fn send(&mut self, command: C) {
+        self.next.push(command);
     }
 
-    /// Makes `tick` the running tick: drops the commands of earlier ticks, and exposes those of `tick`.
+    /// Makes `tick` the running tick: it sees the commands sent since the previous tick began. A tick that runs
+    /// again, after it failed, sees its commands again, and those sent since.
     fn begin_tick(&mut self, tick: u64) {
-        while self.queue.front().is_some_and(|&(stamp, _)| stamp < tick) {
-            self.queue.pop_front();
+        if self.current_tick == Some(tick) {
+            self.current.append(&mut self.next);
+            return;
         }
-        self.current_len = self
-            .queue
-            .iter()
-            .take_while(|&&(stamp, _)| stamp == tick)
-            .count();
+        self.current.clear();
+        mem::swap(&mut self.current, &mut self.next);
+        self.current_tick = Some(tick);
     }
 }
 
@@ -78,27 +78,30 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_sees_only_its_own_commands_in_the_order_sent() {
+    fn a_tick_sees_only_the_commands_sent_before_it_in_the_order_sent() {
         let mut commands = InputCommands::new();
-        commands.push(1, "jump");
-        commands.push(1, "attack");
-        commands.push(3, "dodge");
         commands.begin_tick(0);
         assert!(current(&commands).is_empty());
+        commands.send("jump");
+        commands.send("attack");
         commands.begin_tick(1);
         assert_eq!(current(&commands), ["jump", "attack"]);
         commands.begin_tick(2);
         assert!(current(&commands).is_empty());
+        commands.send("dodge");
         commands.begin_tick(3);
         assert_eq!(current(&commands), ["dodge"]);
     }
 
     #[test]
-    fn consumed_commands_are_dropped() {
+    fn a_tick_run_again_sees_its_commands_and_those_sent_since() {
         let mut commands = InputCommands::new();
-        commands.push(0, "jump");
+        commands.send("jump");
         commands.begin_tick(0);
+        commands.send("dodge");
+        commands.begin_tick(0);
+        assert_eq!(current(&commands), ["jump", "dodge"]);
         commands.begin_tick(1);
-        assert!(commands.queue.is_empty());
+        assert!(current(&commands).is_empty());
     }
 }

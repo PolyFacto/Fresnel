@@ -572,6 +572,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fresnel_input"
+version = "0.1.0"
+dependencies = [
+ "fresnel_app",
+ "fresnel_core",
+ "fresnel_ecs",
+ "fresnel_jobs",
+ "winit",
+]
+
+[[package]]
 name = "fresnel_jobs"
 version = "0.1.0"
 dependencies = [
@@ -596,6 +607,7 @@ dependencies = [
  "fresnel_app",
  "fresnel_core",
  "fresnel_ecs",
+ "fresnel_input",
  "fresnel_jobs",
  "fresnel_render",
  "winit",

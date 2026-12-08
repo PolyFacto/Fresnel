@@ -31,6 +31,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0024](0024-gpu-device-surface-and-frame-pacing.md) | GPU device and surface: Vulkan first and DX12 with FXC as fallback, renderer owned by the windowed runner, frame limiter before the frame | Accepted |
 | [0025](0025-wgsl-shaders.md) | Shaders in WGSL, embedded in the binary and validated in CI | Accepted |
 | [0026](0026-sprite-renderer.md) | Sprite renderer: engine `Position` keeping the previous tick, preparation as presentation systems, back-to-front order, batches as runs of a texture | Accepted |
+| [0027](0027-input-actions.md) | Input actions: an input schedule before each tick, presses counted per phase through phase hooks, physical keys, rebindable bindings | Accepted |
 
 ## Template
 

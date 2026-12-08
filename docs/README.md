@@ -9,7 +9,7 @@
 | [architecture/profiling.md](architecture/profiling.md) | CPU profiling zones and per-frame counters |
 | [architecture/jobs.md](architecture/jobs.md) | Job system: lock-free work stealing, scoped jobs, task graphs, parallel sort |
 | [architecture/ecs.md](architecture/ecs.md) | ECS: generational entities, archetype tables, queries, systems and their parallel schedule |
-| [architecture/app.md](architecture/app.md) | Application loop: fixed timestep, positions and interpolation, headless runs, input commands, random streams |
+| [architecture/app.md](architecture/app.md) | Application loop: fixed timestep, positions and interpolation, headless runs, input schedule and commands, random streams |
 | [architecture/platform.md](architecture/platform.md) | Platform: the window, its events, the windowed runner |
 | [architecture/physics.md](architecture/physics.md) | Physics: spatial grid broadphase, rebuilt in parallel (collisions to come) |
 | [performance.md](performance.md) | Stress scene and reference measurements (baseline per milestone) |
@@ -17,7 +17,7 @@
 | [architecture/volumes.md](architecture/volumes.md) | Generic volume system (post-processing, fog, audio, triggers) |
 | [architecture/scripting.md](architecture/scripting.md) | Luau scripting and hot reload |
 | [architecture/audio.md](architecture/audio.md) | Spatial audio and user-defined buses |
-| [architecture/input.md](architecture/input.md) | Keyboard, mouse, gamepads, action mapping |
+| [architecture/input.md](architecture/input.md) | Actions and rebindable bindings, keyboard and mouse, presses seen once at any frame rate; gamepads next |
 | [editor.md](editor.md) | Level editor, isometric gizmos, game UI editor |
 | [asset-pipeline.md](asset-pipeline.md) | From Blender to the game: multi-layer rendering, atlases, compression |
 | [process/workflow.md](process/workflow.md) | Git and PR workflow |

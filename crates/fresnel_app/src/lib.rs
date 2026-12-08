@@ -1,12 +1,14 @@
 //! Application skeleton of the Fresnel engine: a fixed-timestep simulation decoupled from presentation
 //! (ADR 0011), runnable headless (ADR 0012).
 //!
-//! An [`App`] holds a [`World`](fresnel_ecs::World) and two schedules:
+//! An [`App`] holds a [`World`](fresnel_ecs::World) and three schedules:
 //!
 //! - the **simulation**, run at a fixed rate ([`FixedTimestep`]): 0, 1 or several ticks per frame, as real
 //!   time requires. Its systems read [`SimulationTime`], draw from seeded [`RngStream`]s and consume
 //!   [`InputCommands`]; they never read the wall clock, the window or raw input, so that the same seed and
 //!   the same commands replay the same game;
+//! - the **input** schedule, run before each tick of a frame, which turns what the player does into the
+//!   commands of that tick;
 //! - the **presentation**, run once per frame, which reads the game state and [`FrameTime`] to draw between
 //!   two ticks: an entity's [`Position`] keeps where it stood at the previous tick, so that it can be drawn
 //!   moving smoothly at any frame rate.
@@ -70,6 +72,7 @@
 
 mod app;
 mod input;
+mod phase;
 mod position;
 mod rng_stream;
 mod simulation;
@@ -78,6 +81,7 @@ mod timestep;
 
 pub use app::{App, AppSettings};
 pub use input::InputCommands;
+pub use phase::{Phase, PhaseHook};
 pub use position::Position;
 pub use rng_stream::{RngStream, RngStreamName};
 pub use time::{FrameTime, SimulationTime};
