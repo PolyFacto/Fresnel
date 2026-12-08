@@ -81,9 +81,6 @@ mod tests {
     const PIXEL_TOLERANCE: f32 = 1e-2;
     /// Largest rounding error accepted on world positions, in meters.
     const WORLD_TOLERANCE: f32 = 1e-3;
-    /// Farthest the view moves to show the world's origin on a pixel corner, in pixels, rounding errors
-    /// included.
-    const SNAP_TOLERANCE: f32 = 0.5 + PIXEL_TOLERANCE;
 
     /// Window sizes of the targets: 16:9 (1080p, 4K), 16:10 (Steam Deck), 21:9 (ultrawide), 4:3, and a window
     /// squeezed to a strip.
@@ -132,44 +129,31 @@ mod tests {
     }
 
     #[test]
-    fn target_shows_at_the_center_give_or_take_half_a_pixel() {
+    fn target_shows_exactly_at_the_center() {
         for angle in GROUND_ANGLES.into_iter().chain([CameraAngle::SIDE]) {
             for viewport in VIEWPORTS {
                 let camera = camera(angle);
-                let view = camera.view(viewport);
-                let offset = view.world_to_screen(camera.target) - viewport.as_vec2() / 2.0;
-                assert!(offset.abs().max_element() <= SNAP_TOLERANCE, "{offset}");
+                let center = camera.view(viewport).world_to_screen(camera.target);
+                assert_pixels_near(center, viewport.as_vec2() / 2.0);
             }
         }
     }
 
     #[test]
-    fn the_origin_shows_on_a_pixel_corner_wherever_the_camera_looks() {
-        for angle in GROUND_ANGLES.into_iter().chain([CameraAngle::SIDE]) {
-            for viewport in VIEWPORTS {
-                for target in [Vec3::ZERO, Vec3::new(0.013, -7.31, 0.5), Vec3::splat(123.4)] {
-                    let camera = Camera {
-                        target,
-                        ..camera(angle)
-                    };
-                    let origin = camera.view(viewport).world_to_screen(Vec3::ZERO);
-                    assert_pixels_near(origin, origin.round());
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn panning_moves_the_world_by_whole_pixels() {
+    fn panning_moves_the_world_smoothly() {
         let still = Vec3::new(2.3, 4.1, 0.7);
-        let before = camera(CameraAngle::DIMETRIC).view(VIEWPORTS[0]);
+        let pan = Vec3::new(0.004, 0.013, 0.0);
+        let before = camera(CameraAngle::DIMETRIC);
         let after = Camera {
-            target: Vec3::new(3.004, -1.987, 0.0),
-            ..camera(CameraAngle::DIMETRIC)
-        }
-        .view(VIEWPORTS[0]);
-        let shift = after.world_to_screen(still) - before.world_to_screen(still);
-        assert_pixels_near(shift, shift.round());
+            target: before.target + pan,
+            ..before
+        };
+        let (before, after) = (before.view(VIEWPORTS[0]), after.view(VIEWPORTS[0]));
+        // The pan is a fraction of a pixel: the world moves exactly as far as the target, not rounded away.
+        assert_pixels_near(
+            after.world_to_screen(still),
+            before.world_to_screen(still - pan),
+        );
     }
 
     #[test]
@@ -302,7 +286,7 @@ mod tests {
     fn empty_viewport_counts_as_one_pixel() {
         let view = camera(CameraAngle::DIMETRIC).view(UVec2::ZERO);
         assert!(view.view_projection().is_finite());
-        let offset = view.world_to_screen(camera(CameraAngle::DIMETRIC).target) - Vec2::splat(0.5);
-        assert!(offset.abs().max_element() <= SNAP_TOLERANCE, "{offset}");
+        let center = view.world_to_screen(camera(CameraAngle::DIMETRIC).target);
+        assert_pixels_near(center, Vec2::splat(0.5));
     }
 }

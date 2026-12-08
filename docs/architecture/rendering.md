@@ -47,9 +47,10 @@ shows; the renderer uses `Camera::default()` when the world lacks it.
 With a yaw of 45°, the camera faces +X+Y: +X runs up-right on the screen, +Y up-left, and the origin's corner of
 a square points at the viewer.
 
-**Whole pixels.** The view moves by whole pixels: the world's origin always shows on a corner of a pixel,
-wherever the target is. What stands still in the world keeps the same pixels while the camera moves, instead of
-shimmering as it falls between them; the target shows within half a pixel of the window's center.
+**Smooth motion.** The target shows exactly at the window's center, between pixels if need be: the camera moves
+smoothly at any speed, and a sprite it follows stays still on the screen. What stands still in the world falls
+between pixels as the camera moves; linear filtering of pre-rendered art makes that a slight, steady softening,
+not a shimmer ([ADR 0030](../decisions/0030-smooth-camera-motion.md)).
 
 **Window shape and resolution.** The visible area always contains the 16:9 area `view_height` gives: a 21:9
 window shows more on the sides, a 16:10 one (Steam Deck) or 4:3 one more above and below. A game is designed for
@@ -267,9 +268,9 @@ Unit tests cover the GPU ranking, the conversion of GPU timestamps into GPU zone
 shaders' validity, the sprites' preparation (draw order from the farthest to the nearest, batches as runs of a
 texture, grouping by texture at equal depth, the order of equals kept when the world changes, 5,000 sprites on
 four workers sorted and whole, interpolation between ticks, what reaches the GPU, sprites without a position left
-out), textures (pixel order, sizes), the growing buffer's limits, and the camera: whole-pixel snapping (the
-origin on a pixel corner under every angle and window shape, panning by whole pixels), the presets' properties (2:1 squares in dimetric, equal axes in true
-isometric, axis directions in top-down and side views), the target at the center, the round trips screen →
+out), textures (pixel order, sizes), the growing buffer's limits, and the camera: the target exactly at the center under every
+angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
+isometric, axis directions in top-down and side views), the round trips screen →
 ground → screen and ground → screen → ground under every angle and window shape (16:9, 16:10, 21:9, 4:3, a
 narrow strip), the 16:9 area always visible, the same world at every resolution, and zoom. CI runners have no
 GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux through Vulkan.
@@ -288,8 +289,9 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
 
 - Sprites have no mipmaps: zoomed far out, their textures alias. They come with the asset pipeline (M3).
 - Draw calls follow the runs of a texture along the depth order, until per-pixel depth (M4).
-- Moving sprites keep sub-pixel positions: a camera following a sprite moves by whole pixels and the sprite by
-  fractions, which can show as a jitter of up to a pixel between them.
+- The camera does not keep what stands still on the same pixels: fine for pre-rendered art, not for pixel art,
+  which would need the view snapped to whole pixels and the final image shifted by the remaining fraction
+  ([ADR 0030](../decisions/0030-smooth-camera-motion.md)).
 - The camera angle is set by the game's code until project settings exist (editor, M6).
 - Debug lines are not hidden by what stands in front of them, and have no thickness.
 

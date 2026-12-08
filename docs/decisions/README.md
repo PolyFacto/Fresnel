@@ -30,10 +30,11 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0023](0023-window-and-windowed-runner.md) | Window and windowed runner: `winit` 0.30, borderless fullscreen toggled by Alt+Enter, frames keep running while hidden | Accepted |
 | [0024](0024-gpu-device-surface-and-frame-pacing.md) | GPU device and surface: Vulkan first and DX12 with FXC as fallback, renderer owned by the windowed runner, frame limiter before the frame | Accepted |
 | [0025](0025-wgsl-shaders.md) | Shaders in WGSL, embedded in the binary and validated in CI | Accepted |
-| [0026](0026-sprite-renderer.md) | Sprite renderer: engine `Position` keeping the previous tick, preparation as presentation systems, back-to-front order, batches as runs of a texture | Accepted |
+| [0026](0026-sprite-renderer.md) | Sprite renderer: engine `Position` keeping the previous tick, preparation as presentation systems, back-to-front order, batches as runs of a texture | Accepted; whole-pixel camera superseded by [0030](0030-smooth-camera-motion.md) |
 | [0027](0027-input-actions.md) | Input actions: an input schedule before each tick, presses counted per phase through phase hooks, physical keys, rebindable bindings | Accepted |
 | [0028](0028-gamepads.md) | Gamepads: buttons named by their place, sticks as axis bindings, dead zone in the backend, gilrs in development builds | Accepted |
 | [0029](0029-gpu-pass-timings.md) | GPU pass timings: timestamp queries around each pass, read back a few frames late without waiting, in their own list of the frame profile | Accepted |
+| [0030](0030-smooth-camera-motion.md) | Smooth camera motion: no whole-pixel snapping, the target exactly at the center | Accepted |
 
 ## Template
 

@@ -5,7 +5,7 @@ mod view;
 
 use fresnel_core::math::camera::rh::proj::directx::orthographic;
 use fresnel_core::math::camera::rh::view::look_to_mat4;
-use fresnel_core::math::{Mat4, UVec2, Vec2, Vec3};
+use fresnel_core::math::{UVec2, Vec2, Vec3};
 use fresnel_ecs::Resource;
 
 pub use angle::CameraAngle;
@@ -57,9 +57,8 @@ impl Camera {
     /// matrices, and the conversions between the viewport's pixels and the world. A side of zero pixels (a
     /// minimized window) counts as one.
     ///
-    /// The view moves by whole pixels: the world's origin always shows on a corner of a pixel, wherever the
-    /// target is. What stands still in the world then keeps the same pixels as the camera moves, instead of
-    /// shimmering as it falls between them.
+    /// The target shows exactly at the viewport's center, between pixels if need be: the camera moves smoothly
+    /// at any speed.
     #[must_use]
     pub fn view(&self, viewport: UVec2) -> CameraView {
         let viewport = viewport.max(UVec2::ONE).as_vec2();
@@ -76,8 +75,7 @@ impl Camera {
             0.0,
             2.0 * EYE_DISTANCE,
         );
-        let view_projection = projection * view;
-        CameraView::new(snap_to_pixels(view_projection, viewport), viewport, axes)
+        CameraView::new(projection * view, viewport, axes)
     }
 
     /// Meters of the world across and up the view, for a viewport `aspect` times wider than high: the reference
@@ -90,13 +88,4 @@ impl Camera {
             Vec2::new(width, width / aspect)
         }
     }
-}
-
-/// `view_projection` moved by less than a pixel of `viewport`, so that the world's origin shows on a corner of a
-/// pixel.
-fn snap_to_pixels(view_projection: Mat4, viewport: Vec2) -> Mat4 {
-    // Clip space spans two units across the viewport; pixel corners lie at whole pixels from its edge.
-    let origin = (view_projection.project_point3(Vec3::ZERO).truncate() + 1.0) / 2.0 * viewport;
-    let shift = (origin.round() - origin) * 2.0 / viewport;
-    Mat4::from_translation(shift.extend(0.0)) * view_projection
 }
