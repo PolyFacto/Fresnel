@@ -9,4 +9,5 @@ mod model;
 mod moves;
 #[cfg(feature = "profiling")]
 mod profiling;
+mod query;
 mod stale_handles;

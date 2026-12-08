@@ -176,6 +176,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "fresnel_core",
+ "fresnel_jobs",
 ]
 
 [[package]]

@@ -25,13 +25,17 @@ impl ArchetypeId {
     #[cfg(test)]
     pub(crate) const FIRST: Self = Self(0);
 
-    fn index(self) -> usize {
+    /// Position of the archetype in its world's list.
+    pub(crate) fn index(self) -> usize {
         self.0 as usize
     }
 }
 
 /// One set of components, and the table of the entities that have exactly this set.
-pub(crate) struct Archetype {
+///
+/// `pub` only because queries reach it through their sealed traits (see [`crate::Query`]): its module is
+/// private, so it cannot be named outside the crate.
+pub struct Archetype {
     /// The components, sorted by id; column `c` of the table holds `components[c]`.
     components: Box<[ComponentId]>,
     table: Table,
@@ -67,6 +71,31 @@ impl Archetypes {
 
     pub(crate) fn get_mut(&mut self, id: ArchetypeId) -> &mut Archetype {
         &mut self.archetypes[id.index()]
+    }
+
+    /// Every archetype, in id order: archetype `id` is at [`ArchetypeId::index`].
+    pub(crate) fn as_slice(&self) -> &[Archetype] {
+        &self.archetypes
+    }
+
+    /// Every archetype, in id order: archetype `id` is at [`ArchetypeId::index`].
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [Archetype] {
+        &mut self.archetypes
+    }
+
+    /// The archetypes created after the first `count`, in id order.
+    ///
+    /// Archetypes are never removed, so a reader that remembers [`Archetypes::len`] sees only the new ones the
+    /// next time.
+    pub(crate) fn created_since(
+        &self,
+        count: usize,
+    ) -> impl Iterator<Item = (ArchetypeId, &Archetype)> {
+        self.archetypes
+            .iter()
+            .enumerate()
+            .skip(count)
+            .map(|(index, archetype)| (ArchetypeId(to_u32(index, "archetypes")), archetype))
     }
 
     /// The archetype of exactly `components` (sorted, without duplicates), created if it does not exist yet.
@@ -188,7 +217,6 @@ impl Archetypes {
     }
 
     /// Number of archetypes.
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.archetypes.len()
     }

@@ -24,8 +24,19 @@ use crate::index::to_u32;
 pub trait Component: Send + Sync + 'static {}
 
 /// Index of a component type in its world's registry.
+///
+/// `pub` only because queries reach it through their sealed traits (see [`crate::Query`]): its module is
+/// private, so it cannot be named outside the crate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct ComponentId(u32);
+pub struct ComponentId(u32);
+
+/// Sorts `ids` and returns a component that appears in it more than once, if any.
+pub(crate) fn sort_finding_duplicate(ids: &mut [ComponentId]) -> Option<ComponentId> {
+    ids.sort_unstable();
+    ids.windows(2)
+        .find(|pair| pair[0] == pair[1])
+        .map(|pair| pair[0])
+}
 
 /// What the storage needs to know about a component type.
 ///
@@ -60,8 +71,11 @@ impl ComponentInfo {
 }
 
 /// The component types of a world, each registered on its first use.
+///
+/// `pub` only because queries reach it through their sealed traits (see [`crate::Query`]): its module is
+/// private, so it cannot be named outside the crate.
 #[derive(Default)]
-pub(crate) struct Components {
+pub struct Components {
     ids: HashMap<TypeId, ComponentId>,
     infos: Vec<ComponentInfo>,
 }

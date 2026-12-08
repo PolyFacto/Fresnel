@@ -1,6 +1,8 @@
-//! `JobSystem::parallel_for` and `JobSystem::parallel_for_mut`.
+//! `JobSystem::parallel_for`, `JobSystem::parallel_for_mut` and `JobSystem::parallel_for_split`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use fresnel_jobs::Splittable;
 
 use crate::common::{for_each_pool, panic_message, scaled};
 
@@ -79,5 +81,65 @@ fn panic_in_a_batch_is_resumed() {
             message.contains("batch 32 failed"),
             "unexpected message: {message}"
         );
+    });
+}
+
+/// Two slices of the same length, cut together.
+struct Pairs<'a> {
+    written: &'a mut [usize],
+    read: &'a [usize],
+}
+
+impl Splittable for Pairs<'_> {
+    fn item_count(&self) -> usize {
+        self.written.len()
+    }
+
+    fn split_at(self, mid: usize) -> (Self, Self) {
+        let (written_left, written_right) = self.written.split_at_mut(mid);
+        let (read_left, read_right) = self.read.split_at(mid);
+        (
+            Pairs {
+                written: written_left,
+                read: read_left,
+            },
+            Pairs {
+                written: written_right,
+                read: read_right,
+            },
+        )
+    }
+}
+
+#[test]
+fn split_loop_keeps_the_slices_aligned() {
+    for_each_pool(|jobs| {
+        for len in lengths() {
+            for batch_len in BATCH_LENGTHS {
+                let read: Vec<usize> = (0..len).collect();
+                let mut written = vec![usize::MAX; len];
+                let pairs = Pairs {
+                    written: &mut written,
+                    read: &read,
+                };
+                jobs.parallel_for_split(pairs, batch_len, |first_index, batch| {
+                    for (offset, (item, &index)) in
+                        batch.written.iter_mut().zip(batch.read).enumerate()
+                    {
+                        assert_eq!(*item, usize::MAX, "an item is visited twice");
+                        assert_eq!(
+                            index,
+                            first_index + offset,
+                            "the slices are cut at the same place"
+                        );
+                        *item = index;
+                    }
+                });
+                assert_eq!(
+                    written, read,
+                    "len {len}, batch {batch_len}: every item is visited"
+                );
+            }
+        }
     });
 }

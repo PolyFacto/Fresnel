@@ -1,6 +1,7 @@
 //! The world: entities, their components, and the operations that change them.
 
 use std::mem;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use fresnel_core::profile_count;
 
@@ -11,6 +12,21 @@ use crate::component::{Component, ComponentId, Components};
 use crate::entity::{Entities, Entity, Location};
 use crate::error::Error;
 use crate::table::MovedRow;
+
+/// The id the next world gets.
+static NEXT_WORLD_ID: AtomicU64 = AtomicU64::new(0);
+
+/// Identifies a world among those of the process, so that a query is only used with the world it was created
+/// for: its cached archetype ids mean nothing in another world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WorldId(u64);
+
+impl WorldId {
+    /// An id no other world has.
+    fn new() -> Self {
+        Self(NEXT_WORLD_ID.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 /// A set of entities and their components.
 ///
@@ -31,12 +47,24 @@ use crate::table::MovedRow;
 /// assert!(!world.is_alive(enemy));
 /// # Ok::<(), fresnel_ecs::Error>(())
 /// ```
-#[derive(Default)]
 pub struct World {
+    id: WorldId,
     entities: Entities,
     components: Components,
     archetypes: Archetypes,
     bundles: Bundles,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self {
+            id: WorldId::new(),
+            entities: Entities::default(),
+            components: Components::default(),
+            archetypes: Archetypes::default(),
+            bundles: Bundles::default(),
+        }
+    }
 }
 
 impl World {
@@ -166,6 +194,22 @@ impl World {
         let (_, column) = self.column_of::<C>(location)?;
         let table = self.archetypes.get_mut(location.archetype()).table_mut();
         Some(&mut typed_mut::<C>(table.column_mut(column))[location.row()])
+    }
+
+    pub(crate) fn id(&self) -> WorldId {
+        self.id
+    }
+
+    pub(crate) fn components_mut(&mut self) -> &mut Components {
+        &mut self.components
+    }
+
+    pub(crate) fn archetypes(&self) -> &Archetypes {
+        &self.archetypes
+    }
+
+    pub(crate) fn archetypes_mut(&mut self) -> &mut Archetypes {
+        &mut self.archetypes
     }
 
     /// Where `entity` is stored.

@@ -14,11 +14,13 @@
 //!   table's last row into the freed one.
 
 mod common;
+mod fresh_input;
 
 use std::hint::black_box;
 
-use common::{bench_per_count, moving, populated_world};
+use common::{moving, populated_world};
 use criterion::{Criterion, criterion_group, criterion_main};
+use fresh_input::bench_per_count;
 use fresnel_ecs::{Entity, World};
 
 /// Spawns `count` moving entities into `world`.

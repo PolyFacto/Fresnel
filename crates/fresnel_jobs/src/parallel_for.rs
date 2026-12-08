@@ -1,4 +1,4 @@
-//! Parallel loops over slices, split into batches.
+//! Parallel loops over slices, or anything that splits like one, cut into batches.
 
 use crate::job_system::JobSystem;
 use crate::join::join_on;
@@ -63,13 +63,64 @@ impl JobSystem {
         self.for_each_batch(items, batch_len, &body);
     }
 
+    /// Like [`JobSystem::parallel_for_mut`], over any [`Splittable`] sequence of items: several slices of the
+    /// same length cut together, for example, as the ECS does with the component columns of a query.
+    ///
+    /// # Panics
+    ///
+    /// If `body` panics, the panic is resumed here once every batch has finished or stopped.
+    ///
+    /// ```
+    /// use fresnel_jobs::{JobSystem, Splittable};
+    ///
+    /// /// Positions and the velocities moving them, one of each per item.
+    /// struct Motion<'a> {
+    ///     positions: &'a mut [f32],
+    ///     velocities: &'a [f32],
+    /// }
+    ///
+    /// impl Splittable for Motion<'_> {
+    ///     fn item_count(&self) -> usize {
+    ///         self.positions.len()
+    ///     }
+    ///
+    ///     fn split_at(self, mid: usize) -> (Self, Self) {
+    ///         let (positions_left, positions_right) = self.positions.split_at_mut(mid);
+    ///         let (velocities_left, velocities_right) = self.velocities.split_at(mid);
+    ///         (
+    ///             Motion { positions: positions_left, velocities: velocities_left },
+    ///             Motion { positions: positions_right, velocities: velocities_right },
+    ///         )
+    ///     }
+    /// }
+    ///
+    /// let jobs = JobSystem::new()?;
+    /// let mut positions = vec![0.0_f32; 1_000];
+    /// let velocities = vec![2.0_f32; 1_000];
+    /// let motion = Motion { positions: &mut positions, velocities: &velocities };
+    /// jobs.parallel_for_split(motion, 100, |_first_index, batch| {
+    ///     for (position, velocity) in batch.positions.iter_mut().zip(batch.velocities) {
+    ///         *position += velocity;
+    ///     }
+    /// });
+    /// assert!(positions.iter().all(|&position| position == 2.0));
+    /// # Ok::<(), fresnel_jobs::Error>(())
+    /// ```
+    pub fn parallel_for_split<S, F>(&self, items: S, batch_len: usize, body: F)
+    where
+        S: Splittable,
+        F: Fn(usize, S) + Sync,
+    {
+        self.for_each_batch(items, batch_len, &body);
+    }
+
     fn for_each_batch<S, F>(&self, items: S, batch_len: usize, body: &F)
     where
-        S: Batches,
+        S: Splittable,
         F: Fn(usize, S) + Sync,
     {
         let batch_len = batch_len.max(1);
-        if items.len() <= batch_len {
+        if items.item_count() <= batch_len {
             body(0, items);
             return;
         }
@@ -78,15 +129,24 @@ impl JobSystem {
     }
 }
 
-/// A slice that can be cut into batches sent to other threads: `&[T]` or `&mut [T]`.
-trait Batches: Send + Sized {
-    fn len(&self) -> usize;
+/// A sequence of items that can be cut in two and sent to other threads, for
+/// [`JobSystem::parallel_for_split`].
+///
+/// Implemented by `&[T]` and `&mut [T]`; implement it for a type holding several slices of the same length to
+/// loop over them together.
+pub trait Splittable: Send + Sized {
+    /// Number of items.
+    fn item_count(&self) -> usize;
+
+    /// The items before `mid`, and the items from `mid` on.
+    ///
+    /// Called with `0 < mid < self.item_count()` only.
     fn split_at(self, mid: usize) -> (Self, Self);
 }
 
-impl<T: Sync> Batches for &[T] {
-    fn len(&self) -> usize {
-        <[T]>::len(self)
+impl<T: Sync> Splittable for &[T] {
+    fn item_count(&self) -> usize {
+        self.len()
     }
 
     fn split_at(self, mid: usize) -> (Self, Self) {
@@ -94,9 +154,9 @@ impl<T: Sync> Batches for &[T] {
     }
 }
 
-impl<T: Send> Batches for &mut [T] {
-    fn len(&self) -> usize {
-        <[T]>::len(self)
+impl<T: Send> Splittable for &mut [T] {
+    fn item_count(&self) -> usize {
+        self.len()
     }
 
     fn split_at(self, mid: usize) -> (Self, Self) {
@@ -107,10 +167,10 @@ impl<T: Send> Batches for &mut [T] {
 /// Runs `body` on the batches of `items`, whose first item is at `first_index` in the whole slice, by halves.
 fn split<S, F>(worker: &WorkerThread, items: S, first_index: usize, batch_len: usize, body: &F)
 where
-    S: Batches,
+    S: Splittable,
     F: Fn(usize, S) + Sync,
 {
-    let len = items.len();
+    let len = items.item_count();
     if len <= batch_len {
         body(first_index, items);
         return;

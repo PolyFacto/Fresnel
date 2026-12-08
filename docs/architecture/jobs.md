@@ -20,6 +20,7 @@ Every operation returns once all the work it started is done:
 | `jobs.join(a, b)` | Two closures in parallel; the building block of recursive splits | None |
 | `jobs.parallel_for(&items, batch_len, \|first_index, batch\| ..)` | Read-only loop over a slice, in batches | None |
 | `jobs.parallel_for_mut(&mut items, batch_len, ..)` | Same, each batch borrowed mutably by one call | None |
+| `jobs.parallel_for_split(items, batch_len, ..)` | Same, over any `Splittable` type: several slices cut together (the ECS's query columns) | None |
 | `jobs.scope(\|scope\| scope.spawn(\|scope\| ..))` | Any number of jobs borrowing local data, spawning more jobs | One per spawn |
 | `jobs.run(&mut graph)` | A `TaskGraph`: tasks with dependencies, built once, run every frame | None per run |
 
