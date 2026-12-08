@@ -2,6 +2,8 @@
 
 use winit::window::Fullscreen;
 
+use crate::pacing::FramePacing;
+
 /// How the window covers the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WindowMode {
@@ -33,7 +35,7 @@ impl WindowMode {
     }
 }
 
-/// How the window opens.
+/// How the window opens, and how often its frames run at first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowSettings {
     /// Text of the title bar and of the task bar entry: the game's name.
@@ -45,6 +47,8 @@ pub struct WindowSettings {
     pub height: u32,
     /// How the window covers the screen when it opens.
     pub mode: WindowMode,
+    /// VSync and frame rate limit at startup; the [`FramePacing`] resource changes them while the game runs.
+    pub pacing: FramePacing,
 }
 
 impl WindowSettings {
@@ -53,7 +57,8 @@ impl WindowSettings {
     /// Default height of the window, in logical pixels.
     pub const DEFAULT_HEIGHT: u32 = 720;
 
-    /// A window titled `title`, of the default size, opening in [`WindowMode::Windowed`].
+    /// A window titled `title`, of the default size, opening in [`WindowMode::Windowed`], with the default
+    /// [`FramePacing`] (VSync on, no limit).
     #[must_use]
     pub fn new(title: impl Into<String>) -> Self {
         Self {
@@ -61,6 +66,7 @@ impl WindowSettings {
             width: Self::DEFAULT_WIDTH,
             height: Self::DEFAULT_HEIGHT,
             mode: WindowMode::Windowed,
+            pacing: FramePacing::default(),
         }
     }
 }

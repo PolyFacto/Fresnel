@@ -1,5 +1,6 @@
 //! The windowed runner: answers the window's events and runs one frame of the app per displayed frame.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fresnel_app::App;
@@ -7,15 +8,16 @@ use fresnel_app::App;
 use fresnel_core::profile::{FrameProfile, collect_frame};
 use fresnel_core::{debug, info, profile_count, profile_scope};
 use fresnel_jobs::JobSystem;
+use fresnel_render::Renderer;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::error::OsError;
 use winit::event::{KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::{Window, WindowId};
 
 use crate::clock::FrameClock;
 use crate::error::Error;
+use crate::pacing::{FrameLimiter, FramePacing};
 use crate::settings::WindowSettings;
 use crate::shortcut::is_fullscreen_toggle;
 use crate::state::WindowState;
@@ -24,23 +26,28 @@ use crate::state::WindowState;
 /// the display: a 60 Hz pace, enough for the simulation to keep up with real time without spending a core.
 const HIDDEN_FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
 
-/// The window and what the presentation knows of it.
+/// The window, what the presentation knows of it, and what draws into it.
 struct OpenWindow {
-    window: Window,
+    /// Shared with the renderer, whose surface must not outlive the window.
+    window: Arc<Window>,
     state: WindowState,
+    renderer: Renderer,
 }
 
 /// Drives an [`App`] from the window's event loop.
 ///
-/// While the window is visible, the loop never sleeps: each pass asks for a redraw, and the redraw runs a
-/// frame (with a GPU surface, presenting the frame will pace the loop to the display). While it is hidden,
-/// frames run every [`HIDDEN_FRAME_INTERVAL`] instead, so that the simulation keeps pace with real time.
+/// While the window is visible, each pass of the loop asks for a redraw, and the redraw runs a frame, then
+/// renders it: VSync and the frame limiter ([`FramePacing`]) pace the loop. While it is hidden, frames run
+/// every [`HIDDEN_FRAME_INTERVAL`] instead, so that the simulation keeps pace with real time, and draw nothing.
 pub(crate) struct Runner<'a> {
     app: &'a mut App,
     jobs: &'a JobSystem,
     settings: WindowSettings,
     window: Option<OpenWindow>,
     clock: FrameClock,
+    /// The pacing applied to the renderer and the limiter, which the [`FramePacing`] resource may change.
+    pacing: FramePacing,
+    limiter: FrameLimiter,
     is_alt_held: bool,
     error: Option<Error>,
     /// The profile of the last frame, collected after each frame so that the profiler's buffers do not grow
@@ -54,9 +61,11 @@ impl<'a> Runner<'a> {
         Self {
             app,
             jobs,
-            settings,
             window: None,
             clock: FrameClock::new(),
+            pacing: settings.pacing,
+            limiter: FrameLimiter::new(settings.pacing.max_frame_rate),
+            settings,
             is_alt_held: false,
             error: None,
             #[cfg(feature = "profiling")]
@@ -75,18 +84,70 @@ impl<'a> Runner<'a> {
         event_loop.exit();
     }
 
-    fn run_frame(&mut self, event_loop: &ActiveEventLoop) {
+    /// A frame of the visible window: waits for the frame limiter, runs the app's frame, applies a change of
+    /// [`FramePacing`], then renders.
+    fn run_visible_frame(&mut self, event_loop: &ActiveEventLoop) {
         if self.error.is_some() {
             return;
         }
+        self.limiter.wait();
+        if self.run_app_frame(event_loop) {
+            self.apply_pacing();
+            self.render(event_loop);
+        }
+        self.collect_profile();
+    }
+
+    /// A frame of the hidden window: the app's frame alone, with nothing to draw.
+    fn run_hidden_frame(&mut self, event_loop: &ActiveEventLoop) {
+        if self.error.is_some() {
+            return;
+        }
+        self.run_app_frame(event_loop);
+        self.collect_profile();
+    }
+
+    /// Runs the app's frame with the real time since the previous one; returns whether it succeeded.
+    fn run_app_frame(&mut self, event_loop: &ActiveEventLoop) -> bool {
         let elapsed = self.clock.lap(Instant::now());
         match self.app.frame(elapsed, self.jobs) {
-            Ok(_) => {
-                #[cfg(feature = "profiling")]
-                collect_frame(&mut self.profile);
+            Ok(_) => true,
+            Err(source) => {
+                self.fail(event_loop, Error::Frame { source });
+                false
             }
-            Err(source) => self.fail(event_loop, Error::Frame { source }),
         }
+    }
+
+    /// Applies the [`FramePacing`] resource to the renderer and the limiter, if the presentation changed it.
+    fn apply_pacing(&mut self) {
+        let Some(&pacing) = self.app.world().resource::<FramePacing>() else {
+            return;
+        };
+        if pacing == self.pacing {
+            return;
+        }
+        info!("frame pacing: {pacing}");
+        self.pacing = pacing;
+        self.limiter.set_max_frame_rate(pacing.max_frame_rate);
+        if let Some(open) = &mut self.window {
+            open.renderer.set_vsync(pacing.is_vsync_enabled);
+        }
+    }
+
+    fn render(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(open) = &mut self.window else {
+            return;
+        };
+        if let Err(source) = open.renderer.render(self.app.world()) {
+            self.fail(event_loop, Error::Render { source });
+        }
+    }
+
+    /// Collects the frame's profile, so that the profiler's buffers stay bounded.
+    fn collect_profile(&mut self) {
+        #[cfg(feature = "profiling")]
+        collect_frame(&mut self.profile);
     }
 
     fn handle_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
@@ -136,13 +197,16 @@ impl<'a> Runner<'a> {
         self.update_state(|state| state.set_mode(mode));
     }
 
-    /// Applies `change` to the window's state, and gives the new state to the presentation. Window changes are
-    /// rare (a resize, a toggle): replacing the resource then costs nothing per frame.
+    /// Applies `change` to the window's state, gives the new state to the presentation, and keeps the renderer
+    /// the window's size. Window changes are rare (a resize, a toggle): replacing the resource then costs
+    /// nothing per frame.
     fn update_state(&mut self, change: impl FnOnce(&mut WindowState)) {
         let Some(open) = &mut self.window else {
             return;
         };
         change(&mut open.state);
+        open.renderer
+            .resize(open.state.width(), open.state.height());
         self.app.world_mut().insert_resource(open.state);
     }
 }
@@ -156,23 +220,25 @@ impl ApplicationHandler for Runner<'_> {
             Ok(open) => {
                 let state = open.state;
                 info!(
-                    "window opened: {}×{} px, scale factor {}, {:?}",
+                    "window opened: {}×{} px, scale factor {}, {:?}, {}",
                     state.width(),
                     state.height(),
                     state.scale_factor(),
-                    state.mode()
+                    state.mode(),
+                    self.pacing
                 );
                 self.app.world_mut().insert_resource(state);
+                self.app.world_mut().insert_resource(self.pacing);
                 self.window = Some(open);
             }
-            Err(source) => self.fail(event_loop, Error::Window { source }),
+            Err(error) => self.fail(event_loop, error),
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         // The frame is not event handling: its own zones (`app.frame`) measure it.
         if matches!(event, WindowEvent::RedrawRequested) {
-            self.run_frame(event_loop);
+            self.run_visible_frame(event_loop);
             return;
         }
         profile_scope!("platform.event");
@@ -189,22 +255,30 @@ impl ApplicationHandler for Runner<'_> {
             open.window.request_redraw();
         } else {
             // A hidden window gets no redraw on some systems: the frame runs from here.
-            self.run_frame(event_loop);
+            self.run_hidden_frame(event_loop);
             event_loop.set_control_flow(ControlFlow::wait_duration(HIDDEN_FRAME_INTERVAL));
         }
     }
 }
 
-/// Creates the window `settings` describe, and its state as the OS reports it.
+/// Creates the window `settings` describe, its state as the OS reports it, and its renderer.
+///
+/// # Errors
+///
+/// [`Error::Window`] if the OS refuses the window, [`Error::Render`] if no GPU can draw into it.
 fn open_window(
     event_loop: &ActiveEventLoop,
     settings: &WindowSettings,
-) -> Result<OpenWindow, OsError> {
+) -> Result<OpenWindow, Error> {
     let attributes = Window::default_attributes()
         .with_title(settings.title.as_str())
         .with_inner_size(LogicalSize::new(settings.width, settings.height))
         .with_fullscreen(settings.mode.fullscreen());
-    let window = event_loop.create_window(attributes)?;
+    let window = Arc::new(
+        event_loop
+            .create_window(attributes)
+            .map_err(|source| Error::Window { source })?,
+    );
     let size = window.inner_size();
     let state = WindowState::new(
         size.width,
@@ -212,5 +286,16 @@ fn open_window(
         window.scale_factor(),
         settings.mode,
     );
-    Ok(OpenWindow { window, state })
+    let renderer = Renderer::new(
+        Arc::clone(&window),
+        size.width,
+        size.height,
+        settings.pacing.is_vsync_enabled,
+    )
+    .map_err(|source| Error::Render { source })?;
+    Ok(OpenWindow {
+        window,
+        state,
+        renderer,
+    })
 }

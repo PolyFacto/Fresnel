@@ -25,9 +25,9 @@
 | `fresnel_jobs` | Job system (work-stealing thread pool, task graph) |
 | `fresnel_ecs` | Archetype-based ECS |
 | `fresnel_app` | Application loop: fixed-timestep simulation, presentation once per frame, headless runs, input commands, random streams |
-| `fresnel_platform` | Window and its events (on top of `winit`), windowed runner driving the app once per displayed frame; later time and file system |
+| `fresnel_platform` | Window and its events (on top of `winit`), windowed runner driving the app once per displayed frame and owning the window's renderer, frame pacing; later time and file system |
 | `fresnel_input` | Keyboard, mouse, gamepads, action mapping |
-| `fresnel_render` | Rendering layer on top of wgpu: G-buffer, lighting, post-processing |
+| `fresnel_render` | Rendering layer on top of wgpu: GPU choice, the window's surface, G-buffer, lighting, post-processing; knows neither `winit` nor the platform |
 | `fresnel_physics` | Collisions and dynamics |
 | `fresnel_volumes` | Generic volume system |
 | `fresnel_assets` | Layered virtual file system (mods), loading, atlases, hot reload |

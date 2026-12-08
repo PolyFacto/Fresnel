@@ -19,6 +19,12 @@ pub enum Error {
         /// Underlying `winit` error.
         source: OsError,
     },
+    /// The GPU could not be opened for the window, or stopped working (see [`fresnel_render::Error`]); the
+    /// window was closed.
+    Render {
+        /// Underlying rendering error.
+        source: fresnel_render::Error,
+    },
     /// A frame of the app failed (a system needs a resource the world does not hold); the window was closed.
     Frame {
         /// Underlying app error.
@@ -31,6 +37,7 @@ impl fmt::Display for Error {
         match self {
             Self::EventLoop { source } => write!(f, "cannot run the window's event loop: {source}"),
             Self::Window { source } => write!(f, "cannot create the window: {source}"),
+            Self::Render { source } => write!(f, "cannot render, window closed: {source}"),
             Self::Frame { source } => write!(f, "frame failed, window closed: {source}"),
         }
     }
@@ -41,6 +48,7 @@ impl std::error::Error for Error {
         match self {
             Self::EventLoop { source } => Some(source),
             Self::Window { source } => Some(source),
+            Self::Render { source } => Some(source),
             Self::Frame { source } => Some(source),
         }
     }

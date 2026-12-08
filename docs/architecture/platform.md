@@ -1,7 +1,8 @@
 # Platform
 
 > Crate `fresnel_platform`. Decisions: [ADR 0019](../decisions/0019-main-loop.md),
-> [ADR 0023](../decisions/0023-window-and-windowed-runner.md).
+> [ADR 0023](../decisions/0023-window-and-windowed-runner.md),
+> [ADR 0024](../decisions/0024-gpu-device-surface-and-frame-pacing.md).
 
 ## Goals
 
@@ -9,6 +10,8 @@
   fullscreen, minimizing, closing.
 - The app runs one frame per displayed frame, with the frame's real duration: its simulation keeps its fixed
   timestep whatever the frame rate.
+- The window draws: the runner owns the window's renderer ([rendering.md](rendering.md#gpu-device-and-surface)),
+  paced by VSync and a frame rate limit the game can change while it runs.
 - `fresnel_app` never depends on this crate: headless runs and a dedicated server build without windowing.
 
 ## Usage
@@ -26,10 +29,12 @@ fresnel_platform::run(&mut app, &jobs, WindowSettings::new("My game"))?;
 | `title` | Title bar and task bar text: the game's name | (given) |
 | `width`, `height` | Windowed size, in logical pixels (the OS multiplies them by the scale factor) | 1280 × 720 |
 | `mode` | `Windowed` or `BorderlessFullscreen` at startup | `Windowed` |
+| `pacing` | VSync and frame rate limit at startup (`FramePacing`) | VSync on, no limit |
 
 `run` must be called from the main thread, once per process. It returns `Error::EventLoop` when the OS event
-loop cannot run (no display server on Linux), `Error::Window` when the window cannot be created, and
-`Error::Frame` when a frame of the app fails (the window is closed after it).
+loop cannot run (no display server on Linux), `Error::Window` when the window cannot be created, `Error::Render`
+when no GPU can draw into it or the GPU is lost, and `Error::Frame` when a frame of the app fails (the window is
+closed after it).
 
 ### What the presentation reads
 
@@ -37,7 +42,13 @@ loop cannot run (no display server on Linux), `Error::Window` when the window ca
 |---|---|
 | `WindowState` | `width()`, `height()`: drawable size in physical pixels; `scale_factor()`: physical pixels per logical pixel (1.5 at 150 %); `mode()`; `is_visible()`: `false` while minimized or occluded |
 
-The world holds it before the first frame. Simulation systems never read it
+### What the presentation changes
+
+| Resource | Changes |
+|---|---|
+| `FramePacing` | `is_vsync_enabled`; `max_frame_rate`: the most frames per second while visible, or `None`. Applied after the frame that changed it, and logged |
+
+The world holds both before the first frame. Simulation systems never read it
 ([coding conventions](../process/coding-conventions.md#simulation-rules-multiplayer-and-replays)).
 
 ### What the window does on its own
@@ -60,9 +71,15 @@ and the job system.
 
 - **Window creation**: when the loop starts (`resumed`), with the settings' title, logical size and mode. The
   runner reads back the size and scale factor the OS actually gave, inserts `WindowState`, and logs them.
-- **Visible frames**: each pass of the loop (`about_to_wait`) asks for a redraw; the redraw runs a frame. The
-  loop never sleeps: once the GPU surface exists, presenting the frame paces the loop to the display
-  ([issue #33](https://github.com/PolyFacto/Fresnel/issues/33)).
+- **Window and renderer**: the window is shared (`Arc`) with the renderer, whose surface must not outlive it. A
+  window event that changes the state also resizes the renderer (nothing happens if the size did not change).
+- **Visible frames**: each pass of the loop (`about_to_wait`) asks for a redraw; the redraw waits for the frame
+  limiter, runs the app's frame, applies a change of `FramePacing`, then renders. With VSync on, acquiring the
+  next image paces the loop to the display.
+- **Frame limiter**: waits *before* the frame starts, so the frame shows the freshest game state. The next frame
+  starts one interval after the previous one, or at once if that time has passed (a slow frame is not followed by
+  a burst). It sleeps until 1 ms before the deadline, then spins while yielding the core: the OS may wake a
+  sleeping thread that late.
 - **Hidden frames**: a hidden window may never get a redraw, so the runner runs the frame from the loop itself,
   then sleeps until 1/60 s later. Hidden means a size of zero (Windows reports a minimized window that way) or
   an occlusion event.
@@ -79,6 +96,7 @@ and the job system.
 |---|---|---|
 | `platform.event` | Zone | Handling one window event (redraws excluded: the frame has its own zones) |
 | `platform.events` | Counter | Window events handled |
+| `platform.frame_limit` | Zone | Waiting for the frame limiter |
 
 With `profiling`, the runner also collects the frame profile after each frame, so that the profiler's buffers
 stay bounded. The profiling overlay ([issue #39](https://github.com/PolyFacto/Fresnel/issues/39)) will show it.
@@ -87,18 +105,19 @@ stay bounded. The profiling overlay ([issue #39](https://github.com/PolyFacto/Fr
 
 - Unit tests: frame durations (first frame, measured laps, a clock going backwards), visibility (minimized,
   zero height, occluded, restored), the Alt+Enter shortcut (either Enter key, without Alt, release, repeat,
-  other keys), mode toggling.
+  other keys), mode toggling, the frame limiter's deadlines (no limit, first frame, steady rate without drift, slow
+  frame without burst, limit removed).
 - Opening a real window is not tested in CI: Linux runners have no display, and the event loop must own the
   main thread. The demo covers it, on Windows and on Linux.
-- Demo: `cargo run -p fresnel_platform --example window [--features profiling]`. Once per second it logs the
-  frames and ticks run and the window's state; ticks stay at 60 per second whatever the frame rate, including
-  while the window is minimized.
+- Demo: `cargo run -p fresnel_platform --example window [--features profiling]`. The window is cleared to a
+  slowly changing color. Once per second it logs the frames and ticks run and the window's state; ticks stay at
+  60 per second whatever the frame rate, including while the window is minimized. Every 5 seconds it switches to
+  the next pacing (VSync on; off without limit; off at most 144 FPS; on at most 30 FPS): the frame rate logged
+  must follow. `FRESNEL_GPU_BACKEND=vulkan` or `dx12` picks the graphics API.
 
 ## Limits
 
-- Until the GPU surface, nothing paces visible frames: the demo runs about 20,000 empty frames per second on
-  one core. VSync and the frame limiter ([ADR 0011](../decisions/0011-hardware-targets.md)) come with the
-  surface's present modes.
+- With VSync off and no limit, the loop runs as fast as the GPU presents, on one core.
 - Wayland cannot tell a client its window is minimized: there, a minimized window still counts as visible.
 - On Windows, grabbing the title bar or a border, and the maximize animation, block the loop for a few hundred
   milliseconds: the clamp drops the ticks beyond 8 (about 0.1 s of game each time, with a warning), and the game

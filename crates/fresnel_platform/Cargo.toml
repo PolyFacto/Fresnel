@@ -13,15 +13,17 @@ publish.workspace = true
 workspace = true
 
 # Presentation side: drives fresnel_app, which never depends on this crate (ADR 0019), so that headless runs and
-# a dedicated server build without windowing.
+# a dedicated server build without windowing. Owns the renderer of its window (ADR 0024).
 [dependencies]
 fresnel_app.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
+fresnel_render.workspace = true
 winit.workspace = true
 
 [features]
-# Event handling zones and counters (docs/architecture/platform.md), the app's frame and tick zones, and the
-# collection of the frame profile once per displayed frame, through fresnel_core's profiling.
-profiling = ["fresnel_core/profiling", "fresnel_app/profiling"]
+# Event handling and frame limiter zones and counters (docs/architecture/platform.md), the app's frame and tick
+# zones, the renderer's zones, and the collection of the frame profile once per displayed frame, through
+# fresnel_core's profiling.
+profiling = ["fresnel_core/profiling", "fresnel_app/profiling", "fresnel_render/profiling"]
