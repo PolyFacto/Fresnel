@@ -21,6 +21,8 @@ audio mixing and spatialization, asset formats.
 | `steamworks` | Steam Input, achievements, cloud saves | Engine (Steam builds) |
 | `gilrs` | Gamepads outside Steam | **Development builds only** |
 | `mlua` (Luau feature) | Luau VM embedding ([ADR 0009](0009-luau-scripting.md)) | Engine |
+| `glam` (`bytemuck` feature) | Vectors, matrices, quaternions; re-exported as `fresnel_core::math` ([ADR 0022](0022-math-gpu-uploads-async-helper.md)) | Engine |
+| `bytemuck` | Typed data viewed as bytes for GPU uploads ([ADR 0022](0022-math-gpu-uploads-async-helper.md)) | Engine |
 | `cpal` | Audio device output (mixing stays in-house) | Engine |
 | `lewton` | Ogg Vorbis decoding | Engine |
 | `criterion` | Benchmark harness ([ADR 0016](0016-benchmark-tooling.md)) | Benchmarks only (dev-dependency) |

@@ -21,7 +21,7 @@
 
 | Crate | Role |
 |---|---|
-| `fresnel_core` | Math, base types, seeded random numbers, logging, profiling, allocators |
+| `fresnel_core` | Math (`glam`, re-exported as `fresnel_core::math`), base types, seeded random numbers, logging, profiling, allocators |
 | `fresnel_jobs` | Job system (work-stealing thread pool, task graph) |
 | `fresnel_ecs` | Archetype-based ECS |
 | `fresnel_app` | Application loop: fixed-timestep simulation, presentation once per frame, headless runs, input commands, random streams |
