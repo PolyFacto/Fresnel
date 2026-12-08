@@ -60,7 +60,8 @@ and are enforced by `rustfmt`, `clippy` and CI wherever possible.
 
 - Use the `fresnel_core` logging macros. No `println!` / `eprintln!` in engine code.
 - Levels: `error` (something failed), `warn` (degraded but working), `info` (lifecycle events), `debug`/`trace` (development).
-- Never log in hot loops without rate limiting.
+- Never log in hot loops without rate limiting: use `log_every!`.
+- Details: [logging.md](../architecture/logging.md).
 
 ## Performance
 

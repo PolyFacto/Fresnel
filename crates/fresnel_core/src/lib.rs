@@ -5,4 +5,11 @@
 //! rendering, audio, input and windowing so that the simulation can run headless
 //! (see `docs/architecture/overview.md`).
 
-#![forbid(unsafe_code)]
+// `unsafe` is denied crate-wide; the only exception is the console FFI of `log::console`, which opts in
+// explicitly with a documented `allow`.
+#![deny(unsafe_code)]
+
+mod error;
+pub mod log;
+
+pub use error::Error;

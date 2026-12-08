@@ -11,3 +11,8 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "filtered_log"
+# In-house measurement loop until the benchmark tooling is chosen (docs/open-questions.md).
+harness = false
