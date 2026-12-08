@@ -53,6 +53,7 @@ on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that 
 - Typed **queries** over components, linear iteration over columns.
 - **Systems** declare their read/write access so the scheduler can parallelize them automatically on the job system.
 - Reference performance target: **thousands of active enemies** at 60 FPS or more.
+- Details: [ecs.md](ecs.md), [ADR 0007](../decisions/0007-in-house-archetype-ecs.md).
 
 ## Job system (in-house)
 

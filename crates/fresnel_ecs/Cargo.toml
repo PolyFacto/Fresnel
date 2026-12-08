@@ -1,0 +1,36 @@
+[package]
+name = "fresnel_ecs"
+description = "Entity component system of the Fresnel engine: generational entities, archetype tables with contiguous component columns."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# Benchmarks live in benches/ (ADR 0016).
+bench = false
+
+[features]
+# Entity and archetype move counters (docs/architecture/ecs.md), through fresnel_core's profiling.
+profiling = ["fresnel_core/profiling"]
+
+[dependencies]
+fresnel_core.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+# Benchmarks use criterion's harness (ADR 0016), not libtest's.
+[[bench]]
+name = "spawn_despawn"
+harness = false
+
+[[bench]]
+name = "insert_remove"
+harness = false
