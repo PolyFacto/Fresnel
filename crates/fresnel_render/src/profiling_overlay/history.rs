@@ -148,13 +148,14 @@ mod tests {
             profile_set!(GPU_FRAME_COUNTER, 7);
         });
         let sample = FrameSample::of(&profile, Duration::from_millis(16));
-        let main = profile
+        // The test harness's own main thread may be in the profile too, without zones during the test.
+        let work = profile
             .threads()
             .iter()
-            .find(|thread| thread.label() == MAIN_THREAD)
-            .expect("the test's thread recorded zones");
-        let work = main.zones()[0];
-        assert_eq!(work.name(), "test.work");
+            .filter(|thread| thread.label() == MAIN_THREAD)
+            .flat_map(|thread| thread.zones())
+            .find(|zone| zone.name() == "test.work")
+            .expect("the test's thread recorded its zone");
         assert_eq!(sample.cpu, work.duration_nanos());
         assert_eq!(sample.frame, 16_000_000);
         assert_eq!(sample.gpu, Some(7));

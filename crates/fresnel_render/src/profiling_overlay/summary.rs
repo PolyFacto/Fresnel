@@ -208,12 +208,18 @@ mod tests {
         let report = summary.report();
         assert_eq!(find(&report.counters, "test.count"), Some(3.0));
         assert!((report.frames_per_second - 100.0).abs() < 1e-9);
-        let outer = find(&report.cpu_zones, "test.outer").expect("among the costliest");
-        let inner = find(&report.cpu_zones, "test.inner").expect("among the costliest");
-        // A zone's time includes its children's, and the costliest come first.
+        // Other tests' zones may be in the profile, and costlier: the test's are looked for among all of them.
+        let outer = find(&summary.all_cpu_zones, "test.outer").expect("recorded");
+        let inner = find(&summary.all_cpu_zones, "test.inner").expect("recorded");
+        // A zone's time includes its children's.
         assert!(outer >= inner);
-        let position = |name| report.cpu_zones.iter().position(|entry| entry.name == name);
-        assert!(position("test.outer") < position("test.inner"));
+        // The costliest come first.
+        let times: Vec<f64> = report
+            .cpu_zones
+            .iter()
+            .map(|entry| entry.per_frame)
+            .collect();
+        assert!(times.windows(2).all(|pair| pair[0] >= pair[1]));
         assert!(report.cpu_zones.len() <= TOP_ZONES);
     }
 
