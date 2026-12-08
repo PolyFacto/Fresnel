@@ -8,7 +8,10 @@ use crate::entity::Entity;
 /// Row `r` is the entity `entities[r]` and the value at index `r` of every column. Removing a row moves the last
 /// one into its place (swap-remove), so rows stay contiguous; the caller updates the location of the entity that
 /// moved.
-pub(crate) struct Table {
+///
+/// `pub` only because queries reach it through their sealed traits (see [`crate::Query`]): its module is
+/// private, so it cannot be named outside the crate.
+pub struct Table {
     entities: Vec<Entity>,
     columns: Box<[Box<dyn Column>]>,
 }
@@ -33,6 +36,16 @@ impl Table {
     /// Number of rows.
     pub(crate) fn len(&self) -> usize {
         self.entities.len()
+    }
+
+    /// The entity of each row.
+    pub(crate) fn entities(&self) -> &[Entity] {
+        &self.entities
+    }
+
+    /// The entity of each row, and the columns, borrowed together.
+    pub(crate) fn parts_mut(&mut self) -> (&[Entity], &mut [Box<dyn Column>]) {
+        (&self.entities, &mut self.columns)
     }
 
     /// Column `index`.

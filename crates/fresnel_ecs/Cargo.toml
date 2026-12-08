@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_ecs"
-description = "Entity component system of the Fresnel engine: generational entities, archetype tables with contiguous component columns."
+description = "Entity component system of the Fresnel engine: generational entities, archetype tables with contiguous component columns, typed queries."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,6 +22,7 @@ profiling = ["fresnel_core/profiling"]
 
 [dependencies]
 fresnel_core.workspace = true
+fresnel_jobs.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
@@ -33,4 +34,8 @@ harness = false
 
 [[bench]]
 name = "insert_remove"
+harness = false
+
+[[bench]]
+name = "query"
 harness = false

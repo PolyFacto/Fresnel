@@ -14,11 +14,13 @@
 //!   place, nothing moves. The difference with the first case is the cost of the archetype move.
 
 mod common;
+mod fresh_input;
 
 use std::hint::black_box;
 
-use common::{Position, Velocity, bench_per_count, moving, populated_world};
+use common::{Position, Velocity, moving, populated_world};
 use criterion::{Criterion, criterion_group, criterion_main};
+use fresh_input::bench_per_count;
 use fresnel_ecs::{Entity, World};
 
 /// Health given to every entity, in hit points.

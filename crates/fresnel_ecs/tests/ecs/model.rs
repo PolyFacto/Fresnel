@@ -1,6 +1,6 @@
 //! A long, seeded sequence of random operations, checked against a plain model of what the world should hold.
 
-use fresnel_ecs::{Entity, World};
+use fresnel_ecs::{Entity, Query, World};
 
 use crate::common::{Frozen, Health, Team};
 
@@ -49,14 +49,36 @@ struct Expected {
     is_frozen: bool,
 }
 
+/// What [`Model::query`] yields for each entity.
+type Everything = (
+    Entity,
+    Option<&'static Health>,
+    Option<&'static Team>,
+    Option<&'static Frozen>,
+);
+
 /// The world under test, and what each of its live entities should hold.
 struct Model {
     world: World,
     live: Vec<(Entity, Expected)>,
     despawned: Vec<Entity>,
+    /// A query over every entity, created with the world and reused throughout: its cache of archetypes is
+    /// updated as operations create them.
+    query: Query<Everything>,
 }
 
 impl Model {
+    fn new() -> Self {
+        let mut world = World::new();
+        let query = Query::new(&mut world);
+        Self {
+            world,
+            live: Vec::new(),
+            despawned: Vec::new(),
+            query,
+        }
+    }
+
     fn spawn(&mut self, random: &mut Random) {
         let (health, team) = (random.health(), random.team());
         let (entity, expected) = match random.below(3) {
@@ -138,8 +160,9 @@ impl Model {
         }
     }
 
-    fn check(&self) {
+    fn check(&mut self) {
         assert_eq!(self.world.len(), self.live.len());
+        self.check_query();
         for &(entity, expected) in &self.live {
             let actual = Expected {
                 health: self.world.get::<Health>(entity).copied(),
@@ -154,16 +177,32 @@ impl Model {
                 .all(|&entity| !self.world.is_alive(entity))
         );
     }
+
+    /// Checks that the query visits every live entity once, and yields what the model expects.
+    fn check_query(&mut self) {
+        let mut actual: Vec<_> = self
+            .query
+            .iter(&self.world)
+            .map(|(entity, health, team, frozen)| {
+                let expected = Expected {
+                    health: health.copied(),
+                    team: team.copied(),
+                    is_frozen: frozen.is_some(),
+                };
+                (entity, expected)
+            })
+            .collect();
+        actual.sort_unstable_by_key(|&(entity, _)| entity);
+        let mut expected = self.live.clone();
+        expected.sort_unstable_by_key(|&(entity, _)| entity);
+        assert_eq!(actual, expected);
+    }
 }
 
 #[test]
 fn random_operations_match_the_model() {
     let mut random = Random(SEED);
-    let mut model = Model {
-        world: World::new(),
-        live: Vec::new(),
-        despawned: Vec::new(),
-    };
+    let mut model = Model::new();
     for operation in 1..=OPERATION_COUNT {
         model.step(&mut random);
         if operation % CHECK_INTERVAL == 0 {

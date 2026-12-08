@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::archetype::{ArchetypeId, Archetypes};
 use crate::column::{Column, typed_mut};
-use crate::component::{Component, ComponentInfo, Components};
+use crate::component::{Component, ComponentInfo, Components, sort_finding_duplicate};
 
 /// A set of components an entity is spawned with: a tuple of up to 8 distinct [`Component`] types, or `()` for
 /// none.
@@ -109,12 +109,11 @@ impl BundleInfo {
             .map(|info| components.register(info))
             .collect();
         let mut sorted = ids.clone();
-        sorted.sort_unstable();
-        if let Some(pair) = sorted.windows(2).find(|pair| pair[0] == pair[1]) {
+        if let Some(duplicate) = sort_finding_duplicate(&mut sorted) {
             panic!(
                 "bundle {} holds component {} twice",
                 any::type_name::<B>(),
-                components.info(pair[0]).name()
+                components.info(duplicate).name()
             );
         }
         let archetype = archetypes.get_or_create(&sorted, components);

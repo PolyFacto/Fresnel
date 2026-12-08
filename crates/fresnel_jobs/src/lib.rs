@@ -3,7 +3,8 @@
 //! A [`JobSystem`] runs one worker thread per logical CPU. Engine systems hand it work through:
 //!
 //! - [`JobSystem::join`]: two closures in parallel (fork-join), the building block of recursive splits;
-//! - [`JobSystem::parallel_for`] and [`JobSystem::parallel_for_mut`]: a loop over a slice, in batches;
+//! - [`JobSystem::parallel_for`] and [`JobSystem::parallel_for_mut`]: a loop over a slice, in batches, and
+//!   [`JobSystem::parallel_for_split`] over anything [`Splittable`] (several slices cut together);
 //! - [`JobSystem::scope`]: any number of jobs ([`Scope::spawn`]) borrowing the caller's data;
 //! - [`JobSystem::run`]: a [`TaskGraph`] of tasks with dependencies, built once and run every frame.
 //!
@@ -44,4 +45,5 @@ mod worker;
 pub use error::Error;
 pub use graph::{TaskGraph, TaskId};
 pub use job_system::JobSystem;
+pub use parallel_for::Splittable;
 pub use scope::Scope;
