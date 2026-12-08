@@ -10,6 +10,23 @@ and are enforced by `rustfmt`, `clippy` and CI wherever possible.
 - Files are UTF-8 with LF line endings (enforced by `.gitattributes`).
 - Everything in English: identifiers, comments, rustdoc, messages.
 
+## Code quality: non-negotiable rules
+
+1. **No god objects.** A type, module or system has **one responsibility**. No "manager" that knows everything,
+   no struct accumulating unrelated fields, no function doing several jobs. When something grows several reasons
+   to change, split it. ECS systems stay small and focused; shared logic goes into plain functions.
+   Guarding lints: `clippy::too_many_lines`, `clippy::too_many_arguments`, `clippy::cognitive_complexity`, `clippy::struct_excessive_bools`.
+2. **No magic numbers.** Every meaningful literal is a **named constant** with a doc comment (unit included),
+   or a **data value** (config, RON, project settings) when designers may want to tune it.
+   Only self-evident literals are allowed inline (`0`, `1`, `2` in obvious arithmetic, `0.5` for a half).
+3. **No duplicated code.** Before writing something, search for an existing implementation and **reuse or extend it**.
+   When the same logic appears a second time, extract it into a shared function, type or crate.
+   Copy-paste is never an acceptable shortcut, including in tests (use helpers and fixtures).
+4. **No dead code.** No unused functions, types, imports, features or dependencies; **no commented-out code**
+   (git keeps history). `dead_code` and other `unused` lints are errors through `-D warnings`.
+   Code written "for later" is not merged: it comes with the task that needs it.
+   `#[allow(dead_code)]` is forbidden except with a comment referencing an issue, for a very short-lived transition.
+
 ## World conventions
 
 - **Units**: 1 world unit = 1 meter; angles in radians; time in seconds (`f32` for frame data, `f64` or integer ticks for accumulated time).

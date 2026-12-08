@@ -57,6 +57,7 @@ The repository is **public** but **proprietary** (all rights reserved, see `LICE
 ## Technical rules
 
 - **Follow [`docs/process/coding-conventions.md`](docs/process/coding-conventions.md)** for all Rust code.
+  Non-negotiable: **no god objects, no magic numbers, no duplicated code (reuse), no dead code.**
 - Stable Rust, edition 2024. Multi-crate Cargo workspace (see [`docs/architecture/overview.md`](docs/architecture/overview.md)).
 - **Dependencies**: allowlist in [`docs/decisions/0003-dependency-policy.md`](docs/decisions/0003-dependency-policy.md).
   Any new crate requires approval. ECS, job system, physics, game UI, audio mixing are **built in-house**.
