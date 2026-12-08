@@ -47,6 +47,12 @@ Exact formats will be chosen during implementation (compactness vs precision).
    color grading (LUT), vignette, film grain, chromatic aberration, distortion.
 8. Game **UI**.
 
+## Quality scaling
+
+Per [ADR 0011](../decisions/0011-hardware-targets.md): every costly stage above has a scalable path, exposed through
+presets (Low / Medium / High / Ultra) and per-effect options. Low targets GTX 1050 Ti-class GPUs and the Steam Deck
+at 60 FPS; Ultra carries the full visual ambition. Each rendering milestone includes its Low-tier implementation.
+
 ## Rendering milestones (indicative order)
 
 1. Window, wgpu, plain sprites
