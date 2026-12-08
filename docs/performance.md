@@ -200,7 +200,8 @@ VSync off. Code: `crates/fresnel_platform/examples/sprite_stress/`.
 |---|---|
 | `cargo run -p fresnel_platform --example sprite_stress --features profiling --release -- --measure` | For 10,000, 50,000 then 100,000 enemies: the 300 warm-up ticks of the stress scene, then 600 ticks of frames measured. Frames per second, frame time (mean, 99th percentile), time of a simulation tick (`app.tick`), preparation of the sprites per frame (`render.prepare`), GPU time per frame (`render.gpu_frame_ns`), draw calls; then a table of them |
 
-Measured with the camera over the whole arena (enemies a few pixels wide), at the default window size. Frames
+Measured with the camera over the whole arena (enemies a few pixels wide), at the default window size, the
+overlay hidden: shown, it adds its own CPU and GPU time to the frame. Frames
 run one tick at most (a tick every 1/60 s): at hundreds of frames per second, most frames run none, and the 99th
 percentile is a frame that ran one. Keys 1 to 5 replace the horde (1,000 to 200,000 enemies), C moves the camera
 close behind the hero, F3 shows the overlay: see [rendering.md](architecture/rendering.md#verification).

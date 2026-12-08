@@ -8,7 +8,7 @@
 //! | Key | Does |
 //! |---|---|
 //! | 1 to 5 | Replaces the horde with 1,000, 10,000, 50,000, 100,000 or 200,000 enemies (a short hitch) |
-//! | M | Measures 10,000, 50,000 then 100,000 enemies, and logs the figures (about 35 s) |
+//! | M | Measures 10,000, 50,000 then 100,000 enemies, and logs the figures (about 45 s); during a series, logs where it stands |
 //! | V | Switches VSync: off at startup, to measure how fast frames can go |
 //! | C | Switches the camera: the whole arena (where measurements are made), or close behind the hero |
 //! | F3 | Shows the profiling overlay |

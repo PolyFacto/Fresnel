@@ -307,7 +307,8 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
 - `cargo run -p fresnel_platform --example sprite_stress --features profiling --release [-- <enemies>] [--measure]`:
   the horde of the simulation's stress scene (10,000 enemies by default) drawn as sprites, VSync off. Keys 1 to 5
   replace it with 1,000 to 200,000 enemies, V switches VSync, C switches the camera between the whole arena and
-  close behind the hero, M (or `--measure`) measures 10,000, 50,000 and 100,000 enemies and logs the figures
+  close behind the hero, M (or `--measure`) measures 10,000, 50,000 and 100,000 enemies and logs the figures (M
+  again only logs where the series stands)
   ([performance.md](../performance.md#sprite-stress-demo)). The horde must move smoothly close behind the hero at
   any frame rate, and the hero's aura must clear the enemies it touches.
 - Profiling overlay: any of these demos with `--features profiling`, then F3. The panel must be sharp and readable

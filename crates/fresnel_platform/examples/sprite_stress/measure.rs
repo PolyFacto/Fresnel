@@ -59,13 +59,25 @@ pub struct Series {
 impl Resource for Series {}
 
 impl Series {
-    /// Starts the series from its first size, forgetting a series under way.
+    /// Starts the series from its first size; logs where it stands instead if one is under way.
     pub fn start(&mut self) {
+        let (Stage::Order { size } | Stage::WarmUp { size, .. } | Stage::Measure { size, .. }) =
+            self.stage
+        else {
+            info!(
+                "measuring {MEASURED_SIZES:?} enemies, {WARMUP_TICKS} warm-up ticks then {MEASURED_TICKS} ticks \
+                 each: keep the camera on the whole arena (C) and the overlay hidden (F3), which costs time too"
+            );
+            self.stage = Stage::Order { size: 0 };
+            self.figures.clear();
+            return;
+        };
         info!(
-            "measuring {MEASURED_SIZES:?} enemies, {WARMUP_TICKS} warm-up ticks then {MEASURED_TICKS} ticks each"
+            "measurement under way: {} enemies, size {} of {}",
+            MEASURED_SIZES[size],
+            size + 1,
+            MEASURED_SIZES.len()
         );
-        self.stage = Stage::Order { size: 0 };
-        self.figures.clear();
     }
 
     /// Stops the series under way, if any.
