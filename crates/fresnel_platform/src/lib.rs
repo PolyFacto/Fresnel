@@ -5,7 +5,8 @@
 //! displayed frame with the frame's real duration, and renders it through the window's
 //! [`Renderer`](fresnel_render::Renderer), until the window is closed. The app's simulation keeps its fixed
 //! timestep; its presentation reads the window through the [`WindowState`] resource, and sets VSync and the
-//! frame rate limit through the [`FramePacing`] resource.
+//! frame rate limit through the [`FramePacing`] resource. The window's keys and mouse buttons go to the game's
+//! [`Actions`](fresnel_input::Actions), if it has some ([`fresnel_input::add_actions`]).
 //!
 //! ```no_run
 //! use fresnel_app::{App, AppSettings};
@@ -67,7 +68,8 @@ use crate::runner::Runner;
 /// first frame, `run` adds the renderer's presentation systems after the game's
 /// ([`add_render_systems`](fresnel_render::add_render_systems)), and the world holds the [`WindowState`]
 /// resource, kept up to date as the window changes, and the [`FramePacing`] resource, applied after each frame
-/// that changes it. With the `profiling` feature, it also holds `LastFrameProfile`, refilled after each frame.
+/// that changes it. Keys and mouse buttons are reported to the [`Actions`](fresnel_input::Actions) resource, if
+/// the world holds it, as they go down and up; losing the focus releases them all. With the `profiling` feature, it also holds `LastFrameProfile`, refilled after each frame.
 ///
 /// Call it from the main thread, once per process: the OS event loop cannot run elsewhere, nor twice.
 ///

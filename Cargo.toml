@@ -21,6 +21,7 @@ fresnel_jobs = { path = "crates/fresnel_jobs" }
 fresnel_ecs = { path = "crates/fresnel_ecs" }
 fresnel_physics = { path = "crates/fresnel_physics" }
 fresnel_app = { path = "crates/fresnel_app" }
+fresnel_input = { path = "crates/fresnel_input" }
 fresnel_render = { path = "crates/fresnel_render" }
 
 # Math (ADR 0022), re-exported as `fresnel_core::math`: nothing else names it. `bytemuck` lets its types be uploaded
@@ -29,7 +30,7 @@ glam = { version = "0.34.3", features = ["bytemuck"] }
 # Typed slices as bytes for GPU uploads, checked at compile time by its derive (ADR 0022).
 bytemuck = { version = "1.25.2", features = ["derive"] }
 
-# Window and its events (fresnel_platform). Default features: X11 and Wayland on Linux, and raw-window-handle 0.6
+# Window and its events (fresnel_platform), keys and mouse buttons (fresnel_input). Default features: X11 and Wayland on Linux, and raw-window-handle 0.6
 # for the GPU surface.
 winit = "0.30.13"
 # GPU access behind fresnel_render (ADR 0002). Only the native backends of the target platforms (ADR 0008):

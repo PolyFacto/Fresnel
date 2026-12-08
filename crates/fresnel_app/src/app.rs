@@ -10,6 +10,7 @@ use fresnel_ecs::{Error, Schedule, World};
 use fresnel_jobs::JobSystem;
 
 use crate::input::{self, InputCommands};
+use crate::phase::{Phase, PhaseHook};
 use crate::position::track_positions;
 use crate::rng_stream::{RngStream, RngStreamName};
 use crate::simulation::Simulation;
@@ -54,21 +55,26 @@ impl AppSettings {
     }
 }
 
-/// The application skeleton: a [`World`], a **simulation** schedule run at a fixed timestep, and a
-/// **presentation** schedule run once per frame (ADR 0011, ADR 0012).
+/// The application skeleton: a [`World`], a **simulation** schedule run at a fixed timestep, an **input**
+/// schedule run before each tick of a frame, and a **presentation** schedule run once per frame (ADR 0011,
+/// ADR 0012).
 ///
 /// - The simulation holds the game state. Its systems read [`SimulationTime`], draw from seeded
 ///   [`RngStream`]s and consume [`InputCommands`]; never the wall clock, the window or raw input. It runs
 ///   alone in headless runs ([`run_ticks`](Self::run_ticks)): tests, replays, a dedicated server.
+/// - The input schedule turns what the player does (actions, the cursor) into the commands of the tick about
+///   to run: held buttons are seen by every tick, a press by one tick only, whatever the frame rate.
 /// - The presentation (rendering, audio, effects, UI) reads the game state and [`FrameTime`] to draw between
 ///   two ticks. It never changes the game state.
 ///
-/// Each [`frame`](Self::frame) runs the simulation 0, 1 or several times, as real time requires, then the
-/// presentation once: the game plays the same at 30, 60 or 240 frames per second.
+/// Each [`frame`](Self::frame) runs the input schedule and a tick 0, 1 or several times, as real time requires,
+/// then the presentation once: the game plays the same at 30, 60 or 240 frames per second.
 pub struct App {
     world: World,
     simulation: Simulation,
+    input: Schedule,
     presentation: Schedule,
+    phase_hooks: Vec<PhaseHook>,
     timestep: FixedTimestep,
     seed: u64,
 }
@@ -89,7 +95,9 @@ impl App {
         Self {
             world,
             simulation,
+            input: Schedule::new(),
             presentation: Schedule::new(),
+            phase_hooks: Vec::new(),
             timestep,
             seed: settings.seed,
         }
@@ -122,9 +130,28 @@ impl App {
         (self.simulation.schedule_mut(), &mut self.world)
     }
 
+    /// The input schedule, with the world its systems are added for.
+    ///
+    /// A [frame](Self::frame) runs it before each of its ticks, never [`run_ticks`](Self::run_ticks): its
+    /// systems read what the player does (actions, the cursor) and [`send`](InputCommands::send) the commands
+    /// of the tick about to run. A frame that runs no tick does not run it: what happened waits for the next
+    /// tick.
+    pub fn input_mut(&mut self) -> (&mut Schedule, &mut World) {
+        (&mut self.input, &mut self.world)
+    }
+
     /// The presentation's schedule, with the world its systems are added for.
     pub fn presentation_mut(&mut self) -> (&mut Schedule, &mut World) {
         (&mut self.presentation, &mut self.world)
+    }
+
+    /// Adds `hook`, run on the world each time a [frame](Self::frame) is about to run a [`Phase`]: before each
+    /// run of the input schedule, and before the presentation. Hooks run in the order added.
+    ///
+    /// For engine crates whose resources read differently in each phase, such as input actions, whose presses
+    /// count since the previous tick in the input schedule and since the previous frame in the presentation.
+    pub fn add_phase_hook(&mut self, hook: PhaseHook) {
+        self.phase_hooks.push(hook);
     }
 
     /// The number of the next tick to run, which is also the number of ticks run so far.
@@ -149,13 +176,12 @@ impl App {
     }
 
     /// Sends `command` to the simulation: the next tick sees it in [`InputCommands<C>`], and no other tick
-    /// does.
+    /// does. Systems of the input schedule send theirs through `ResMut<InputCommands<C>>` instead.
     ///
     /// # Panics
     ///
     /// If the app does not receive commands of type `C`: see [`add_input_stream`](Self::add_input_stream).
     pub fn send_input<C: Send + Sync + 'static>(&mut self, command: C) {
-        let next_tick = self.simulation.next_tick();
         self.world
             .resource_mut::<InputCommands<C>>()
             .unwrap_or_else(|| {
@@ -164,7 +190,7 @@ impl App {
                     any::type_name::<C>()
                 )
             })
-            .push(next_tick, command);
+            .send(command);
     }
 
     /// Runs `count` simulation ticks back to back, without presentation and without waiting for real time:
@@ -182,11 +208,11 @@ impl App {
         (0..count).try_for_each(|_| self.simulation.step(&mut self.world, jobs))
     }
 
-    /// Runs one frame that lasted `elapsed` in real time: the simulation ticks that fall due (see
-    /// [`FixedTimestep`]), then the presentation once, with [`FrameTime`] set.
+    /// Runs one frame that lasted `elapsed` in real time: for each simulation tick that falls due (see
+    /// [`FixedTimestep`]), the input schedule then the tick; then the presentation once, with [`FrameTime`] set.
     ///
     /// A windowed game calls it once per displayed frame; a dedicated server calls it in a loop that sleeps
-    /// until the next tick, without presentation systems.
+    /// until the next tick, without input or presentation systems.
     ///
     /// # Errors
     ///
@@ -202,13 +228,30 @@ impl App {
         if steps.dropped_ticks > 0 {
             self.report_fell_behind(steps.dropped_ticks);
         }
-        self.run_ticks(u64::from(steps.ticks), jobs)?;
+        for _ in 0..steps.ticks {
+            self.run_input(jobs)?;
+            self.simulation.step(&mut self.world, jobs)?;
+        }
         set_resource(
             &mut self.world,
             FrameTime::new(steps.interpolation, elapsed.as_secs_f32()),
         );
+        self.run_phase_hooks(Phase::Presentation);
         self.presentation.run(&mut self.world, jobs)?;
         Ok(steps)
+    }
+
+    /// Runs the input schedule, for the tick about to run.
+    fn run_input(&mut self, jobs: &JobSystem) -> Result<(), Error> {
+        profile_scope!("app.input");
+        self.run_phase_hooks(Phase::Input);
+        self.input.run(&mut self.world, jobs)
+    }
+
+    fn run_phase_hooks(&mut self, phase: Phase) {
+        for hook in &self.phase_hooks {
+            hook(&mut self.world, phase);
+        }
     }
 
     fn report_fell_behind(&self, dropped_ticks: u64) {
@@ -237,12 +280,16 @@ mod tests {
     /// Duration of a tick at [`TICK_RATE_HZ`].
     const TICK: Duration = Duration::from_millis(20);
 
-    /// What the systems of a test saw, tick by tick and frame by frame.
+    /// The command the input schedule of [`app_with_input`] sends before each tick.
+    const INPUT_COMMAND: u32 = 42;
+
+    /// What the systems and phase hooks of a test saw, tick by tick and frame by frame.
     #[derive(Default)]
     struct Seen {
         ticks: Vec<u64>,
         commands: Vec<(u64, u32)>,
         interpolations: Vec<f32>,
+        phases: Vec<Phase>,
     }
     impl Resource for Seen {}
 
@@ -287,10 +334,64 @@ mod tests {
         app
     }
 
+    /// A [`recording_app`] whose input schedule sends [`INPUT_COMMAND`] before each tick, and whose phase hook
+    /// records the phases.
+    fn app_with_input() -> App {
+        let mut app = recording_app();
+        app.add_phase_hook(|world, phase| {
+            if let Some(seen) = world.resource_mut::<Seen>() {
+                seen.phases.push(phase);
+            }
+        });
+        let (schedule, world) = app.input_mut();
+        let stage = schedule.add_stage("test.input");
+        schedule.add_system(
+            world,
+            stage,
+            "test.send",
+            |mut commands: ResMut<InputCommands<u32>>| commands.send(INPUT_COMMAND),
+        );
+        app
+    }
+
     fn seen(app: &App) -> &Seen {
         app.world()
             .resource::<Seen>()
             .expect("the app holds `Seen`")
+    }
+
+    #[test]
+    fn a_frame_runs_the_input_schedule_before_each_of_its_ticks() {
+        let (mut app, jobs) = (app_with_input(), jobs());
+        for elapsed in [TICK / 2, TICK / 2, TICK * 2] {
+            app.frame(elapsed, &jobs)
+                .expect("the app holds every resource");
+        }
+        assert_eq!(
+            seen(&app).commands,
+            [(0, INPUT_COMMAND), (1, INPUT_COMMAND), (2, INPUT_COMMAND)]
+        );
+        use Phase::{Input, Presentation};
+        assert_eq!(
+            seen(&app).phases,
+            [
+                Presentation,
+                Input,
+                Presentation,
+                Input,
+                Input,
+                Presentation
+            ]
+        );
+    }
+
+    #[test]
+    fn run_ticks_runs_neither_the_input_schedule_nor_the_phase_hooks() {
+        let (mut app, jobs) = (app_with_input(), jobs());
+        app.run_ticks(3, &jobs)
+            .expect("the app holds every resource");
+        assert!(seen(&app).commands.is_empty());
+        assert!(seen(&app).phases.is_empty());
     }
 
     #[test]
