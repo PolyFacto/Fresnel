@@ -1,0 +1,48 @@
+[package]
+name = "fresnel_jobs"
+description = "Job system of the Fresnel engine: lock-free work-stealing thread pool, scoped jobs, task graphs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# Benchmarks live in benches/ (ADR 0016).
+bench = false
+
+[features]
+# Idle zones and job counters (docs/architecture/jobs.md), through fresnel_core's profiling.
+profiling = ["fresnel_core/profiling"]
+
+[dependencies]
+fresnel_core.workspace = true
+
+# Model checking of the lock-free primitives: only compiled with `RUSTFLAGS="--cfg loom"`, never in a game.
+[target.'cfg(loom)'.dependencies]
+loom.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+# Benchmarks use criterion's harness (ADR 0016), not libtest's.
+[[bench]]
+name = "parallel_for"
+harness = false
+
+[[bench]]
+name = "join"
+harness = false
+
+[[bench]]
+name = "task_graph"
+harness = false
+
+[[example]]
+name = "jobs_demo"
+required-features = ["profiling"]
