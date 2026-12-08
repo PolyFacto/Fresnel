@@ -16,8 +16,12 @@ Consequences:
 ## Projections
 
 The camera is **orthographic** with a configurable angle: isometric (main projection), top-down, side view.
-Sprites must be rendered in Blender **at the same angle** as the game camera.
-The exact isometric angle is still open (see [open-questions.md](../open-questions.md)).
+**The camera angle is a per-project setting** (elevation, and yaw if needed), not an engine constant.
+Each game picks its own: e.g. ≈ 30° elevation (2:1 dimetric, the classic "game isometric"), ≈ 35.26° (true isometric),
+or steeper for more ground readability. Lower angles show more of characters and walls; higher angles show more ground.
+Sprites must be rendered in Blender **at the project's angle**: the render script reads it from the project settings.
+Changing the angle mid-project means re-rendering all assets (automated, but costly in time), so each game should
+settle its angle early, ideally by prototyping with greybox primitives.
 
 ## G-buffer (proposal)
 

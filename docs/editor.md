@@ -27,6 +27,11 @@ In isometric, one screen point maps to a whole line in depth. Hence:
 - **Per-layer G-buffer views**: albedo, normals, depth, roughness, metallic, emission, lighting only
 - Light, volume and collision overlays
 
+## Project settings
+
+Per-project settings include the **camera angle** (see [rendering.md](architecture/rendering.md#projections)).
+The editor lets the founder try angles live on greybox primitives before committing to one.
+
 ## Greybox primitives
 
 The editor can **generate basic primitives** (cube, cylinder, sphere, ramp, plane), drawn directly into the G-buffer,

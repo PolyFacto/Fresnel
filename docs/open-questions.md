@@ -8,7 +8,6 @@ Topics to discuss. Once settled, a topic moves to `decisions/` or to the relevan
 
 ## Technical
 
-- [ ] **Isometric angle**: true isometric (30°) or 2:1 dimetric (≈ 26.57°, most common in games)?
 - [ ] **Audio** details: streaming, adaptive music.
 
 ## Game

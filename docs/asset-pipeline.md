@@ -4,7 +4,7 @@
 
 1. **Modeling** in Blender (by the founder), with PBR materials.
 2. **Blender render script** (written by Claude):
-   - orthographic camera **at the same angle as the game camera**;
+   - orthographic camera **at the project's camera angle**, read from the project settings;
    - rendering from **N directions** (8 by default, configurable);
    - for every animation frame: **albedo, normals, depth, roughness/metallic/AO, emission**;
    - export of the anchor point (foot position on the ground) and animation metadata.
