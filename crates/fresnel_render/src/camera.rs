@@ -37,6 +37,10 @@ pub struct Camera {
     /// window's shape, the 16:9 area this gives is always fully visible: wider windows (21:9) show more on the
     /// sides, narrower ones (16:10, 4:3) more above and below.
     pub view_height: f32,
+    /// Whether the view moves by whole pixels: the world's origin then always shows on a corner of a pixel, so
+    /// that what stands still in the world keeps the same pixels as the camera moves, but slow camera motion
+    /// steps one pixel at a time. Off, the view follows the target smoothly.
+    pub is_pixel_snapped: bool,
 }
 
 impl Resource for Camera {}
@@ -48,6 +52,7 @@ impl Default for Camera {
             target: Vec3::ZERO,
             angle: CameraAngle::DIMETRIC,
             view_height: DEFAULT_VIEW_HEIGHT,
+            is_pixel_snapped: true,
         }
     }
 }
@@ -57,9 +62,8 @@ impl Camera {
     /// matrices, and the conversions between the viewport's pixels and the world. A side of zero pixels (a
     /// minimized window) counts as one.
     ///
-    /// The view moves by whole pixels: the world's origin always shows on a corner of a pixel, wherever the
-    /// target is. What stands still in the world then keeps the same pixels as the camera moves, instead of
-    /// shimmering as it falls between them.
+    /// With [`is_pixel_snapped`](Self::is_pixel_snapped), the view moves by whole pixels: the world's origin
+    /// always shows on a corner of a pixel, wherever the target is.
     #[must_use]
     pub fn view(&self, viewport: UVec2) -> CameraView {
         let viewport = viewport.max(UVec2::ONE).as_vec2();
@@ -77,7 +81,12 @@ impl Camera {
             2.0 * EYE_DISTANCE,
         );
         let view_projection = projection * view;
-        CameraView::new(snap_to_pixels(view_projection, viewport), viewport, axes)
+        let view_projection = if self.is_pixel_snapped {
+            snap_to_pixels(view_projection, viewport)
+        } else {
+            view_projection
+        };
+        CameraView::new(view_projection, viewport, axes)
     }
 
     /// Meters of the world across and up the view, for a viewport `aspect` times wider than high: the reference

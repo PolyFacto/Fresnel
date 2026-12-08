@@ -108,7 +108,7 @@ mod tests {
         Camera {
             target: Vec3::new(3.0, -2.0, 0.0),
             angle,
-            view_height: DEFAULT_VIEW_HEIGHT,
+            ..Camera::default()
         }
     }
 
@@ -139,6 +139,20 @@ mod tests {
                 let view = camera.view(viewport);
                 let offset = view.world_to_screen(camera.target) - viewport.as_vec2() / 2.0;
                 assert!(offset.abs().max_element() <= SNAP_TOLERANCE, "{offset}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_snapping_the_target_shows_exactly_at_the_center() {
+        for angle in GROUND_ANGLES.into_iter().chain([CameraAngle::SIDE]) {
+            for viewport in VIEWPORTS {
+                let camera = Camera {
+                    is_pixel_snapped: false,
+                    ..camera(angle)
+                };
+                let center = camera.view(viewport).world_to_screen(camera.target);
+                assert_pixels_near(center, viewport.as_vec2() / 2.0);
             }
         }
     }

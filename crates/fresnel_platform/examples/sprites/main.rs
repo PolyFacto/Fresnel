@@ -5,6 +5,8 @@
 //! their motion must look smooth at any frame rate. The camera drifts slowly around the arena: the pillars
 //! stand still in the world and must not shimmer. Nearer sprites cover farther ones.
 //!
+//! F1 switches the camera between moving by whole pixels and moving smoothly, and logs which.
+//!
 //! Run with `cargo run -p fresnel_platform --example sprites --features profiling --release [-- <creatures>
 //! [<max FPS>]]`: 5,000 creatures by default; a frame rate limit turns VSync off and caps the frames per second
 //! (try 30, 144, and a limit above the display's refresh rate).
@@ -29,6 +31,7 @@ use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_core::profile::FrameProfile;
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource};
+use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{FramePacing, LastFrameProfile, WindowSettings};
 use fresnel_render::{Camera, ClearColor, Color, DebugLines, Sprite, Textures};
@@ -66,6 +69,9 @@ const NANOS_PER_MILLI: f64 = 1e6;
 
 const BACKGROUND: Color = Color::new(0.02, 0.025, 0.02);
 const ARENA_BORDER: Color = Color::new(0.3, 0.3, 0.25);
+
+/// Switches the camera between moving by whole pixels and moving smoothly.
+const SWITCH_PIXEL_SNAP: ButtonAction = ButtonAction::new("demo.switch_pixel_snap");
 
 /// Randomness of where the creatures start, of their kinds and of their turns.
 struct WanderRng;
@@ -125,6 +131,23 @@ fn drift_camera(time: Res<FrameTime>, mut clock: ResMut<DemoClock>, mut camera: 
     clock.secs += time.frame_secs();
     let (sin, cos) = (clock.secs / CAMERA_DRIFT_PERIOD_SECS * TAU).sin_cos();
     camera.target = Vec3::new(cos, sin, 0.0) * CAMERA_DRIFT_RADIUS_M;
+}
+
+/// Switches the camera between whole pixels and smooth motion when asked.
+fn switch_pixel_snap(actions: Res<Actions>, mut camera: ResMut<Camera>) {
+    if actions.just_pressed(SWITCH_PIXEL_SNAP) {
+        camera.is_pixel_snapped = !camera.is_pixel_snapped;
+        log_camera_motion(&camera);
+    }
+}
+
+fn log_camera_motion(camera: &Camera) {
+    let motion = if camera.is_pixel_snapped {
+        "whole pixels"
+    } else {
+        "smooth"
+    };
+    info!("camera motion: {motion} (F1 switches)");
 }
 
 /// Logs the frames per second, and the sprites, draw calls, CPU zones and GPU passes of the previous frame,
@@ -256,6 +279,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let jobs = JobSystem::new()?;
     let mut app = App::new(AppSettings::new(SEED));
     app.add_rng_stream::<WanderRng>();
+    let mut bindings = Bindings::new();
+    bindings.bind_button(SWITCH_PIXEL_SNAP, ButtonInput::Key(KeyCode::F1));
+    fresnel_input::add_actions(&mut app, bindings);
+    let camera = Camera::default();
+    app.world_mut().insert_resource(camera);
     populate(&mut app, count)?;
     app.world_mut().insert_resource(ClearColor(BACKGROUND));
     app.world_mut().insert_resource(arena_border());
@@ -267,10 +295,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     schedule.add_system(world, stage, "demo.move", move_creatures);
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage("demo.presentation");
+    schedule.add_system(world, stage, "demo.switch_pixel_snap", switch_pixel_snap);
     schedule.add_system(world, stage, "demo.drift_camera", drift_camera);
     schedule.add_system(world, stage, "demo.report", report);
 
     info!("{count} creatures, {}", pacing(max_frame_rate));
+    log_camera_motion(&camera);
     let settings = WindowSettings {
         pacing: pacing(max_frame_rate),
         ..WindowSettings::new("Fresnel sprite demo")
