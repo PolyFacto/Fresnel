@@ -171,6 +171,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fresnel_ecs"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "fresnel_core",
+]
+
+[[package]]
 name = "fresnel_jobs"
 version = "0.1.0"
 dependencies = [
