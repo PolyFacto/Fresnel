@@ -17,6 +17,10 @@ workspace = true
 # libtest bench harness, which rejects criterion's options such as `--save-baseline`.
 bench = false
 
+[dependencies]
+# Re-exported as `fresnel_core::math` (ADR 0022).
+glam.workspace = true
+
 [features]
 # CPU timing zones and per-frame counters (docs/architecture/profiling.md). Without it, the profiling macros
 # expand to nothing.

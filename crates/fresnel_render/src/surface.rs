@@ -4,11 +4,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fresnel_core::log::Level;
+use fresnel_core::math::UVec2;
 use fresnel_core::{debug, info, log_every, warn};
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 use wgpu::{
     CompositeAlphaMode, CurrentSurfaceTexture, Device, Instance, PresentMode, Surface,
-    SurfaceColorSpace, SurfaceConfiguration, SurfaceTexture, TextureUsages,
+    SurfaceColorSpace, SurfaceConfiguration, SurfaceTexture, TextureFormat, TextureUsages,
 };
 
 use crate::error::Error;
@@ -99,6 +100,16 @@ impl WindowSurface {
         };
         window_surface.configure(&gpu.device);
         Ok(window_surface)
+    }
+
+    /// The format of the surface's images: what pipelines drawing into them render to.
+    pub(crate) fn format(&self) -> TextureFormat {
+        self.config.format
+    }
+
+    /// Width and height of the surface's images, in physical pixels.
+    pub(crate) fn size(&self) -> UVec2 {
+        UVec2::new(self.config.width, self.config.height)
     }
 
     /// Follows the window to `width`×`height` pixels; nothing changes if it already has that size.

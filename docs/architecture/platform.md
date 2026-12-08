@@ -40,7 +40,7 @@ closed after it).
 
 | Resource | Gives |
 |---|---|
-| `WindowState` | `width()`, `height()`: drawable size in physical pixels; `scale_factor()`: physical pixels per logical pixel (1.5 at 150 %); `mode()`; `is_visible()`: `false` while minimized or occluded |
+| `WindowState` | `width()`, `height()`: drawable size in physical pixels; `scale_factor()`: physical pixels per logical pixel (1.5 at 150 %); `mode()`; `is_visible()`: `false` while minimized or occluded; `cursor_position()`: the cursor in physical pixels from the top-left corner, y down, or `None` outside the window (convert it to the world with the camera, [rendering.md](rendering.md#camera)) |
 
 ### What the presentation changes
 
@@ -59,6 +59,7 @@ The world holds both before the first frame. Simulation systems never read it
 | Move to a monitor of another scale factor | `WindowState` takes the new scale factor (and the new size the OS gives) |
 | Alt+Enter (either Enter key) | Toggles windowed and borderless fullscreen on the monitor the window is on; key repeat ignored |
 | Minimize, occlusion | `is_visible()` turns `false`; frames keep running at a 60 Hz pace |
+| Cursor moves over the window, or leaves it | `cursor_position()` follows |
 | Close | The loop stops after the current frame; `run` returns |
 
 Pausing the game when the window is minimized or loses focus is the game's decision: in a multiplayer game,
@@ -87,7 +88,7 @@ and the job system.
   lasts zero. Long stalls (a window grabbed or maximized on Windows, a debugger break, a slow load) reach the app as one long frame, which
   its spiral-of-death clamp turns into at most 8 ticks.
 - **Window state**: the runner keeps its own copy, changes it on each event and replaces the resource then.
-  Window events are rare: nothing is written per frame.
+  Window events are rare, or small (a cursor move, a few bytes): nothing is written per frame otherwise.
 - **Errors**: a failed frame stops the loop; `run` returns the error after the window is gone.
 
 ## Profiling
@@ -104,7 +105,7 @@ stay bounded. The profiling overlay ([issue #39](https://github.com/PolyFacto/Fr
 ## Verification
 
 - Unit tests: frame durations (first frame, measured laps, a clock going backwards), visibility (minimized,
-  zero height, occluded, restored), the Alt+Enter shortcut (either Enter key, without Alt, release, repeat,
+  zero height, occluded, restored), the cursor position (unknown until it moves, gone when it leaves), the Alt+Enter shortcut (either Enter key, without Alt, release, repeat,
   other keys), mode toggling, the frame limiter's deadlines (no limit, first frame, steady rate without drift, slow
   frame without burst, limit removed).
 - Opening a real window is not tested in CI: Linux runners have no display, and the event loop must own the
@@ -114,6 +115,8 @@ stay bounded. The profiling overlay ([issue #39](https://github.com/PolyFacto/Fr
   60 per second whatever the frame rate, including while the window is minimized. Every 5 seconds it switches to
   the next pacing (VSync on; off without limit; off at most 144 FPS; on at most 30 FPS): the frame rate logged
   must follow. `FRESNEL_GPU_BACKEND=vulkan` or `dx12` picks the graphics API.
+- Camera demo (`--example camera`, [rendering.md](rendering.md#verification)): the cursor position, converted to
+  the world, must land exactly under the cursor at every window size.
 
 ## Limits
 
@@ -125,4 +128,5 @@ stay bounded. The profiling overlay ([issue #39](https://github.com/PolyFacto/Fr
   would avoid it; not worth it until a game suffers from it.
 - No exclusive fullscreen; Alt+Enter cannot be rebound; no way yet for the game to switch modes from a settings
   menu (with the first settings menu).
-- Keyboard, mouse and gamepad input for the game: [input.md](input.md) (M2).
+- Keyboard, mouse buttons and gamepad input for the game: [input.md](input.md) (M2). The cursor position is
+  the window's, for aiming and pointing; actions are built on top of it.

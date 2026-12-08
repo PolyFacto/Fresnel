@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_render"
-description = "Rendering layer of the Fresnel engine, on top of wgpu: GPU selection, the window's surface and its frames."
+description = "Rendering layer of the Fresnel engine, on top of wgpu: GPU selection, the window's surface and its frames, the orthographic camera."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,11 +14,12 @@ workspace = true
 
 # Presentation side: the simulation crates never depend on it (docs/architecture/overview.md).
 [dependencies]
+bytemuck.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 wgpu.workspace = true
 
 [features]
-# Frame acquisition, submission and presentation zones (docs/architecture/rendering.md), through fresnel_core's
-# profiling.
+# Frame acquisition, submission and presentation zones, skipped frames and debug line counters
+# (docs/architecture/rendering.md), through fresnel_core's profiling.
 profiling = ["fresnel_core/profiling"]

@@ -29,6 +29,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0022](0022-math-gpu-uploads-async-helper.md) | Math through `glam` (re-exported by `fresnel_core`), GPU uploads through `bytemuck`, in-house `block_on` for wgpu futures | Accepted |
 | [0023](0023-window-and-windowed-runner.md) | Window and windowed runner: `winit` 0.30, borderless fullscreen toggled by Alt+Enter, frames keep running while hidden | Accepted |
 | [0024](0024-gpu-device-surface-and-frame-pacing.md) | GPU device and surface: Vulkan first and DX12 with FXC as fallback, renderer owned by the windowed runner, frame limiter before the frame | Accepted |
+| [0025](0025-wgsl-shaders.md) | Shaders in WGSL, embedded in the binary and validated in CI | Accepted |
 
 ## Template
 

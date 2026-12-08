@@ -11,20 +11,26 @@ use wgpu::{
 };
 
 use crate::adapter::{backends_from_env, choose_adapter, create_instance};
+use crate::camera::Camera;
 use crate::clear_color::ClearColor;
+use crate::debug_lines::DebugLines;
 use crate::error::Error;
 use crate::gpu::Gpu;
+use crate::line_pass::LinePass;
 use crate::surface::{WindowSurface, WindowTarget, create_surface};
+use crate::view_uniform::ViewUniform;
 
 /// Draws the game into a window, through the GPU it chose for it.
 ///
 /// The windowed runner of `fresnel_platform` creates it with the window, keeps it the window's size, and calls
 /// [`render`](Self::render) after the presentation of each visible frame. Games do not call it: they describe
-/// what to draw through resources ([`ClearColor`]).
+/// what to draw through resources ([`ClearColor`], [`Camera`], [`DebugLines`]).
 pub struct Renderer {
     instance: Instance,
     gpu: Gpu,
     surface: WindowSurface,
+    view: ViewUniform,
+    lines: LinePass,
 }
 
 impl Renderer {
@@ -50,10 +56,14 @@ impl Renderer {
         let surface = create_surface(&instance, &window)?;
         let gpu = Gpu::open(choose_adapter(&instance, backends, &surface)?)?;
         let surface = WindowSurface::new(window, surface, &gpu, (width, height), is_vsync_enabled)?;
+        let view = ViewUniform::new(&gpu.device);
+        let lines = LinePass::new(&gpu.device, surface.format(), &view);
         Ok(Self {
             instance,
             gpu,
             surface,
+            view,
+            lines,
         })
     }
 
@@ -69,7 +79,8 @@ impl Renderer {
         self.surface.set_vsync(&self.gpu.device, is_vsync_enabled);
     }
 
-    /// Draws a frame of `world` and presents it. With VSync on, waits for the display when frames come faster
+    /// Draws a frame of `world` and presents it: clears it to [`ClearColor`], then draws [`DebugLines`] through
+    /// the [`Camera`] (each one's default when the world lacks it). With VSync on, waits for the display when frames come faster
     /// than it shows them.
     ///
     /// The frame is skipped, without error, when there is nothing to draw into: the window has no area, the
@@ -90,6 +101,7 @@ impl Renderer {
             return Ok(());
         };
         let clear_color = world.resource::<ClearColor>().copied().unwrap_or_default();
+        self.prepare(world);
         self.submit(&frame, clear_color);
         {
             profile_scope!("render.present");
@@ -97,6 +109,18 @@ impl Renderer {
         }
         self.surface.after_present(&self.gpu.device);
         Ok(())
+    }
+
+    /// Copies what the frame draws from `world` to the GPU: the camera, the debug lines.
+    fn prepare(&mut self, world: &World) {
+        let camera = world.resource::<Camera>().copied().unwrap_or_default();
+        let view = camera.view(self.surface.size());
+        self.view.write(&self.gpu.queue, view.view_projection());
+        let vertices = world
+            .resource::<DebugLines>()
+            .map_or(&[][..], DebugLines::vertices);
+        self.lines
+            .prepare(&self.gpu.device, &self.gpu.queue, vertices);
     }
 
     /// Records the frame's GPU work into `frame` and submits it.
@@ -109,19 +133,21 @@ impl Renderer {
             .create_command_encoder(&CommandEncoderDescriptor {
                 label: Some("render.frame"),
             });
-        encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("render.clear"),
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("render.frame"),
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: &view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: Operations {
-                    load: LoadOp::Clear(clear_color.to_wgpu()),
+                    load: LoadOp::Clear(clear_color.0.to_wgpu()),
                     store: StoreOp::Store,
                 },
             })],
             ..RenderPassDescriptor::default()
         });
+        self.lines.draw(&mut pass, &self.view);
+        drop(pass);
         self.gpu.queue.submit([encoder.finish()]);
     }
 }

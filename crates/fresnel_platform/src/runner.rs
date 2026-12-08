@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fresnel_app::App;
+use fresnel_core::math::Vec2;
 #[cfg(feature = "profiling")]
 use fresnel_core::profile::{FrameProfile, collect_frame};
 use fresnel_core::{debug, info, profile_count, profile_scope};
@@ -168,6 +169,14 @@ impl<'a> Runner<'a> {
                 debug!("window occluded: {is_occluded}");
                 self.update_state(|state| state.set_occluded(is_occluded));
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                // Sub-pixel precision is all a cursor needs: `f32` keeps it on any screen.
+                let position = Vec2::new(position.x as f32, position.y as f32);
+                self.update_state(|state| state.set_cursor_position(Some(position)));
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.update_state(|state| state.set_cursor_position(None));
+            }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.is_alt_held = modifiers.state().alt_key();
             }
@@ -198,8 +207,8 @@ impl<'a> Runner<'a> {
     }
 
     /// Applies `change` to the window's state, gives the new state to the presentation, and keeps the renderer
-    /// the window's size. Window changes are rare (a resize, a toggle): replacing the resource then costs
-    /// nothing per frame.
+    /// the window's size. Window changes are rare (a resize, a toggle) or small (a cursor move): replacing the
+    /// resource, a few bytes, costs nothing worth counting.
     fn update_state(&mut self, change: impl FnOnce(&mut WindowState)) {
         let Some(open) = &mut self.window else {
             return;

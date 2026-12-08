@@ -1,0 +1,88 @@
+//! The orthographic camera: what part of the world the window shows, and from which angle.
+
+mod angle;
+mod view;
+
+use fresnel_core::math::camera::rh::proj::directx::orthographic;
+use fresnel_core::math::camera::rh::view::look_to_mat4;
+use fresnel_core::math::{UVec2, Vec2, Vec3};
+use fresnel_ecs::Resource;
+
+pub use angle::CameraAngle;
+pub use view::CameraView;
+
+/// Width over height of the area a game is designed for, which is always fully visible (see
+/// [`Camera::view_height`]).
+const REFERENCE_ASPECT: f32 = 16.0 / 9.0;
+
+/// Distance from the target back to the camera's eye, in meters: what lies up to this far in front of or behind
+/// the target, along the view, is drawn.
+const EYE_DISTANCE: f32 = 1000.0;
+
+/// Height of the view in meters when nothing sets it: about ten character heights.
+const DEFAULT_VIEW_HEIGHT: f32 = 20.0;
+
+/// The orthographic camera the window shows the world through, a resource the presentation may change.
+///
+/// Without the resource in the world, the renderer uses [`Camera::default`]. Editor viewports can make their own
+/// cameras: [`view`](Self::view) depends on nothing else.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    /// The point of the world at the center of the window, in meters.
+    pub target: Vec3,
+    /// The angle the world is seen from: the project's.
+    pub angle: CameraAngle,
+    /// The zoom: meters of the world the window's height shows, measured across the view (not along the ground),
+    /// for a 16:9 window; smaller zooms in. The same amount of world shows at every resolution, and whatever the
+    /// window's shape, the 16:9 area this gives is always fully visible: wider windows (21:9) show more on the
+    /// sides, narrower ones (16:10, 4:3) more above and below.
+    pub view_height: f32,
+}
+
+impl Resource for Camera {}
+
+impl Default for Camera {
+    /// Looking at the origin, 2:1 dimetric, about ten character heights high.
+    fn default() -> Self {
+        Self {
+            target: Vec3::ZERO,
+            angle: CameraAngle::DIMETRIC,
+            view_height: DEFAULT_VIEW_HEIGHT,
+        }
+    }
+}
+
+impl Camera {
+    /// The camera as seen through a viewport (a window, an editor panel) of `viewport` physical pixels: its
+    /// matrices, and the conversions between the viewport's pixels and the world. A side of zero pixels (a
+    /// minimized window) counts as one.
+    #[must_use]
+    pub fn view(&self, viewport: UVec2) -> CameraView {
+        let viewport = viewport.max(UVec2::ONE).as_vec2();
+        let half_size = self.visible_size(viewport.x / viewport.y) / 2.0;
+        let axes = self.angle.axes();
+        let eye = self.target - axes.forward * EYE_DISTANCE;
+        let view = look_to_mat4(eye, axes.forward, axes.up);
+        // wgpu's clip space is DirectX's: depth from 0 to 1, y up.
+        let projection = orthographic(
+            -half_size.x,
+            half_size.x,
+            -half_size.y,
+            half_size.y,
+            0.0,
+            2.0 * EYE_DISTANCE,
+        );
+        CameraView::new(projection * view, viewport)
+    }
+
+    /// Meters of the world across and up the view, for a viewport `aspect` times wider than high: the reference
+    /// area fits in it.
+    fn visible_size(&self, aspect: f32) -> Vec2 {
+        if aspect >= REFERENCE_ASPECT {
+            Vec2::new(self.view_height * aspect, self.view_height)
+        } else {
+            let width = self.view_height * REFERENCE_ASPECT;
+            Vec2::new(width, width / aspect)
+        }
+    }
+}
