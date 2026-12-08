@@ -53,7 +53,7 @@ The call site first compares the level with an atomic holding the most verbose l
 relaxed load). Only records passing it take the read lock of the per-module filter.
 
 Measured with `cargo bench -p fresnel_core --bench filtered_log` (release, Windows desktop, December 2026):
-a runtime-filtered `info!` costs the same as an empty loop iteration (≈ 0.4 ns); a `debug!` in release costs nothing.
+a runtime-filtered `info!` and a `debug!` in release both cost the same as an empty iteration (≈ 0.2 ns): nothing.
 
 ## Outputs
 

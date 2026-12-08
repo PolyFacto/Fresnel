@@ -58,14 +58,14 @@ Development builds of games enable it; CI builds and tests the workspace both wi
 ## Cost
 
 Measured with `cargo bench -p fresnel_core --bench profile_zone [--features profiling]` (release, Windows desktop,
-December 2026), with a collection every 1,000 calls:
+December 2026). Each case is one frame of 1,000 calls followed by a collection; cost per call in parentheses:
 
 | Case | Profiling enabled | Profiling disabled |
 |---|---|---|
-| Empty loop (baseline) | 0.5 ns | 0.4 ns |
-| `profile_scope!` | 29 ns | 0.4 ns (baseline) |
-| `profile_scope!` with a nested zone | 86 ns | 0.4 ns (baseline) |
-| `profile_count!` | 4 ns | 0.2 ns (baseline) |
+| Empty loop (baseline) | 0.5 µs (0.5 ns) | 0.4 µs (0.4 ns) |
+| `profile_scope!` | 30 µs (30 ns) | 0.4 µs (baseline) |
+| `profile_scope!` with a nested zone | 88 µs (88 ns) | 0.4 µs (baseline) |
+| `profile_count!` | 4 µs (4 ns) | 0.4 µs (baseline) |
 
 A frame with a thousand zones spends about 30 µs on profiling: zones belong at the level of systems and jobs,
 not of individual entities. The per-thread mutex is the next cost to remove if measurements call for it.

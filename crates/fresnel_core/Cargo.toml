@@ -12,14 +12,22 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+# Benchmarks live in benches/ (ADR 0016); without this, `cargo bench` also runs the library's unit tests under the
+# libtest bench harness, which rejects criterion's options such as `--save-baseline`.
+bench = false
+
 [features]
 # CPU timing zones and per-frame counters (docs/architecture/profiling.md). Without it, the profiling macros
 # expand to nothing.
 profiling = []
 
+[dev-dependencies]
+criterion.workspace = true
+
+# Benchmarks use criterion's harness (ADR 0016), not libtest's.
 [[bench]]
 name = "filtered_log"
-# In-house measurement loop until the benchmark tooling is chosen (docs/open-questions.md).
 harness = false
 
 [[bench]]
