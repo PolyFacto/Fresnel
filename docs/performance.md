@@ -38,6 +38,9 @@ The per-system times are the profiling zones of the systems: wall time on the wo
 including its own parallel loop. Systems run at the same time, so their shares of the tick add up to more than
 100 % on several workers. The demo runs with profiling, the benchmark without: they agree within a few percent.
 
+**Noise**: two runs of the same code on the M1 machine differ by up to 4 % (criterion even calls some of these
+differences significant). A change smaller than that is not a result; repeat the comparison before claiming it.
+
 A new baseline is recorded below at the end of each milestone, and whenever a change moves these figures on
 purpose.
 
