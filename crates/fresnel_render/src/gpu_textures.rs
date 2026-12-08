@@ -48,12 +48,7 @@ impl GpuTextures {
                 },
             ],
         });
-        let sampler = device.create_sampler(&SamplerDescriptor {
-            label: Some("render.texture"),
-            mag_filter: FilterMode::Linear,
-            min_filter: FilterMode::Linear,
-            ..SamplerDescriptor::default()
-        });
+        let sampler = create_sampler(device, FilterMode::Linear);
         Self {
             layout,
             sampler,
@@ -69,7 +64,13 @@ impl GpuTextures {
     /// Copies the textures added to `textures` since the previous call to the GPU.
     pub(crate) fn update(&mut self, device: &Device, queue: &Queue, textures: &Textures) {
         for texture in textures.added_since(self.bind_groups.len()) {
-            let bind_group = self.upload(device, queue, texture);
+            debug!(
+                "texture {} copied to the GPU: {}×{} px",
+                self.bind_groups.len(),
+                texture.width(),
+                texture.height()
+            );
+            let bind_group = upload_texture(device, queue, &self.layout, &self.sampler, texture);
             self.bind_groups.push(bind_group);
         }
     }
@@ -79,49 +80,61 @@ impl GpuTextures {
     pub(crate) fn bind_group(&self, id: TextureId) -> Option<&BindGroup> {
         self.bind_groups.get(id.index() as usize)
     }
+}
 
-    /// Copies `texture` to the GPU; returns its bind group.
-    fn upload(&self, device: &Device, queue: &Queue, texture: &Texture) -> BindGroup {
-        debug!(
-            "texture {} copied to the GPU: {}×{} px",
-            self.bind_groups.len(),
-            texture.width(),
-            texture.height()
-        );
-        let gpu_texture = device.create_texture_with_data(
-            queue,
-            &TextureDescriptor {
-                label: Some("render.texture"),
-                size: Extent3d {
-                    width: texture.width(),
-                    height: texture.height(),
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: FORMAT,
-                usage: TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            },
-            TextureDataOrder::LayerMajor,
-            texture.bytes(),
-        );
-        let view = gpu_texture.create_view(&TextureViewDescriptor::default());
-        device.create_bind_group(&BindGroupDescriptor {
+/// A sampler that stretches the edges beyond the texture, and fills the gaps between pixels with `filter`:
+/// [`FilterMode::Linear`] blends the four nearest pixels, [`FilterMode::Nearest`] takes the nearest one.
+pub(crate) fn create_sampler(device: &Device, filter: FilterMode) -> Sampler {
+    device.create_sampler(&SamplerDescriptor {
+        label: Some("render.texture"),
+        mag_filter: filter,
+        min_filter: filter,
+        ..SamplerDescriptor::default()
+    })
+}
+
+/// Copies `texture` to the GPU; returns the bind group that gives it, sampled by `sampler`, to pipelines
+/// declaring `layout` (a [`GpuTextures::layout`]).
+pub(crate) fn upload_texture(
+    device: &Device,
+    queue: &Queue,
+    layout: &BindGroupLayout,
+    sampler: &Sampler,
+    texture: &Texture,
+) -> BindGroup {
+    let gpu_texture = device.create_texture_with_data(
+        queue,
+        &TextureDescriptor {
             label: Some("render.texture"),
-            layout: &self.layout,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::TextureView(&view),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        })
-    }
+            size: Extent3d {
+                width: texture.width(),
+                height: texture.height(),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: FORMAT,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        },
+        TextureDataOrder::LayerMajor,
+        texture.bytes(),
+    );
+    let view = gpu_texture.create_view(&TextureViewDescriptor::default());
+    device.create_bind_group(&BindGroupDescriptor {
+        label: Some("render.texture"),
+        layout,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(&view),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::Sampler(sampler),
+            },
+        ],
+    })
 }

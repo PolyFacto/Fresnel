@@ -3,7 +3,8 @@
 > Living document. CPU zones and counters implemented in `fresnel_core::profile`
 > ([issue #6](https://github.com/PolyFacto/Fresnel/issues/6)), following [ADR 0015](../decisions/0015-profiling-and-metrics.md);
 > GPU timings per render pass ([issue #38](https://github.com/PolyFacto/Fresnel/issues/38),
-> [ADR 0029](../decisions/0029-gpu-pass-timings.md)).
+> [ADR 0029](../decisions/0029-gpu-pass-timings.md)); in-game overlay
+> ([issue #39](https://github.com/PolyFacto/Fresnel/issues/39), [ADR 0031](../decisions/0031-profiling-overlay.md)).
 
 ## Goals
 
@@ -86,6 +87,33 @@ support timestamp queries ([ADR 0029](../decisions/0029-gpu-pass-timings.md)).
 Code that reports GPU work of its own calls `profile::record_gpu_zones(&zones)` once per frame: it replaces what was
 reported since the previous collection.
 
+## Overlay
+
+In profiled builds, **F3** shows or hides a panel over the window's top-left corner, in every windowed game and
+demo, with no code of the game's ([ADR 0031](../decisions/0031-profiling-overlay.md)).
+
+| Part | Shows |
+|---|---|
+| Table | Current, average and worst over the last 240 frames, in milliseconds: **Frame** (real time between frames, with the frames per second), **CPU** (green), **GPU** (orange; "unavailable" without GPU timings) |
+| Graph | The last 240 frames, the newest on the right: a green bar per frame for the CPU, an orange mark for the GPU. Its top (on its right) is the smallest of 1, 2, 5, 10, 20, 50… ms above every time shown; a line marks 16.7 ms (60 FPS) when it fits |
+| CPU zones | The 8 costliest zones of every thread, by name, in milliseconds per frame; a zone's time includes its children's |
+| GPU passes | Each render pass, in milliseconds per frame |
+| Counters | Every counter, per frame (18 at most, then how many more) |
+| Overlay | Its own cost: its CPU zones and its GPU pass |
+
+- **CPU time** is the main thread's work: its outermost zones, without those that wait for the display
+  (`render.acquire`, which holds the VSync wait) and for the frame limiter (`platform.frame_limit`). With VSync on,
+  the frame time is the display's refresh whatever the work: the CPU time says how much of it the engine used.
+  Work on the job system's workers is in it when the main thread waits for it (`app.frame`).
+- **Refresh**: the graph follows every frame; the text shows averages over the frames since its previous refresh,
+  twice per second, so it can be read.
+- **Cost**: hidden, nothing; shown, its zone `render.overlay` (about 0.05 ms in the sprite demo) and its GPU pass
+  `render.overlay` (about 0.01 ms). It starts from no measurement each time it is shown: the graph fills in 4 s.
+- **Size**: text in the engine's 5×7 bitmap font, sharp at every resolution: one window pixel per font pixel below
+  800 pixels of height, two from 800 (Steam Deck), three at 1440, five at 4K. The panel is translucent.
+- **Limits**: ASCII only (other characters show as `?`); zone names longer than 23 characters are cut; zones of
+  every thread are summed by name, so `jobs.busy` adds up the time of every worker.
+
 ## Cost
 
 Measured with `cargo bench -p fresnel_core --bench profile_zone [--features profiling]` (release, Windows desktop,
@@ -106,8 +134,9 @@ not of individual entities. The per-thread mutex is the next cost to remove if m
 `cargo run -p fresnel_core --example profiling_demo --features profiling` simulates three frames on the main thread
 and two workers, then prints each frame's zone tree with durations and its counters.
 
-`cargo run -p fresnel_platform --example sprites --features profiling --release` logs, every 2 s, the outermost CPU
-zones of the main thread next to the GPU passes:
+`cargo run -p fresnel_platform --example sprites --features profiling --release` shows the overlay on F3 (so does
+every windowed demo built with `--features profiling`), and logs, every 2 s, the outermost CPU zones of the main
+thread next to the GPU passes:
 
 ```
 360 FPS, 5016 sprites, 16 draw calls
@@ -117,7 +146,8 @@ zones of the main thread next to the GPU passes:
 
 ## Not covered yet
 
-- Overlay (M2), editor profiler panel (M6), capture to file.
+- Editor profiler panel (M6), capture to file.
+- Overlay panels per area, selectable (ADR 0015); a timeline view.
 - External timeline profiler (Tracy): not for now ([ADR 0020](../decisions/0020-no-external-timeline-profiler-for-now.md));
   timelines are drawn from the frame profile, as text where Claude reads them.
 

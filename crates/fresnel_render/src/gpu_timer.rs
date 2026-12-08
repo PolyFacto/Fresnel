@@ -18,6 +18,9 @@ use wgpu::{
     RenderPassTimestampWrites,
 };
 
+/// The counter of the GPU time of the latest measured frame, in nanoseconds.
+pub(crate) const GPU_FRAME_COUNTER: &str = "render.gpu_frame_ns";
+
 /// Passes of a frame that can be timed; later passes of the frame are not.
 const MAX_TIMED_PASSES: usize = 16;
 /// Timestamps of a pass: its start and its end.
@@ -146,7 +149,7 @@ impl Timestamps {
         }
         if !self.latest.is_empty() {
             record_gpu_zones(&self.latest);
-            profile_set!("render.gpu_frame_ns", self.latest_frame_nanos);
+            profile_set!(GPU_FRAME_COUNTER, self.latest_frame_nanos);
         }
     }
 

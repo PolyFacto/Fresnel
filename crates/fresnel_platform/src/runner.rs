@@ -4,6 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fresnel_app::App;
+#[cfg(feature = "profiling")]
+use fresnel_app::FrameTime;
 use fresnel_core::math::Vec2;
 #[cfg(feature = "profiling")]
 use fresnel_core::profile::collect_frame;
@@ -27,6 +29,8 @@ use crate::gamepads::Gamepads;
 use crate::pacing::{FrameLimiter, FramePacing};
 use crate::settings::WindowSettings;
 use crate::shortcut::is_fullscreen_toggle;
+#[cfg(feature = "profiling")]
+use crate::shortcut::is_profiling_overlay_toggle;
 use crate::state::WindowState;
 
 /// Time between two frames while the window is hidden, in which case nothing is drawn and nothing waits for
@@ -160,11 +164,25 @@ impl<'a> Runner<'a> {
         }
     }
 
-    /// Collects the frame's profile into [`LastFrameProfile`], which also keeps the profiler's buffers bounded.
+    /// Collects the frame's profile into [`LastFrameProfile`], which also keeps the profiler's buffers bounded,
+    /// and gives it to the profiling overlay.
     fn collect_profile(&mut self) {
         #[cfg(feature = "profiling")]
-        if let Some(last) = self.app.world_mut().resource_mut::<LastFrameProfile>() {
+        {
+            let world = self.app.world_mut();
+            let frame_secs = world
+                .resource::<FrameTime>()
+                .map_or(0.0, FrameTime::frame_secs);
+            let Some(last) = world.resource_mut::<LastFrameProfile>() else {
+                return;
+            };
             collect_frame(last.profile_mut());
+            if let Some(open) = &mut self.window {
+                open.renderer.record_frame_profile(
+                    last.profile(),
+                    Duration::try_from_secs_f32(frame_secs).unwrap_or_default(),
+                );
+            }
         }
     }
 
@@ -208,6 +226,21 @@ impl<'a> Runner<'a> {
                 ..
             } if is_fullscreen_toggle(physical_key, state, repeat, self.is_alt_held) => {
                 self.toggle_mode();
+            }
+            #[cfg(feature = "profiling")]
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key,
+                        state,
+                        repeat,
+                        ..
+                    },
+                ..
+            } if is_profiling_overlay_toggle(physical_key, state, repeat) => {
+                if let Some(open) = &mut self.window {
+                    open.renderer.toggle_profiling_overlay();
+                }
             }
             WindowEvent::KeyboardInput {
                 event:

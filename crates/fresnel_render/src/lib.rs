@@ -39,7 +39,9 @@
 //!   sprites (`render.sprites`), draw calls (`render.draw_calls`) and debug line segments
 //!   (`render.debug_lines`) drawn, through `fresnel_core`'s profiling. Times each render pass on the GPU
 //!   (GPU zones, measured a few frames late) and sets the GPU time of the frame (`render.gpu_frame_ns`), when
-//!   the GPU supports timestamp queries.
+//!   the GPU supports timestamp queries. Draws the profiling overlay over the frame while it shows
+//!   (`Renderer::toggle_profiling_overlay`, fed by `Renderer::record_frame_profile`): the frame's times and
+//!   their graph, the costliest zones, the GPU passes and the counters, in an embedded bitmap font.
 //!
 //! Design notes: `docs/architecture/rendering.md`.
 
@@ -64,6 +66,12 @@ mod gpu_timer;
 mod line_pass;
 mod present;
 mod presentation;
+// The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.
+#[cfg(feature = "profiling")]
+mod profiling_overlay;
+#[cfg(not(feature = "profiling"))]
+#[path = "profiling_overlay_disabled.rs"]
+mod profiling_overlay;
 mod renderer;
 mod sprite;
 mod sprite_list;
