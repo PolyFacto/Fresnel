@@ -14,6 +14,9 @@
 //! per module at runtime. In release builds, `debug!` and `trace!` are compiled out ([`STATIC_MAX_LEVEL`]).
 //! A call filtered out at runtime costs one atomic load and a comparison.
 //!
+//! Once [`init`] has run, panics are written to the outputs too, so that a log file holds the crash it ends
+//! with.
+//!
 //! Design notes: `docs/architecture/logging.md`.
 
 mod config;
@@ -24,6 +27,7 @@ mod format;
 mod level;
 mod macros;
 mod output;
+mod panic_hook;
 mod rate_limit;
 mod record;
 mod timestamp;

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use super::dispatch::install;
 use super::filter::Filter;
 use super::output::Output;
+use super::panic_hook::install_panic_hook;
 use crate::Error;
 
 /// What the logger emits, and where.
@@ -22,9 +23,18 @@ pub struct LogConfig {
 ///
 /// Can be called again to reconfigure the logger; the previous outputs are closed.
 ///
+/// The first successful call also installs a panic hook: from then on, every panic is written to the outputs
+/// as an `ERROR` record, whatever the filter, with a backtrace in development builds. The previously installed
+/// hook still runs after it.
+///
 /// # Errors
 ///
 /// [`Error::LogFile`] if the log file or its directory cannot be created. The logger is then left unchanged.
+///
+/// # Panics
+///
+/// If the first successful call is made from a panicking thread (for instance from a `Drop` implementation
+/// during unwinding): the standard library refuses to replace the panic hook then.
 ///
 /// # Examples
 ///
@@ -46,5 +56,6 @@ pub fn init(config: LogConfig) -> Result<(), Error> {
     let file = config.file.as_deref().map(Output::file).transpose()?;
     let console = config.is_console_enabled.then(Output::console);
     install(config.filter, console.into_iter().chain(file).collect());
+    install_panic_hook();
     Ok(())
 }

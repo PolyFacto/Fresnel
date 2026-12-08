@@ -2,10 +2,11 @@
 //!
 //! The logger is global, so this binary holds a single test to keep it free of races between tests.
 
-use std::fs;
-use std::path::PathBuf;
+mod common;
+
 use std::time::Duration;
 
+use common::TemporaryLogFile;
 use fresnel_core::log::{Filter, Level, LevelFilter, LogConfig, STATIC_MAX_LEVEL};
 
 /// Long enough that no repeated message of the test is emitted twice.
@@ -19,22 +20,15 @@ mod verbose {
     }
 }
 
-fn log_path() -> PathBuf {
-    std::env::temp_dir()
-        .join(format!("fresnel_core_logging_test_{}", std::process::id()))
-        .join("nested")
-        .join("session.log")
-}
-
 #[test]
 fn global_logger_writes_filtered_records_to_file() {
     fresnel_core::error!("discarded before initialization");
 
-    let path = log_path();
+    let log_file = TemporaryLogFile::new("logging_test");
     fresnel_core::log::init(LogConfig {
         filter: Filter::new(LevelFilter::Warn).with_module("logging::verbose", LevelFilter::Trace),
         is_console_enabled: false,
-        file: Some(path.clone()),
+        file: Some(log_file.path()),
     })
     .expect("log file can be created in the temporary directory");
 
@@ -46,10 +40,7 @@ fn global_logger_writes_filtered_records_to_file() {
         fresnel_core::log_every!(RATE_LIMIT_INTERVAL, Level::Warn, "repeated {call}");
     }
 
-    let contents = fs::read_to_string(&path).expect("log file is readable");
-    if let Some(directory) = path.parent().and_then(|nested| nested.parent()) {
-        fs::remove_dir_all(directory).expect("temporary log directory can be removed");
-    }
+    let contents = log_file.read_and_remove();
 
     let lines: Vec<&str> = contents.lines().collect();
     let has_line = |level: &str, module: &str, message: &str| {
