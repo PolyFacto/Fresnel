@@ -24,7 +24,7 @@ use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_ecs::{Res, ResMut, Resource};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{FramePacing, WindowSettings, WindowState};
-use fresnel_render::ClearColor;
+use fresnel_render::{ClearColor, Color};
 
 /// Seed of the app; nothing in the demo is random.
 const SEED: u64 = 0;
@@ -127,11 +127,11 @@ fn animate(
     let angle = clock.secs / COLOR_CYCLE_SECS * TAU;
     // Three waves a third of a turn apart: a hue going round the wheel.
     let channel = |offset: f32| COLOR_BRIGHTNESS * (0.5 + 0.5 * (angle + offset * TAU).cos());
-    *color = ClearColor {
-        red: channel(0.0),
-        green: channel(1.0 / 3.0),
-        blue: channel(2.0 / 3.0),
-    };
+    *color = ClearColor(Color::new(
+        channel(0.0),
+        channel(1.0 / 3.0),
+        channel(2.0 / 3.0),
+    ));
     if clock.secs_since_pacing >= PACING_INTERVAL_SECS {
         clock.secs_since_pacing = 0.0;
         clock.pacing = (clock.pacing + 1) % PACINGS.len();
