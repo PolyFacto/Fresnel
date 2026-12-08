@@ -37,7 +37,9 @@
 //!   `render.sprites.fill`), recording and submitting the GPU work (`render.submit`) and presenting
 //!   (`render.present`), counts frames skipped for want of an image (`render.skipped_frames`) and sets the
 //!   sprites (`render.sprites`), draw calls (`render.draw_calls`) and debug line segments
-//!   (`render.debug_lines`) drawn, through `fresnel_core`'s profiling.
+//!   (`render.debug_lines`) drawn, through `fresnel_core`'s profiling. Times each render pass on the GPU
+//!   (GPU zones, measured a few frames late) and sets the GPU time of the frame (`render.gpu_frame_ns`), when
+//!   the GPU supports timestamp queries.
 //!
 //! Design notes: `docs/architecture/rendering.md`.
 
@@ -53,6 +55,12 @@ mod error;
 mod frame_buffer;
 mod gpu;
 mod gpu_textures;
+// The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.
+#[cfg(feature = "profiling")]
+mod gpu_timer;
+#[cfg(not(feature = "profiling"))]
+#[path = "gpu_timer_disabled.rs"]
+mod gpu_timer;
 mod line_pass;
 mod present;
 mod presentation;

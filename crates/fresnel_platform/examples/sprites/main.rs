@@ -1,5 +1,5 @@
 //! Sprite demo: thousands of creatures wandering an arena among stone pillars, drawn by the batched sprite
-//! renderer, with the sprites and draw calls of the frame logged every few seconds.
+//! renderer, with the sprites, draw calls and timings of the frame logged every few seconds.
 //!
 //! The creatures move in the simulation, at 60 ticks per second; the renderer draws them between two ticks, so
 //! their motion must look smooth at any frame rate. The camera drifts slowly around the arena: the pillars
@@ -11,6 +11,9 @@
 //!
 //! The creatures share one texture, an atlas, and the pillars another: the draw calls are the runs of sprites
 //! sharing a texture from the farthest to the nearest, about two per pillar on screen and one more.
+//!
+//! Each report also gives the main thread's zones of the frame (CPU time; `render.acquire` includes waiting for
+//! the display with VSync on) and the time the GPU spent in each render pass, measured a few frames earlier.
 
 mod art;
 
@@ -24,6 +27,7 @@ use fresnel_app::{
 use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::{Vec2, Vec3};
+use fresnel_core::profile::FrameProfile;
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{FramePacing, LastFrameProfile, WindowSettings};
@@ -55,6 +59,10 @@ const CAMERA_DRIFT_RADIUS_M: f32 = 2.0;
 const CAMERA_DRIFT_PERIOD_SECS: f32 = 40.0;
 /// Seconds of real time between two reports.
 const REPORT_INTERVAL_SECS: f32 = 2.0;
+/// Label of the thread the window's frames run on, whose zones the reports list.
+const MAIN_THREAD: &str = "main";
+/// Nanoseconds in one millisecond.
+const NANOS_PER_MILLI: f64 = 1e6;
 
 const BACKGROUND: Color = Color::new(0.02, 0.025, 0.02);
 const ARENA_BORDER: Color = Color::new(0.3, 0.3, 0.25);
@@ -119,7 +127,8 @@ fn drift_camera(time: Res<FrameTime>, mut clock: ResMut<DemoClock>, mut camera: 
     camera.target = Vec3::new(cos, sin, 0.0) * CAMERA_DRIFT_RADIUS_M;
 }
 
-/// Logs the frames per second, and the sprites and draw calls of the previous frame, every few seconds.
+/// Logs the frames per second, and the sprites, draw calls, CPU zones and GPU passes of the previous frame,
+/// every few seconds.
 fn report(time: Res<FrameTime>, profile: Res<LastFrameProfile>, mut clock: ResMut<DemoClock>) {
     clock.frames_since_report += 1;
     clock.secs_since_report += time.frame_secs();
@@ -133,8 +142,47 @@ fn report(time: Res<FrameTime>, profile: Res<LastFrameProfile>, mut clock: ResMu
         profile.counter("render.sprites").unwrap_or(0),
         profile.counter("render.draw_calls").unwrap_or(0)
     );
+    info!("  CPU, main thread: {}", main_thread_zones(profile));
+    info!("  GPU: {}", gpu_passes(profile));
     clock.frames_since_report = 0;
     clock.secs_since_report = 0.0;
+}
+
+/// Milliseconds, for the reports.
+fn millis(nanos: u64) -> String {
+    format!("{:.3} ms", nanos as f64 / NANOS_PER_MILLI)
+}
+
+/// The outermost zones of the main thread in `profile`, with their durations.
+fn main_thread_zones(profile: &FrameProfile) -> String {
+    let Some(main) = profile
+        .threads()
+        .iter()
+        .find(|thread| thread.label() == MAIN_THREAD)
+    else {
+        return "no zone".to_owned();
+    };
+    let zones: Vec<String> = main
+        .zones()
+        .iter()
+        .filter(|zone| zone.depth() == 0)
+        .map(|zone| format!("{} {}", zone.name(), millis(zone.duration_nanos())))
+        .collect();
+    zones.join(", ")
+}
+
+/// The render passes the GPU last measured, with their durations, and the GPU time of that frame.
+fn gpu_passes(profile: &FrameProfile) -> String {
+    if profile.gpu_zones().is_empty() {
+        return "no timings".to_owned();
+    }
+    let passes: Vec<String> = profile
+        .gpu_zones()
+        .iter()
+        .map(|zone| format!("{} {}", zone.name(), millis(zone.duration_nanos())))
+        .collect();
+    let frame_nanos = profile.counter("render.gpu_frame_ns").unwrap_or(0);
+    format!("{} (frame {})", passes.join(", "), millis(frame_nanos))
 }
 
 /// Spawns `count` creatures at random places of the arena, of random kinds, heading anywhere; and the pillars.

@@ -1,11 +1,12 @@
 //! Per-frame collection of zones and counters.
 
 use super::counter::{self, CounterSample};
+use super::gpu::{self, GpuZone};
 use super::thread;
 use super::ticks::TickScale;
 use super::zone::{RawZone, ZoneRecord};
 
-/// Everything measured during one frame: the zones of every thread and the counters.
+/// Everything measured during one frame: the zones of every thread, the counters, and the latest GPU timings.
 ///
 /// Create one and pass it to [`collect_frame`] every frame: its buffers are reused, so collection stops
 /// allocating once they have grown to a frame's needs.
@@ -13,6 +14,7 @@ use super::zone::{RawZone, ZoneRecord};
 pub struct FrameProfile {
     threads: Vec<ThreadProfile>,
     counters: Vec<CounterSample>,
+    gpu_zones: Vec<GpuZone>,
 }
 
 impl FrameProfile {
@@ -43,6 +45,14 @@ impl FrameProfile {
             .ok()
             .map(|index| self.counters[index].value())
     }
+
+    /// The render passes of the latest frame the GPU has measured, in the order they ran: a frame drawn a few
+    /// frames before this one, since the GPU returns its timings late. Empty when the renderer reported none
+    /// (no GPU timings on this GPU, nothing drawn).
+    #[must_use]
+    pub fn gpu_zones(&self) -> &[GpuZone] {
+        &self.gpu_zones
+    }
 }
 
 /// Zones one thread completed during a frame.
@@ -69,7 +79,8 @@ impl ThreadProfile {
     }
 }
 
-/// Moves the zones and counters recorded since the previous call into `frame`, replacing its contents.
+/// Moves the zones, counters and GPU zones recorded since the previous call into `frame`, replacing its
+/// contents.
 ///
 /// Called once per frame by the main loop. Counters restart from zero.
 pub fn collect_frame(frame: &mut FrameProfile) {
@@ -84,4 +95,5 @@ pub fn collect_frame(frame: &mut FrameProfile) {
             .extend(profile.raw_zones.iter().map(|raw| raw.to_record(&scale)));
     }
     counter::drain_counters(&mut frame.counters);
+    gpu::drain_gpu_zones(&mut frame.gpu_zones);
 }

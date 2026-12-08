@@ -1,4 +1,4 @@
-//! End-to-end test of the profiler: nested zones, per-thread collection and counters.
+//! End-to-end test of the profiler: nested zones, per-thread collection, counters and GPU zones.
 //!
 //! The profiler is process-wide and every collection drains all threads, so this binary holds a single test
 //! that runs the scenarios one after the other.
@@ -7,7 +7,9 @@
 
 use std::thread;
 
-use fresnel_core::profile::{FrameProfile, ThreadProfile, collect_frame};
+use fresnel_core::profile::{
+    FrameProfile, GpuZone, ThreadProfile, collect_frame, record_gpu_zones,
+};
 use fresnel_core::{profile_count, profile_scope, profile_set};
 
 /// Names of the worker threads spawned by the per-thread scenario.
@@ -129,6 +131,21 @@ fn counters_restart_every_frame(frame: &mut FrameProfile) {
     assert_eq!(frame.counter("test.entities"), Some(0));
 }
 
+fn gpu_zones_are_reported_by_the_next_collection_only(frame: &mut FrameProfile) {
+    let zones = [
+        GpuZone::new("test.gpu.first", 0, 300),
+        GpuZone::new("test.gpu.second", 400, 100),
+    ];
+    record_gpu_zones(&zones[..1]);
+    // A newer report replaces the previous one.
+    record_gpu_zones(&zones);
+    collect_frame(frame);
+    assert_eq!(frame.gpu_zones(), zones);
+
+    collect_frame(frame);
+    assert!(frame.gpu_zones().is_empty());
+}
+
 #[test]
 fn profiler_collects_nested_zones_threads_and_counters() {
     let mut frame = FrameProfile::new();
@@ -136,4 +153,5 @@ fn profiler_collects_nested_zones_threads_and_counters() {
     collected_zones_are_not_reported_again(&mut frame);
     each_thread_reports_its_own_zones(&mut frame);
     counters_restart_every_frame(&mut frame);
+    gpu_zones_are_reported_by_the_next_collection_only(&mut frame);
 }

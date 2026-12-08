@@ -2,7 +2,8 @@
 
 > Crate `fresnel_render`. See also: [ADR 0002 (wgpu)](../decisions/0002-wgpu.md), [ADR 0004 (pre-rendered 2.5D)](../decisions/0004-pre-rendered-2-5d-sprites.md),
 > [ADR 0005 (deferred + PBR)](../decisions/0005-deferred-pbr.md), [ADR 0024 (GPU device and surface)](../decisions/0024-gpu-device-surface-and-frame-pacing.md),
-> [ADR 0025 (WGSL shaders)](../decisions/0025-wgsl-shaders.md), [ADR 0026 (sprite renderer)](../decisions/0026-sprite-renderer.md).
+> [ADR 0025 (WGSL shaders)](../decisions/0025-wgsl-shaders.md), [ADR 0026 (sprite renderer)](../decisions/0026-sprite-renderer.md),
+> [ADR 0029 (GPU pass timings)](../decisions/0029-gpu-pass-timings.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -124,7 +125,8 @@ the chosen GPU at info level (name, kind, API, driver). The `FRESNEL_GPU_BACKEND
 FXC, never with a DXC found on the `PATH` ([ADR 0024](../decisions/0024-gpu-device-surface-and-frame-pacing.md)).
 
 The device asks for the WebGPU default limits and no optional feature: what the minimum target supports
-([ADR 0011](../decisions/0011-hardware-targets.md)). Features ask for more when they need it.
+([ADR 0011](../decisions/0011-hardware-targets.md)). Features ask for more when they need it. Profiled builds also
+ask for timestamp queries when the GPU offers them, to time the render passes ([Profiling](#profiling)).
 
 ### Surface
 
@@ -149,7 +151,7 @@ The device asks for the WebGPU default limits and no optional feature: what the 
 `Renderer::render(&world)`: checks the device, acquires the surface's image, writes the camera (its
 view-projection matrix and the screen's right and up directions in the world) to a uniform buffer (group 0,
 binding 0 of every pass that draws the world), copies the new textures, the frame's sprites and the debug lines
-to the GPU, records one pass clearing the image to `ClearColor`, drawing the sprites then the lines, submits,
+to the GPU, records one pass (`render.main`) clearing the image to `ClearColor`, drawing the sprites then the lines, submits,
 presents. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
 that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
 
@@ -166,11 +168,15 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.sprites` | Counter | Sprites drawn in the frame |
 | `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the debug lines |
 | `render.debug_lines` | Counter | Debug line segments drawn in the frame |
+| `render.main` | GPU zone | Time the GPU spent in the frame's pass, measured a few frames late |
+| `render.gpu_frame_ns` | Counter | GPU time of the latest measured frame, from the start of its first pass to the end of its last |
 
 The presentation system `render.sprites` and its stage `render.prepare` are zones of the presentation schedule
 too ([ecs.md](ecs.md#profiling)).
 
-GPU timings per pass come with [issue #38](https://github.com/PolyFacto/Fresnel/issues/38).
+GPU zones are timed with timestamp queries around each pass, read back a few frames later without waiting, on
+GPUs that support them ([profiling.md](profiling.md#gpu-timings), [ADR 0029](../decisions/0029-gpu-pass-timings.md)).
+Each new pass of the pipeline asks the timer for its timestamps (`GpuTimer::pass`) and becomes a GPU zone.
 
 ### Sprites
 
@@ -257,7 +263,7 @@ that draw the world start with `view.wgsl`, the declaration of the camera's unif
 
 ### Verification
 
-Unit tests cover the GPU ranking, the backend variable, the present mode and format choices, `block_on`, the
+Unit tests cover the GPU ranking, the conversion of GPU timestamps into GPU zones, the backend variable, the present mode and format choices, `block_on`, the
 shaders' validity, the sprites' preparation (draw order from the farthest to the nearest, batches as runs of a
 texture, grouping by texture at equal depth, the order of equals kept when the world changes, 5,000 sprites on
 four workers sorted and whole, interpolation between ticks, what reaches the GPU, sprites without a position left
@@ -271,7 +277,7 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
 - `cargo run -p fresnel_platform --example window`: device, surface, VSync, resizing.
 - `cargo run -p fresnel_platform --example sprites --features profiling --release [-- <creatures> [<max FPS>]]`:
   5,000 creatures (by default) wandering an arena among 16 stone pillars, the camera drifting slowly around it;
-  logs the frames per second, sprites and draw calls every 2 s. Motion must be smooth at any frame rate (try a
+  logs the frames per second, sprites, draw calls, the main thread's CPU zones and the GPU passes every 2 s. Motion must be smooth at any frame rate (try a
   limit of 30, 144, and above the display's refresh rate), nearer sprites must cover farther ones, and the
   pillars must not shimmer as the camera drifts.
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
