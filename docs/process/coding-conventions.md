@@ -104,8 +104,31 @@ and are enforced by `rustfmt`, `clippy` and CI wherever possible.
 - Unit tests next to the code in `#[cfg(test)] mod tests`; integration tests in `tests/`.
 - Test names describe behavior: `despawned_entity_handle_is_invalid`.
 - Every bug fix comes with a test that reproduces the bug.
-- Performance-critical systems have benchmarks; the benchmark tooling is chosen in milestone M1.
 - Tests are deterministic: no reliance on timing, thread scheduling or OS randomness.
+
+### Benchmarks
+
+Performance-critical systems have benchmarks, written with `criterion` ([ADR 0016](../decisions/0016-benchmark-tooling.md)).
+
+- One file per measured topic in the crate's `benches/`, declared in its `Cargo.toml` with `harness = false`.
+  The crate's `[lib]` sets `bench = false`, and the crate lists `criterion.workspace = true` in `[dev-dependencies]`.
+- Each file opens with a doc comment saying what it measures and the exact command to run it.
+- Use `std::hint::black_box` on inputs and results so the optimizer cannot remove the measured work. Include a
+  baseline case (an empty iteration) when the claim is "costs nothing".
+- Benchmark names are stable: criterion keeps history under them, so renaming one loses its comparisons.
+  Configurations that change the result (such as a feature) get different group names.
+- Run: `cargo bench -p <crate>` (all of a crate), `cargo bench -p <crate> --bench <file>` (one file), and append
+  `-- <text>` to keep only benchmarks whose name contains `<text>`.
+- **Before/after** for a PR that affects performance, on the same machine, nothing else running:
+
+  ```text
+  git switch main         && cargo bench -p <crate> -- --save-baseline main
+  git switch <branch>     && cargo bench -p <crate> -- --baseline main
+  ```
+
+  The PR quotes the `change:` lines criterion prints for the affected benchmarks.
+- Figures quoted in `docs/` state the command, the machine and the date.
+- CI compiles benchmarks but does not run them: shared runners are too noisy for wall-clock measurements.
 
 ## Dependencies
 

@@ -1,47 +1,36 @@
 //! Cost of a log call that is filtered out, the case every call site pays.
 //!
-//! Run with `cargo bench -p fresnel_core --bench filtered_log`. Measured with a plain timing loop until the
-//! benchmark tooling is chosen (see `docs/open-questions.md`).
-
-#![allow(
-    clippy::print_stdout,
-    reason = "a benchmark reports its measurements on standard output"
-)]
+//! Run with `cargo bench -p fresnel_core --bench filtered_log`.
 
 use std::hint::black_box;
-use std::time::Instant;
 
+use criterion::{Criterion, criterion_group, criterion_main};
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 
-/// Calls measured per case: enough for the loop to last well above the timer resolution.
-const ITERATIONS: u32 = 100_000_000;
-/// Nanoseconds in one second.
-const NANOS_PER_SECOND: f64 = 1e9;
+/// Value formatted by the measured calls, hidden from the optimizer so the arguments are not constant-folded.
+const LOGGED_VALUE: u32 = 42;
 
-/// Runs `call` [`ITERATIONS`] times and prints the average time per call.
-fn measure(name: &str, mut call: impl FnMut(u32)) {
-    let start = Instant::now();
-    for iteration in 0..ITERATIONS {
-        call(black_box(iteration));
-    }
-    let nanos_per_call = start.elapsed().as_secs_f64() * NANOS_PER_SECOND / f64::from(ITERATIONS);
-    println!("{name:<45} {nanos_per_call:>8.3} ns/call");
-}
-
-fn main() {
+fn filtered_log(criterion: &mut Criterion) {
     fresnel_core::log::init(LogConfig {
         filter: Filter::new(LevelFilter::Warn),
         ..LogConfig::default()
     })
     .expect("a logger without file output cannot fail to initialize");
 
-    measure("baseline (empty loop)", |iteration| {
-        black_box(iteration);
+    let mut group = criterion.benchmark_group("filtered_log");
+    group.bench_function("baseline (empty iteration)", |bencher| {
+        bencher.iter(|| {
+            black_box(LOGGED_VALUE);
+        });
     });
-    measure("info! filtered out at runtime", |iteration| {
-        fresnel_core::info!("value {iteration}");
+    group.bench_function("info! filtered out at runtime", |bencher| {
+        bencher.iter(|| fresnel_core::info!("value {}", black_box(LOGGED_VALUE)));
     });
-    measure("debug! (compiled out of release builds)", |iteration| {
-        fresnel_core::debug!("value {iteration}");
+    group.bench_function("debug! (compiled out of release builds)", |bencher| {
+        bencher.iter(|| fresnel_core::debug!("value {}", black_box(LOGGED_VALUE)));
     });
+    group.finish();
 }
+
+criterion_group!(benches, filtered_log);
+criterion_main!(benches);
