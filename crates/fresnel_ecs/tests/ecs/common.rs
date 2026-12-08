@@ -1,9 +1,24 @@
-//! Components shared by the integration tests.
+//! Components and helpers shared by the integration tests.
+//!
+//! Sizes are smaller under Miri, which runs code much more slowly.
 
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fresnel_ecs::Component;
+use fresnel_jobs::JobSystem;
+
+/// `normal`, or `miri` when running under Miri.
+pub(crate) const fn scaled(normal: usize, miri: usize) -> usize {
+    if cfg!(miri) { miri } else { normal }
+}
+
+/// A job system with `worker_count` workers.
+pub(crate) fn pool(worker_count: usize) -> JobSystem {
+    let worker_count = NonZeroUsize::new(worker_count).expect("tests ask for at least one worker");
+    JobSystem::with_worker_count(worker_count).expect("the test machine can create threads")
+}
 
 /// A component holding a value, to check it survives moves between archetypes.
 #[derive(Debug, Clone, Copy, PartialEq)]

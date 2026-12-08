@@ -8,10 +8,10 @@
 //! Entities hold `(Position, Velocity)`. The world is built once per entity count; only the iterations are
 //! measured.
 //!
-//! - `read 1 component (query)`: sums the `x_m` of every `Position`, through a `Query<&Position>`.
+//! - `read 1 component (query)`: sums the `x_m` of every `Position`, through a `QueryState<&Position>`.
 //! - `read 1 component (Vec, baseline)`: the same sum over a `Vec<Position>`.
 //! - `update 2 components (query)`: moves every `Position` by its `Velocity` over one time step, through a
-//!   `Query<(&mut Position, &Velocity)>`.
+//!   `QueryState<(&mut Position, &Velocity)>`.
 //! - `update 2 components (Vec, baseline)`: the same update over a `Vec<Position>` and a `Vec<Velocity>`.
 //! - `update 2 components (query, 32 archetypes)`: the same update, with the entities spread evenly over 32
 //!   archetypes by tag components: the cost of visiting many archetypes.
@@ -25,7 +25,7 @@ use std::hint::black_box;
 use common::{Position, Velocity, for_each_count, moving, populated_world};
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, criterion_group, criterion_main};
-use fresnel_ecs::{Component, Entity, Query, World};
+use fresnel_ecs::{Component, Entity, QueryState, World};
 use fresnel_jobs::JobSystem;
 
 /// Time step of the update, in seconds: one frame at 60 Hz.
@@ -90,11 +90,11 @@ fn bench_iteration<I>(
 }
 
 /// The query of the update: positions moved by velocities.
-type UpdateQuery = Query<(&'static mut Position, &'static Velocity)>;
+type UpdateQuery = QueryState<(&'static mut Position, &'static Velocity)>;
 
 /// `world`, and its update query.
 fn with_update_query(mut world: World) -> (World, UpdateQuery) {
-    let query = Query::new(&mut world);
+    let query = QueryState::new(&mut world);
     (world, query)
 }
 
@@ -111,7 +111,7 @@ fn read(group: &mut BenchmarkGroup<'_, WallTime>) {
         "read 1 component (query)",
         |count| {
             let mut world = moving_world(count);
-            let query = Query::<&Position>::new(&mut world);
+            let query = QueryState::<&Position>::new(&mut world);
             (world, query)
         },
         |(world, query)| {

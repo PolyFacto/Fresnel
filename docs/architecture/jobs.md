@@ -23,6 +23,7 @@ Every operation returns once all the work it started is done:
 | `jobs.parallel_for_split(items, batch_len, ..)` | Same, over any `Splittable` type: several slices cut together (the ECS's query columns) | None |
 | `jobs.scope(\|scope\| scope.spawn(\|scope\| ..))` | Any number of jobs borrowing local data, spawning more jobs | One per spawn |
 | `jobs.run(&mut graph)` | A `TaskGraph`: tasks with dependencies, built once, run every frame | None per run |
+| `jobs.run_graph(&mut graph, \|value\| ..)` | A `DependencyGraph<T>`: values visited in dependency order, by a function that borrows data for that run only (the ECS schedule's systems and their world) | None per run |
 
 ```rust
 let mut frame = TaskGraph::new();
@@ -34,6 +35,9 @@ loop {
 }
 ```
 
+- **Task graph or dependency graph**: a `TaskGraph`'s tasks are closures that borrow what outlives the graph. When
+  each run needs data borrowed for that run only (the world a schedule runs on), put the per-task state in a
+  `DependencyGraph` and pass the shared data to `run_graph`: `TaskGraph` is a dependency graph of closures.
 - **Batch size**: a batch should take at least ~10 µs. A `join` costs about 25 ns when nobody steals its second
   half, and a few hundred nanoseconds when it is stolen (see [Performance](#performance)).
 - **Panics**: a panic in a job is resumed on the thread that waits for it, once every job of the operation has
@@ -93,7 +97,7 @@ was idle. A zone is reported in the frame where it ends.
 ## Verification
 
 - **Tests** (`cargo test -p fresnel_jobs`): every operation on pools of 1, 2 and 4 workers, borrowed data,
-  panics, graph ordering and reuse, external threads sharing a pool (more of them than injector slots), pools
+  panics, graph ordering and reuse (task graphs and dependency graphs), external threads sharing a pool (more of them than injector slots), pools
   used from another pool's jobs, and stress cases (mixed frame-like workloads, 100,000 tiny jobs, deep recursion
   on a single worker).
 - **Model checking** of the lock-free primitives with [`loom`](https://github.com/tokio-rs/loom), which runs a

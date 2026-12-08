@@ -2,6 +2,7 @@
 
 use std::any::Any;
 
+use crate::cell::SharedCell;
 use crate::component::Component;
 
 /// Why a column downcast cannot fail: every column of a table is created for, and only accessed as, its
@@ -36,9 +37,16 @@ impl<C: Component> Column for Vec<C> {
     }
 }
 
+/// A column as a table holds it: systems running in parallel may write different columns of one table (see
+/// [`crate::cell`]).
+///
+/// `pub` only because bundles write their components through it (see [`crate::bundle`]): its module is private,
+/// so it cannot be named outside the crate.
+pub type ColumnCell = SharedCell<Box<dyn Column>>;
+
 /// An empty column for `C`.
-pub(crate) fn new_column<C: Component>() -> Box<dyn Column> {
-    Box::new(Vec::<C>::new())
+pub(crate) fn new_column<C: Component>() -> ColumnCell {
+    SharedCell::new(Box::new(Vec::<C>::new()))
 }
 
 /// The values of `column`, a column of `C`.

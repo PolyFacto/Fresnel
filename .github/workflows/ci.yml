@@ -111,7 +111,9 @@ jobs:
           LOOM_MAX_PREEMPTIONS: 3
         run: cargo test -p fresnel_jobs --lib --release --locked --target-dir target/loom
 
+      # Undefined behavior in the unsafe code: the job system's primitives, and the ECS core that lets systems
+      # write different columns of one table in parallel.
       - name: Miri
         run: |
           cargo "+$MIRI_TOOLCHAIN" miri setup
-          cargo "+$MIRI_TOOLCHAIN" miri test -p fresnel_jobs --locked
+          cargo "+$MIRI_TOOLCHAIN" miri test -p fresnel_jobs -p fresnel_ecs --locked

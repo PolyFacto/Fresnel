@@ -4,7 +4,7 @@ use std::any::{self, TypeId};
 use std::collections::HashMap;
 
 use crate::archetype::{ArchetypeId, Archetypes};
-use crate::column::{Column, typed_mut};
+use crate::column::{Column, ColumnCell, typed_mut};
 use crate::component::{Component, ComponentInfo, Components, sort_finding_duplicate};
 
 /// A set of components an entity is spawned with: a tuple of up to 8 distinct [`Component`] types, or `()` for
@@ -20,10 +20,10 @@ use crate::component::{Component, ComponentInfo, Components, sort_finding_duplic
 /// ```
 ///
 /// Implemented by the engine only (sealed).
-pub trait Bundle: sealed::BundleComponents + 'static {}
+pub trait Bundle: sealed::BundleComponents + Send + 'static {}
 
 mod sealed {
-    use crate::column::Column;
+    use crate::column::ColumnCell;
     use crate::component::ComponentInfo;
 
     /// The operations of [`Bundle`](super::Bundle), hidden from its users.
@@ -32,7 +32,7 @@ mod sealed {
         fn component_infos(infos: &mut Vec<ComponentInfo>);
 
         /// Pushes each component, in tuple order, to `columns[field_columns[i]]`.
-        fn push_into(self, columns: &mut [Box<dyn Column>], field_columns: &[usize]);
+        fn push_into(self, columns: &mut [ColumnCell], field_columns: &[usize]);
     }
 }
 
@@ -44,7 +44,7 @@ fn push_component<C: Component>(column: &mut dyn Column, component: C) {
 impl sealed::BundleComponents for () {
     fn component_infos(_: &mut Vec<ComponentInfo>) {}
 
-    fn push_into(self, _: &mut [Box<dyn Column>], _: &[usize]) {}
+    fn push_into(self, _: &mut [ColumnCell], _: &[usize]) {}
 }
 
 impl Bundle for () {}
@@ -57,12 +57,12 @@ macro_rules! impl_bundle {
                 $(infos.push(ComponentInfo::of::<$component>());)+
             }
 
-            fn push_into(self, columns: &mut [Box<dyn Column>], field_columns: &[usize]) {
+            fn push_into(self, columns: &mut [ColumnCell], field_columns: &[usize]) {
                 let ($($value,)+) = self;
                 let mut field_columns = field_columns.iter();
                 $(
                     let column = *field_columns.next().expect("one column per bundle field");
-                    push_component(&mut *columns[column], $value);
+                    push_component(&mut **columns[column].get_mut(), $value);
                 )+
             }
         }

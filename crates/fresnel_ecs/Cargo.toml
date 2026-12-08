@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_ecs"
-description = "Entity component system of the Fresnel engine: generational entities, archetype tables with contiguous component columns, typed queries."
+description = "Entity component system of the Fresnel engine: generational entities, archetype tables with contiguous component columns, typed queries, systems run in parallel by a schedule."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,7 +17,8 @@ workspace = true
 bench = false
 
 [features]
-# Entity and archetype move counters (docs/architecture/ecs.md), through fresnel_core's profiling.
+# Entity and archetype move counters, stage and system zones (docs/architecture/ecs.md), through fresnel_core's
+# profiling.
 profiling = ["fresnel_core/profiling"]
 
 [dependencies]
@@ -39,3 +40,11 @@ harness = false
 [[bench]]
 name = "query"
 harness = false
+
+[[bench]]
+name = "schedule"
+harness = false
+
+[[example]]
+name = "schedule_demo"
+required-features = ["profiling"]

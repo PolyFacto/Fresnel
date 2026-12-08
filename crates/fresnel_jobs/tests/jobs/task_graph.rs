@@ -1,8 +1,8 @@
-//! `TaskGraph` and `JobSystem::run`.
+//! `TaskGraph` and `JobSystem::run`, `DependencyGraph` and `JobSystem::run_graph`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use fresnel_jobs::{Error, TaskGraph, TaskId};
+use fresnel_jobs::{DependencyGraph, Error, TaskGraph, TaskId};
 
 use crate::common::{for_each_pool, panic_message, pool, scaled};
 
@@ -54,24 +54,29 @@ fn dependencies_of(index: usize) -> Vec<usize> {
     dependencies
 }
 
-/// A graph of `task_count` tasks with [`dependencies_of`], recording into `timeline`.
-fn layered_graph<'a>(task_count: usize, timeline: &'a Timeline) -> TaskGraph<'a> {
-    let mut graph = TaskGraph::new();
+/// Adds `node_count` nodes with [`dependencies_of`] through `add`, called with each node's index and the ids
+/// of its dependencies.
+fn add_layered(node_count: usize, mut add: impl FnMut(usize, &[TaskId]) -> Result<TaskId, Error>) {
     let mut ids: Vec<TaskId> = Vec::new();
-    for index in 0..task_count {
-        let dependencies = dependencies_of(index);
-        let dependency_ids: Vec<TaskId> = dependencies
+    for index in 0..node_count {
+        let dependency_ids: Vec<TaskId> = dependencies_of(index)
             .iter()
             .map(|&dependency| ids[dependency])
             .collect();
-        let id = graph
-            .add(
-                move || timeline.run_task(index, &dependencies),
-                &dependency_ids,
-            )
-            .expect("dependencies are earlier tasks of the graph");
-        ids.push(id);
+        ids.push(add(index, &dependency_ids).expect("dependencies are earlier nodes of the graph"));
     }
+}
+
+/// A graph of `task_count` tasks with [`dependencies_of`], recording into `timeline`.
+fn layered_graph<'a>(task_count: usize, timeline: &'a Timeline) -> TaskGraph<'a> {
+    let mut graph = TaskGraph::new();
+    add_layered(task_count, |index, dependency_ids| {
+        let dependencies = dependencies_of(index);
+        graph.add(
+            move || timeline.run_task(index, &dependencies),
+            dependency_ids,
+        )
+    });
     graph
 }
 
@@ -218,5 +223,74 @@ fn tasks_can_run_parallel_loops() {
         drop(graph);
         assert!(left.iter().all(|&item| item == 3));
         assert!(right.iter().all(|&item| item == 10));
+    });
+}
+
+/// A dependency graph whose value `index` is `index`, with [`dependencies_of`].
+fn layered_dependency_graph(node_count: usize) -> DependencyGraph<usize> {
+    let mut graph = DependencyGraph::new();
+    add_layered(node_count, |index, dependency_ids| {
+        graph.add(index, dependency_ids)
+    });
+    graph
+}
+
+#[test]
+fn dependency_graph_visits_each_value_once_after_its_dependencies() {
+    let (node_count, run_count) = (scaled(200, 20), scaled(10, 2));
+    for_each_pool(|jobs| {
+        let mut graph = layered_dependency_graph(node_count);
+        let timeline = Timeline::new(node_count);
+        for _ in 0..run_count {
+            timeline.reset();
+            // Borrowed for this run only: the graph outlives it.
+            let run_timeline = &timeline;
+            jobs.run_graph(&mut graph, |index| {
+                run_timeline.run_task(*index, &dependencies_of(*index));
+            });
+            assert!(
+                timeline
+                    .finished_rank
+                    .iter()
+                    .all(|rank| rank.load(Ordering::SeqCst) > 0)
+            );
+        }
+        assert!(!timeline.has_violation.load(Ordering::SeqCst));
+    });
+}
+
+#[test]
+fn dependency_graph_values_are_mutable_and_kept_in_order() {
+    let node_count = scaled(100, 10);
+    for_each_pool(|jobs| {
+        let mut graph = layered_dependency_graph(node_count);
+        jobs.run_graph(&mut graph, |value| *value *= 2);
+        graph.iter_mut().for_each(|value| *value += 1);
+        let expected: Vec<usize> = (0..node_count).map(|index| index * 2 + 1).collect();
+        assert!(graph.iter().copied().eq(expected.iter().copied()));
+        assert!(graph.into_values().eq(expected));
+    });
+}
+
+#[test]
+fn dependency_graph_panic_skips_unvisited_values() {
+    for_each_pool(|jobs| {
+        let mut graph = DependencyGraph::new();
+        let first = graph.add(0_u32, &[]).expect("no dependency");
+        graph
+            .add(1_u32, &[first])
+            .expect("dependency is in the graph");
+        let visited = AtomicUsize::new(0);
+        let message = panic_message(|| {
+            jobs.run_graph(&mut graph, |value| {
+                visited.fetch_add(1, Ordering::SeqCst);
+                assert_ne!(*value, 0, "value failed");
+            });
+        });
+        assert!(
+            message.contains("value failed"),
+            "unexpected message: {message}"
+        );
+        assert_eq!(visited.load(Ordering::SeqCst), 1);
     });
 }

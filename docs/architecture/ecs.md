@@ -1,8 +1,9 @@
 # ECS
 
-> Living document. Implemented in `fresnel_ecs`, following [ADR 0007](../decisions/0007-in-house-archetype-ecs.md).
+> Living document. Implemented in `fresnel_ecs`, following [ADR 0007](../decisions/0007-in-house-archetype-ecs.md)
+> and [ADR 0018](../decisions/0018-system-scheduling.md).
 > Storage: [issue #9](https://github.com/PolyFacto/Fresnel/issues/9). Queries: [issue #10](https://github.com/PolyFacto/Fresnel/issues/10).
-> Systems ([#11](https://github.com/PolyFacto/Fresnel/issues/11)) come next.
+> Systems and schedule: [issue #11](https://github.com/PolyFacto/Fresnel/issues/11).
 
 ## Goals
 
@@ -45,15 +46,15 @@ world.despawn(enemy)?;                    // every copy of `enemy` is now stale
 ### Queries
 
 ```rust
-// Created once, when the system that uses it starts; reused every frame.
-let mut movers = Query::<(&mut Position, &Velocity), Without<Frozen>>::new(&mut world);
+// Created once and reused every frame. Systems take a `Query` parameter instead (see below).
+let mut movers = QueryState::<(&mut Position, &Velocity), Without<Frozen>>::new(&mut world);
 
 for (position, velocity) in movers.iter_mut(&mut world) {
     position.x_m += velocity.x_m_per_s * dt_secs;
 }
 movers.par_for_each_mut(&mut world, &jobs, BATCH_LEN, |(position, velocity)| { /* same, in parallel */ });
 
-let mut targets = Query::<(Entity, &Health, Option<&Shield>), With<Enemy>>::new(&mut world);
+let mut targets = QueryState::<(Entity, &Health, Option<&Shield>), With<Enemy>>::new(&mut world);
 for (entity, health, shield) in targets.iter(&world) { /* read only: a shared `&World` is enough */ }
 ```
 
@@ -70,7 +71,7 @@ for (entity, health, shield) in targets.iter(&world) { /* read only: a shared `&
 | `With<C>` / `Without<C>` | Those that have / do not have `C`, without reading it |
 | `(F1, F2, ..)`, up to 8 | Those every filter lets through |
 
-| Operation | World borrow | Query data |
+| `QueryState` operation | World borrow | Query data |
 |---|---|---|
 | `iter(&world)` | Shared | Read only (no `&mut C`): checked at compile time |
 | `iter_mut(&mut world)` | Exclusive | Any |
@@ -78,7 +79,7 @@ for (entity, health, shield) in targets.iter(&world) { /* read only: a shared `&
 | `par_for_each_mut(&mut world, &jobs, batch_len, f)` | Exclusive | Any |
 
 - **Aliasing**: a query names each component at most once. `(&mut Position, &Position)` would hand out two
-  references to one value, one of them mutable: `Query::new` panics with the query and component names. Rust cannot
+  references to one value, one of them mutable: `QueryState::new` panics with the query and component names. Rust cannot
   reject it at compile time for generic tuples; checked once at creation, it costs nothing per iteration. Filters
   may name a component the data names (`(&mut Health, With<Health>)`).
 - **One world per query**: a query caches archetype ids of the world it was created for; using it with another
@@ -87,9 +88,95 @@ for (entity, health, shield) in targets.iter(&world) { /* read only: a shared `&
   threads as long as `f` writes only the entity's own components ([coding conventions](../process/coding-conventions.md#simulation-rules-multiplayer-and-replays)).
   Choose `batch_len` as for `parallel_for` ([jobs.md](jobs.md#usage)): a batch should take a few microseconds.
 - **Storing a query** in a struct: name its references with `'static`, as in
-  `Query<(&'static mut Position, &'static Velocity)>`. Items still borrow the world only for the iteration.
+  `QueryState<(&'static mut Position, &'static Velocity)>`. Items still borrow the world only for the iteration.
 - **Order**: rows come archetype by archetype, in an order that changes with every spawn, despawn or move. Sort by
   `Entity` when an order matters.
+
+### Systems and schedule
+
+```rust
+fn steer(mut enemies: Query<(&Position, &mut Velocity)>) { /* ... */ }
+
+fn movement(mut movers: Query<(&mut Position, &Velocity)>, time: Res<SimTime>) {
+    for (position, velocity) in movers.iter_mut() {
+        position.x_m += velocity.x_m_per_s * time.dt_secs;
+    }
+}
+
+fn deaths(enemies: Query<(Entity, &Health)>, mut stats: ResMut<Stats>, mut commands: Commands) {
+    for (entity, health) in enemies.iter() {
+        if health.0 <= 0 { stats.deaths += 1; commands.despawn(entity); }
+    }
+}
+
+let mut schedule = Schedule::new();
+let simulation = schedule.add_stage("gameplay.simulation");
+schedule.add_system(&mut world, simulation, "ai.steer", steer);
+let movement = schedule.add_system(&mut world, simulation, "physics.movement", movement); // after steer
+schedule.add_system(&mut world, simulation, "combat.deaths", deaths);  // parallel with both
+loop {
+    schedule.run(&mut world, &jobs)?; // every tick
+}
+```
+
+A system is a function, or a closure, whose parameters (up to 8) say what it reads and writes:
+
+| Parameter | Gives | Reads | Writes |
+|---|---|---|---|
+| `Query<Q, F>` | Iteration over entities, as `QueryState` | Components `Q` reads | Components `Q` writes |
+| `Res<R>` | The resource `R` | `R` | |
+| `ResMut<R>` | The resource `R`, mutably | | `R` |
+| `Commands` | Changes applied at the end of the stage | | |
+| `&JobSystem` | The job system, for `par_for_each` inside the system | | |
+
+| `Query` operation | Items | Query data |
+|---|---|---|
+| `iter()` | Shared, several iterations at once | Read only |
+| `iter_mut()` | Borrow the query mutably | Any |
+| `par_for_each(&jobs, batch_len, f)` | As `QueryState::par_for_each` | Read only |
+| `par_for_each_mut(&jobs, batch_len, f)` | As `QueryState::par_for_each_mut` | Any |
+
+- **Parallelism**: two systems of a stage run at the same time if neither writes a component or resource the
+  other reads or writes, and no constraint orders them. Conflicts are by type: two systems writing `Position` of
+  disjoint entities (`With<Player>` / `Without<Player>`) still run one after the other.
+- **Order**: conflicting systems run in the order they were added. `schedule.order(first, then)` changes it, or
+  orders systems that do not conflict (a constraint between stages, or one that closes a cycle, is an error).
+  The order never depends on the threads.
+- **Stages** run one after the other, in the order they were added; each applies its systems' commands before
+  the next starts. Simulation and presentation are separate schedules: the fixed-timestep loop runs the first
+  0..n times per frame, the second once ([ADR 0018](../decisions/0018-system-scheduling.md)).
+- **Heavy systems** also split their own loop (`&JobSystem` parameter and `par_for_each_mut`): a frame never ends
+  before its longest system.
+- **Errors**: a stage whose systems need a resource the world does not hold fails with
+  `Error::MissingResource` before running (earlier stages have run). Two parameters of one system that conflict
+  (`Query<&mut Health>` and `Query<&Health>`) make `add_system` panic with the system and type names: a bug in the
+  calling code. A schedule runs on the world its systems were added for, and panics on another.
+- **Panics** in a system are resumed by `run` once the stage's other systems have finished or been skipped; the
+  later stages do not run, and the commands recorded so far apply at the end of the stage's next run.
+
+### Resources
+
+```rust
+struct SimTime { dt_secs: f32 }
+impl Resource for SimTime {}
+
+world.insert_resource(SimTime { dt_secs: 1.0 / 60.0 }); // returns the replaced value, if any
+world.resource_mut::<SimTime>().expect("inserted above").dt_secs *= 0.5;
+let time = world.remove_resource::<SimTime>();
+```
+
+A world holds at most one value per resource type: simulation time, random number streams, settings. Types opt
+in as components do. Systems reach them through `Res` and `ResMut`.
+
+### Commands
+
+`Commands` records changes to the world's structure while systems run: `spawn(bundle)`, `despawn(entity)`,
+`insert(entity, component)`, `remove::<C>(entity)`, and `add(|world| ..)` for anything else. They apply at the end
+of the stage, system by system in plan order, then in recording order: the same handles at every run.
+
+- A deferred spawn returns no handle (it does not exist yet). To spawn an entity and link it to another, record a
+  closure with `add`, which spawns and uses the handle there.
+- A command on an entity no longer alive when it applies (despawned by an earlier command) does nothing.
 
 ## How it works
 
@@ -102,7 +189,8 @@ for (entity, health, shield) in targets.iter(&world) { /* read only: a shared `&
   diagnostics, constructor of an empty column).
 - **Archetypes**: one per set of components, found by its sorted list of ids. Each holds a **table**: one row per
   entity, one column per component, the column order following the sorted ids. A column is a `Vec<C>` held as a
-  `Box<dyn Column>`; typed access downcasts it back (one type id comparison), so the storage has no `unsafe` code.
+  `Box<dyn Column>`; typed access downcasts it back (one type id comparison), so moving rows and reading columns
+  need no `unsafe` code (only mutable access through a shared world does, see below).
 - **Removing a row** (despawn, or an entity moving away) swap-removes it in every column: the table's last entity
   takes the freed row, and its location is updated. Tables stay dense; rows are not stable across changes.
 - **Moving between archetypes**: inserting component `c` into an entity of archetype `A` moves its row to the
@@ -119,14 +207,30 @@ for (entity, health, shield) in targets.iter(&world) { /* read only: a shared `&
   archetypes created since the previous one. Iterating an archetype downcasts each column the query needs once,
   then walks plain slices: the per-entity work is reading the next value of a few slices, as in a loop over
   vectors.
-- **Mutable access without `unsafe`**: to write several columns of one table at once, the query offers each column
-  of the table, once, to its elements in turn; each element keeps the column its plan names. The borrow checker
-  then sees disjoint mutable borrows, so the storage still needs no `unsafe` code. This costs a few comparisons
-  per column and per archetype, not per entity. Across archetypes, the world's archetype list is split into
-  disjoint slices the same way.
+- **Mutable access through a shared world**: two systems running at the same time may write different columns
+  of the same table, which Rust's borrows cannot express. Each column (and each resource) lives in a
+  `SharedCell`, which hands out mutable access through a shared reference under a contract: no other reference
+  to the value meanwhile. This is the crate's only `unsafe` code, in a few documented functions; a query upholds
+  the contract through the world borrow it takes (exclusive for `QueryState::iter_mut`) or, for a system,
+  through the schedule. A query never names a component twice (checked at creation), so its elements never
+  alias.
 - **Parallel loops**: the matching archetypes are split in halves recursively with `JobSystem::join`; each
   archetype's rows are then cut into batches with `JobSystem::parallel_for_split`, every column cut at the same
   row.
+
+- **Systems**: `add_system` turns the function into a system: it creates each parameter's state (the query cache,
+  the resource id, the command queue) and merges what each parameter reads and writes into the system's access,
+  rejecting conflicts between parameters. The access comes from the parameter types: a system has no other way
+  to reach the world.
+- **Planning a stage**: a topological sort of the ordering constraints that keeps the order of addition among
+  systems no constraint orders; each system then depends on every earlier system it conflicts with or is
+  constrained after. The plan becomes a `fresnel_jobs::DependencyGraph` of the systems, rebuilt only when systems
+  or constraints change.
+- **Running a stage**: the schedule checks the systems' resources, then visits the graph on the job system with a
+  function that borrows the world for that run only: each system runs once all its dependencies have finished.
+  The world is shared with every system, which is sound because conflicting systems never overlap and each
+  reaches only what its access names. Then the stage applies every system's commands, in plan order. A run
+  allocates nothing beyond what commands and systems do themselves.
 
 ## Determinism
 
@@ -134,6 +238,10 @@ The storage holds no hidden randomness: the same sequence of operations always g
 archetypes and the same row order. Simulation code must still not depend on row order, which changes with every
 removal; sort by `Entity` (whose order is stable) when an order matters. Hash maps are only used for lookups,
 never iterated.
+
+The schedule keeps it that way: systems that conflict always run in the same order (the order of addition, or
+the constraints), and commands apply in plan order, never in the order threads finish. Systems that run at the
+same time share nothing they write, so which one finishes first changes nothing.
 
 ## Profiling
 
@@ -144,6 +252,12 @@ With the `profiling` feature (which enables `fresnel_core`'s):
 | `ecs.spawned` | Counter | Entities spawned |
 | `ecs.despawned` | Counter | Entities despawned |
 | `ecs.archetype_moves` | Counter | Entities moved between archetypes by `insert` or `remove` |
+| *stage name* | Zone | A stage's run: its systems, then its commands, on the thread calling `Schedule::run` |
+| *system name* | Zone | One run of a system, on the worker that ran it (nested in `jobs.busy`) |
+| `ecs.commands` | Zone, nested in the stage's | Applying the stage's commands |
+
+Stage and system names follow the `area.what` convention (`gameplay.simulation`, `physics.movement`), so a frame's
+profile reads as the game's own structure.
 
 A high `ecs.archetype_moves` count per frame points at components toggled every frame: a cost ADR 0007 asks to
 watch. A boolean field, or a sparse-set storage for that component, may then be the better tool.
@@ -165,7 +279,24 @@ watch. A boolean field, or a sparse-set storage for that component, may then be 
 - drops: every component dropped exactly once (despawn, replace, remove, world drop), never during a move;
 - a model test: 20,000 seeded random operations, checked against a plain list of what each entity should hold,
   and against what a query created at the start (its cache updated as archetypes appear) yields. Checked by
-  mutation: shifting a column index or skipping a location update makes it fail.
+  mutation: shifting a column index or skipping a location update makes it fail;
+- schedule, on 1 and 4 workers: 8 systems over components and resources with a known conflict table, run
+  hundreds of times, each checking that no system it conflicts with is running (and the data it reads, written
+  in the expected order). Checked by mutation: dropping the dependencies between conflicting systems makes it
+  fail. Also: constraints hold between systems that do not conflict, conflicting systems run in the order of
+  addition unless constrained, cycles and constraints across stages are rejected (the schedule unchanged), a
+  stage sees the earlier stages' commands, a missing resource stops the run at its stage, conflicting
+  parameters of one system are rejected, systems run parallel loops;
+- planning (unit tests): no dependency between systems that do not conflict, dependencies on the earlier
+  conflicting ones, constraints reordering and linking systems;
+- commands: applied at the end of the stage, no effect on entities no longer alive, closures, and the same
+  handles at every run when parallel systems spawn;
+- resources: insert, replace, read, write, remove, in the world and through systems;
+- profiling (with the feature): a zone per stage, system and command application.
+
+**Miri** runs the crate's tests (with smaller sizes) in CI, in the **Concurrency (Linux)** job: it reports
+undefined behavior in the `unsafe` core, including data races between systems
+(`cargo +nightly miri test -p fresnel_ecs`, about 90 s).
 
 ## Performance
 
@@ -205,12 +336,37 @@ loop:
   scales further. At 10,000 entities the light update is too short to share: the fixed cost of the parallel loop
   outweighs the gain.
 
+Schedule, measured with `cargo bench -p fresnel_ecs --bench schedule` (same machine, December 2026):
+
+| Benchmark | Time |
+|---|---|
+| 8 heavy systems on disjoint components (10,000 entities, 8 sines each), 1 worker | 3.90 ms |
+| Same, 16 workers | 0.76 ms (×5.2) |
+| 64 empty systems, one stage | 14.6 µs (230 ns per system) |
+| Spawn 1,000 entities through `Commands` | 105 µs (105 ns per entity) |
+| Spawn 1,000 entities with `World::spawn` (baseline) | 25 µs (25 ns per entity) |
+
+- Systems that do not conflict share the cores: 8 equal systems on 16 threads run 5.2× faster. A frame never
+  ends before its longest system, so a heavy system also splits its own loop.
+- A system costs about 230 ns per run to schedule (the dependency graph's cost per task): 100 systems add
+  0.02 ms to a frame.
+- A deferred spawn costs four times a direct one (one allocation per command): 1,000 spawns per frame cost
+  0.1 ms.
+
+The demo (`cargo run -p fresnel_ecs --example schedule_demo --release --features profiling`) runs a game-like
+frame (20,000 enemies, six systems: steering and perception that split their loops, burning, movement, animation,
+deaths that despawn and respawn through commands) on one worker and on every worker, and prints a timeline of
+when each system ran: **×7.6** on the same machine (12.8 ms → 1.7 ms).
+
 ## Not covered yet
 
-- Systems, resources and deferred commands ([#11](https://github.com/PolyFacto/Fresnel/issues/11)). Running two
-  systems in parallel on one world, when they write different components, needs mutable access to different
-  columns of the same tables from two threads: the borrows of `iter_mut` cannot express it, and #11 will likely
-  need a small, audited `unsafe` core (checked under Miri) underneath the queries' data and filters, which stay.
+- Conflicts refined by filters (two systems writing `Position` of `With<Player>` and `Without<Player>` entities
+  run at the same time): when a profile shows systems serialized for no reason.
+- Exclusive systems (a system with `&mut World`), run conditions, groups of systems ordered together: when a game
+  needs them.
+- Commands without an allocation each (a typed byte queue): if profiles show deferred spawns to matter.
+- Systems written in Luau ([scripting.md](scripting.md)): their access will be built from component ids at run
+  time, which the access sets already are.
 - `Or` filters, looking up one entity through a query, change detection (components written since a frame): when
   a game needs them.
 - Inserting or removing several components in one move, spawning in batches: when a workload shows the need.

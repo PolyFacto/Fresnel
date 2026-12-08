@@ -51,9 +51,11 @@ on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that 
 - **Archetype storage**: each component combination has its own table; each component is a contiguous column in it.
 - **Entities**: index + generation (detects stale references).
 - Typed **queries** over components, linear iteration over columns.
-- **Systems** declare their read/write access so the scheduler can parallelize them automatically on the job system.
+- **Systems** are functions whose parameters declare their read/write access, so the schedule parallelizes them
+  automatically on the job system, in an order that never depends on the threads.
 - Reference performance target: **thousands of active enemies** at 60 FPS or more.
-- Details: [ecs.md](ecs.md), [ADR 0007](../decisions/0007-in-house-archetype-ecs.md).
+- Details: [ecs.md](ecs.md), [ADR 0007](../decisions/0007-in-house-archetype-ecs.md),
+  [ADR 0018](../decisions/0018-system-scheduling.md).
 
 ## Job system (in-house)
 
