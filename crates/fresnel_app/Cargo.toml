@@ -12,6 +12,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+# Benchmarks live in benches/ (ADR 0016).
+bench = false
+
 # Simulation side of the engine: never depends on rendering, audio, UI or the editor (docs/architecture/overview.md),
 # so that a dedicated server builds without them.
 [dependencies]
@@ -22,3 +26,15 @@ fresnel_jobs.workspace = true
 [features]
 # Frame and tick zones, tick counters (docs/architecture/app.md), through fresnel_core's profiling.
 profiling = ["fresnel_core/profiling"]
+
+[dev-dependencies]
+criterion.workspace = true
+
+# Benchmarks use criterion's harness (ADR 0016), not libtest's.
+[[bench]]
+name = "stress_tick"
+harness = false
+
+[[example]]
+name = "stress_scene"
+required-features = ["profiling"]

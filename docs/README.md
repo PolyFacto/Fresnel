@@ -10,6 +10,7 @@
 | [architecture/jobs.md](architecture/jobs.md) | Job system: lock-free work stealing, scoped jobs, task graphs |
 | [architecture/ecs.md](architecture/ecs.md) | ECS: generational entities, archetype tables, queries, systems and their parallel schedule |
 | [architecture/app.md](architecture/app.md) | Application loop: fixed timestep, interpolation, headless runs, input commands, random streams |
+| [performance.md](performance.md) | Stress scene and reference measurements (baseline per milestone) |
 | [architecture/rendering.md](architecture/rendering.md) | Rendering pipeline: G-buffer, PBR, deferred, shadows, reflections, GI, post-processing |
 | [architecture/volumes.md](architecture/volumes.md) | Generic volume system (post-processing, fog, audio, triggers) |
 | [architecture/scripting.md](architecture/scripting.md) | Luau scripting and hot reload |
