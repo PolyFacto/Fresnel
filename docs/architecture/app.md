@@ -143,4 +143,13 @@ ticks to real time will call `frame` in a loop, with no presentation systems, an
   parallel and despawned, two random streams, scripted input commands): the same seed gives the same world on
   one and on four workers, another seed another world, and frames of 240 Hz, 144 Hz, 30 Hz and 250 ms hitches
   give the same world as ticks run back to back.
+- Integration test (`tests/stress_determinism.rs`) on the stress scene (2,000 enemies reading their neighbours
+  through a spatial grid): the same seed gives the same horde on one and on four workers, another seed another
+  horde, and killed enemies respawn without changing its size.
 - Demo: `cargo run -p fresnel_app --example headless_demo --release [-- <seed>]`.
+
+## Performance
+
+The stress scene (a horde of 10,000 to 100,000 enemies, run headless) is the reference measurement of the
+simulation side: tick time and time per system, with the baseline of each milestone, in
+[performance.md](../performance.md).

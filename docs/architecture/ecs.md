@@ -358,6 +358,9 @@ frame (20,000 enemies, six systems: steering and perception that split their loo
 deaths that despawn and respawn through commands) on one worker and on every worker, and prints a timeline of
 when each system ran: **×7.6** on the same machine (12.8 ms → 1.7 ms).
 
+A whole simulation tick (spatial grid, steering among neighbours, movement, damage, deaths and respawns) at
+10,000 and 100,000 entities is measured by the stress scene: [performance.md](../performance.md).
+
 ## Not covered yet
 
 - Conflicts refined by filters (two systems writing `Position` of `With<Player>` and `Without<Player>` entities
