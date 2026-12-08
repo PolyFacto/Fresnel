@@ -11,7 +11,8 @@
 4. **The game drives the engine**: no feature without a concrete need.
 5. **Rust for the core and performance, Luau for gameplay** (see [scripting.md](scripting.md)).
 6. **Simulation separated from presentation.** The game simulation runs at a fixed timestep and can run headless
-   (dedicated server), without rendering, audio or input ([ADR 0012](../decisions/0012-multiplayer-ready-architecture.md)).
+   (dedicated server), without rendering, audio or input ([ADR 0012](../decisions/0012-multiplayer-ready-architecture.md),
+   [app.md](app.md)).
 7. **Data-driven content**, loaded through a layered virtual file system that mods can extend ([ADR 0013](../decisions/0013-modding-support.md)).
 8. **No hard-coded user-facing text**: everything goes through localized string tables ([ADR 0014](../decisions/0014-localization.md)).
 9. **Measured, not assumed**: every system ships with its profiling zones and counters ([ADR 0015](../decisions/0015-profiling-and-metrics.md)).
@@ -20,9 +21,10 @@
 
 | Crate | Role |
 |---|---|
-| `fresnel_core` | Math, base types, logging, profiling, allocators |
+| `fresnel_core` | Math, base types, seeded random numbers, logging, profiling, allocators |
 | `fresnel_jobs` | Job system (work-stealing thread pool, task graph) |
 | `fresnel_ecs` | Archetype-based ECS |
+| `fresnel_app` | Application loop: fixed-timestep simulation, presentation once per frame, headless runs, input commands, random streams |
 | `fresnel_platform` | Window, time, file system (on top of `winit`) |
 | `fresnel_input` | Keyboard, mouse, gamepads, action mapping |
 | `fresnel_render` | Rendering layer on top of wgpu: G-buffer, lighting, post-processing |
@@ -45,6 +47,15 @@ enforces the [coding conventions](../process/coding-conventions.md); every membe
 
 The exact split will be adjusted during the first implementation. Hard rule: the simulation crates must never depend
 on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that a headless server can be built.
+
+## Application loop
+
+- An `App` owns the world, a **simulation** schedule run at a fixed timestep (60 Hz by default, counted in
+  integers, at most 8 ticks per frame), and a **presentation** schedule run once per frame with an
+  interpolation factor.
+- Headless runs execute the simulation alone. Input reaches it as commands stamped with a tick; randomness comes
+  from seeded, named streams.
+- Details: [app.md](app.md), [ADR 0019](../decisions/0019-main-loop.md).
 
 ## ECS (in-house)
 

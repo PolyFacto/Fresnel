@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_core"
-description = "Foundation of the Fresnel engine: math, base types, logging, profiling, allocators."
+description = "Foundation of the Fresnel engine: math, base types, seeded random numbers, logging, profiling, allocators."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

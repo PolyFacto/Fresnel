@@ -1,0 +1,146 @@
+# Application loop
+
+> Crate `fresnel_app`. Decisions: [ADR 0011](../decisions/0011-hardware-targets.md),
+> [ADR 0012](../decisions/0012-multiplayer-ready-architecture.md), [ADR 0019](../decisions/0019-main-loop.md).
+
+## Goals
+
+- The game plays the same at any frame rate: the simulation runs at a fixed timestep, and the display draws
+  between two ticks.
+- The simulation runs headless (tests, replays, dedicated server), without window, GPU, audio or input.
+- The same seed and the same input commands replay the same game, on any number of threads.
+
+## Usage
+
+```rust
+let jobs = JobSystem::new()?;
+let mut app = App::new(AppSettings::new(seed)); // 60 Hz, at most 8 ticks per frame
+app.add_rng_stream::<LootRng>();
+app.add_input_stream::<PlayerCommand>();
+
+let (schedule, world) = app.simulation_mut();
+let gameplay = schedule.add_stage("gameplay.simulation");
+schedule.add_system(world, gameplay, "gameplay.movement", movement);
+
+let (schedule, world) = app.presentation_mut();
+let draw = schedule.add_stage("render.prepare");
+schedule.add_system(world, draw, "render.sprites", sprites);
+
+// Windowed: once per displayed frame.
+app.send_input(PlayerCommand::Attack);
+app.frame(frame_duration, &jobs)?;
+
+// Headless: ticks back to back.
+app.run_ticks(3_600, &jobs)?;
+```
+
+| `App` operation | Does |
+|---|---|
+| `simulation_mut()` / `presentation_mut()` | The schedule and the world, to add stages and systems |
+| `world()` / `world_mut()` | The world, to set up entities and resources |
+| `add_rng_stream::<S>()` | Starts the random stream `S` from the seed (resource `RngStream<S>`) |
+| `add_input_stream::<C>()` | Lets the simulation receive commands of type `C` (resource `InputCommands<C>`) |
+| `send_input(command)` | Queues a command for the next tick |
+| `frame(elapsed, &jobs)` | Runs the ticks that fall due, then the presentation once; returns `FrameSteps` |
+| `run_ticks(n, &jobs)` | Runs `n` ticks, simulation only |
+| `next_tick()` | The next tick's number, which is also the number of ticks run |
+
+### What systems read
+
+| Resource | Read by | Gives |
+|---|---|---|
+| `SimulationTime` | Simulation | `tick()`: the tick running; `step_secs()`: its fixed duration |
+| `FrameTime` | Presentation | `interpolation()`: in `[0, 1)`, where the frame stands between two ticks; `frame_secs()`: the real frame duration (cosmetic effects only) |
+| `InputCommands<C>` | Simulation | `current()`: the commands of the running tick, in the order sent |
+| `RngStream<S>` (`ResMut`) | Simulation | An `Rng`: `next_u64`, `next_u32`, `next_f32`, `below(n)`, `range_f32(a..b)` |
+
+Simulation systems never read `FrameTime`, the wall clock, the window or raw input
+([coding conventions](../process/coding-conventions.md#simulation-rules-multiplayer-and-replays)).
+
+### Interpolation
+
+The engine gives the factor; presentation systems do the blending. A sprite that must move smoothly keeps the
+position of the previous tick (copied by a simulation system at the start of each tick) and is drawn at
+`previous + (current - previous) × interpolation`. The drawn position then lags the simulation by at most one
+tick (16.7 ms at 60 Hz).
+
+### Input commands
+
+A game defines its command types (`enum PlayerCommand { Move { .. }, Attack }`); input handling turns key and
+button actions into commands and sends them with `send_input`. Each command is stamped with the next tick and
+seen by that tick only, even if the frame runs no tick or several. Provisional until input handling (M2) and
+networking: one local player, no player identity.
+
+### Random streams
+
+One marker type per use of randomness, named by a constant:
+
+```rust
+struct LootRng;
+impl RngStreamName for LootRng { const NAME: &'static str = "gameplay.loot"; }
+
+fn drops(mut rng: ResMut<RngStream<LootRng>>, /* .. */) {
+    if rng.next_f32() < DROP_CHANCE { /* .. */ }
+}
+```
+
+- Each stream starts from the app's seed and its name: drawing more numbers in one never changes the others.
+- Systems with different streams run in parallel; systems sharing a stream run in a fixed order.
+- A stream is read in sequence: a parallel loop (`par_for_each_mut`) cannot draw from it. Per-entity random
+  numbers in parallel loops will come with the first game that needs them.
+- The name chooses the stream: renaming it changes the numbers (and breaks old replays), renaming the type does
+  not.
+
+## How it works
+
+### Fixed timestep
+
+`FixedTimestep::advance(elapsed)` adds the frame's real duration to the time not simulated yet, kept as an integer
+in units of `1 / (tick_rate × 10^9)` second: a tick is 10^9 units at any rate, so 60 Hz is exact and one second of
+frames always runs `tick_rate` ticks. Whole ticks run; the remainder carries over, and its fraction of a tick is
+the interpolation factor.
+
+| Frame | At 60 Hz |
+|---|---|
+| 240 Hz display (4.2 ms) | 0 ticks three frames out of four, 1 the fourth; interpolation 0.25, 0.5, 0.75, 0 |
+| 30 Hz display (33.3 ms) | 2 ticks per frame |
+| 2-second hitch | 8 ticks run, 112 dropped; the next frame runs 1 tick again |
+
+**Spiral-of-death clamp**: a frame runs at most `max_ticks_per_frame` ticks. Without it, a machine that cannot
+keep up runs more ticks per frame, which makes frames longer, which makes more ticks due. The dropped ticks are
+returned in `FrameSteps::dropped_ticks`, counted (`app.dropped_ticks`), and reported in a warning at most every
+5 seconds. The game slows down instead of freezing.
+
+### Ticks
+
+Before each tick, the app sets `SimulationTime`, then lets each input stream expose the commands of that tick
+(and drop older ones), then runs the simulation schedule. Resources are updated in place: a tick allocates
+nothing beyond what its systems do.
+
+If a stage fails (a system needs a missing resource), the tick does not count: `next_tick()` stays, the frame's
+remaining ticks and its presentation do not run.
+
+### Headless and dedicated server
+
+`fresnel_app` depends on `fresnel_core`, `fresnel_jobs` and `fresnel_ecs` only: a server binary built on it links
+no rendering, audio or windowing. `run_ticks` runs ticks back to back (tests, replays, tools); a server pacing
+ticks to real time will call `frame` in a loop, with no presentation systems, and sleep until the next tick.
+
+## Profiling
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `app.frame` | Zone | A frame: its ticks and its presentation |
+| `app.tick` | Zone, nested in `app.frame` in windowed runs | One simulation tick, with the zones of its stages |
+| `app.ticks` | Counter | Ticks run |
+| `app.dropped_ticks` | Counter | Ticks dropped by the spiral-of-death clamp |
+
+## Verification
+
+- Unit tests of the timestep: fast frames (no tick, interpolation rising), slow frames (several ticks), one second
+  of frames at 30 to 1,000 Hz running exactly 60 ticks, the clamp, saturation on an endless frame.
+- Integration test (`tests/determinism.rs`) on the demo's arena (about two thousand wanderers spawned, moved in
+  parallel and despawned, two random streams, scripted input commands): the same seed gives the same world on
+  one and on four workers, another seed another world, and frames of 240 Hz, 144 Hz, 30 Hz and 250 ms hitches
+  give the same world as ticks run back to back.
+- Demo: `cargo run -p fresnel_app --example headless_demo --release [-- <seed>]`.
