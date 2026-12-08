@@ -3,6 +3,8 @@
 
 use fresnel_core::math::{Mat4, Ray, Vec2, Vec3};
 
+use super::angle::CameraAxes;
+
 /// A [`Camera`](super::Camera) seen through a viewport of a given size, from [`Camera::view`](super::Camera::view).
 ///
 /// Screen positions are in the viewport's physical pixels, from its top-left corner, y going down: where the
@@ -16,15 +18,23 @@ pub struct CameraView {
     inverse: Mat4,
     /// Size of the viewport, in physical pixels.
     viewport: Vec2,
+    /// The directions of the screen in the world.
+    axes: CameraAxes,
 }
 
 impl CameraView {
-    pub(super) fn new(view_projection: Mat4, viewport: Vec2) -> Self {
+    pub(super) fn new(view_projection: Mat4, viewport: Vec2, axes: CameraAxes) -> Self {
         Self {
             view_projection,
             inverse: view_projection.inverse(),
             viewport,
+            axes,
         }
+    }
+
+    /// The directions of the screen in the world: what sprites face.
+    pub(crate) fn axes(&self) -> CameraAxes {
+        self.axes
     }
 
     /// The matrix taking world positions to the GPU's clip space (depth from 0, nearest, to 1).
@@ -71,6 +81,9 @@ mod tests {
     const PIXEL_TOLERANCE: f32 = 1e-2;
     /// Largest rounding error accepted on world positions, in meters.
     const WORLD_TOLERANCE: f32 = 1e-3;
+    /// Farthest the view moves to show the world's origin on a pixel corner, in pixels, rounding errors
+    /// included.
+    const SNAP_TOLERANCE: f32 = 0.5 + PIXEL_TOLERANCE;
 
     /// Window sizes of the targets: 16:9 (1080p, 4K), 16:10 (Steam Deck), 21:9 (ultrawide), 4:3, and a window
     /// squeezed to a strip.
@@ -119,17 +132,44 @@ mod tests {
     }
 
     #[test]
-    fn target_shows_at_the_center() {
+    fn target_shows_at_the_center_give_or_take_half_a_pixel() {
         for angle in GROUND_ANGLES.into_iter().chain([CameraAngle::SIDE]) {
             for viewport in VIEWPORTS {
                 let camera = camera(angle);
                 let view = camera.view(viewport);
-                assert_pixels_near(
-                    view.world_to_screen(camera.target),
-                    viewport.as_vec2() / 2.0,
-                );
+                let offset = view.world_to_screen(camera.target) - viewport.as_vec2() / 2.0;
+                assert!(offset.abs().max_element() <= SNAP_TOLERANCE, "{offset}");
             }
         }
+    }
+
+    #[test]
+    fn the_origin_shows_on_a_pixel_corner_wherever_the_camera_looks() {
+        for angle in GROUND_ANGLES.into_iter().chain([CameraAngle::SIDE]) {
+            for viewport in VIEWPORTS {
+                for target in [Vec3::ZERO, Vec3::new(0.013, -7.31, 0.5), Vec3::splat(123.4)] {
+                    let camera = Camera {
+                        target,
+                        ..camera(angle)
+                    };
+                    let origin = camera.view(viewport).world_to_screen(Vec3::ZERO);
+                    assert_pixels_near(origin, origin.round());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn panning_moves_the_world_by_whole_pixels() {
+        let still = Vec3::new(2.3, 4.1, 0.7);
+        let before = camera(CameraAngle::DIMETRIC).view(VIEWPORTS[0]);
+        let after = Camera {
+            target: Vec3::new(3.004, -1.987, 0.0),
+            ..camera(CameraAngle::DIMETRIC)
+        }
+        .view(VIEWPORTS[0]);
+        let shift = after.world_to_screen(still) - before.world_to_screen(still);
+        assert_pixels_near(shift, shift.round());
     }
 
     #[test]
@@ -262,9 +302,7 @@ mod tests {
     fn empty_viewport_counts_as_one_pixel() {
         let view = camera(CameraAngle::DIMETRIC).view(UVec2::ZERO);
         assert!(view.view_projection().is_finite());
-        assert_pixels_near(
-            view.world_to_screen(camera(CameraAngle::DIMETRIC).target),
-            Vec2::splat(0.5),
-        );
+        let offset = view.world_to_screen(camera(CameraAngle::DIMETRIC).target) - Vec2::splat(0.5);
+        assert!(offset.abs().max_element() <= SNAP_TOLERANCE, "{offset}");
     }
 }

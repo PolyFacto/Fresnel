@@ -2,7 +2,7 @@
 
 > Crate `fresnel_render`. See also: [ADR 0002 (wgpu)](../decisions/0002-wgpu.md), [ADR 0004 (pre-rendered 2.5D)](../decisions/0004-pre-rendered-2-5d-sprites.md),
 > [ADR 0005 (deferred + PBR)](../decisions/0005-deferred-pbr.md), [ADR 0024 (GPU device and surface)](../decisions/0024-gpu-device-surface-and-frame-pacing.md),
-> [ADR 0025 (WGSL shaders)](../decisions/0025-wgsl-shaders.md).
+> [ADR 0025 (WGSL shaders)](../decisions/0025-wgsl-shaders.md), [ADR 0026 (sprite renderer)](../decisions/0026-sprite-renderer.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -45,6 +45,10 @@ shows; the renderer uses `Camera::default()` when the world lacks it.
 
 With a yaw of 45°, the camera faces +X+Y: +X runs up-right on the screen, +Y up-left, and the origin's corner of
 a square points at the viewer.
+
+**Whole pixels.** The view moves by whole pixels: the world's origin always shows on a corner of a pixel,
+wherever the target is. What stands still in the world keeps the same pixels while the camera moves, instead of
+shimmering as it falls between them; the target shows within half a pixel of the window's center.
 
 **Window shape and resolution.** The visible area always contains the 16:9 area `view_height` gives: a 21:9
 window shows more on the sides, a 16:10 one (Steam Deck) or 4:3 one more above and below. A game is designed for
@@ -103,6 +107,7 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 |---|---|---|
 | `ClearColor` | The `Color` each frame starts from | Black (also without the resource) |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
+| `Textures` | The images sprites are cut from ([Sprites](#sprites)) | None |
 | `DebugLines` | Segments drawn over the frame ([Debug lines](#debug-lines)) | None |
 
 `Color` is an opaque linear color (`red`, `green`, `blue`, not sRGB-encoded): the surface encodes it for the
@@ -141,9 +146,10 @@ The device asks for the WebGPU default limits and no optional feature: what the 
 
 ### Frame
 
-`Renderer::render(&world)`: checks the device, acquires the surface's image, writes the camera's
-view-projection matrix to a uniform buffer (group 0, binding 0 of every pass that draws the world) and copies the
-debug lines to the GPU, records one pass clearing the image to `ClearColor` and drawing the lines, submits,
+`Renderer::render(&world)`: checks the device, acquires the surface's image, writes the camera (its
+view-projection matrix and the screen's right and up directions in the world) to a uniform buffer (group 0,
+binding 0 of every pass that draws the world), copies the new textures, the frame's sprites and the debug lines
+to the GPU, records one pass clearing the image to `ClearColor`, drawing the sprites then the lines, submits,
 presents. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
 that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
 
@@ -154,10 +160,76 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.acquire` | Zone | Acquiring the frame's image; includes waiting for the display with VSync on |
 | `render.submit` | Zone | Recording and submitting the frame's GPU work |
 | `render.present` | Zone | Presenting the image |
+| `render.sprites.sort` | Zone, in `render.sprites` | Sorting the frame's sprites into draw order |
+| `render.sprites.fill` | Zone, in `render.sprites` | Copying them, in draw order, into the list the GPU reads |
 | `render.skipped_frames` | Counter | Frames skipped for want of an image |
+| `render.sprites` | Counter | Sprites drawn in the frame |
+| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the debug lines |
 | `render.debug_lines` | Counter | Debug line segments drawn in the frame |
 
+The presentation system `render.sprites` and its stage `render.prepare` are zones of the presentation schedule
+too ([ecs.md](ecs.md#profiling)).
+
 GPU timings per pass come with [issue #38](https://github.com/PolyFacto/Fresnel/issues/38).
+
+### Sprites
+
+Implemented ([issue #35](https://github.com/PolyFacto/Fresnel/issues/35),
+[ADR 0026](../decisions/0026-sprite-renderer.md)). An entity with a `Position` (`fresnel_app`,
+[app.md](app.md#positions-and-interpolation)) and a `Sprite` is drawn: an image of the world facing the camera.
+
+```rust
+let mut textures = Textures::new();
+let creatures = textures.add(Texture::from_fn(128, 32, |x, y| creature_pixel(x, y))?);
+app.world_mut().insert_resource(textures);
+app.world_mut().spawn((
+    Position::new(Vec3::new(2.0, 3.0, 0.0)),
+    Sprite { region: cell_of(kind), ..Sprite::new(creatures, Vec2::splat(0.6)) },
+));
+```
+
+| `Sprite` field | Meaning | `Sprite::new(texture, size)` |
+|---|---|---|
+| `texture` | The `TextureId` the image is cut from | (given) |
+| `region` | The `TextureRegion` drawn: `min` and `max` corners, fractions of the texture from its top-left corner | `TextureRegion::WHOLE` |
+| `size` | Width (across the screen) and height (up the screen), meters, whatever the camera's angle | (given) |
+| `anchor` | The point of the image at the entity's position, fractions of the size from its bottom-left corner | `Sprite::BOTTOM_CENTER` (0.5, 0): a character's feet |
+| `tint` | Multiplies the image's colors | `Color::WHITE` |
+
+**Textures** are built in code for now: `Texture::from_fn(width, height, |x, y| [r, g, b, a])`, 8 bits per
+channel, colors sRGB-encoded as image files store them, alpha not premultiplied, 1 to 8192 pixels a side
+(`Error::TextureSize` otherwise). `Textures::add` gives the `TextureId`; the renderer copies each new texture to
+the GPU before the next frame. Sampling blends the four nearest pixels and stretches the edges: the colors of
+fully transparent pixels show at the edges of what they surround, so give them the color of the edge. Image
+files come with the asset pipeline (M3).
+
+**Each frame**, the presentation system `render.sprites` (stage `render.prepare`, added by the windowed runner
+after the game's stages) prepares the sprites on every core, then the renderer copies them to the GPU and draws
+them:
+
+1. **Gather** (`par_map_into`): each sprite at its interpolated position, `previous + (current - previous) ×
+   interpolation`: motion is smooth at any frame rate, a tick behind the simulation at most.
+2. **Sort** (`JobSystem::parallel_sort`) into draw order: the farthest first along the view (the anchor's
+   depth), so that nearer sprites cover farther ones; at equal depth by texture, then by entity, so that the
+   order of equals never changes between frames (a top-down view puts everything on the ground at one depth).
+3. **Fill** (`parallel_for_mut`) the list the GPU reads, in that order: one 56-byte instance per sprite.
+4. **Batch**: consecutive sprites sharing a texture make one draw call of instanced quads.
+
+Draw calls therefore depend on how textures alternate along the depth order: a texture whose sprites are
+interleaved in depth with another's costs a draw call per run. Atlases keep it low (the sprite demo: 5,000
+creatures on one atlas among 16 pillars of another texture, 16 draw calls). With the G-buffer's per-pixel depth
+(M4), opaque sprites need no sorting and draw calls become one per texture.
+
+The buffers (gathered sprites, order, instances, batches, the GPU's instance buffer) are kept from frame to
+frame: once they fit the busiest frame, nothing is allocated. The instance buffer starts at 1,024 sprites and
+doubles when outgrown; beyond the GPU's largest buffer (256 MiB at the minimum limits, about 4.8 million
+sprites), the nearest sprites are left out with a warning. A sprite whose `TextureId` came from another
+`Textures` resource is not drawn, with a warning.
+
+Sprites are blended over what is behind them (alpha), without depth test: the G-buffer pass of M4 will draw
+opaque sprites with an alpha test and per-pixel depth.
+
+Cost of the preparation: [performance.md](../performance.md#sprite-preparation).
 
 ### Debug lines
 
@@ -167,35 +239,51 @@ colored, and drawn over everything (no depth test). Uses: grids and axes in demo
 
 The segments go to a GPU vertex buffer each frame (24 bytes per end). It starts at 2048 ends and doubles when
 the segments outgrow it; beyond the GPU's largest buffer (256 MiB at the minimum limits, about 5 million
-segments), the last segments are left out with a warning.
+segments), the last segments are left out with a warning. Sprites and lines share this growing buffer
+(`frame_buffer.rs`).
 
 ### Shaders
 
 WGSL ([ADR 0025](../decisions/0025-wgsl-shaders.md)), in `crates/fresnel_render/src/shaders/`, embedded in the
-binary. Each one has a unit test validating it with naga, so a broken shader fails CI without a GPU.
+binary. Each one has a unit test validating it with naga, so a broken shader fails CI without a GPU. Shaders
+that draw the world start with `view.wgsl`, the declaration of the camera's uniform, joined at compile time
+(`with_view!`).
 
 | Shader | Draws |
 |---|---|
+| `view.wgsl` | Nothing: the camera's uniform (`View`), shared |
+| `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, alpha blended |
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
 
 ### Verification
 
 Unit tests cover the GPU ranking, the backend variable, the present mode and format choices, `block_on`, the
-shaders' validity, and the camera: the presets' properties (2:1 squares in dimetric, equal axes in true
+shaders' validity, the sprites' preparation (draw order from the farthest to the nearest, batches as runs of a
+texture, grouping by texture at equal depth, the order of equals kept when the world changes, 5,000 sprites on
+four workers sorted and whole, interpolation between ticks, what reaches the GPU, sprites without a position left
+out), textures (pixel order, sizes), the growing buffer's limits, and the camera: whole-pixel snapping (the
+origin on a pixel corner under every angle and window shape, panning by whole pixels), the presets' properties (2:1 squares in dimetric, equal axes in true
 isometric, axis directions in top-down and side views), the target at the center, the round trips screen →
 ground → screen and ground → screen → ground under every angle and window shape (16:9, 16:10, 21:9, 4:3, a
 narrow strip), the 16:9 area always visible, the same world at every resolution, and zoom. CI runners have no
 GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux through Vulkan.
 
 - `cargo run -p fresnel_platform --example window`: device, surface, VSync, resizing.
+- `cargo run -p fresnel_platform --example sprites --features profiling --release [-- <creatures> [<max FPS>]]`:
+  5,000 creatures (by default) wandering an arena among 16 stone pillars, the camera drifting slowly around it;
+  logs the frames per second, sprites and draw calls every 2 s. Motion must be smooth at any frame rate (try a
+  limit of 30, 144, and above the display's refresh rate), nearer sprites must cover farther ones, and the
+  pillars must not shimmer as the camera drifts.
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
   one-meter cube under each preset angle in turn (8 s each), with a yellow cross on the point under the cursor,
   which is also logged. The cross must stay exactly under the cursor at every angle and window size.
 
 ### Limits
 
-- The camera does not snap to whole pixels yet: sprites would shimmer when it moves. Comes with the sprite
-  renderer ([issue #35](https://github.com/PolyFacto/Fresnel/issues/35)).
+- Sprites have no mipmaps: zoomed far out, their textures alias. They come with the asset pipeline (M3).
+- Draw calls follow the runs of a texture along the depth order, until per-pixel depth (M4).
+- Moving sprites keep sub-pixel positions: a camera following a sprite moves by whole pixels and the sprite by
+  fractions, which can show as a jitter of up to a pixel between them.
 - The camera angle is set by the game's code until project settings exist (editor, M6).
 - Debug lines are not hidden by what stands in front of them, and have no thickness.
 

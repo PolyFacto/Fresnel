@@ -8,7 +8,8 @@
 //!   [`InputCommands`]; they never read the wall clock, the window or raw input, so that the same seed and
 //!   the same commands replay the same game;
 //! - the **presentation**, run once per frame, which reads the game state and [`FrameTime`] to draw between
-//!   two ticks.
+//!   two ticks: an entity's [`Position`] keeps where it stood at the previous tick, so that it can be drawn
+//!   moving smoothly at any frame rate.
 //!
 //! [`App::run_ticks`] runs the simulation alone, with no window, GPU or audio: tests, replays, a dedicated
 //! server. This crate depends on no presentation crate, so that such a server builds without them.
@@ -69,6 +70,7 @@
 
 mod app;
 mod input;
+mod position;
 mod rng_stream;
 mod simulation;
 mod time;
@@ -76,6 +78,7 @@ mod timestep;
 
 pub use app::{App, AppSettings};
 pub use input::InputCommands;
+pub use position::Position;
 pub use rng_stream::{RngStream, RngStreamName};
 pub use time::{FrameTime, SimulationTime};
 pub use timestep::{FixedTimestep, FrameSteps};

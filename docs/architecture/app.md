@@ -23,10 +23,11 @@ let gameplay = schedule.add_stage("gameplay.simulation");
 schedule.add_system(world, gameplay, "gameplay.movement", movement);
 
 let (schedule, world) = app.presentation_mut();
-let draw = schedule.add_stage("render.prepare");
-schedule.add_system(world, draw, "render.sprites", sprites);
+let effects = schedule.add_stage("gameplay.presentation");
+schedule.add_system(world, effects, "gameplay.hit_flashes", hit_flashes);
 
-// Windowed: fresnel_platform::run calls app.frame(frame_duration, &jobs) once per displayed frame.
+// Windowed: fresnel_platform::run adds the renderer's systems after the game's, then calls
+// app.frame(frame_duration, &jobs) once per displayed frame.
 app.send_input(PlayerCommand::Attack);
 fresnel_platform::run(&mut app, &jobs, WindowSettings::new("My game"))?;
 
@@ -57,12 +58,28 @@ app.run_ticks(3_600, &jobs)?;
 Simulation systems never read `FrameTime`, the wall clock, the window or raw input
 ([coding conventions](../process/coding-conventions.md#simulation-rules-multiplayer-and-replays)).
 
-### Interpolation
+### Positions and interpolation
 
-The engine gives the factor; presentation systems do the blending. A sprite that must move smoothly keeps the
-position of the previous tick (copied by a simulation system at the start of each tick) and is drawn at
-`previous + (current - previous) × interpolation`. The drawn position then lags the simulation by at most one
-tick (16.7 ms at 60 Hz).
+`Position` is the engine's component for where an entity stands in the world, in meters
+([ADR 0026](../decisions/0026-sprite-renderer.md)). It keeps the position at the start of the tick too, which
+the app records itself: the simulation's first stage, `app.track_positions`, copies every `current` position
+in parallel before the game's stages run.
+
+| `Position` | Does |
+|---|---|
+| `Position::new(point)` | Stands at `point`, as if it had been there since the previous tick: appears without sliding in |
+| `current` | Where the entity stands: the simulation reads and moves it |
+| `previous()` | Where it stood when the tick began |
+| `teleport(point)` | Moves it at once: drawn there from the next frame, without sliding from where it was |
+| `interpolated(t)` | `previous + (current - previous) × t`: where to draw it, `t` being the frame's `interpolation()` |
+
+The engine gives the factor and the two positions; the presentation draws in between (the sprite renderer does
+it for every sprite, [rendering.md](rendering.md#sprites)). The drawn position lags the simulation by at most
+one tick (16.7 ms at 60 Hz). Entities with no place in the world (rules, timers, quests) have no `Position`
+and cost nothing.
+
+Other values that must move smoothly (a rotation, a health bar) follow the same pattern: the simulation keeps
+their state at the previous tick, the presentation blends.
 
 ### Input commands
 
@@ -138,6 +155,7 @@ ticks to real time will call `frame` in a loop, with no presentation systems, an
 |---|---|---|
 | `app.frame` | Zone | A frame: its ticks and its presentation |
 | `app.tick` | Zone, nested in `app.frame` in windowed runs | One simulation tick, with the zones of its stages |
+| `app.track_positions` | Zone (a stage), nested in `app.tick` | Recording each `Position` as where it stood when the tick began |
 | `app.ticks` | Counter | Ticks run |
 | `app.dropped_ticks` | Counter | Ticks dropped by the spiral-of-death clamp |
 
@@ -145,6 +163,9 @@ ticks to real time will call `frame` in a loop, with no presentation systems, an
 
 - Unit tests of the timestep: fast frames (no tick, interpolation rising), slow frames (several ticks), one second
   of frames at 30 to 1,000 Hz running exactly 60 ticks, the clamp, saturation on an endless frame.
+- Unit tests of `Position`: a new position has not moved, interpolation from the previous tick to the current
+  one (exact at both ends, so that a still entity never wavers), teleports, and the previous position recorded
+  at the start of each tick.
 - Integration test (`tests/determinism.rs`) on the demo's arena (about two thousand wanderers spawned, moved in
   parallel and despawned, two random streams, scripted input commands): the same seed gives the same world on
   one and on four workers, another seed another world, and frames of 240 Hz, 144 Hz, 30 Hz and 250 ms hitches

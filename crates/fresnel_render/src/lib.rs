@@ -2,13 +2,17 @@
 //! see wgpu.
 //!
 //! A [`Renderer`] chooses the GPU (a discrete one first, Vulkan before DX12: ADR 0024), opens it, and draws each
-//! frame into the window's surface: for now, it clears it to the [`ClearColor`] resource, then draws the
-//! [`DebugLines`] resource through the [`Camera`] resource. It follows the window's size, presents with VSync on
-//! or off, and recovers on its own when the surface goes out of date or is lost; a lost GPU is reported as
-//! [`Error::DeviceLost`].
+//! frame into the window's surface: it clears it to the [`ClearColor`] resource, draws the [`Sprite`]s of the
+//! world, then the [`DebugLines`] resource over them, through the [`Camera`] resource. It follows the window's
+//! size, presents with VSync on or off, and recovers on its own when the surface goes out of date or is lost; a
+//! lost GPU is reported as [`Error::DeviceLost`].
 //!
-//! The windowed runner of `fresnel_platform` owns the renderer: it creates it with the window and calls it after
-//! the presentation of each visible frame. Games describe what to draw through resources.
+//! The windowed runner of `fresnel_platform` owns the renderer: it creates it with the window, adds the
+//! renderer's presentation systems ([`add_render_systems`]) and calls it after the presentation of each visible
+//! frame. Games describe what to draw through components and resources: an entity with a
+//! [`Position`](fresnel_app::Position) and a [`Sprite`] cut from one of the [`Textures`] is drawn, facing the
+//! camera, from the farthest to the nearest, moving smoothly between two ticks. Sprites sharing a texture in a
+//! row of that order are drawn together, in one draw call.
 //!
 //! The [`Camera`] is orthographic, at the project's [`CameraAngle`]. Its [`CameraView`] converts between the
 //! window's pixels and the world, for instance to find the point of the ground under the cursor:
@@ -29,9 +33,11 @@
 //! # Features
 //!
 //! - `profiling`: records zones for acquiring the frame's image (`render.acquire`, which includes waiting for
-//!   the display with VSync on), recording and submitting the GPU work (`render.submit`) and presenting
+//!   the display with VSync on), sorting the sprites and putting them in order (`render.sprites.sort`,
+//!   `render.sprites.fill`), recording and submitting the GPU work (`render.submit`) and presenting
 //!   (`render.present`), counts frames skipped for want of an image (`render.skipped_frames`) and sets the
-//!   debug line segments drawn (`render.debug_lines`), through `fresnel_core`'s profiling.
+//!   sprites (`render.sprites`), draw calls (`render.draw_calls`) and debug line segments
+//!   (`render.debug_lines`) drawn, through `fresnel_core`'s profiling.
 //!
 //! Design notes: `docs/architecture/rendering.md`.
 
@@ -44,11 +50,18 @@ mod clear_color;
 mod color;
 mod debug_lines;
 mod error;
+mod frame_buffer;
 mod gpu;
+mod gpu_textures;
 mod line_pass;
 mod present;
+mod presentation;
 mod renderer;
+mod sprite;
+mod sprite_list;
+mod sprite_pass;
 mod surface;
+mod texture;
 mod view_uniform;
 
 pub use camera::{Camera, CameraAngle, CameraView};
@@ -56,4 +69,7 @@ pub use clear_color::ClearColor;
 pub use color::Color;
 pub use debug_lines::DebugLines;
 pub use error::Error;
+pub use presentation::add_render_systems;
 pub use renderer::Renderer;
+pub use sprite::{Sprite, TextureRegion};
+pub use texture::{Texture, TextureId, Textures};

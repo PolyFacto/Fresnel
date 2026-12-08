@@ -3,6 +3,7 @@
 use std::fmt;
 
 use crate::adapter::BACKEND_VARIABLE;
+use crate::texture::MAX_TEXTURE_SIDE;
 
 /// Errors reported by `fresnel_render`.
 #[derive(Debug)]
@@ -30,6 +31,13 @@ pub enum Error {
         /// What the driver reported.
         message: String,
     },
+    /// A texture has no pixel, or more than every GPU of the hardware targets holds on a side.
+    TextureSize {
+        /// Width asked for, in pixels.
+        width: u32,
+        /// Height asked for, in pixels.
+        height: u32,
+    },
 }
 
 impl fmt::Display for Error {
@@ -43,6 +51,10 @@ impl fmt::Display for Error {
             Self::NoAdapter => write!(f, "no GPU can draw to the window"),
             Self::Device { source } => write!(f, "cannot open the GPU: {source}"),
             Self::DeviceLost { message } => write!(f, "GPU lost: {message}"),
+            Self::TextureSize { width, height } => write!(
+                f,
+                "a texture of {width}×{height} pixels cannot be drawn: each side takes 1 to {MAX_TEXTURE_SIDE} pixels"
+            ),
         }
     }
 }
@@ -51,7 +63,10 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Surface { source } | Self::Device { source } => Some(source.as_ref()),
-            Self::UnknownBackend { .. } | Self::NoAdapter | Self::DeviceLost { .. } => None,
+            Self::UnknownBackend { .. }
+            | Self::NoAdapter
+            | Self::DeviceLost { .. }
+            | Self::TextureSize { .. } => None,
         }
     }
 }

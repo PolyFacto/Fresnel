@@ -61,16 +61,19 @@ impl CameraAngle {
         let right = Vec3::new(yaw_cos, -yaw_sin, 0.0);
         CameraAxes {
             forward,
+            right,
             up: right.cross(forward),
         }
     }
 }
 
 /// The directions of the screen in the world, of unit length and square to each other.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CameraAxes {
     /// Into the screen: where the camera looks.
     pub(crate) forward: Vec3,
+    /// Right on the screen.
+    pub(crate) right: Vec3,
     /// Up the screen.
     pub(crate) up: Vec3,
 }
@@ -100,7 +103,10 @@ mod tests {
             let axes = angle.axes();
             assert!((axes.forward.length() - 1.0).abs() < TOLERANCE, "{angle:?}");
             assert!((axes.up.length() - 1.0).abs() < TOLERANCE, "{angle:?}");
+            assert!((axes.right.length() - 1.0).abs() < TOLERANCE, "{angle:?}");
             assert!(axes.forward.dot(axes.up).abs() < TOLERANCE, "{angle:?}");
+            assert!(axes.forward.dot(axes.right).abs() < TOLERANCE, "{angle:?}");
+            assert!(axes.right.dot(axes.up).abs() < TOLERANCE, "{angle:?}");
         }
     }
 

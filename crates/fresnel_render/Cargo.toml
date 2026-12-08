@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_render"
-description = "Rendering layer of the Fresnel engine, on top of wgpu: GPU selection, the window's surface and its frames, the orthographic camera."
+description = "Rendering layer of the Fresnel engine, on top of wgpu: GPU selection, the window's surface and its frames, the orthographic camera, batched sprites."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,14 +12,30 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+# Benchmarks live in benches/ (ADR 0016).
+bench = false
+
 # Presentation side: the simulation crates never depend on it (docs/architecture/overview.md).
+# Reads the simulation's positions and the frame's interpolation from fresnel_app: presentation depends on
+# simulation, never the other way.
 [dependencies]
 bytemuck.workspace = true
+fresnel_app.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
+fresnel_jobs.workspace = true
 wgpu.workspace = true
 
 [features]
-# Frame acquisition, submission and presentation zones, skipped frames and debug line counters
-# (docs/architecture/rendering.md), through fresnel_core's profiling.
+# Frame acquisition, submission and presentation zones, sprite preparation zones, skipped frames, sprite, draw
+# call and debug line counters (docs/architecture/rendering.md), through fresnel_core's profiling.
 profiling = ["fresnel_core/profiling"]
+
+[dev-dependencies]
+criterion.workspace = true
+
+# Benchmarks use criterion's harness (ADR 0016), not libtest's.
+[[bench]]
+name = "sprite_prepare"
+harness = false

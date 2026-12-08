@@ -30,7 +30,8 @@
 //!
 //! - `profiling`: records a zone per window event handled (`platform.event`) and counts them
 //!   (`platform.events`), records the frame limiter's wait (`platform.frame_limit`), enables the app's and the
-//!   renderer's zones, and collects the frame profile after each frame, through `fresnel_core`'s profiling.
+//!   renderer's zones, and collects the frame profile after each frame into the `LastFrameProfile` resource,
+//!   which the presentation reads, through `fresnel_core`'s profiling.
 //!
 //! Design notes: `docs/architecture/platform.md`.
 
@@ -38,6 +39,8 @@
 
 mod clock;
 mod error;
+#[cfg(feature = "profiling")]
+mod frame_profile;
 mod pacing;
 mod runner;
 mod settings;
@@ -49,6 +52,8 @@ use fresnel_jobs::JobSystem;
 use winit::event_loop::EventLoop;
 
 pub use error::Error;
+#[cfg(feature = "profiling")]
+pub use frame_profile::LastFrameProfile;
 pub use pacing::FramePacing;
 pub use settings::{WindowMode, WindowSettings};
 pub use state::WindowState;
@@ -59,8 +64,10 @@ use crate::runner::Runner;
 /// window is closed.
 ///
 /// Each frame lasts the real time since the previous one; the app turns it into simulation ticks. Before the
-/// first frame, the world holds the [`WindowState`] resource, kept up to date as the window changes, and the
-/// [`FramePacing`] resource, applied after each frame that changes it.
+/// first frame, `run` adds the renderer's presentation systems after the game's
+/// ([`add_render_systems`](fresnel_render::add_render_systems)), and the world holds the [`WindowState`]
+/// resource, kept up to date as the window changes, and the [`FramePacing`] resource, applied after each frame
+/// that changes it. With the `profiling` feature, it also holds `LastFrameProfile`, refilled after each frame.
 ///
 /// Call it from the main thread, once per process: the OS event loop cannot run elsewhere, nor twice.
 ///

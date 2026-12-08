@@ -124,3 +124,39 @@ What it means for the games:
   the workers for each pass costs about as much as the work. Not worth more effort at 2 % of a frame.
 - `combat.deaths` (a sequential scan) takes longer on 16 workers than on one: it runs while steering keeps every
   core busy, sharing a core with it. It is not on the tick's critical path.
+
+## Sprite preparation
+
+The CPU side of the sprite renderer ([rendering.md](architecture/rendering.md#sprites)): the presentation system
+`render.sprites` gathers the sprites at their interpolated position, sorts them from the farthest to the
+nearest, puts them in that order and cuts the batches. The GPU is not involved.
+
+| Command | Gives |
+|---|---|
+| `cargo bench -p fresnel_render --bench sprite_prepare` | Time of one preparation at 10,000 and 100,000 sprites scattered over the ground in 2:1 dimetric, two textures, on 1 worker and on every worker |
+| `cargo run -p fresnel_platform --example sprites --features profiling --release [-- <creatures>]` | The whole frame in a window: frames per second, sprites and draw calls |
+
+### First measure ([#35](https://github.com/PolyFacto/Fresnel/issues/35), December 2026)
+
+Same machine as M1 (Intel Core i9-9900K, 8 cores, 16 threads), Windows 11, rustc 1.100.1, release profile.
+
+| Sprites | 1 worker | 16 workers | Share of the 60 Hz budget (16 workers) |
+|---|---|---|---|
+| 10,000 | 0.435 ms | 0.332 ms | 2 % |
+| 100,000 | 6.30 ms | 3.00 ms | 18 % |
+
+Breakdown at 100,000 sprites, measured once by timing each step (16 workers / 1 worker): gather 0.6 / 0.9 ms,
+sort 1.7 / 4.0 ms, fill 0.8 / 1.3 ms, batches 0.2 / 0.2 ms.
+
+What it means for the games:
+
+- **10,000 sprites cost 2 % of a frame** on this machine: the target scale of a horde game is affordable.
+- **The sort is the main cost.** Its key is a single 128-bit integer (depth, texture, entity, row); batches are
+  sorted in parallel, but the last merges run on fewer and fewer cores. Starting from the previous frame's
+  order (it barely changes from one frame to the next), or a radix sort, would be the next steps if a game needs
+  more. With the G-buffer (M4), opaque sprites need no depth sort.
+- **The speed-up is small at 10,000 sprites** (×1.3): each step is short, and waking the workers costs about as
+  much as the work.
+- The sprite demo draws 5,000 sprites in 16 draw calls at the display's refresh rate (360 Hz with VSync on an
+  RTX 4070 Ti, 1280×720).
+

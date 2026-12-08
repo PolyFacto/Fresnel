@@ -10,6 +10,7 @@ use fresnel_ecs::{Error, Schedule, World};
 use fresnel_jobs::JobSystem;
 
 use crate::input::{self, InputCommands};
+use crate::position::track_positions;
 use crate::rng_stream::{RngStream, RngStreamName};
 use crate::simulation::Simulation;
 use crate::time::{FrameTime, SimulationTime, set_resource};
@@ -19,6 +20,9 @@ use crate::timestep::{FixedTimestep, FrameSteps};
 const FELL_BEHIND_REPORT_INTERVAL: Duration = Duration::from_secs(5);
 /// Milliseconds in a second, for messages.
 const MILLIS_PER_SEC: f32 = 1_000.0;
+/// Name of the simulation's first stage, and of its system, which records each [`Position`](crate::Position) as
+/// where its entity stood when the tick began.
+const TRACK_POSITIONS: &str = "app.track_positions";
 
 /// How an [`App`] runs: its seed and its timestep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,9 +82,13 @@ impl App {
         let mut world = World::new();
         world.insert_resource(SimulationTime::new(0, timestep.step_secs()));
         world.insert_resource(FrameTime::new(0.0, 0.0));
+        let mut simulation = Simulation::new(timestep.step_secs());
+        let schedule = simulation.schedule_mut();
+        let stage = schedule.add_stage(TRACK_POSITIONS);
+        schedule.add_system(&mut world, stage, TRACK_POSITIONS, track_positions);
         Self {
             world,
-            simulation: Simulation::new(timestep.step_secs()),
+            simulation,
             presentation: Schedule::new(),
             timestep,
             seed: settings.seed,
@@ -98,7 +106,9 @@ impl App {
         &mut self.world
     }
 
-    /// The simulation's schedule, with the world its systems are added for.
+    /// The simulation's schedule, with the world its systems are added for. Its first stage is the app's: it
+    /// records where each [`Position`](crate::Position) stands as where it stood when the tick began, before the
+    /// stages added here run.
     ///
     /// ```
     /// # use fresnel_app::{App, AppSettings};
@@ -216,9 +226,11 @@ impl App {
 mod tests {
     use std::num::NonZeroUsize;
 
-    use fresnel_ecs::{Res, ResMut, Resource};
+    use fresnel_core::math::Vec3;
+    use fresnel_ecs::{Query, Res, ResMut, Resource};
 
     use super::*;
+    use crate::Position;
 
     /// Tick rate of the tests: a tick lasts 20 ms, a whole number of nanoseconds.
     const TICK_RATE_HZ: u32 = 50;
@@ -339,5 +351,33 @@ mod tests {
         ));
         assert_eq!(app.next_tick(), 0);
         assert!(seen(&app).interpolations.is_empty());
+    }
+
+    #[test]
+    fn positions_keep_where_they_stood_when_the_tick_began() {
+        /// Meters a mover goes in a tick.
+        const STEP_M: f32 = 2.0;
+        let (mut app, jobs) = (recording_app(), jobs());
+        let mover = app.world_mut().spawn((Position::new(Vec3::ZERO),));
+        let (schedule, world) = app.simulation_mut();
+        let stage = schedule.add_stage("test.movement");
+        schedule.add_system(
+            world,
+            stage,
+            "test.move",
+            |mut positions: Query<&mut Position>| {
+                for position in positions.iter_mut() {
+                    position.current.x += STEP_M;
+                }
+            },
+        );
+        app.run_ticks(3, &jobs)
+            .expect("the systems have their resources");
+        let position = app
+            .world()
+            .get::<Position>(mover)
+            .expect("the mover is alive");
+        assert_eq!(position.previous(), Vec3::new(2.0 * STEP_M, 0.0, 0.0));
+        assert_eq!(position.current, Vec3::new(3.0 * STEP_M, 0.0, 0.0));
     }
 }

@@ -22,6 +22,14 @@ pub struct Entity {
 }
 
 impl Entity {
+    /// The entity's slot in its world: no other live entity of the world has it, but an entity spawned after
+    /// this one is despawned may. Live entities sort by index as they sort by handle: a compact key to sort them
+    /// into a deterministic order.
+    #[must_use]
+    pub fn index(self) -> u32 {
+        self.index
+    }
+
     /// The slot of this entity in its world's allocator.
     fn slot(self) -> usize {
         self.index as usize
@@ -151,6 +159,23 @@ mod tests {
 
     fn location() -> Location {
         Location::new(ArchetypeId::FIRST, 0)
+    }
+
+    #[test]
+    fn live_entities_sort_by_index_as_by_handle() {
+        let mut entities = Entities::default();
+        let handles: Vec<Entity> = (0..4).map(|_| entities.alloc(location())).collect();
+        entities.free(handles[1]);
+        let mut live = vec![
+            handles[3],
+            entities.alloc(location()),
+            handles[0],
+            handles[2],
+        ];
+        let mut by_index = live.clone();
+        by_index.sort_by_key(|entity| entity.index());
+        live.sort();
+        assert_eq!(by_index, live);
     }
 
     #[test]

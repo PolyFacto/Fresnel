@@ -94,7 +94,8 @@ for (entity, health, shield) in targets.iter(&world) { /* read only: a shared `&
 - **Storing a query** in a struct: name its references with `'static`, as in
   `QueryState<(&'static mut Position, &'static Velocity)>`. Items still borrow the world only for the iteration.
 - **Order**: rows come archetype by archetype, in an order that changes with every spawn, despawn or move. Sort by
-  `Entity` when an order matters.
+  `Entity` when an order matters; among live entities, `Entity::index()` (a `u32`, the entity's slot) sorts the
+  same way and packs into a wider sort key (the sprite renderer's draw order).
 
 ### Systems and schedule
 

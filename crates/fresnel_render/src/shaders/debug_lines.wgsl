@@ -1,13 +1,5 @@
-// Debug lines (docs/architecture/rendering.md): segments of the world, flat colored, over the frame.
-
-// The camera, shared by every pass that draws the world (`view_uniform.rs`).
-struct View {
-    // World to clip space.
-    view_projection: mat4x4<f32>,
-}
-
-@group(0) @binding(0)
-var<uniform> view: View;
+// Debug lines (docs/architecture/rendering.md): segments of the world, flat colored, over the frame. Follows
+// `view.wgsl`.
 
 // An end of a segment (`LineVertex` in `debug_lines.rs`).
 struct Vertex {

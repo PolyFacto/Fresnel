@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use fresnel_core::{profile_count, profile_scope};
+use fresnel_core::{profile_count, profile_scope, profile_set};
 use fresnel_ecs::World;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 use wgpu::{
@@ -16,20 +16,27 @@ use crate::clear_color::ClearColor;
 use crate::debug_lines::DebugLines;
 use crate::error::Error;
 use crate::gpu::Gpu;
+use crate::gpu_textures::GpuTextures;
 use crate::line_pass::LinePass;
+use crate::sprite_list::SpriteList;
+use crate::sprite_pass::SpritePass;
 use crate::surface::{WindowSurface, WindowTarget, create_surface};
+use crate::texture::Textures;
 use crate::view_uniform::ViewUniform;
 
 /// Draws the game into a window, through the GPU it chose for it.
 ///
 /// The windowed runner of `fresnel_platform` creates it with the window, keeps it the window's size, and calls
 /// [`render`](Self::render) after the presentation of each visible frame. Games do not call it: they describe
-/// what to draw through resources ([`ClearColor`], [`Camera`], [`DebugLines`]).
+/// what to draw through components ([`Sprite`](crate::Sprite)) and resources ([`ClearColor`], [`Camera`],
+/// [`Textures`], [`DebugLines`]).
 pub struct Renderer {
     instance: Instance,
     gpu: Gpu,
     surface: WindowSurface,
     view: ViewUniform,
+    textures: GpuTextures,
+    sprites: SpritePass,
     lines: LinePass,
 }
 
@@ -57,12 +64,16 @@ impl Renderer {
         let gpu = Gpu::open(choose_adapter(&instance, backends, &surface)?)?;
         let surface = WindowSurface::new(window, surface, &gpu, (width, height), is_vsync_enabled)?;
         let view = ViewUniform::new(&gpu.device);
+        let textures = GpuTextures::new(&gpu.device);
+        let sprites = SpritePass::new(&gpu.device, surface.format(), &view, &textures);
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
         Ok(Self {
             instance,
             gpu,
             surface,
             view,
+            textures,
+            sprites,
             lines,
         })
     }
@@ -79,9 +90,10 @@ impl Renderer {
         self.surface.set_vsync(&self.gpu.device, is_vsync_enabled);
     }
 
-    /// Draws a frame of `world` and presents it: clears it to [`ClearColor`], then draws [`DebugLines`] through
-    /// the [`Camera`] (each one's default when the world lacks it). With VSync on, waits for the display when frames come faster
-    /// than it shows them.
+    /// Draws a frame of `world` and presents it: clears it to [`ClearColor`], then draws the sprites the
+    /// presentation prepared (see [`add_render_systems`](crate::add_render_systems)) and the [`DebugLines`]
+    /// over them, through the [`Camera`] (each resource's default when the world lacks it). With VSync on,
+    /// waits for the display when frames come faster than it shows them.
     ///
     /// The frame is skipped, without error, when there is nothing to draw into: the window has no area, the
     /// display is not ready, or the surface had to be configured again.
@@ -111,16 +123,22 @@ impl Renderer {
         Ok(())
     }
 
-    /// Copies what the frame draws from `world` to the GPU: the camera, the debug lines.
+    /// Copies what the frame draws from `world` to the GPU: the camera, the new textures, the sprites, the debug
+    /// lines.
     fn prepare(&mut self, world: &World) {
+        let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         let camera = world.resource::<Camera>().copied().unwrap_or_default();
-        let view = camera.view(self.surface.size());
-        self.view.write(&self.gpu.queue, view.view_projection());
+        self.view.write(queue, &camera.view(self.surface.size()));
+        if let Some(textures) = world.resource::<Textures>() {
+            self.textures.update(device, queue, textures);
+        }
+        let empty = SpriteList::default();
+        let sprites = world.resource::<SpriteList>().unwrap_or(&empty);
+        self.sprites.prepare(device, queue, sprites);
         let vertices = world
             .resource::<DebugLines>()
             .map_or(&[][..], DebugLines::vertices);
-        self.lines
-            .prepare(&self.gpu.device, &self.gpu.queue, vertices);
+        self.lines.prepare(device, queue, vertices);
     }
 
     /// Records the frame's GPU work into `frame` and submits it.
@@ -146,7 +164,9 @@ impl Renderer {
             })],
             ..RenderPassDescriptor::default()
         });
-        self.lines.draw(&mut pass, &self.view);
+        let sprite_draws = self.sprites.draw(&mut pass, &self.view, &self.textures);
+        let line_draws = u32::from(self.lines.draw(&mut pass, &self.view));
+        profile_set!("render.draw_calls", u64::from(sprite_draws + line_draws));
         drop(pass);
         self.gpu.queue.submit([encoder.finish()]);
     }

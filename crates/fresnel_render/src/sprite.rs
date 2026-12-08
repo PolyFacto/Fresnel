@@ -1,0 +1,83 @@
+//! Sprites: images of the world, facing the camera.
+
+use fresnel_core::math::Vec2;
+use fresnel_ecs::Component;
+
+use crate::color::Color;
+use crate::texture::TextureId;
+
+/// An image drawn in the world, facing the camera, at the entity's [`Position`](fresnel_app::Position): a
+/// component of the presentation. Entities without a `Position` are not drawn.
+///
+/// The image is a region of a texture, drawn `size` meters wide (across the screen) and high (up the screen),
+/// whatever the camera's angle. The renderer draws sprites from the farthest to the nearest along the view, so
+/// that nearer ones cover farther ones, and between two ticks at the position interpolated from the previous
+/// tick to the current one: their motion is smooth at any frame rate.
+///
+/// ```
+/// use fresnel_app::Position;
+/// use fresnel_core::math::{Vec2, Vec3};
+/// use fresnel_ecs::World;
+/// use fresnel_render::{Sprite, Texture, Textures};
+///
+/// let mut world = World::new();
+/// let mut textures = Textures::new();
+/// let crate_texture = textures.add(Texture::from_fn(32, 32, |_, _| [150, 100, 50, 255])?);
+/// world.insert_resource(textures);
+/// // A one-meter crate standing at (2, 3) on the ground.
+/// world.spawn((Position::new(Vec3::new(2.0, 3.0, 0.0)), Sprite::new(crate_texture, Vec2::ONE)));
+/// # Ok::<(), fresnel_render::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sprite {
+    /// The texture the image is cut from.
+    pub texture: TextureId,
+    /// The part of the texture drawn.
+    pub region: TextureRegion,
+    /// Width and height of the image in the world, in meters.
+    pub size: Vec2,
+    /// The point of the image that stands at the entity's position, as fractions of its width and height from
+    /// its bottom-left corner: (0.5, 0) is the middle of its bottom edge (a character's feet), (0.5, 0.5) its
+    /// center.
+    pub anchor: Vec2,
+    /// Multiplies the image's colors; [`Color::WHITE`] leaves them as they are.
+    pub tint: Color,
+}
+
+impl Component for Sprite {}
+
+impl Sprite {
+    /// The anchor at the middle of the image's bottom edge: where a character's feet touch the ground.
+    pub const BOTTOM_CENTER: Vec2 = Vec2::new(0.5, 0.0);
+
+    /// The whole of `texture`, `size` meters wide and high, standing on its [`BOTTOM_CENTER`](Self::BOTTOM_CENTER),
+    /// untinted.
+    #[must_use]
+    pub fn new(texture: TextureId, size: Vec2) -> Self {
+        Self {
+            texture,
+            region: TextureRegion::WHOLE,
+            size,
+            anchor: Self::BOTTOM_CENTER,
+            tint: Color::WHITE,
+        }
+    }
+}
+
+/// A rectangle of a texture, as fractions of its width and height from its top-left corner: (0, 0) is the
+/// top-left corner, (1, 1) the bottom-right one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextureRegion {
+    /// The top-left corner.
+    pub min: Vec2,
+    /// The bottom-right corner.
+    pub max: Vec2,
+}
+
+impl TextureRegion {
+    /// The whole texture.
+    pub const WHOLE: Self = Self {
+        min: Vec2::ZERO,
+        max: Vec2::ONE,
+    };
+}

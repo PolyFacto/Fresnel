@@ -21,6 +21,7 @@ Every operation returns once all the work it started is done:
 | `jobs.parallel_for(&items, batch_len, \|first_index, batch\| ..)` | Read-only loop over a slice, in batches | None |
 | `jobs.parallel_for_mut(&mut items, batch_len, ..)` | Same, each batch borrowed mutably by one call | None |
 | `jobs.parallel_for_split(items, batch_len, ..)` | Same, over any `Splittable` type: several slices cut together (the ECS's query columns) | None |
+| `jobs.parallel_sort(&mut items, batch_len, &mut scratch)` | Sorts a slice: batches sorted at the same time, then merged two by two, each pass in parallel; the order of equal items depends only on the items and `batch_len`, never on the threads | None once `scratch` has grown |
 | `jobs.scope(\|scope\| scope.spawn(\|scope\| ..))` | Any number of jobs borrowing local data, spawning more jobs | One per spawn |
 | `jobs.run(&mut graph)` | A `TaskGraph`: tasks with dependencies, built once, run every frame | None per run |
 | `jobs.run_graph(&mut graph, \|value\| ..)` | A `DependencyGraph<T>`: values visited in dependency order, by a function that borrows data for that run only (the ECS schedule's systems and their world) | None per run |
@@ -97,7 +98,8 @@ was idle. A zone is reported in the frame where it ends.
 ## Verification
 
 - **Tests** (`cargo test -p fresnel_jobs`): every operation on pools of 1, 2 and 4 workers, borrowed data,
-  panics, graph ordering and reuse (task graphs and dependency graphs), external threads sharing a pool (more of them than injector slots), pools
+  panics, sorting (against the standard sort, every batch length, scratch reuse), graph ordering and reuse
+  (task graphs and dependency graphs), external threads sharing a pool (more of them than injector slots), pools
   used from another pool's jobs, and stress cases (mixed frame-like workloads, 100,000 tiny jobs, deep recursion
   on a single worker).
 - **Model checking** of the lock-free primitives with [`loom`](https://github.com/tokio-rs/loom), which runs a
