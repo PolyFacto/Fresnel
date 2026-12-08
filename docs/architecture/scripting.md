@@ -19,6 +19,14 @@ as a single batched call.
 - **Assets** (sprites, sounds, scenes, UI): reloaded while running.
 - **Rust code**: requires a recompile and restart (Rust hot reload is out of scope for now).
 
+## Sandboxing and authority
+
+- Scripts are **sandboxed**: no OS, file system or network access; only the exposed engine API; execution limits.
+  Required for modding ([ADR 0013](../decisions/0013-modding-support.md)).
+- Scripts know whether they run on the **server** (authoritative gameplay) or the **client** (cosmetics, UI),
+  see [ADR 0012](../decisions/0012-multiplayer-ready-architecture.md).
+- Scripts never contain user-facing text: they reference localized string IDs ([ADR 0014](../decisions/0014-localization.md)).
+
 ## Open points
 
 - Script API design: how scripts access entities and components, sandboxing, error reporting in the editor.
