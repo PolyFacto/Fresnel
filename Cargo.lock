@@ -606,8 +606,11 @@ name = "fresnel_render"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "criterion",
+ "fresnel_app",
  "fresnel_core",
  "fresnel_ecs",
+ "fresnel_jobs",
  "wgpu",
 ]
 

@@ -6,6 +6,7 @@ mod common;
 mod job_system;
 mod join;
 mod parallel_for;
+mod parallel_sort;
 #[cfg(feature = "profiling")]
 mod profiling;
 mod scope;

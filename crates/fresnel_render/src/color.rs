@@ -18,6 +18,9 @@ pub struct Color {
 }
 
 impl Color {
+    /// White: as a tint, leaves colors as they are.
+    pub const WHITE: Self = Self::new(1.0, 1.0, 1.0);
+
     /// The color of linear components `red`, `green` and `blue`.
     #[must_use]
     pub const fn new(red: f32, green: f32, blue: f32) -> Self {

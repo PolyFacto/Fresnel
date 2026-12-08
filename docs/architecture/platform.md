@@ -40,6 +40,7 @@ closed after it).
 
 | Resource | Gives |
 |---|---|
+| `LastFrameProfile` | With the `profiling` feature: `profile()`, what the profiler measured during the previous frame (zones of every thread, counters such as `render.sprites`), refilled by the runner after each frame |
 | `WindowState` | `width()`, `height()`: drawable size in physical pixels; `scale_factor()`: physical pixels per logical pixel (1.5 at 150 %); `mode()`; `is_visible()`: `false` while minimized or occluded; `cursor_position()`: the cursor in physical pixels from the top-left corner, y down, or `None` outside the window (convert it to the world with the camera, [rendering.md](rendering.md#camera)) |
 
 ### What the presentation changes
@@ -48,7 +49,9 @@ closed after it).
 |---|---|
 | `FramePacing` | `is_vsync_enabled`; `max_frame_rate`: the most frames per second while visible, or `None`. Applied after the frame that changed it, and logged |
 
-The world holds both before the first frame. Simulation systems never read it
+The world holds them before the first frame. `run` also adds the renderer's presentation systems after the
+game's (`fresnel_render::add_render_systems`, [rendering.md](rendering.md#sprites)): games draw sprites without
+adding any system. Simulation systems never read these resources
 ([coding conventions](../process/coding-conventions.md#simulation-rules-multiplayer-and-replays)).
 
 ### What the window does on its own
@@ -99,8 +102,10 @@ and the job system.
 | `platform.events` | Counter | Window events handled |
 | `platform.frame_limit` | Zone | Waiting for the frame limiter |
 
-With `profiling`, the runner also collects the frame profile after each frame, so that the profiler's buffers
-stay bounded. The profiling overlay ([issue #39](https://github.com/PolyFacto/Fresnel/issues/39)) will show it.
+With `profiling`, the runner also collects the frame profile after each frame into the `LastFrameProfile`
+resource, which keeps the profiler's buffers bounded and lets the presentation of the next frame read it (the
+sprite demo logs the renderer's counters; the profiling overlay,
+[issue #39](https://github.com/PolyFacto/Fresnel/issues/39), will show it).
 
 ## Verification
 

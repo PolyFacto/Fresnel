@@ -5,6 +5,7 @@
 //! - [`JobSystem::join`]: two closures in parallel (fork-join), the building block of recursive splits;
 //! - [`JobSystem::parallel_for`] and [`JobSystem::parallel_for_mut`]: a loop over a slice, in batches, and
 //!   [`JobSystem::parallel_for_split`] over anything [`Splittable`] (several slices cut together);
+//! - [`JobSystem::parallel_sort`]: a slice sorted in batches at the same time, then merged;
 //! - [`JobSystem::scope`]: any number of jobs ([`Scope::spawn`]) borrowing the caller's data;
 //! - [`JobSystem::run`]: a [`TaskGraph`] of tasks with dependencies, built once and run every frame;
 //! - [`JobSystem::run_graph`]: a [`DependencyGraph`] of values, each visited after those it depends on, by a
@@ -37,6 +38,7 @@ mod join;
 mod latch;
 mod panic_slot;
 mod parallel_for;
+mod parallel_sort;
 mod registry;
 mod scope;
 mod sleep;

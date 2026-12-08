@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use fresnel_app::App;
 use fresnel_core::math::Vec2;
 #[cfg(feature = "profiling")]
-use fresnel_core::profile::{FrameProfile, collect_frame};
+use fresnel_core::profile::collect_frame;
 use fresnel_core::{debug, info, profile_count, profile_scope};
 use fresnel_jobs::JobSystem;
 use fresnel_render::Renderer;
@@ -18,6 +18,8 @@ use winit::window::{Window, WindowId};
 
 use crate::clock::FrameClock;
 use crate::error::Error;
+#[cfg(feature = "profiling")]
+use crate::frame_profile::LastFrameProfile;
 use crate::pacing::{FrameLimiter, FramePacing};
 use crate::settings::WindowSettings;
 use crate::shortcut::is_fullscreen_toggle;
@@ -51,14 +53,15 @@ pub(crate) struct Runner<'a> {
     limiter: FrameLimiter,
     is_alt_held: bool,
     error: Option<Error>,
-    /// The profile of the last frame, collected after each frame so that the profiler's buffers do not grow
-    /// while nothing reads them; the profiling overlay (#39) will show it.
-    #[cfg(feature = "profiling")]
-    profile: FrameProfile,
 }
 
 impl<'a> Runner<'a> {
+    /// The runner of `app`, to which it adds the renderer's presentation systems (after the game's) and, with
+    /// the `profiling` feature, the [`LastFrameProfile`] resource.
     pub(crate) fn new(app: &'a mut App, jobs: &'a JobSystem, settings: WindowSettings) -> Self {
+        fresnel_render::add_render_systems(app);
+        #[cfg(feature = "profiling")]
+        app.world_mut().insert_resource(LastFrameProfile::default());
         Self {
             app,
             jobs,
@@ -69,8 +72,6 @@ impl<'a> Runner<'a> {
             settings,
             is_alt_held: false,
             error: None,
-            #[cfg(feature = "profiling")]
-            profile: FrameProfile::new(),
         }
     }
 
@@ -145,10 +146,12 @@ impl<'a> Runner<'a> {
         }
     }
 
-    /// Collects the frame's profile, so that the profiler's buffers stay bounded.
+    /// Collects the frame's profile into [`LastFrameProfile`], which also keeps the profiler's buffers bounded.
     fn collect_profile(&mut self) {
         #[cfg(feature = "profiling")]
-        collect_frame(&mut self.profile);
+        if let Some(last) = self.app.world_mut().resource_mut::<LastFrameProfile>() {
+            collect_frame(last.profile_mut());
+        }
     }
 
     fn handle_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {

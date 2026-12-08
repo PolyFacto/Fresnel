@@ -7,13 +7,13 @@
 | [architecture/overview.md](architecture/overview.md) | Engine overview: crates, ECS, job system, physics |
 | [architecture/logging.md](architecture/logging.md) | Engine logging: macros, filtering, outputs |
 | [architecture/profiling.md](architecture/profiling.md) | CPU profiling zones and per-frame counters |
-| [architecture/jobs.md](architecture/jobs.md) | Job system: lock-free work stealing, scoped jobs, task graphs |
+| [architecture/jobs.md](architecture/jobs.md) | Job system: lock-free work stealing, scoped jobs, task graphs, parallel sort |
 | [architecture/ecs.md](architecture/ecs.md) | ECS: generational entities, archetype tables, queries, systems and their parallel schedule |
-| [architecture/app.md](architecture/app.md) | Application loop: fixed timestep, interpolation, headless runs, input commands, random streams |
+| [architecture/app.md](architecture/app.md) | Application loop: fixed timestep, positions and interpolation, headless runs, input commands, random streams |
 | [architecture/platform.md](architecture/platform.md) | Platform: the window, its events, the windowed runner |
 | [architecture/physics.md](architecture/physics.md) | Physics: spatial grid broadphase, rebuilt in parallel (collisions to come) |
 | [performance.md](performance.md) | Stress scene and reference measurements (baseline per milestone) |
-| [architecture/rendering.md](architecture/rendering.md) | Rendering pipeline: G-buffer, PBR, deferred, shadows, reflections, GI, post-processing |
+| [architecture/rendering.md](architecture/rendering.md) | Rendering pipeline: camera, batched sprites, G-buffer, PBR, deferred, shadows, reflections, GI, post-processing |
 | [architecture/volumes.md](architecture/volumes.md) | Generic volume system (post-processing, fog, audio, triggers) |
 | [architecture/scripting.md](architecture/scripting.md) | Luau scripting and hot reload |
 | [architecture/audio.md](architecture/audio.md) | Spatial audio and user-defined buses |
