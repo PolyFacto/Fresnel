@@ -1,0 +1,70 @@
+# Checks every pull request and every push to `main` on both target platforms (ADR 0008).
+# The job names ("Check (Linux)", "Check (Windows)") are the required status checks of the `main` ruleset:
+# renaming them requires updating the ruleset in the same change.
+# Third-party actions are pinned to a full commit SHA (the tag is kept in a comment) so that a moved or
+# compromised tag cannot change what runs here.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The workflow only reads the repository.
+permissions:
+  contents: read
+
+# A new push to the same branch or pull request cancels the run it supersedes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # `cargo doc` warnings (broken intra-doc links, malformed rustdoc) fail the build.
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  check:
+    name: Check (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    # A hung job is cancelled instead of consuming the default six hours.
+    timeout-minutes: 30
+    strategy:
+      # Always report both platforms, even when one of them fails.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Installs the toolchain pinned in rust-toolchain.toml, with its components.
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only `main` writes the shared cache; pull requests reuse it without growing it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      # `--locked` fails if Cargo.lock is out of date instead of silently updating it.
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Documentation
+        run: cargo doc --workspace --no-deps --locked

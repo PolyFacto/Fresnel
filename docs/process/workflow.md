@@ -10,7 +10,8 @@
 4. **Work**: Claude implements, tests, and updates `docs/` if the design changes.
 5. **Local checks**: `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` pass.
 6. **PR**: Claude pushes the branch and opens a PR using the template.
-7. **CI**: GitHub Actions runs the checks on Windows and Linux. Claude fixes any failure.
+7. **CI**: GitHub Actions runs the checks on Windows and Linux (see [Continuous integration](#continuous-integration)).
+   Claude fixes any failure.
 8. **Founder review**: the founder follows the PR's *How to test* section (demo, screenshots). Feedback goes in the
    conversation; Claude pushes fixes to the same branch.
 9. **Merge**: the founder clicks **Squash and merge**. The branch is deleted automatically.
@@ -32,6 +33,26 @@ Scope = engine area (`ecs`, `render`, `jobs`, `physics`, `audio`, `script`, `edi
 ## Pull requests
 
 Template in `.github/pull_request_template.md`: summary, motivation, how to test, screenshots/video, checklist.
+
+## Continuous integration
+
+Workflow: [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml). It runs on every pull request and every push to
+`main`, on `ubuntu-latest` and `windows-latest` (jobs **Check (Linux)** and **Check (Windows)**), with the toolchain
+pinned in `rust-toolchain.toml`. Each job runs, in order:
+
+| Step | Command (reproducible locally) |
+|---|---|
+| Format | `cargo fmt --all -- --check` |
+| Lint | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Test | `cargo test --workspace --locked` |
+| Documentation | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked` |
+
+- `--all-targets` also lints tests, benchmarks and examples; `--locked` fails if `Cargo.lock` is out of date.
+- Build artifacts are cached with `Swatinem/rust-cache`; only `main` writes the cache, pull requests reuse it.
+- Third-party actions are pinned to a full commit SHA, never to a tag. Updating one is a CI configuration change (🟡).
+- A newer push to the same branch cancels the running check; a job times out after 30 minutes.
+- Both jobs are **required status checks** on `main`: a pull request cannot be merged while either is red or pending.
+  Renaming a job means updating the ruleset in the same change.
 
 ## Task tracking
 
@@ -55,7 +76,7 @@ Template in `.github/pull_request_template.md`: summary, motivation, how to test
 ## Protecting `main`
 
 - Require a pull request before merging; no direct pushes.
-- Require CI to pass (once CI exists).
+- Require the CI checks **Check (Linux)** and **Check (Windows)** to pass.
 - No required approvals: PRs are opened through the founder's GitHub account, and GitHub forbids approving one's own PR.
   The founder's review is the merge itself.
 - Allow **squash merge only**; delete branches after merge.
