@@ -6,9 +6,9 @@ use std::time::Duration;
 use fresnel_core::log::Level;
 use fresnel_core::{log_every, profile_set};
 use wgpu::{
-    BlendState, BufferAddress, ColorTargetState, ColorWrites, Device, FragmentState,
-    MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState,
-    PrimitiveTopology, Queue, RenderPass, RenderPipeline, RenderPipelineDescriptor,
+    BindGroupLayout, BlendState, BufferAddress, ColorTargetState, ColorWrites, Device,
+    FragmentState, MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor,
+    PrimitiveState, PrimitiveTopology, Queue, RenderPass, RenderPipeline, RenderPipelineDescriptor,
     ShaderModuleDescriptor, ShaderSource, TextureFormat, VertexBufferLayout, VertexState,
     VertexStepMode, vertex_attr_array,
 };
@@ -30,7 +30,7 @@ const INSTANCES: BufferContents = BufferContents {
 };
 
 /// Corners of a sprite's quad, drawn as a triangle strip.
-const QUAD_CORNERS: u32 = 4;
+pub(crate) const QUAD_CORNERS: u32 = 4;
 
 /// Bytes of a sprite in the instance buffer.
 const INSTANCE_SIZE: BufferAddress = size_of::<SpriteInstance>() as BufferAddress;
@@ -56,55 +56,13 @@ impl SpritePass {
         view: &ViewUniform,
         textures: &GpuTextures,
     ) -> Self {
-        let shader = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("render.sprites"),
-            source: ShaderSource::Wgsl(SHADER.into()),
-        });
-        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("render.sprites"),
-            bind_group_layouts: &[Some(view.layout()), Some(textures.layout())],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("render.sprites"),
-            layout: Some(&layout),
-            vertex: VertexState {
-                module: &shader,
-                entry_point: Some("vertex_main"),
-                compilation_options: PipelineCompilationOptions::default(),
-                buffers: &[Some(VertexBufferLayout {
-                    array_stride: INSTANCE_SIZE,
-                    step_mode: VertexStepMode::Instance,
-                    attributes: &vertex_attr_array![
-                        0 => Float32x3,
-                        1 => Float32x3,
-                        2 => Float32x2,
-                        3 => Float32x2,
-                        4 => Float32x2,
-                        5 => Float32x2,
-                    ],
-                })],
-            },
-            primitive: PrimitiveState {
-                topology: PrimitiveTopology::TriangleStrip,
-                ..PrimitiveState::default()
-            },
-            depth_stencil: None,
-            multisample: MultisampleState::default(),
-            fragment: Some(FragmentState {
-                module: &shader,
-                entry_point: Some("fragment_main"),
-                compilation_options: PipelineCompilationOptions::default(),
-                targets: &[Some(ColorTargetState {
-                    format,
-                    // Alpha not premultiplied, as `Texture` takes it.
-                    blend: Some(BlendState::ALPHA_BLENDING),
-                    write_mask: ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = create_sprite_pipeline(
+            device,
+            format,
+            view.layout(),
+            textures.layout(),
+            "render.sprites",
+        );
         Self {
             pipeline,
             instances: FrameVertexBuffer::new(device, INSTANCES),
@@ -160,6 +118,67 @@ impl SpritePass {
         }
         draw_calls
     }
+}
+
+/// The sprite pipeline, labeled `label`, drawing into images of `format`: instanced quads of
+/// [`SpriteInstance`]s, alpha blended, with the view of `view_layout` (group 0) and a texture of
+/// `texture_layout` (group 1). Draw [`QUAD_CORNERS`] vertices per instance.
+pub(crate) fn create_sprite_pipeline(
+    device: &Device,
+    format: TextureFormat,
+    view_layout: &BindGroupLayout,
+    texture_layout: &BindGroupLayout,
+    label: &str,
+) -> RenderPipeline {
+    let shader = device.create_shader_module(ShaderModuleDescriptor {
+        label: Some(label),
+        source: ShaderSource::Wgsl(SHADER.into()),
+    });
+    let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(view_layout), Some(texture_layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        vertex: VertexState {
+            module: &shader,
+            entry_point: Some("vertex_main"),
+            compilation_options: PipelineCompilationOptions::default(),
+            buffers: &[Some(VertexBufferLayout {
+                array_stride: INSTANCE_SIZE,
+                step_mode: VertexStepMode::Instance,
+                attributes: &vertex_attr_array![
+                    0 => Float32x3,
+                    1 => Float32x3,
+                    2 => Float32x2,
+                    3 => Float32x2,
+                    4 => Float32x2,
+                    5 => Float32x2,
+                ],
+            })],
+        },
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleStrip,
+            ..PrimitiveState::default()
+        },
+        depth_stencil: None,
+        multisample: MultisampleState::default(),
+        fragment: Some(FragmentState {
+            module: &shader,
+            entry_point: Some("fragment_main"),
+            compilation_options: PipelineCompilationOptions::default(),
+            targets: &[Some(ColorTargetState {
+                format,
+                // Alpha not premultiplied, as `Texture` takes it.
+                blend: Some(BlendState::ALPHA_BLENDING),
+                write_mask: ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 #[cfg(test)]

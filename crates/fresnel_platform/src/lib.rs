@@ -37,7 +37,8 @@
 //!   (`platform.events`), records the frame limiter's wait (`platform.frame_limit`) and, with `dev`, the
 //!   polling of the gamepads (`platform.gamepads`), enables the app's and the
 //!   renderer's zones, and collects the frame profile after each frame into the `LastFrameProfile` resource,
-//!   which the presentation reads, through `fresnel_core`'s profiling.
+//!   which the presentation reads, through `fresnel_core`'s profiling. F3 shows or hides the renderer's
+//!   profiling overlay, which the runner gives each frame's profile.
 //!
 //! Design notes: `docs/architecture/platform.md`.
 

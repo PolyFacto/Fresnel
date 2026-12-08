@@ -1,9 +1,14 @@
-//! The camera as the GPU reads it: one uniform buffer, bound by every pass that draws the world.
+//! The camera as the GPU reads it: one uniform buffer, bound by every pass that draws the world. The profiling
+//! overlay binds another, which draws in the window's pixels.
 
 use std::mem::size_of;
 use std::num::NonZeroU64;
 
 use bytemuck::{Pod, Zeroable};
+#[cfg(feature = "profiling")]
+use fresnel_core::math::UVec2;
+#[cfg(feature = "profiling")]
+use fresnel_core::math::camera::rh::proj::directx::orthographic;
 use fresnel_core::math::{Mat4, Vec4};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
@@ -25,7 +30,7 @@ pub(crate) use with_view;
 /// The view as the shaders read it (`View` in `shaders/view.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct GpuView {
+pub(crate) struct GpuView {
     /// World to clip space.
     view_projection: Mat4,
     /// Right on the screen, in the world; `w` is unused.
@@ -34,10 +39,36 @@ struct GpuView {
     up: Vec4,
 }
 
+impl GpuView {
+    /// The view of `camera`: the world through it.
+    pub(crate) fn of_camera(camera: &CameraView) -> Self {
+        let axes = camera.axes();
+        Self {
+            view_projection: camera.view_projection(),
+            right: axes.right.extend(0.0),
+            up: axes.up.extend(0.0),
+        }
+    }
+
+    /// The view of a viewport of `viewport` physical pixels, flat on the screen: positions are pixels from its
+    /// top-left corner, y going down, so up the screen is −y. What the profiling overlay draws through.
+    #[cfg(feature = "profiling")]
+    pub(crate) fn screen(viewport: UVec2) -> Self {
+        let size = viewport.max(UVec2::ONE).as_vec2();
+        // Everything is drawn at depth 0, between the near and far planes.
+        let view_projection = orthographic(0.0, size.x, size.y, 0.0, -1.0, 1.0);
+        Self {
+            view_projection,
+            right: Vec4::X,
+            up: Vec4::NEG_Y,
+        }
+    }
+}
+
 /// Bytes of the view in the buffer.
 const VIEW_SIZE: u64 = size_of::<GpuView>() as u64;
 
-/// The frame's camera in a GPU buffer, and how shaders bind it: group 0, binding 0.
+/// The frame's view in a GPU buffer, and how shaders bind it: group 0, binding 0.
 pub(crate) struct ViewUniform {
     buffer: Buffer,
     layout: BindGroupLayout,
@@ -80,15 +111,9 @@ impl ViewUniform {
         }
     }
 
-    /// Sets the frame's camera, for the passes submitted after this call.
-    pub(crate) fn write(&self, queue: &Queue, view: &CameraView) {
-        let axes = view.axes();
-        let view = GpuView {
-            view_projection: view.view_projection(),
-            right: axes.right.extend(0.0),
-            up: axes.up.extend(0.0),
-        };
-        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&view));
+    /// Sets the frame's view, for the passes submitted after this call.
+    pub(crate) fn write(&self, queue: &Queue, view: &GpuView) {
+        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(view));
     }
 
     /// How pipelines declare the view: their group 0.
@@ -119,11 +144,30 @@ pub(crate) fn assert_shader_is_valid(source: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "profiling")]
+    use fresnel_core::math::Vec3;
+
     use super::*;
 
     #[test]
     fn view_layout_matches_the_shader() {
         // A 4×4 matrix, then two `vec4<f32>`, tightly packed.
         assert_eq!(VIEW_SIZE, 96);
+    }
+
+    #[cfg(feature = "profiling")]
+    #[test]
+    fn the_screen_view_maps_pixels_from_the_top_left_corner() {
+        let view = GpuView::screen(UVec2::new(1280, 800));
+        let clip = |x: f32, y: f32| view.view_projection.project_point3(Vec3::new(x, y, 0.0));
+        let top_left = clip(0.0, 0.0);
+        let bottom_right = clip(1280.0, 800.0);
+        let center = clip(640.0, 400.0);
+        assert!((top_left - Vec3::new(-1.0, 1.0, top_left.z)).length() < 1e-6);
+        assert!((bottom_right - Vec3::new(1.0, -1.0, bottom_right.z)).length() < 1e-6);
+        assert!(center.truncate().length() < 1e-6);
+        assert!((0.0..=1.0).contains(&center.z));
+        // A quad drawn upwards from a pixel goes towards the top of the window.
+        assert!(clip(0.0, 400.0 + view.up.y).y > center.y);
     }
 }

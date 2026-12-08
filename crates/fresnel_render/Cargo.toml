@@ -29,7 +29,8 @@ wgpu.workspace = true
 
 [features]
 # Frame acquisition, submission and presentation zones, sprite preparation zones, skipped frames, sprite, draw
-# call and debug line counters (docs/architecture/rendering.md), through fresnel_core's profiling.
+# call and debug line counters, GPU pass timings and the profiling overlay (docs/architecture/rendering.md),
+# through fresnel_core's profiling.
 profiling = ["fresnel_core/profiling"]
 
 [dev-dependencies]

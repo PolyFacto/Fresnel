@@ -61,9 +61,10 @@ adding any system. Simulation systems never read these resources
 | Resize | `WindowState` takes the new size |
 | Move to a monitor of another scale factor | `WindowState` takes the new scale factor (and the new size the OS gives) |
 | Alt+Enter (either Enter key) | Toggles windowed and borderless fullscreen on the monitor the window is on; key repeat ignored |
+| F3 | With the `profiling` feature: shows or hides the profiling overlay ([profiling.md](profiling.md#overlay)); key repeat ignored |
 | Minimize, occlusion | `is_visible()` turns `false`; frames keep running at a 60 Hz pace |
 | Cursor moves over the window, or leaves it | `cursor_position()` follows |
-| Key or mouse button goes down or up | Reported to the game's `Actions`, if it has some ([input.md](input.md)); Alt+Enter is not; a press makes the keyboard and mouse the last device |
+| Key or mouse button goes down or up | Reported to the game's `Actions`, if it has some ([input.md](input.md)); the presses of Alt+Enter and, in profiled builds, F3 are not; a press makes the keyboard and mouse the last device |
 | Gamepad plugged in or out, button or stick moved | With the `dev` feature: logged, and reported to `Actions` before the next frame ([input.md](input.md#gamepads)) |
 | Focus lost | Every button held is released in `Actions`: the window will not hear them go up; gamepads are ignored until the focus comes back |
 | Close | The loop stops after the current frame; `run` returns |
@@ -75,7 +76,7 @@ the simulation must never stop.
 
 | Feature | Gives |
 |---|---|
-| `profiling` | The event, frame limiter and gamepad zones, the app's and the renderer's, and `LastFrameProfile` |
+| `profiling` | The event, frame limiter and gamepad zones, the app's and the renderer's, `LastFrameProfile`, and the profiling overlay on F3 |
 | `dev` | Development builds only: gamepads through `gilrs` ([input.md](input.md#gamepads)). Needs libudev to build on Linux (`sudo apt install libudev-dev`) |
 
 ## How it works
@@ -115,15 +116,15 @@ and the job system.
 
 With `profiling`, the runner also collects the frame profile after each frame into the `LastFrameProfile`
 resource, which keeps the profiler's buffers bounded and lets the presentation of the next frame read it (the
-sprite demo logs the renderer's counters; the profiling overlay,
-[issue #39](https://github.com/PolyFacto/Fresnel/issues/39), will show it).
+sprite demo logs the renderer's counters), then gives it to the renderer's profiling overlay with the frame's
+duration ([profiling.md](profiling.md#overlay)).
 
 ## Verification
 
 - Unit tests: frame durations (first frame, measured laps, a clock going backwards), visibility (minimized,
   zero height, occluded, restored), the cursor position (unknown until it moves, gone when it leaves), the Alt+Enter shortcut (either Enter key, without Alt, release, repeat,
   other keys), mode toggling, the frame limiter's deadlines (no limit, first frame, steady rate without drift, slow
-  frame without burst, limit removed).
+  frame without burst, limit removed), the F3 shortcut of the profiling overlay (press only, repeat, other keys).
 - Opening a real window is not tested in CI: Linux runners have no display, and the event loop must own the
   main thread. The demo covers it, on Windows and on Linux.
 - Demo: `cargo run -p fresnel_platform --example window [--features profiling]`. The window is cleared to a

@@ -35,6 +35,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0028](0028-gamepads.md) | Gamepads: buttons named by their place, sticks as axis bindings, dead zone in the backend, gilrs in development builds | Accepted |
 | [0029](0029-gpu-pass-timings.md) | GPU pass timings: timestamp queries around each pass, read back a few frames late without waiting, in their own list of the frame profile | Accepted |
 | [0030](0030-smooth-camera-motion.md) | Smooth camera motion: no whole-pixel snapping, the target exactly at the center | Accepted |
+| [0031](0031-profiling-overlay.md) | Profiling overlay: embedded ASCII bitmap font, drawn by the sprite pipeline in its own pass, toggled by F3 in profiled builds | Accepted |
 
 ## Template
 

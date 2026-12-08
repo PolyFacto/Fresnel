@@ -1,0 +1,104 @@
+//! Draws the overlay over the frame, in its own render pass: the sprite pipeline, through a view of the
+//! window's pixels, with the font's atlas sampled at the nearest pixel.
+
+use fresnel_core::math::UVec2;
+use wgpu::{
+    BindGroup, CommandEncoder, Device, FilterMode, LoadOp, Operations, Queue,
+    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, StoreOp, TextureFormat,
+    TextureView,
+};
+
+use super::OVERLAY;
+use super::font;
+use crate::frame_buffer::{BufferContents, FrameVertexBuffer};
+use crate::gpu_textures::{GpuTextures, create_sampler, upload_texture};
+use crate::gpu_timer::GpuTimer;
+use crate::sprite_list::SpriteInstance;
+use crate::sprite_pass::{QUAD_CORNERS, create_sprite_pipeline};
+use crate::view_uniform::{GpuView, ViewUniform};
+
+/// The overlay's quads: a few thousand at most (characters, and the graph's bars).
+const QUADS: BufferContents = BufferContents {
+    label: OVERLAY,
+    items: "overlay quads",
+    initial_capacity: 4096,
+    group_len: 1,
+};
+
+/// The overlay's pipeline, view, font and quads on the GPU.
+pub(crate) struct OverlayPass {
+    pipeline: RenderPipeline,
+    view: ViewUniform,
+    /// The font's atlas, sampled at the nearest pixel: drawn at whole multiples of its pixels, text stays sharp.
+    font: BindGroup,
+    quads: FrameVertexBuffer<SpriteInstance>,
+}
+
+impl OverlayPass {
+    /// The pass drawing into images of `format`, with a texture bound as `textures` bind theirs. Copies the
+    /// font's atlas to the GPU.
+    pub(crate) fn new(
+        device: &Device,
+        queue: &Queue,
+        format: TextureFormat,
+        textures: &GpuTextures,
+    ) -> Self {
+        let view = ViewUniform::new(device);
+        let pipeline =
+            create_sprite_pipeline(device, format, view.layout(), textures.layout(), OVERLAY);
+        let sampler = create_sampler(device, FilterMode::Nearest);
+        let font = upload_texture(device, queue, textures.layout(), &sampler, &font::atlas());
+        Self {
+            pipeline,
+            view,
+            font,
+            quads: FrameVertexBuffer::new(device, QUADS),
+        }
+    }
+
+    /// Copies the frame's `quads`, in pixels of a viewport of `viewport` physical pixels, to the GPU.
+    pub(crate) fn prepare(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        viewport: UVec2,
+        quads: &[SpriteInstance],
+    ) {
+        self.view.write(queue, &GpuView::screen(viewport));
+        self.quads.write(device, queue, quads);
+    }
+
+    /// Records the pass drawing the quads [`prepare`](Self::prepare)d over `target`, timed by `timer`; returns
+    /// the draw calls made.
+    pub(crate) fn draw(
+        &self,
+        encoder: &mut CommandEncoder,
+        target: &TextureView,
+        timer: &mut GpuTimer,
+    ) -> u32 {
+        let count = self.quads.len();
+        if count == 0 {
+            return 0;
+        }
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some(OVERLAY),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Load,
+                    store: StoreOp::Store,
+                },
+            })],
+            timestamp_writes: timer.pass(OVERLAY),
+            ..RenderPassDescriptor::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, self.view.bind_group(), &[]);
+        pass.set_bind_group(1, &self.font, &[]);
+        pass.set_vertex_buffer(0, self.quads.slice());
+        pass.draw(0..QUAD_CORNERS, 0..count);
+        1
+    }
+}

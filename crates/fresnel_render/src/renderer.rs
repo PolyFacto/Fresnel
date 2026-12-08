@@ -1,7 +1,11 @@
 //! The renderer: draws each frame of the game into the window.
 
 use std::sync::Arc;
+#[cfg(feature = "profiling")]
+use std::time::Duration;
 
+#[cfg(feature = "profiling")]
+use fresnel_core::profile::FrameProfile;
 use fresnel_core::{profile_count, profile_scope, profile_set};
 use fresnel_ecs::World;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
@@ -19,15 +23,19 @@ use crate::gpu::Gpu;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
 use crate::line_pass::LinePass;
+use crate::profiling_overlay::ProfilingOverlay;
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::SpritePass;
 use crate::surface::{WindowSurface, WindowTarget, create_surface};
 use crate::texture::Textures;
-use crate::view_uniform::ViewUniform;
+use crate::view_uniform::{GpuView, ViewUniform};
 
 /// The render pass drawing the frame: the sprites, then the debug lines over them. Also its name in the GPU
 /// timings.
 const MAIN_PASS: &str = "render.main";
+
+/// The zone acquiring the frame's image, which waits for the display with VSync on.
+pub(crate) const ACQUIRE_ZONE: &str = "render.acquire";
 
 /// Draws the game into a window, through the GPU it chose for it.
 ///
@@ -44,6 +52,7 @@ pub struct Renderer {
     sprites: SpritePass,
     lines: LinePass,
     timer: GpuTimer,
+    overlay: ProfilingOverlay,
 }
 
 impl Renderer {
@@ -74,6 +83,7 @@ impl Renderer {
         let sprites = SpritePass::new(&gpu.device, surface.format(), &view, &textures);
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
         let timer = GpuTimer::new(&gpu.device, &gpu.queue);
+        let overlay = ProfilingOverlay::new(&gpu.device, &gpu.queue, surface.format(), &textures);
         Ok(Self {
             instance,
             gpu,
@@ -83,6 +93,7 @@ impl Renderer {
             sprites,
             lines,
             timer,
+            overlay,
         })
     }
 
@@ -96,6 +107,20 @@ impl Renderer {
     /// they are drawn).
     pub fn set_vsync(&mut self, is_vsync_enabled: bool) {
         self.surface.set_vsync(&self.gpu.device, is_vsync_enabled);
+    }
+
+    /// Shows the profiling overlay over the frames, or hides it. With the `profiling` feature: the windowed
+    /// runner calls it when the player presses its key.
+    #[cfg(feature = "profiling")]
+    pub fn toggle_profiling_overlay(&mut self) {
+        self.overlay.toggle();
+    }
+
+    /// Gives the profiling overlay the `profile` of a frame that lasted `frame`, while it shows. With the
+    /// `profiling` feature: the windowed runner calls it after collecting each frame's profile.
+    #[cfg(feature = "profiling")]
+    pub fn record_frame_profile(&mut self, profile: &FrameProfile, frame: Duration) {
+        self.overlay.record(profile, frame);
     }
 
     /// Draws a frame of `world` and presents it: clears it to [`ClearColor`], then draws the sprites the
@@ -113,7 +138,7 @@ impl Renderer {
     pub fn render(&mut self, world: &World) -> Result<(), Error> {
         self.gpu.check()?;
         let frame = {
-            profile_scope!("render.acquire");
+            profile_scope!(ACQUIRE_ZONE);
             self.surface.acquire(&self.instance, &self.gpu.device)?
         };
         let Some(frame) = frame else {
@@ -133,11 +158,14 @@ impl Renderer {
     }
 
     /// Copies what the frame draws from `world` to the GPU: the camera, the new textures, the sprites, the debug
-    /// lines.
+    /// lines, and the profiling overlay if it shows.
     fn prepare(&mut self, world: &World) {
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         let camera = world.resource::<Camera>().copied().unwrap_or_default();
-        self.view.write(queue, &camera.view(self.surface.size()));
+        self.view.write(
+            queue,
+            &GpuView::of_camera(&camera.view(self.surface.size())),
+        );
         if let Some(textures) = world.resource::<Textures>() {
             self.textures.update(device, queue, textures);
         }
@@ -148,9 +176,11 @@ impl Renderer {
             .resource::<DebugLines>()
             .map_or(&[][..], DebugLines::vertices);
         self.lines.prepare(device, queue, vertices);
+        self.overlay.prepare(device, queue, self.surface.size());
     }
 
-    /// Records the frame's GPU work into `frame` and submits it.
+    /// Records the frame's GPU work into `frame` and submits it: the main pass, then the profiling overlay's if it
+    /// shows.
     fn submit(&mut self, frame: &SurfaceTexture, clear_color: ClearColor) {
         profile_scope!("render.submit");
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
@@ -176,8 +206,12 @@ impl Renderer {
         });
         let sprite_draws = self.sprites.draw(&mut pass, &self.view, &self.textures);
         let line_draws = u32::from(self.lines.draw(&mut pass, &self.view));
-        profile_set!("render.draw_calls", u64::from(sprite_draws + line_draws));
         drop(pass);
+        let overlay_draws = self.overlay.draw(&mut encoder, &view, &mut self.timer);
+        profile_set!(
+            "render.draw_calls",
+            u64::from(sprite_draws + line_draws + overlay_draws)
+        );
         self.timer.resolve(&mut encoder);
         self.gpu.queue.submit([encoder.finish()]);
     }

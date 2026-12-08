@@ -3,7 +3,7 @@
 > Crate `fresnel_render`. See also: [ADR 0002 (wgpu)](../decisions/0002-wgpu.md), [ADR 0004 (pre-rendered 2.5D)](../decisions/0004-pre-rendered-2-5d-sprites.md),
 > [ADR 0005 (deferred + PBR)](../decisions/0005-deferred-pbr.md), [ADR 0024 (GPU device and surface)](../decisions/0024-gpu-device-surface-and-frame-pacing.md),
 > [ADR 0025 (WGSL shaders)](../decisions/0025-wgsl-shaders.md), [ADR 0026 (sprite renderer)](../decisions/0026-sprite-renderer.md),
-> [ADR 0029 (GPU pass timings)](../decisions/0029-gpu-pass-timings.md).
+> [ADR 0029 (GPU pass timings)](../decisions/0029-gpu-pass-timings.md), [ADR 0031 (profiling overlay)](../decisions/0031-profiling-overlay.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -152,8 +152,9 @@ ask for timestamp queries when the GPU offers them, to time the render passes ([
 `Renderer::render(&world)`: checks the device, acquires the surface's image, writes the camera (its
 view-projection matrix and the screen's right and up directions in the world) to a uniform buffer (group 0,
 binding 0 of every pass that draws the world), copies the new textures, the frame's sprites and the debug lines
-to the GPU, records one pass (`render.main`) clearing the image to `ClearColor`, drawing the sprites then the lines, submits,
-presents. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
+to the GPU, records one pass (`render.main`) clearing the image to `ClearColor`, drawing the sprites then the lines,
+then, in profiled builds while it shows, the profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
+submits, presents. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
 that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
 
 ### Profiling
@@ -167,9 +168,10 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.sprites.fill` | Zone, in `render.sprites` | Copying them, in draw order, into the list the GPU reads |
 | `render.skipped_frames` | Counter | Frames skipped for want of an image |
 | `render.sprites` | Counter | Sprites drawn in the frame |
-| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the debug lines |
+| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the debug lines, one for the profiling overlay |
 | `render.debug_lines` | Counter | Debug line segments drawn in the frame |
 | `render.main` | GPU zone | Time the GPU spent in the frame's pass, measured a few frames late |
+| `render.overlay` | Zone, GPU zone | The profiling overlay, while it shows: recording a frame's profile and laying the overlay out (CPU), drawing it (GPU) |
 | `render.gpu_frame_ns` | Counter | GPU time of the latest measured frame, from the start of its first pass to the end of its last |
 
 The presentation system `render.sprites` and its stage `render.prepare` are zones of the presentation schedule
@@ -238,6 +240,23 @@ opaque sprites with an alpha test and per-pixel depth.
 
 Cost of the preparation: [performance.md](../performance.md#sprite-preparation).
 
+### Profiling overlay
+
+With the `profiling` feature, the renderer draws the profiling overlay over the frame while it shows: F3 in the
+windowed runner ([profiling.md](profiling.md#overlay), [ADR 0031](../decisions/0031-profiling-overlay.md)).
+
+| `Renderer` method | Called by the runner |
+|---|---|
+| `toggle_profiling_overlay()` | When F3 is pressed |
+| `record_frame_profile(profile, frame)` | After collecting each frame's profile, with the frame's duration |
+
+- **Font**: printable ASCII, 5×7 pixels and a descender row, embedded (`profiling_overlay/font.rs`), in a 96×63
+  atlas with a solid and a translucent cell for rectangles and the panel.
+- **Drawing**: quads in the window's pixels, from its top-left corner, through the sprite pipeline and a second
+  view (`GpuView::screen`), in one instanced draw call, in its own pass (`render.overlay`) loading the frame's
+  image. The atlas is sampled at the nearest pixel and drawn at a whole number of window pixels per font pixel.
+- **Buffers**: the quads (a few thousand) go to a growing vertex buffer kept from frame to frame, like the sprites.
+
 ### Debug lines
 
 The `DebugLines` resource holds segments of the world (`push(start, end, color)`), drawn every frame until
@@ -264,7 +283,11 @@ that draw the world start with `view.wgsl`, the declaration of the camera's unif
 
 ### Verification
 
-Unit tests cover the GPU ranking, the conversion of GPU timestamps into GPU zones, the backend variable, the present mode and format choices, `block_on`, the
+Unit tests cover the GPU ranking, the conversion of GPU timestamps into GPU zones, the profiling overlay (the font:
+a glyph of its own for every printable character, drawn from the top left, `?` for the others; text placement and
+scale per window height; the history's current, average and worst times and frames per second; the CPU time
+without waits, from real profiles; averages per frame since the last refresh and the costliest zones first; the
+graph's steps; the panel holding everything; the window-pixel view), the backend variable, the present mode and format choices, `block_on`, the
 shaders' validity, the sprites' preparation (draw order from the farthest to the nearest, batches as runs of a
 texture, grouping by texture at equal depth, the order of equals kept when the world changes, 5,000 sprites on
 four workers sorted and whole, interpolation between ticks, what reaches the GPU, sprites without a position left
@@ -281,6 +304,9 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   logs the frames per second, sprites, draw calls, the main thread's CPU zones and the GPU passes every 2 s. Motion must be smooth at any frame rate (try a
   limit of 30, 144, and above the display's refresh rate), nearer sprites must cover farther ones, and the
   pillars must not shimmer as the camera drifts.
+- Profiling overlay: any of these demos with `--features profiling`, then F3. The panel must be sharp and readable
+  at 1280×800 and in fullscreen at every resolution (4K included), its graph must move every frame and its figures
+  twice per second; F3 again hides it.
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
   one-meter cube under each preset angle in turn (8 s each), with a yellow cross on the point under the cursor,
   which is also logged. The cross must stay exactly under the cursor at every angle and window size.
