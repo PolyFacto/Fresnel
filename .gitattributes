@@ -1,0 +1,2 @@
+# Normalize every text file to LF, on every platform (docs/process/coding-conventions.md).
+* text=auto eol=lf
