@@ -19,6 +19,7 @@
 ## Checklist
 
 - [ ] `cargo fmt`, `cargo clippy -- -D warnings` and `cargo test` pass
+- [ ] No god object, no magic number, no duplicated code, no dead code (see coding conventions)
 - [ ] Tests or benchmarks added for new behavior
 - [ ] Profiling zones and counters added for new systems; before/after measurements if performance is affected
 - [ ] `docs/` updated if the design changed
