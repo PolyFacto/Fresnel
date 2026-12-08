@@ -26,9 +26,9 @@ let (schedule, world) = app.presentation_mut();
 let draw = schedule.add_stage("render.prepare");
 schedule.add_system(world, draw, "render.sprites", sprites);
 
-// Windowed: once per displayed frame.
+// Windowed: fresnel_platform::run calls app.frame(frame_duration, &jobs) once per displayed frame.
 app.send_input(PlayerCommand::Attack);
-app.frame(frame_duration, &jobs)?;
+fresnel_platform::run(&mut app, &jobs, WindowSettings::new("My game"))?;
 
 // Headless: ticks back to back.
 app.run_ticks(3_600, &jobs)?;
@@ -119,6 +119,12 @@ nothing beyond what its systems do.
 
 If a stage fails (a system needs a missing resource), the tick does not count: `next_tick()` stays, the frame's
 remaining ticks and its presentation do not run.
+
+### Windowed runs
+
+`fresnel_platform::run` opens the window and calls `frame` once per displayed frame, with the real time since
+the previous frame; frames keep running while the window is minimized, so the simulation keeps pace
+([platform.md](platform.md)).
 
 ### Headless and dedicated server
 

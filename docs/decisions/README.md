@@ -27,6 +27,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0020](0020-no-external-timeline-profiler-for-now.md) | No external timeline profiler (Tracy) for now | Accepted |
 | [0021](0021-physics-crate-and-parallel-spatial-grid.md) | Physics crate created ahead of M5 with a spatial grid rebuilt in parallel; `par_map_into` gathers query items | Accepted |
 | [0022](0022-math-gpu-uploads-async-helper.md) | Math through `glam` (re-exported by `fresnel_core`), GPU uploads through `bytemuck`, in-house `block_on` for wgpu futures | Accepted |
+| [0023](0023-window-and-windowed-runner.md) | Window and windowed runner: `winit` 0.30, borderless fullscreen toggled by Alt+Enter, frames keep running while hidden | Accepted |
 
 ## Template
 
