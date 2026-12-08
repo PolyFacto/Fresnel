@@ -77,6 +77,7 @@ for (entity, health, shield) in targets.iter(&world) { /* read only: a shared `&
 | `iter_mut(&mut world)` | Exclusive | Any |
 | `par_for_each(&world, &jobs, batch_len, f)` | Shared | Read only |
 | `par_for_each_mut(&mut world, &jobs, batch_len, f)` | Exclusive | Any |
+| `par_map_into(&world, &jobs, batch_len, &mut vec, f)` | Shared | Read only |
 
 - **Aliasing**: a query names each component at most once. `(&mut Position, &Position)` would hand out two
   references to one value, one of them mutable: `QueryState::new` panics with the query and component names. Rust cannot
@@ -87,6 +88,9 @@ for (entity, health, shield) in targets.iter(&world) { /* read only: a shared `&
 - **Parallel loops**: each entity's item goes to exactly one call of `f`. The result does not depend on the
   threads as long as `f` writes only the entity's own components ([coding conventions](../process/coding-conventions.md#simulation-rules-multiplayer-and-replays)).
   Choose `batch_len` as for `parallel_for` ([jobs.md](jobs.md#usage)): a batch should take a few microseconds.
+- **Gathering into a buffer**: `par_map_into` sets a `Vec` to `f` of every item, in parallel, `vec[i]` being the
+  value of the `i`-th item `iter` yields. The way to hand a component to code that wants a contiguous slice (the
+  spatial grid of [physics.md](physics.md), GPU buffers). Nothing is allocated once the `Vec` has grown.
 - **Storing a query** in a struct: name its references with `'static`, as in
   `QueryState<(&'static mut Position, &'static Velocity)>`. Items still borrow the world only for the iteration.
 - **Order**: rows come archetype by archetype, in an order that changes with every spawn, despawn or move. Sort by
@@ -135,6 +139,7 @@ A system is a function, or a closure, whose parameters (up to 8) say what it rea
 | `iter_mut()` | Borrow the query mutably | Any |
 | `par_for_each(&jobs, batch_len, f)` | As `QueryState::par_for_each` | Read only |
 | `par_for_each_mut(&jobs, batch_len, f)` | As `QueryState::par_for_each_mut` | Any |
+| `par_map_into(&jobs, batch_len, &mut vec, f)` | As `QueryState::par_map_into` | Read only |
 
 - **Parallelism**: two systems of a stage run at the same time if neither writes a component or resource the
   other reads or writes, and no constraint orders them. Conflicts are by type: two systems writing `Position` of
@@ -216,7 +221,7 @@ of the stage, system by system in plan order, then in recording order: the same 
   alias.
 - **Parallel loops**: the matching archetypes are split in halves recursively with `JobSystem::join`; each
   archetype's rows are then cut into batches with `JobSystem::parallel_for_split`, every column cut at the same
-  row.
+  row. `par_map_into` cuts its output slice along: at the row where the archetypes split, then with each batch.
 
 - **Systems**: `add_system` turns the function into a system: it creates each parameter's state (the query cache,
   the resource id, the command queue) and merges what each parameter reads and writes into the system's access,

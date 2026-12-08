@@ -29,6 +29,8 @@ profiling = ["fresnel_core/profiling"]
 
 [dev-dependencies]
 criterion.workspace = true
+# The stress scene's spatial grid (examples, benchmarks and tests only: the app itself has no physics).
+fresnel_physics.workspace = true
 
 # Benchmarks use criterion's harness (ADR 0016), not libtest's.
 [[bench]]

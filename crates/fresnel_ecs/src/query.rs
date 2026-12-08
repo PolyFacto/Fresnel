@@ -15,7 +15,7 @@ use crate::world::{World, WorldId};
 pub use data::{QueryData, QueryItem, ReadOnlyQueryData};
 pub use filter::{QueryFilter, With, Without};
 
-use rows::{Matched, for_each_parallel, rows};
+use rows::{Matched, for_each_parallel, map_parallel, row_count, rows};
 
 /// Iterates over the entities of a [`World`] that have the components `Q` names and pass the filter `F`,
 /// yielding what `Q` asks for (see [`QueryData`] and [`QueryFilter`]).
@@ -173,6 +173,50 @@ impl<Q: QueryData, F: QueryFilter> QueryState<Q, F> {
         unsafe { self.for_each_parallel(world, jobs, batch_len, &body) };
     }
 
+    /// Sets `out` to one value per entity this query visits: `map` of its item, computed in parallel on `jobs`.
+    /// `out[i]` is the value of the `i`-th item [`QueryState::iter`] yields.
+    ///
+    /// Rows are cut into batches as in [`QueryState::par_for_each`], each writing its own slots of `out`: the
+    /// result does not depend on which thread computes it. `out` is resized to the number of entities, then
+    /// every slot is overwritten in place: nothing is allocated once `out` has held as many values. The way to
+    /// gather a component into a contiguous buffer, for code that wants a slice (a spatial grid, a GPU buffer).
+    ///
+    /// # Panics
+    ///
+    /// If `world` is not the world this query was created for. If `map` panics, the panic is resumed here once
+    /// every batch has finished or stopped.
+    ///
+    /// ```
+    /// # struct Health(u32); impl fresnel_ecs::Component for Health {}
+    /// use fresnel_ecs::{QueryState, World};
+    /// use fresnel_jobs::JobSystem;
+    ///
+    /// let jobs = JobSystem::new()?;
+    /// let mut world = World::new();
+    /// for health in 0..1_000 {
+    ///     world.spawn((Health(health),));
+    /// }
+    /// let mut healths = QueryState::<&Health>::new(&mut world);
+    /// let mut doubled = Vec::new();
+    /// healths.par_map_into(&world, &jobs, 256, &mut doubled, |health| health.0 * 2);
+    /// assert!(healths.iter(&world).zip(&doubled).all(|(health, double)| health.0 * 2 == *double));
+    /// # Ok::<(), fresnel_jobs::Error>(())
+    /// ```
+    pub fn par_map_into<'w, T: Default + Send>(
+        &mut self,
+        world: &'w World,
+        jobs: &JobSystem,
+        batch_len: usize,
+        out: &mut Vec<T>,
+        map: impl Fn(QueryItem<'w, Q>) -> T + Sync,
+    ) where
+        Q: ReadOnlyQueryData,
+    {
+        self.update(world);
+        // SAFETY: as in `iter`.
+        unsafe { self.map_parallel(world, jobs, batch_len, out, &map) };
+    }
+
     /// What the query reads and writes.
     pub(crate) fn access(&self) -> Access<ComponentId> {
         let mut access = Access::default();
@@ -230,6 +274,26 @@ impl<Q: QueryData, F: QueryFilter> QueryState<Q, F> {
         let archetypes = world.archetypes().as_slice();
         // SAFETY: forwarded to the caller; `Q` names each component at most once (checked by `new`).
         unsafe { for_each_parallel::<Q, _>(jobs, archetypes, &self.matched, batch_len, body) };
+    }
+
+    /// Sets `out` to `map` of the item of every entity this query visits, in `world`, which it was last updated
+    /// with, in parallel on `jobs`.
+    ///
+    /// # Safety
+    ///
+    /// As [`QueryState::rows`].
+    unsafe fn map_parallel<'w, T: Default + Send>(
+        &self,
+        world: &'w World,
+        jobs: &JobSystem,
+        batch_len: usize,
+        out: &mut Vec<T>,
+        map: &(impl Fn(QueryItem<'w, Q>) -> T + Sync),
+    ) {
+        let archetypes = world.archetypes().as_slice();
+        out.resize_with(row_count(archetypes, &self.matched), T::default);
+        // SAFETY: forwarded to the caller; `Q` names each component at most once (checked by `new`).
+        unsafe { map_parallel::<Q, _, _>(jobs, archetypes, &self.matched, batch_len, out, map) };
     }
 
     /// Panics if `Q` names a component twice: it would hand out two references to the same value, one of them
@@ -339,6 +403,28 @@ impl<'w, Q: QueryData, F: QueryFilter> Query<'w, Q, F> {
         unsafe {
             self.state
                 .for_each_parallel(self.world, jobs, batch_len, &body);
+        }
+    }
+
+    /// Sets `out` to one value per entity this query visits: `map` of its item, computed in parallel on `jobs`.
+    /// See [`QueryState::par_map_into`].
+    ///
+    /// # Panics
+    ///
+    /// If `map` panics, the panic is resumed here once every batch has finished or stopped.
+    pub fn par_map_into<'s, T: Default + Send>(
+        &'s self,
+        jobs: &JobSystem,
+        batch_len: usize,
+        out: &mut Vec<T>,
+        map: impl Fn(QueryItem<'s, Q>) -> T + Sync,
+    ) where
+        Q: ReadOnlyQueryData,
+    {
+        // SAFETY: as in `iter`.
+        unsafe {
+            self.state
+                .map_parallel(self.world, jobs, batch_len, out, &map);
         }
     }
 }

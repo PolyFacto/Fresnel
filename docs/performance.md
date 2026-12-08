@@ -12,7 +12,7 @@ A horde of enemies in an arena, run headless at 60 ticks per second: the work of
 | System | Does | Exercises |
 |---|---|---|
 | `hero.move` | The hero circles the arena | A resource written every tick |
-| `spatial.bucket` | Buckets every enemy into a uniform grid (counting sort, contiguous arrays, no allocation) | Spatial partitioning, in sequence |
+| `spatial.bucket` | Gathers the positions (`par_map_into`) and rebuilds the engine's spatial grid ([physics.md](architecture/physics.md)) | Spatial partitioning, in parallel |
 | `combat.contact` | Enemies in the hero's aura lose health | A light parallel loop |
 | `combat.deaths` | Dead enemies are despawned and respawn at a random point (seeded stream) | Structural changes through `Commands` |
 | `ai.steer` | Each enemy chases the hero when close, wanders otherwise, and keeps away from the neighbours found in the 3×3 cells around it | Interactions between entities, a heavy parallel loop |
@@ -80,9 +80,47 @@ What it means for the games:
   margins there.
 - **Steering among neighbours is the main cost** (110 to 125 ns per enemy on one core: 9 grid cells, a few
   neighbours, square roots) and splits well: ×6.5 at 10,000 enemies, ×9.4 at 100,000.
-- **The sequential grid rebuild is the next bottleneck**: 43 % of the tick on 16 workers at 10,000 enemies, 55 %
-  at 100,000, while the workers are busy less than half the time. The engine's spatial partition (collisions v1)
-  will build it in parallel: [issue #27](https://github.com/PolyFacto/Fresnel/issues/27).
+- **The sequential grid rebuild was the next bottleneck**: 43 % of the tick on 16 workers at 10,000 enemies, 55 %
+  at 100,000, while the workers were busy less than half the time. It is now parallel: see the next baseline.
 - **Structural changes are cheap at this rate**: about 115 deaths and respawns per second cost 1 to 3 µs of
   commands per tick. `combat.deaths` costs its scan of every enemy's health (2.5 ns per enemy), in sequence.
 - The schedule itself is invisible: the tick is its systems, plus a few microseconds.
+
+### Parallel spatial grid ([#27](https://github.com/PolyFacto/Fresnel/issues/27), December 2026)
+
+Same machine and commands as M1. The grid is the engine's (`fresnel_physics`, [ADR 0021](decisions/0021-physics-crate-and-parallel-spatial-grid.md)):
+positions gathered in parallel, then a two-pass parallel counting sort.
+
+Tick time, `cargo bench -p fresnel_app --bench stress_tick`, and change from M1 (criterion, against a baseline
+recorded on the same machine just before the change):
+
+| Enemies | 1 worker | 16 workers | Speed-up | Share of the 60 Hz budget (16 workers) |
+|---|---|---|---|---|
+| 10,000 | 1.39 ms (+1.9 %, noise) | 0.297 ms (−16 %) | ×4.7 | 2 % |
+| 100,000 | 14.6 ms (−2.9 %, noise) | 1.78 ms (−40 %) | ×8.2 | 11 % |
+
+Time per system, `stress_scene` demo, mean over 600 ticks (µs):
+
+| Zone | 10,000, 1 worker | 10,000, 16 workers | 100,000, 1 worker | 100,000, 16 workers |
+|---|---|---|---|---|
+| Tick (`app.tick`) | 1,320 | 280 | 14,652 | 1,696 |
+| `hero.move` | 0 | 0 | 1 | 0 |
+| `spatial.bucket` | 111 | 88 | 1,098 | 301 |
+| `combat.contact` | 12 | 18 | 128 | 73 |
+| `combat.deaths` | 24 | 43 | 248 | 425 |
+| `ai.steer` | 1,097 | 156 | 12,948 | 1,332 |
+| `physics.move` | 16 | 17 | 168 | 45 |
+| `ecs.commands` | 1 | 2 | 2 | 2 |
+| 99th percentile tick | 1,537 | 414 | 18,233 | 2,085 |
+| Workers busy | 96 % | 50 % | 100 % | 87 % |
+
+What it means for the games:
+
+- **The grid no longer holds the tick back**: 18 % of the tick at 100,000 enemies on 16 workers (55 % at M1),
+  5.7 times faster. The workers are busy 87 % of the tick instead of 44 %.
+- **Steering among neighbours is again the main cost**, and the tick follows it: at 100,000 enemies it is 79 %
+  of the tick on 16 workers.
+- **At 10,000 enemies the grid is still a third of a short tick** (88 µs of 280): the work is small, and waking
+  the workers for each pass costs about as much as the work. Not worth more effort at 2 % of a frame.
+- `combat.deaths` (a sequential scan) takes longer on 16 workers than on one: it runs while steering keeps every
+  core busy, sharing a core with it. It is not on the tick's critical path.

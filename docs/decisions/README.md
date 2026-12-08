@@ -25,6 +25,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0018](0018-system-scheduling.md) | Systems and scheduling: access from parameter types, conflict order by addition, audited `unsafe` core | Accepted |
 | [0019](0019-main-loop.md) | Main loop: integer fixed timestep, headless app, typed input and random streams | Accepted |
 | [0020](0020-no-external-timeline-profiler-for-now.md) | No external timeline profiler (Tracy) for now | Accepted |
+| [0021](0021-physics-crate-and-parallel-spatial-grid.md) | Physics crate created ahead of M5 with a spatial grid rebuilt in parallel; `par_map_into` gathers query items | Accepted |
 
 ## Template
 
