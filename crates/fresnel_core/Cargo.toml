@@ -12,7 +12,20 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# CPU timing zones and per-frame counters (docs/architecture/profiling.md). Without it, the profiling macros
+# expand to nothing.
+profiling = []
+
 [[bench]]
 name = "filtered_log"
 # In-house measurement loop until the benchmark tooling is chosen (docs/open-questions.md).
 harness = false
+
+[[bench]]
+name = "profile_zone"
+harness = false
+
+[[example]]
+name = "profiling_demo"
+required-features = ["profiling"]

@@ -12,8 +12,9 @@ use std::thread;
 use super::filter::Filter;
 use super::level::{Level, LevelFilter, STATIC_MAX_LEVEL};
 use super::output::Output;
-use super::record::{Record, ThreadLabel};
+use super::record::Record;
 use super::timestamp::UtcTimestamp;
+use crate::thread_label::ThreadLabel;
 
 /// Most verbose level the installed filter lets through for any module; `Off` until [`install`] runs.
 static MAX_LEVEL: AtomicU8 = AtomicU8::new(LevelFilter::Off as u8);

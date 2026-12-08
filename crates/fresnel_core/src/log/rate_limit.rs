@@ -1,9 +1,10 @@
 //! Rate limiting of repeated log messages, used by [`log_every!`](crate::log_every).
 
 use std::fmt;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::clock::{monotonic_nanos, saturating_nanos};
 
 /// Sentinel stored in [`RateLimiter::last_emit_nanos`] before the first emission.
 const NEVER_EMITTED: u64 = u64::MAX;
@@ -13,7 +14,7 @@ const NEVER_EMITTED: u64 = u64::MAX;
 /// Lock-free: concurrent callers race on one atomic; exactly one of them emits per interval.
 #[derive(Debug)]
 pub struct RateLimiter {
-    /// Monotonic time of the last emission, in nanoseconds since [`monotonic_nanos`]'s origin.
+    /// Monotonic time of the last emission, in nanoseconds since the origin of [`monotonic_nanos`].
     last_emit_nanos: AtomicU64,
     /// Messages held back since the last emission.
     suppressed: AtomicU64,
@@ -72,16 +73,6 @@ impl fmt::Display for SuppressedSuffix {
             count => write!(f, " ({count} similar messages suppressed)"),
         }
     }
-}
-
-/// Nanoseconds elapsed on a monotonic clock since its first use in the process.
-fn monotonic_nanos() -> u64 {
-    static ORIGIN: OnceLock<Instant> = OnceLock::new();
-    saturating_nanos(ORIGIN.get_or_init(Instant::now).elapsed())
-}
-
-fn saturating_nanos(duration: Duration) -> u64 {
-    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

@@ -65,9 +65,9 @@ fn try_write_line(line: &mut String, record: &Record<'_>, style: Style) -> fmt::
 
 #[cfg(test)]
 mod tests {
-    use super::super::record::ThreadLabel;
     use super::super::timestamp::UtcTimestamp;
     use super::*;
+    use crate::thread_label::ThreadLabel;
 
     /// 2026-12-08T10:15:32.123Z.
     const TEST_UNIX_MILLIS: u64 = 1_796_724_932_123;
