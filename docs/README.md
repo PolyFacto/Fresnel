@@ -1,0 +1,19 @@
+# Fresnel documentation
+
+| Document | Content |
+|---|---|
+| [vision.md](vision.md) | Studio, goals, target games |
+| [architecture/overview.md](architecture/overview.md) | Engine overview: crates, ECS, job system, physics |
+| [architecture/rendering.md](architecture/rendering.md) | Rendering pipeline: G-buffer, PBR, deferred, shadows, reflections, GI, post-processing |
+| [architecture/volumes.md](architecture/volumes.md) | Generic volume system (post-processing, fog, audio, triggers) |
+| [architecture/scripting.md](architecture/scripting.md) | Luau scripting and hot reload |
+| [architecture/audio.md](architecture/audio.md) | Spatial audio and user-defined buses |
+| [architecture/input.md](architecture/input.md) | Keyboard, mouse, gamepads, action mapping |
+| [editor.md](editor.md) | Level editor, isometric gizmos, game UI editor |
+| [asset-pipeline.md](asset-pipeline.md) | From Blender to the game: multi-layer rendering, atlases, compression |
+| [process/workflow.md](process/workflow.md) | Git and PR workflow |
+| [process/autonomy.md](process/autonomy.md) | What Claude may do alone, propose, or never do |
+| [decisions/](decisions/README.md) | Numbered architecture decision records |
+| [open-questions.md](open-questions.md) | Topics still to discuss and settle |
+
+Rule: a decision taken in conversation is recorded here **before** it is forgotten.

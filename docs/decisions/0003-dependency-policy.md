@@ -1,0 +1,32 @@
+# 0003 — Dependency policy
+
+- **Status**: Accepted (allowlist to be completed)
+- **Date**: 2026-12-07
+
+## Context
+Fresnel is a proprietary engine. The studio wants to own the engine core without reinventing what brings nothing to the games.
+
+## Decision
+**Built in-house**: ECS, job system, physics, game UI, volume system, rendering pipeline (on top of wgpu),
+audio mixing and spatialization, asset formats.
+
+**External crate allowlist**:
+
+| Crate | Use | Scope |
+|---|---|---|
+| `wgpu` | Graphics API | Engine |
+| `winit` | Window, keyboard and mouse events | Engine |
+| `egui` (+ wgpu/winit integration) | Editor interface | Editor only |
+| `serde` + `ron` | Serialization; text format for scenes, prefabs, configs ([ADR 0010](0010-scene-format.md)) | Engine, tools |
+| `steamworks` | Steam Input, achievements, cloud saves | Engine (Steam builds) |
+| `gilrs` | Gamepads outside Steam | **Development builds only** |
+| `mlua` (Luau feature) | Luau VM embedding ([ADR 0009](0009-luau-scripting.md)) | Engine |
+| `cpal` | Audio device output (mixing stays in-house) | Engine |
+| `lewton` | Ogg Vorbis decoding | Engine |
+
+Any new crate (including dev-dependencies) is **proposed, then approved** before being added.
+Candidates under discussion: see [open-questions.md](../open-questions.md).
+
+## Consequences
+- Full control over the systems that define the engine.
+- More code to write and test: every in-house system must ship with tests and performance measurements.

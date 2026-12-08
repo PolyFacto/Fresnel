@@ -1,0 +1,13 @@
+# Rust build output
+/target/
+
+# Editor and OS files
+.vs/
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Local Claude Code settings
+.claude/settings.local.json

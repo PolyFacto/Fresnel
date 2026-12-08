@@ -1,0 +1,38 @@
+# Architecture decision records (ADR)
+
+Each structural decision has a numbered record. A decision is never deleted: if it changes,
+a new record **supersedes** it and the old one gets the status "Superseded by NNNN".
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-rust.md) | Language: Rust | Accepted |
+| [0002](0002-wgpu.md) | Rendering through wgpu | Accepted |
+| [0003](0003-dependency-policy.md) | Dependency policy | Accepted (allowlist to be completed) |
+| [0004](0004-pre-rendered-2-5d-sprites.md) | 2.5D through enriched pre-rendered sprites | Accepted |
+| [0005](0005-deferred-pbr.md) | Deferred rendering + PBR | Accepted |
+| [0006](0006-egui-editor-in-house-game-ui.md) | egui editor, in-house game UI | Accepted |
+| [0007](0007-in-house-archetype-ecs.md) | In-house archetype ECS | Accepted |
+| [0008](0008-platforms.md) | Platforms: Windows x64 and Linux | Accepted |
+| [0009](0009-luau-scripting.md) | Luau scripting with hot reload | Accepted |
+| [0010](0010-scene-format.md) | Scene format: RON source, cooked binary for release | Accepted |
+
+## Template
+
+```markdown
+# NNNN — Title
+
+- **Status**: Proposed | Accepted | Superseded by NNNN
+- **Date**: YYYY-MM-DD
+
+## Context
+The problem and the constraints.
+
+## Decision
+What is decided.
+
+## Consequences
+What it implies, good and bad.
+
+## Rejected alternatives
+And why.
+```

@@ -1,0 +1,57 @@
+# Architecture overview
+
+> Living document. Structural choices are justified in [`../decisions/`](../decisions/README.md).
+
+## Principles
+
+1. **3D world, 2.5D rendering.** The world uses 3D coordinates (X, Y on the ground, Z up). Isometric is a
+   **camera projection**, not a constraint of the world: top-down or side views remain possible.
+2. **Data-oriented.** Contiguous data, batch processing, parallel by default.
+3. **In-house core**, external crates at the edges (see the dependency policy).
+4. **The game drives the engine**: no feature without a concrete need.
+5. **Rust for the core and performance, Luau for gameplay** (see [scripting.md](scripting.md)).
+
+## Crate layout (proposal)
+
+| Crate | Role |
+|---|---|
+| `fresnel_core` | Math, base types, logging, profiling, allocators |
+| `fresnel_jobs` | Job system (work-stealing thread pool, task graph) |
+| `fresnel_ecs` | Archetype-based ECS |
+| `fresnel_platform` | Window, time, file system (on top of `winit`) |
+| `fresnel_input` | Keyboard, mouse, gamepads, action mapping |
+| `fresnel_render` | Rendering layer on top of wgpu: G-buffer, lighting, post-processing |
+| `fresnel_physics` | Collisions and dynamics |
+| `fresnel_volumes` | Generic volume system |
+| `fresnel_assets` | Loading, atlases, hot reload |
+| `fresnel_audio` | Spatial audio, mixer, buses |
+| `fresnel_script` | Luau integration, bindings, script hot reload |
+| `fresnel_ui` | Game UI (in-house) |
+| `fresnel_steam` | Steamworks integration |
+| `fresnel_editor` | Editor (egui), separate binary |
+| `fresnel_tools` | Command-line tools (atlas packing, asset cooking) |
+
+The exact split will be adjusted during the first implementation.
+
+## ECS (in-house)
+
+- **Archetype storage**: each component combination has its own table; each component is a contiguous column in it.
+- **Entities**: index + generation (detects stale references).
+- Typed **queries** over components, linear iteration over columns.
+- **Systems** declare their read/write access so the scheduler can parallelize them automatically on the job system.
+- Reference performance target: **thousands of active enemies** at 60 FPS or more.
+
+## Job system (in-house)
+
+- Thread pool, one thread per core, with **work stealing**.
+- Lightweight tasks, dependencies expressed as a graph.
+- Used by the ECS, physics, render preparation and asset loading.
+
+## Physics (in-house)
+
+Initial scope, suited to 2.5D:
+- ground-plane collisions (circles, capsules, boxes, polygons) taking height into account;
+- **spatial grid broadphase**, built for thousands of entities;
+- simple response (separation, sliding); rigid-body dynamics only if a game needs it.
+
+To be refined with the first game.

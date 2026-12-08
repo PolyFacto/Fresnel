@@ -1,0 +1,38 @@
+# Editor
+
+## Principles
+
+- The editor is a **separate binary**, never shipped to players.
+- Its interface (panels, inspectors, menus) uses **egui** ([ADR 0006](decisions/0006-egui-editor-in-house-game-ui.md)).
+- The scene view uses **the real engine**: what you see is exactly the game.
+- **Play** button: test instantly from the editor.
+- Luau scripts and assets hot reload inside the editor.
+
+## Isometric placement
+
+In isometric, one screen point maps to a whole line in depth. Hence:
+- placement **on the ground** (optional isometric grid, toggleable snapping);
+- a separate **height handle**;
+- the grid is an editing aid, not a game constraint.
+
+## Gizmos
+
+- Translation arrows along the 3 world axes, drawn in isometric projection
+- Rotation around the vertical axis
+- Resize handles on volume faces; point-by-point polygon editing
+- Dedicated gizmos: light radius, spotlight cone, volume blend margin, trigger areas
+
+## Visual debugging
+
+- **Per-layer G-buffer views**: albedo, normals, depth, roughness, metallic, emission, lighting only
+- Light, volume and collision overlays
+
+## Greybox primitives
+
+The editor can **generate basic primitives** (cube, cylinder, sphere, ramp, plane), drawn directly into the G-buffer,
+to prototype a level before final assets exist.
+
+## Game UI editor
+
+A visual editor for the **in-house game UI** (menus, HUD, inventory): placement, anchoring, styles, live preview.
+Details to be defined.
