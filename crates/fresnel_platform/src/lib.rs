@@ -1,0 +1,80 @@
+//! Platform layer of the Fresnel engine: the window, its events, and the windowed runner that drives an
+//! [`App`] once per displayed frame (ADR 0019).
+//!
+//! [`run`] opens a window as [`WindowSettings`] describe, then runs the app's [`frame`](App::frame) once per
+//! displayed frame with the frame's real duration, until the window is closed. The app's simulation keeps its
+//! fixed timestep; its presentation reads the window through the [`WindowState`] resource.
+//!
+//! ```no_run
+//! use fresnel_app::{App, AppSettings};
+//! use fresnel_jobs::JobSystem;
+//! use fresnel_platform::WindowSettings;
+//!
+//! let jobs = JobSystem::new()?;
+//! let mut app = App::new(AppSettings::new(42));
+//! // .. simulation and presentation systems ..
+//! fresnel_platform::run(&mut app, &jobs, WindowSettings::new("My game"))?;
+//! // The window was closed: the app is still there, to save the game.
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! The window answers on its own to what every PC game is expected to do: resizing, moving to a monitor of
+//! another scale factor, Alt+Enter to toggle borderless fullscreen, minimizing (frames keep running so that
+//! the simulation keeps pace, with nothing to draw), closing.
+//!
+//! `fresnel_app` does not depend on this crate: headless runs and a dedicated server build without windowing.
+//!
+//! # Features
+//!
+//! - `profiling`: records a zone per window event handled (`platform.event`) and counts them
+//!   (`platform.events`), enables the app's zones, and collects the frame profile after each frame, through
+//!   `fresnel_core`'s profiling.
+//!
+//! Design notes: `docs/architecture/platform.md`.
+
+#![forbid(unsafe_code)]
+
+mod clock;
+mod error;
+mod runner;
+mod settings;
+mod shortcut;
+mod state;
+
+use fresnel_app::App;
+use fresnel_jobs::JobSystem;
+use winit::event_loop::EventLoop;
+
+pub use error::Error;
+pub use settings::{WindowMode, WindowSettings};
+pub use state::WindowState;
+
+use crate::runner::Runner;
+
+/// Opens a window as `settings` describe, and runs a frame of `app` on `jobs` per displayed frame until the
+/// window is closed.
+///
+/// Each frame lasts the real time since the previous one; the app turns it into simulation ticks. Before the
+/// first frame, the world holds the [`WindowState`] resource, kept up to date as the window changes.
+///
+/// Call it from the main thread, once per process: the OS event loop cannot run elsewhere, nor twice.
+///
+/// # Errors
+///
+/// - [`Error::EventLoop`] if the OS event loop cannot be created (no display server, a second event loop in
+///   the process) or fails.
+/// - [`Error::Window`] if the OS refuses to create the window.
+/// - [`Error::Frame`] if a frame fails (see [`App::frame`]): the window is closed after it.
+///
+/// # Panics
+///
+/// If called from another thread than the main one (`winit` forbids it on every system, for portability), or
+/// if a system panics (see [`App::frame`]).
+pub fn run(app: &mut App, jobs: &JobSystem, settings: WindowSettings) -> Result<(), Error> {
+    let event_loop = EventLoop::new().map_err(|source| Error::EventLoop { source })?;
+    let mut runner = Runner::new(app, jobs, settings);
+    event_loop
+        .run_app(&mut runner)
+        .map_err(|source| Error::EventLoop { source })?;
+    runner.into_result()
+}

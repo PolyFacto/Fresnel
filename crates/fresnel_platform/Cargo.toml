@@ -1,0 +1,27 @@
+[package]
+name = "fresnel_platform"
+description = "Platform layer of the Fresnel engine: the window, its events, and the windowed runner that drives the application once per displayed frame."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Presentation side: drives fresnel_app, which never depends on this crate (ADR 0019), so that headless runs and
+# a dedicated server build without windowing.
+[dependencies]
+fresnel_app.workspace = true
+fresnel_core.workspace = true
+fresnel_ecs.workspace = true
+fresnel_jobs.workspace = true
+winit.workspace = true
+
+[features]
+# Event handling zones and counters (docs/architecture/platform.md), the app's frame and tick zones, and the
+# collection of the frame profile once per displayed frame, through fresnel_core's profiling.
+profiling = ["fresnel_core/profiling", "fresnel_app/profiling"]

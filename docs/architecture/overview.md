@@ -25,7 +25,7 @@
 | `fresnel_jobs` | Job system (work-stealing thread pool, task graph) |
 | `fresnel_ecs` | Archetype-based ECS |
 | `fresnel_app` | Application loop: fixed-timestep simulation, presentation once per frame, headless runs, input commands, random streams |
-| `fresnel_platform` | Window, time, file system (on top of `winit`) |
+| `fresnel_platform` | Window and its events (on top of `winit`), windowed runner driving the app once per displayed frame; later time and file system |
 | `fresnel_input` | Keyboard, mouse, gamepads, action mapping |
 | `fresnel_render` | Rendering layer on top of wgpu: G-buffer, lighting, post-processing |
 | `fresnel_physics` | Collisions and dynamics |
@@ -55,6 +55,8 @@ on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that 
   interpolation factor.
 - Headless runs execute the simulation alone. Input reaches it as commands stamped with a tick; randomness comes
   from seeded, named streams.
+- `fresnel_platform` drives it in a window: one frame per displayed frame, with its measured duration
+  ([platform.md](platform.md), [ADR 0023](../decisions/0023-window-and-windowed-runner.md)).
 - Details: [app.md](app.md), [ADR 0019](../decisions/0019-main-loop.md).
 
 ## ECS (in-house)
