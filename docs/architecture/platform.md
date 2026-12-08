@@ -67,7 +67,7 @@ and the job system.
   then sleeps until 1/60 s later. Hidden means a size of zero (Windows reports a minimized window that way) or
   an occlusion event.
 - **Frame duration**: the real time since the previous frame, measured with the monotonic clock; the first frame
-  lasts zero. Long stalls (a debugger break, a slow load) reach the app as one long frame, which
+  lasts zero. Long stalls (a window grabbed or maximized on Windows, a debugger break, a slow load) reach the app as one long frame, which
   its spiral-of-death clamp turns into at most 8 ticks.
 - **Window state**: the runner keeps its own copy, changes it on each event and replaces the resource then.
   Window events are rare: nothing is written per frame.
@@ -100,6 +100,10 @@ stay bounded. The profiling overlay ([issue #39](https://github.com/PolyFacto/Fr
   one core. VSync and the frame limiter ([ADR 0011](../decisions/0011-hardware-targets.md)) come with the
   surface's present modes.
 - Wayland cannot tell a client its window is minimized: there, a minimized window still counts as visible.
+- On Windows, grabbing the title bar or a border, and the maximize animation, block the loop for a few hundred
+  milliseconds: the clamp drops the ticks beyond 8 (about 0.1 s of game each time, with a warning), and the game
+  pauses briefly while the player handles the window. Running the simulation on another thread than the window
+  would avoid it; not worth it until a game suffers from it.
 - No exclusive fullscreen; Alt+Enter cannot be rebound; no way yet for the game to switch modes from a settings
   menu (with the first settings menu).
 - Keyboard, mouse and gamepad input for the game: [input.md](input.md) (M2).

@@ -40,6 +40,9 @@ Details: [platform.md](../architecture/platform.md).
 - Until the GPU surface ([issue #33](https://github.com/PolyFacto/Fresnel/issues/33)), nothing paces visible
   frames: the demo runs about 20,000 empty frames per second and keeps one core busy. VSync and the frame
   limiter required by [ADR 0011](0011-hardware-targets.md) come with the surface's present modes.
+- On Windows, the system blocks the loop for a few hundred milliseconds when the window is grabbed or
+  maximized: the spiral-of-death clamp drops those ticks, and the game pauses briefly while the player handles
+  the window, as most PC games do.
 - Wayland cannot tell a client its window is minimized: there, a minimized window still counts as visible, and
   its frames are paced by the compositor once the surface presents them.
 - Games cannot rebind Alt+Enter, nor switch modes from a settings menu yet: a way for the presentation to ask
