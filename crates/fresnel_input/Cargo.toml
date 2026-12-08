@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_input"
-description = "Input of the Fresnel engine: the player's keyboard and mouse as actions, through bindings the game can change while it runs."
+description = "Input of the Fresnel engine: the player's keyboard, mouse and gamepads as actions, through bindings the game can change while it runs."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,8 @@ publish.workspace = true
 workspace = true
 
 # Presentation side: the simulation never reads input, only the commands the input schedule sends it
-# (docs/architecture/input.md). Keys and mouse buttons are winit's, whose events fresnel_platform forwards.
+# (docs/architecture/input.md). Keys and mouse buttons are winit's, whose events fresnel_platform forwards; gamepad buttons and
+# sticks are the engine's own, whatever the backend that reports them.
 [dependencies]
 fresnel_app.workspace = true
 fresnel_core.workspace = true

@@ -51,7 +51,8 @@ pinned in `rust-toolchain.toml`. Each job runs, in order:
 | Documentation (all features) | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked` |
 
 - Lint, test and documentation run with default features (what games ship) and with all features (development
-  tooling such as `profiling`, otherwise never compiled).
+  tooling such as `profiling` and `dev`, otherwise never compiled). The Linux job first installs `libudev-dev`,
+  which `dev` (gamepads through `gilrs`) needs to build.
 - A third job, **Concurrency (Linux)**, checks the `unsafe` and lock-free code: the `loom` model tests of
   `fresnel_jobs` (`RUSTFLAGS="--cfg loom" LOOM_MAX_PREEMPTIONS=3 cargo test -p fresnel_jobs --lib --release --target-dir target/loom`),
   then the tests of `fresnel_jobs` and `fresnel_ecs` under Miri

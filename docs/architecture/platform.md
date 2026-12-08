@@ -63,12 +63,20 @@ adding any system. Simulation systems never read these resources
 | Alt+Enter (either Enter key) | Toggles windowed and borderless fullscreen on the monitor the window is on; key repeat ignored |
 | Minimize, occlusion | `is_visible()` turns `false`; frames keep running at a 60 Hz pace |
 | Cursor moves over the window, or leaves it | `cursor_position()` follows |
-| Key or mouse button goes down or up | Reported to the game's `Actions`, if it has some ([input.md](input.md)); Alt+Enter is not |
-| Focus lost | Every button held is released in `Actions`: the window will not hear them go up |
+| Key or mouse button goes down or up | Reported to the game's `Actions`, if it has some ([input.md](input.md)); Alt+Enter is not; a press makes the keyboard and mouse the last device |
+| Gamepad plugged in or out, button or stick moved | With the `dev` feature: logged, and reported to `Actions` before the next frame ([input.md](input.md#gamepads)) |
+| Focus lost | Every button held is released in `Actions`: the window will not hear them go up; gamepads are ignored until the focus comes back |
 | Close | The loop stops after the current frame; `run` returns |
 
 Pausing the game when the window is minimized or loses focus is the game's decision: in a multiplayer game,
 the simulation must never stop.
+
+### Features
+
+| Feature | Gives |
+|---|---|
+| `profiling` | The event, frame limiter and gamepad zones, the app's and the renderer's, and `LastFrameProfile` |
+| `dev` | Development builds only: gamepads through `gilrs` ([input.md](input.md#gamepads)). Needs libudev to build on Linux (`sudo apt install libudev-dev`) |
 
 ## How it works
 
@@ -103,6 +111,7 @@ and the job system.
 | `platform.event` | Zone | Handling one window event (redraws excluded: the frame has its own zones) |
 | `platform.events` | Counter | Window events handled |
 | `platform.frame_limit` | Zone | Waiting for the frame limiter |
+| `platform.gamepads` | Zone | With the `dev` feature: polling the gamepads and reporting their events, before each frame |
 
 With `profiling`, the runner also collects the frame profile after each frame into the `LastFrameProfile`
 resource, which keeps the profiler's buffers bounded and lets the presentation of the next frame read it (the
@@ -122,8 +131,9 @@ sprite demo logs the renderer's counters; the profiling overlay,
   60 per second whatever the frame rate, including while the window is minimized. Every 5 seconds it switches to
   the next pacing (VSync on; off without limit; off at most 144 FPS; on at most 30 FPS): the frame rate logged
   must follow. `FRESNEL_GPU_BACKEND=vulkan` or `dx12` picks the graphics API.
-- Input demo (`--example input`, [input.md](input.md#verification)): keys and mouse buttons reach the game's
-  actions at every frame pacing, and none stays held after the window loses the focus.
+- Input demo (`--example input --features dev`, [input.md](input.md#verification)): keys, mouse buttons and
+  gamepads reach the game's actions at every frame pacing, and none stays held after the window loses the focus
+  or a gamepad is unplugged.
 - Camera demo (`--example camera`, [rendering.md](rendering.md#verification)): the cursor position, converted to
   the world, must land exactly under the cursor at every window size.
 
@@ -137,5 +147,5 @@ sprite demo logs the renderer's counters; the profiling overlay,
   would avoid it; not worth it until a game suffers from it.
 - No exclusive fullscreen; Alt+Enter cannot be rebound; no way yet for the game to switch modes from a settings
   menu (with the first settings menu).
-- Gamepads: [input.md](input.md#gamepads-next). The cursor position is the window's, for aiming and pointing;
-  the game's input schedule converts it to the world.
+- Gamepads in development builds only (`dev` feature): [input.md](input.md#gamepads). The cursor position is the
+  window's, for aiming and pointing; the game's input schedule converts it to the world.

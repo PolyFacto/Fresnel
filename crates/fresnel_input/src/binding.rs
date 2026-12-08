@@ -5,17 +5,21 @@ use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 use crate::action::{AxisAction, ButtonAction};
+use crate::gamepad::{GamepadButton, GamepadStick};
 
-/// A button of the player's devices: a key, by its place on the keyboard, or a mouse button.
+/// A button of the player's devices: a key, by its place on the keyboard, a mouse button, or a gamepad button.
 ///
 /// Keys are physical: [`KeyCode::KeyW`] is the key where W stands on a US keyboard, which is Z on a French one.
-/// Bindings made for one layout then work on every layout, with the keys under the same fingers.
+/// Bindings made for one layout then work on every layout, with the keys under the same fingers. Gamepad buttons
+/// are named by their place too: [`GamepadButton::South`] is A on Xbox and ✕ on PlayStation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ButtonInput {
     /// A key of the keyboard.
     Key(KeyCode),
     /// A button of the mouse.
     Mouse(MouseButton),
+    /// A button of a gamepad: of any gamepad, the player having one.
+    Gamepad(GamepadButton),
 }
 
 /// Four buttons making a 2D direction, such as W, A, S, D: x goes right, y goes up.
@@ -44,24 +48,53 @@ impl ButtonAxis {
     }
 }
 
+/// What gives the direction of an axis action: four buttons, or a gamepad stick.
+///
+/// [`Bindings::bind_axis`] takes either, as a [`ButtonAxis`] or a [`GamepadStick`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AxisInput {
+    /// Four buttons, each giving a full direction.
+    Buttons(ButtonAxis),
+    /// A stick, whose direction is as far as it is pushed.
+    Stick(GamepadStick),
+}
+
+impl From<ButtonAxis> for AxisInput {
+    fn from(buttons: ButtonAxis) -> Self {
+        Self::Buttons(buttons)
+    }
+}
+
+impl From<GamepadStick> for AxisInput {
+    fn from(stick: GamepadStick) -> Self {
+        Self::Stick(stick)
+    }
+}
+
 /// Which buttons make which actions: the game's defaults, then the player's choices.
 ///
-/// An action may have several bindings (Space and the left mouse button for `jump`); a button may make several
-/// actions. Change them while the game runs with [`Actions::set_bindings`](crate::Actions::set_bindings).
+/// An action may have several bindings (Space, the left mouse button and the gamepad's A / ✕ for `jump`); a
+/// button may make several actions. Change them while the game runs with
+/// [`Actions::set_bindings`](crate::Actions::set_bindings).
 ///
 /// ```
-/// use fresnel_input::{Bindings, ButtonAction, ButtonInput, KeyCode, MouseButton};
+/// use fresnel_input::{
+///     AxisAction, Bindings, ButtonAction, ButtonInput, GamepadButton, GamepadStick, KeyCode, MouseButton,
+/// };
 ///
 /// const JUMP: ButtonAction = ButtonAction::new("player.jump");
+/// const MOVE: AxisAction = AxisAction::new("player.move");
 ///
 /// let mut bindings = Bindings::new();
 /// bindings.bind_button(JUMP, ButtonInput::Key(KeyCode::Space));
 /// bindings.bind_button(JUMP, ButtonInput::Mouse(MouseButton::Left));
+/// bindings.bind_button(JUMP, ButtonInput::Gamepad(GamepadButton::South));
+/// bindings.bind_axis(MOVE, GamepadStick::Left);
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bindings {
     buttons: Vec<(ButtonAction, ButtonInput)>,
-    axes: Vec<(AxisAction, ButtonAxis)>,
+    axes: Vec<(AxisAction, AxisInput)>,
 }
 
 impl Bindings {
@@ -76,10 +109,11 @@ impl Bindings {
         self.buttons.push((action, input));
     }
 
-    /// Makes `buttons` give the direction of `action`, besides those already bound to it; when several are
-    /// held, their directions add up, and the sum is kept within a length of 1.
-    pub fn bind_axis(&mut self, action: AxisAction, buttons: ButtonAxis) {
-        self.axes.push((action, buttons));
+    /// Makes `input`, a [`ButtonAxis`] or a [`GamepadStick`], give the direction of `action`, besides those
+    /// already bound to it; when several give a direction, the directions add up, and the sum is kept within a
+    /// length of 1.
+    pub fn bind_axis(&mut self, action: AxisAction, input: impl Into<AxisInput>) {
+        self.axes.push((action, input.into()));
     }
 
     /// The button bindings, in the order bound.
@@ -87,12 +121,12 @@ impl Bindings {
         &self.buttons
     }
 
-    /// The buttons bound to the axis `action`, in the order bound.
-    pub(crate) fn axis_buttons(&self, action: AxisAction) -> impl Iterator<Item = &ButtonAxis> {
+    /// The inputs bound to the axis `action`, in the order bound.
+    pub(crate) fn axis_inputs(&self, action: AxisAction) -> impl Iterator<Item = &AxisInput> {
         self.axes
             .iter()
             .filter(move |(bound, _)| *bound == action)
-            .map(|(_, buttons)| buttons)
+            .map(|(_, input)| input)
     }
 }
 

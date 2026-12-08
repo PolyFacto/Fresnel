@@ -5,8 +5,9 @@ use fresnel_core::math::Vec2;
 use fresnel_ecs::Resource;
 
 use crate::action::{AxisAction, ButtonAction};
-use crate::binding::{Bindings, ButtonInput};
+use crate::binding::{AxisInput, Bindings, ButtonInput};
 use crate::button_state::ButtonState;
+use crate::gamepad::{GamepadStick, InputDevice};
 
 /// The player's actions, a resource: whether each button action is pressed, was just pressed or just released,
 /// and the direction of each axis action, as the [`Bindings`] make them of the player's buttons.
@@ -20,13 +21,17 @@ use crate::button_state::ButtonState;
 ///
 /// The simulation never reads it: it receives the commands the input schedule sends it.
 ///
-/// The platform layer reports the buttons ([`press`](Self::press), [`release`](Self::release)); a game may too,
-/// for virtual buttons or tests.
+/// The platform layer reports the buttons ([`press`](Self::press), [`release`](Self::release)), the sticks
+/// ([`set_stick`](Self::set_stick)) and the device the player uses ([`set_last_device`](Self::set_last_device));
+/// a game may too, for virtual buttons or tests.
 #[derive(Clone, Debug)]
 pub struct Actions {
     bindings: Bindings,
     /// The buttons held, in the order pressed.
     held: Vec<ButtonInput>,
+    /// The direction of each gamepad stick, by [`GamepadStick::index`].
+    sticks: [Vec2; GamepadStick::COUNT],
+    last_device: InputDevice,
     /// One per button action of the bindings, in the order first bound.
     buttons: Vec<ButtonState>,
     /// For each button binding, the index in `buttons` of its action's state.
@@ -44,6 +49,8 @@ impl Actions {
         let mut actions = Self {
             bindings: Bindings::new(),
             held: Vec::new(),
+            sticks: [Vec2::ZERO; GamepadStick::COUNT],
+            last_device: InputDevice::default(),
             buttons: Vec::new(),
             binding_states: Vec::new(),
             phase: Phase::Presentation,
@@ -103,14 +110,26 @@ impl Actions {
     }
 
     /// The direction of `action`, x going right and y up, of length 1 at most: zero when none of its buttons
-    /// is held.
+    /// is held and its sticks are centered.
     #[must_use]
     pub fn axis(&self, action: AxisAction) -> Vec2 {
         self.bindings
-            .axis_buttons(action)
-            .map(|buttons| buttons.direction(|input| self.held.contains(&input)))
+            .axis_inputs(action)
+            .map(|input| match input {
+                AxisInput::Buttons(buttons) => {
+                    buttons.direction(|button| self.held.contains(&button))
+                }
+                AxisInput::Stick(stick) => self.sticks[stick.index()],
+            })
             .sum::<Vec2>()
             .clamp_length_max(1.0)
+    }
+
+    /// The device the player used last, as the platform reports it: the game shows the glyphs of its buttons.
+    /// The keyboard and the mouse until a gamepad is used.
+    #[must_use]
+    pub fn last_device(&self) -> InputDevice {
+        self.last_device
     }
 
     /// `input` went down. A button already held (a key repeating) changes nothing.
@@ -131,11 +150,27 @@ impl Actions {
         self.update_bound_states(input, ButtonState::release);
     }
 
-    /// Releases every button held: the window lost the focus, and will not hear them go up.
+    /// `stick` points to `direction`, x going right and y up, of length 1 at most: the platform has already
+    /// ignored the stick's dead zone, where a stick at rest drifts.
+    pub fn set_stick(&mut self, stick: GamepadStick, direction: Vec2) {
+        self.sticks[stick.index()] = direction;
+    }
+
+    /// The player used `device`: reported by the platform when a button of it is pressed, or a stick pushed.
+    pub fn set_last_device(&mut self, device: InputDevice) {
+        self.last_device = device;
+    }
+
+    /// Releases every button held and centers the sticks: the window lost the focus, and will not hear them go
+    /// up.
     pub fn release_all(&mut self) {
-        while let Some(&input) = self.held.last() {
-            self.release(input);
-        }
+        self.release_where(|_| true);
+    }
+
+    /// Releases every gamepad button held and centers the sticks: a gamepad was disconnected. Gamepads all make
+    /// the same player's actions, so the others' are released too.
+    pub fn release_gamepads(&mut self) {
+        self.release_where(|input| matches!(input, ButtonInput::Gamepad(_)));
     }
 
     /// Starts a run of `phase`: reads see the presses and releases since its previous run began.
@@ -144,6 +179,18 @@ impl Actions {
         for state in &mut self.buttons {
             state.begin(phase);
         }
+    }
+
+    /// Releases the buttons held for which `is_released` is true, in the reverse order pressed, and centers the
+    /// sticks.
+    fn release_where(&mut self, is_released: impl Fn(ButtonInput) -> bool) {
+        for index in (0..self.held.len()).rev() {
+            let input = self.held[index];
+            if is_released(input) {
+                self.release(input);
+            }
+        }
+        self.sticks = [Vec2::ZERO; GamepadStick::COUNT];
     }
 
     fn state(&self, action: ButtonAction) -> Option<&ButtonState> {
@@ -172,6 +219,7 @@ mod tests {
 
     use super::*;
     use crate::binding::ButtonAxis;
+    use crate::gamepad::{GamepadButton, GamepadKind};
 
     const JUMP: ButtonAction = ButtonAction::new("test.jump");
     const FIRE: ButtonAction = ButtonAction::new("test.fire");
@@ -181,13 +229,16 @@ mod tests {
     const KEY_W: ButtonInput = ButtonInput::Key(KeyCode::KeyW);
     const KEY_D: ButtonInput = ButtonInput::Key(KeyCode::KeyD);
     const ARROW_UP: ButtonInput = ButtonInput::Key(KeyCode::ArrowUp);
+    const GAMEPAD_SOUTH: ButtonInput = ButtonInput::Gamepad(GamepadButton::South);
 
-    /// Jump on Space and the left button, fire on the left button, move on W, A, S, D and on the arrows.
+    /// Jump on Space, the left button and the gamepad's South button, fire on the left button, move on W, A, S,
+    /// D, on the arrows and on the left stick.
     fn bindings() -> Bindings {
         let key = ButtonInput::Key;
         let mut bindings = Bindings::new();
         bindings.bind_button(JUMP, SPACE);
         bindings.bind_button(JUMP, LEFT_CLICK);
+        bindings.bind_button(JUMP, GAMEPAD_SOUTH);
         bindings.bind_button(FIRE, LEFT_CLICK);
         bindings.bind_axis(
             MOVE,
@@ -207,6 +258,7 @@ mod tests {
                 right: key(KeyCode::ArrowRight),
             },
         );
+        bindings.bind_axis(MOVE, GamepadStick::Left);
         bindings
     }
 
@@ -302,11 +354,75 @@ mod tests {
     fn release_all_releases_every_held_action() {
         let mut actions = Actions::new(bindings());
         actions.press(SPACE);
+        actions.press(GAMEPAD_SOUTH);
         actions.press(KEY_W);
         next_tick_sees(&mut actions, JUMP);
         actions.release_all();
         assert_eq!(next_tick_sees(&mut actions, JUMP), JUST_RELEASED);
         assert_eq!(actions.axis(MOVE), Vec2::ZERO);
+    }
+
+    #[test]
+    fn release_all_centers_the_sticks() {
+        let mut actions = Actions::new(bindings());
+        actions.set_stick(GamepadStick::Left, Vec2::X);
+        actions.release_all();
+        assert_eq!(actions.axis(MOVE), Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_gamepad_button_presses_its_actions_like_any_button() {
+        let mut actions = Actions::new(bindings());
+        actions.press(GAMEPAD_SOUTH);
+        assert_eq!(next_tick_sees(&mut actions, JUMP), JUST_PRESSED);
+        actions.release(GAMEPAD_SOUTH);
+        assert_eq!(next_tick_sees(&mut actions, JUMP), JUST_RELEASED);
+    }
+
+    #[test]
+    fn release_gamepads_keeps_the_keyboard_and_mouse_held() {
+        let mut actions = Actions::new(bindings());
+        actions.press(GAMEPAD_SOUTH);
+        actions.press(KEY_W);
+        actions.set_stick(GamepadStick::Left, Vec2::X);
+        actions.release_gamepads();
+        assert!(!actions.held.contains(&GAMEPAD_SOUTH));
+        assert_eq!(actions.axis(MOVE), Vec2::Y);
+    }
+
+    #[test]
+    fn a_stick_gives_its_direction_to_the_axis() {
+        let mut actions = Actions::new(bindings());
+        let half_right = Vec2::new(0.5, 0.0);
+        actions.set_stick(GamepadStick::Left, half_right);
+        assert_eq!(actions.axis(MOVE), half_right);
+        actions.set_stick(GamepadStick::Left, Vec2::ZERO);
+        assert_eq!(actions.axis(MOVE), Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_stick_and_buttons_add_up_within_a_length_of_one() {
+        let mut actions = Actions::new(bindings());
+        actions.press(KEY_W);
+        actions.set_stick(GamepadStick::Left, Vec2::X);
+        assert!((actions.axis(MOVE).length() - 1.0).abs() < f32::EPSILON);
+        assert!(actions.axis(MOVE).x > 0.0 && actions.axis(MOVE).y > 0.0);
+    }
+
+    #[test]
+    fn an_unbound_stick_moves_no_axis() {
+        let mut actions = Actions::new(bindings());
+        actions.set_stick(GamepadStick::Right, Vec2::X);
+        assert_eq!(actions.axis(MOVE), Vec2::ZERO);
+    }
+
+    #[test]
+    fn the_last_device_is_the_keyboard_until_the_platform_reports_another() {
+        let mut actions = Actions::new(bindings());
+        assert_eq!(actions.last_device(), InputDevice::KeyboardMouse);
+        let gamepad = InputDevice::Gamepad(GamepadKind::PlayStation);
+        actions.set_last_device(gamepad);
+        assert_eq!(actions.last_device(), gamepad);
     }
 
     #[test]

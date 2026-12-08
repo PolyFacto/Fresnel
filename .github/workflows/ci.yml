@@ -56,6 +56,12 @@ jobs:
           # Only `main` writes the shared cache; pull requests reuse it without growing it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # gilrs (gamepads in development builds, fresnel_platform's `dev` feature) links libudev on Linux: the
+      # all-features steps below build it.
+      - name: Install system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
+
       - name: Format
         run: cargo fmt --all -- --check
 

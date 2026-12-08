@@ -1,23 +1,27 @@
-//! Input demo: a marker moved by the keyboard and marks left by mouse clicks, through actions whose bindings
-//! change while the demo runs.
+//! Input demo: a marker moved by the keyboard or a gamepad, and marks left by mouse clicks or gamepad buttons,
+//! through actions whose bindings change while the demo runs.
 //!
 //! The input schedule turns the actions into commands before each tick: the marker moves in the direction of the
 //! `move` action, as the screen shows it, and each press of the `mark` action leaves a cross on the ground under
-//! the cursor for two seconds. The simulation logs each mark it receives, numbered: each click must log exactly
-//! one line, at any frame rate.
+//! the cursor for two seconds, each press of `mark_marker` one under the marker. The simulation logs each mark it
+//! receives, numbered: each press must log exactly one line, at any frame rate. The demo also logs the device the
+//! player uses each time it changes.
 //!
-//! Run with `cargo run -p fresnel_platform --example input`.
+//! Run with `cargo run -p fresnel_platform --example input`, and with `--features dev` to play with a gamepad
+//! (Xbox, PlayStation), plugged in before or during the run.
 //!
-//! | Key | Does |
-//! |---|---|
-//! | W, A, S, D (Z, Q, S, D on a French keyboard), or the arrows after F1 | Moves the marker |
-//! | Left click, or right click after F1 | Leaves a mark under the cursor |
-//! | F1 | Switches the bindings: keys under the left hand and left click, or arrows and right click |
-//! | F2 | Switches the frame pacing: VSync, at most 30 FPS, at most 240 FPS |
+//! | Keyboard and mouse | Gamepad | Does |
+//! |---|---|---|
+//! | W, A, S, D (Z, Q, S, D on a French keyboard), or the arrows after F1 | Left stick, or right stick after Select; directional pad | Moves the marker |
+//! | Left click, or right click after F1 | | Leaves a mark under the cursor |
+//! | | A / ✕, or B / ○ after Select | Leaves a mark under the marker |
+//! | F1 | Select (View / Create) | Switches the bindings |
+//! | F2 | Start (Menu / Options) | Switches the frame pacing: VSync, at most 30 FPS, at most 240 FPS |
 //!
-//! Try: tapping the mark button as fast as possible at 30 and at 240 FPS (one log line per click, never none or
-//! two), holding a direction then switching the bindings (the marker stops: the arrows now move it), clicking
-//! outside the window then back (no key stays stuck).
+//! Try: tapping the mark buttons as fast as possible at 30 and at 240 FPS (one log line per press, never none or
+//! two), holding a direction then switching the bindings (the marker stops: the other keys or stick now move it),
+//! pushing a stick slightly (the marker moves slowly) or barely (it stays still), clicking outside the window then
+//! back (no button stays stuck), unplugging and plugging a gamepad back while holding a direction.
 
 use std::error::Error;
 use std::num::NonZeroU32;
@@ -28,7 +32,8 @@ use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::{UVec2, Vec2, Vec3};
 use fresnel_ecs::{Commands, Component, Entity, Query, Res, ResMut, Resource, With};
 use fresnel_input::{
-    Actions, AxisAction, Bindings, ButtonAction, ButtonAxis, ButtonInput, KeyCode, MouseButton,
+    Actions, AxisAction, Bindings, ButtonAction, ButtonAxis, ButtonInput, GamepadButton,
+    GamepadStick, InputDevice, KeyCode, MouseButton,
 };
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{FramePacing, WindowSettings, WindowState};
@@ -39,6 +44,7 @@ const SEED: u64 = 0;
 
 const MOVE: AxisAction = AxisAction::new("demo.move");
 const MARK: ButtonAction = ButtonAction::new("demo.mark");
+const MARK_MARKER: ButtonAction = ButtonAction::new("demo.mark_marker");
 const SWITCH_BINDINGS: ButtonAction = ButtonAction::new("demo.switch_bindings");
 const SWITCH_PACING: ButtonAction = ButtonAction::new("demo.switch_pacing");
 
@@ -78,43 +84,58 @@ const PACINGS: [FramePacing; 3] = [
     },
 ];
 
-/// The bindings F1 goes through, in turn, with their names.
+/// The bindings F1 and Select go through, in turn, with their names.
 const LAYOUTS: [(&str, Layout); 2] = [
     (
-        "W A S D (Z Q S D in French) and left click",
+        "W A S D (Z Q S D in French) and left click; left stick and A / ✕",
         Layout {
             up: KeyCode::KeyW,
             down: KeyCode::KeyS,
             left: KeyCode::KeyA,
             right: KeyCode::KeyD,
             mark: MouseButton::Left,
+            stick: GamepadStick::Left,
+            mark_marker: GamepadButton::South,
         },
     ),
     (
-        "arrows and right click",
+        "arrows and right click; right stick and B / ○",
         Layout {
             up: KeyCode::ArrowUp,
             down: KeyCode::ArrowDown,
             left: KeyCode::ArrowLeft,
             right: KeyCode::ArrowRight,
             mark: MouseButton::Right,
+            stick: GamepadStick::Right,
+            mark_marker: GamepadButton::East,
         },
     ),
 ];
 
-/// The buttons of the demo's actions that F1 changes.
+/// The directional pad, which moves the marker in every layout.
+const DPAD: ButtonAxis = ButtonAxis {
+    up: ButtonInput::Gamepad(GamepadButton::DPadUp),
+    down: ButtonInput::Gamepad(GamepadButton::DPadDown),
+    left: ButtonInput::Gamepad(GamepadButton::DPadLeft),
+    right: ButtonInput::Gamepad(GamepadButton::DPadRight),
+};
+
+/// The buttons of the demo's actions that F1 and Select change.
 struct Layout {
     up: KeyCode,
     down: KeyCode,
     left: KeyCode,
     right: KeyCode,
     mark: MouseButton,
+    stick: GamepadStick,
+    mark_marker: GamepadButton,
 }
 
 impl Layout {
-    /// The demo's bindings with these buttons: F1 and F2 keep theirs.
+    /// The demo's bindings with these buttons: the directional pad and the switches keep theirs.
     fn bindings(&self) -> Bindings {
         let key = ButtonInput::Key;
+        let gamepad = ButtonInput::Gamepad;
         let mut bindings = Bindings::new();
         bindings.bind_axis(
             MOVE,
@@ -125,9 +146,14 @@ impl Layout {
                 right: key(self.right),
             },
         );
+        bindings.bind_axis(MOVE, self.stick);
+        bindings.bind_axis(MOVE, DPAD);
         bindings.bind_button(MARK, ButtonInput::Mouse(self.mark));
+        bindings.bind_button(MARK_MARKER, gamepad(self.mark_marker));
         bindings.bind_button(SWITCH_BINDINGS, key(KeyCode::F1));
+        bindings.bind_button(SWITCH_BINDINGS, gamepad(GamepadButton::Select));
         bindings.bind_button(SWITCH_PACING, key(KeyCode::F2));
+        bindings.bind_button(SWITCH_PACING, gamepad(GamepadButton::Start));
         bindings
     }
 }
@@ -138,6 +164,8 @@ enum PlayerCommand {
     Move(Vec2),
     /// Leave a mark at this point of the ground.
     Mark(Vec3),
+    /// Leave a mark under the marker.
+    MarkMarker,
 }
 
 /// The marker the player moves.
@@ -155,11 +183,12 @@ impl Component for Mark {}
 struct MarkCount(u64);
 impl Resource for MarkCount {}
 
-/// Which entries of [`LAYOUTS`] and [`PACINGS`] are in use.
+/// Which entries of [`LAYOUTS`] and [`PACINGS`] are in use, and the device the player used last.
 #[derive(Default)]
 struct DemoSettings {
     layout: usize,
     pacing: usize,
+    device: InputDevice,
 }
 impl Resource for DemoSettings {}
 
@@ -182,6 +211,9 @@ fn send_commands(
         {
             player.send(PlayerCommand::Mark(point));
         }
+    }
+    if actions.just_pressed(MARK_MARKER) {
+        player.send(PlayerCommand::MarkMarker);
     }
 }
 
@@ -215,27 +247,36 @@ fn move_marker(
 fn place_marks(
     time: Res<SimulationTime>,
     player: Res<InputCommands<PlayerCommand>>,
+    markers: Query<&Position, With<Marker>>,
     mut count: ResMut<MarkCount>,
     mut commands: Commands,
 ) {
     for command in player.current() {
-        if let &PlayerCommand::Mark(point) = command {
-            count.0 += 1;
-            info!(
-                "mark {} at ({:.2}, {:.2}) m, tick {}",
-                count.0,
-                point.x,
-                point.y,
-                time.tick()
-            );
-            commands.spawn((
-                Position::new(point),
-                Mark {
-                    expires_tick: time.tick() + MARK_LIFETIME_TICKS,
-                },
-            ));
+        match *command {
+            PlayerCommand::Mark(point) => place_mark(point, time.tick(), &mut count, &mut commands),
+            PlayerCommand::MarkMarker => {
+                for marker in markers.iter() {
+                    place_mark(marker.current, time.tick(), &mut count, &mut commands);
+                }
+            }
+            PlayerCommand::Move(_) => {}
         }
     }
+}
+
+/// Leaves a mark at `point` during `tick`, and logs it, numbered.
+fn place_mark(point: Vec3, tick: u64, count: &mut MarkCount, commands: &mut Commands<'_>) {
+    count.0 += 1;
+    info!(
+        "mark {} at ({:.2}, {:.2}) m, tick {tick}",
+        count.0, point.x, point.y
+    );
+    commands.spawn((
+        Position::new(point),
+        Mark {
+            expires_tick: tick + MARK_LIFETIME_TICKS,
+        },
+    ));
 }
 
 /// Simulation: removes the marks whose time is up.
@@ -247,7 +288,8 @@ fn expire_marks(time: Res<SimulationTime>, marks: Query<(Entity, &Mark)>, mut co
     }
 }
 
-/// Presentation: F1 switches the bindings, F2 the frame pacing.
+/// Presentation: F1 or Select switches the bindings, F2 or Start the frame pacing; logs the device the player
+/// uses when it changes.
 fn switch_settings(
     mut actions: ResMut<Actions>,
     mut settings: ResMut<DemoSettings>,
@@ -262,6 +304,10 @@ fn switch_settings(
     if actions.just_pressed(SWITCH_PACING) {
         settings.pacing = (settings.pacing + 1) % PACINGS.len();
         *pacing = PACINGS[settings.pacing];
+    }
+    if actions.last_device() != settings.device {
+        settings.device = actions.last_device();
+        info!("device: {:?}", settings.device);
     }
 }
 
@@ -337,7 +383,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.spawn((Marker, Position::new(Vec3::ZERO)));
     add_systems(&mut app);
 
-    info!("bindings: {name}; F1 switches them, F2 switches the frame pacing");
+    info!("bindings: {name}; F1 or Select switches them, F2 or Start switches the frame pacing");
     fresnel_platform::run(&mut app, &jobs, WindowSettings::new("Fresnel input demo"))?;
     Ok(())
 }

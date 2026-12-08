@@ -6,7 +6,8 @@
 //! [`Renderer`](fresnel_render::Renderer), until the window is closed. The app's simulation keeps its fixed
 //! timestep; its presentation reads the window through the [`WindowState`] resource, and sets VSync and the
 //! frame rate limit through the [`FramePacing`] resource. The window's keys and mouse buttons go to the game's
-//! [`Actions`](fresnel_input::Actions), if it has some ([`fresnel_input::add_actions`]).
+//! [`Actions`](fresnel_input::Actions), if it has some ([`fresnel_input::add_actions`]), and the gamepads' with
+//! the `dev` feature.
 //!
 //! ```no_run
 //! use fresnel_app::{App, AppSettings};
@@ -29,8 +30,12 @@
 //!
 //! # Features
 //!
+//! - `dev`, for development builds only: reads the gamepads through `gilrs` (Xbox, PlayStation and most others),
+//!   plugged in before or during the run, and reports their buttons and sticks to the game's actions. Release
+//!   builds will read them through Steam Input. On Linux, building it needs libudev (`libudev-dev`).
 //! - `profiling`: records a zone per window event handled (`platform.event`) and counts them
-//!   (`platform.events`), records the frame limiter's wait (`platform.frame_limit`), enables the app's and the
+//!   (`platform.events`), records the frame limiter's wait (`platform.frame_limit`) and, with `dev`, the
+//!   polling of the gamepads (`platform.gamepads`), enables the app's and the
 //!   renderer's zones, and collects the frame profile after each frame into the `LastFrameProfile` resource,
 //!   which the presentation reads, through `fresnel_core`'s profiling.
 //!
@@ -42,6 +47,8 @@ mod clock;
 mod error;
 #[cfg(feature = "profiling")]
 mod frame_profile;
+#[cfg(feature = "dev")]
+mod gamepads;
 mod pacing;
 mod runner;
 mod settings;
@@ -69,7 +76,9 @@ use crate::runner::Runner;
 /// ([`add_render_systems`](fresnel_render::add_render_systems)), and the world holds the [`WindowState`]
 /// resource, kept up to date as the window changes, and the [`FramePacing`] resource, applied after each frame
 /// that changes it. Keys and mouse buttons are reported to the [`Actions`](fresnel_input::Actions) resource, if
-/// the world holds it, as they go down and up; losing the focus releases them all. With the `profiling` feature, it also holds `LastFrameProfile`, refilled after each frame.
+/// the world holds it, as they go down and up, and so are the gamepads' buttons and sticks with the `dev` feature;
+/// losing the focus releases them all. With the `profiling` feature, the world also holds `LastFrameProfile`,
+/// refilled after each frame.
 ///
 /// Call it from the main thread, once per process: the OS event loop cannot run elsewhere, nor twice.
 ///

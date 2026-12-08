@@ -17,7 +17,7 @@
 | [architecture/volumes.md](architecture/volumes.md) | Generic volume system (post-processing, fog, audio, triggers) |
 | [architecture/scripting.md](architecture/scripting.md) | Luau scripting and hot reload |
 | [architecture/audio.md](architecture/audio.md) | Spatial audio and user-defined buses |
-| [architecture/input.md](architecture/input.md) | Actions and rebindable bindings, keyboard and mouse, presses seen once at any frame rate; gamepads next |
+| [architecture/input.md](architecture/input.md) | Actions and rebindable bindings, keyboard, mouse and gamepads, presses seen once at any frame rate |
 | [editor.md](editor.md) | Level editor, isometric gizmos, game UI editor |
 | [asset-pipeline.md](asset-pipeline.md) | From Blender to the game: multi-layer rendering, atlases, compression |
 | [process/workflow.md](process/workflow.md) | Git and PR workflow |
