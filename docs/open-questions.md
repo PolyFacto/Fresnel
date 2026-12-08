@@ -6,9 +6,6 @@ Topics to discuss. Once settled, a topic moves to `decisions/` or to the relevan
 
 - [ ] **Image decoding**, **math** (in-house or `glam`).
 - [ ] **Text shaping and fonts** (CJK, see ADR 0014): e.g. `rustybuzz` for shaping, in-house glyph atlas.
-- [ ] **External profiler**: Tracy integration (`tracy-client`, development builds only)? Now that the job system
-  exists, a timeline across threads becomes useful; the zone macros can feed Tracy without changing call sites.
-  Tracked in [issue #21](https://github.com/PolyFacto/Fresnel/issues/21).
 - [ ] **Localization format**: string tables in RON, or Fluent (`fluent`) for plural/gender rules.
 
 ## Technical
