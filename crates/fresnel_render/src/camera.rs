@@ -5,7 +5,7 @@ mod view;
 
 use fresnel_core::math::camera::rh::proj::directx::orthographic;
 use fresnel_core::math::camera::rh::view::look_to_mat4;
-use fresnel_core::math::{Mat4, UVec2, Vec2, Vec3};
+use fresnel_core::math::{UVec2, Vec2, Vec3};
 use fresnel_ecs::Resource;
 
 pub use angle::CameraAngle;
@@ -37,10 +37,6 @@ pub struct Camera {
     /// window's shape, the 16:9 area this gives is always fully visible: wider windows (21:9) show more on the
     /// sides, narrower ones (16:10, 4:3) more above and below.
     pub view_height: f32,
-    /// Whether the view moves by whole pixels: the world's origin then always shows on a corner of a pixel, so
-    /// that what stands still in the world keeps the same pixels as the camera moves, but slow camera motion
-    /// steps one pixel at a time. Off, the view follows the target smoothly.
-    pub is_pixel_snapped: bool,
 }
 
 impl Resource for Camera {}
@@ -52,7 +48,6 @@ impl Default for Camera {
             target: Vec3::ZERO,
             angle: CameraAngle::DIMETRIC,
             view_height: DEFAULT_VIEW_HEIGHT,
-            is_pixel_snapped: true,
         }
     }
 }
@@ -62,8 +57,8 @@ impl Camera {
     /// matrices, and the conversions between the viewport's pixels and the world. A side of zero pixels (a
     /// minimized window) counts as one.
     ///
-    /// With [`is_pixel_snapped`](Self::is_pixel_snapped), the view moves by whole pixels: the world's origin
-    /// always shows on a corner of a pixel, wherever the target is.
+    /// The target shows exactly at the viewport's center, between pixels if need be: the camera moves smoothly
+    /// at any speed.
     #[must_use]
     pub fn view(&self, viewport: UVec2) -> CameraView {
         let viewport = viewport.max(UVec2::ONE).as_vec2();
@@ -80,13 +75,7 @@ impl Camera {
             0.0,
             2.0 * EYE_DISTANCE,
         );
-        let view_projection = projection * view;
-        let view_projection = if self.is_pixel_snapped {
-            snap_to_pixels(view_projection, viewport)
-        } else {
-            view_projection
-        };
-        CameraView::new(view_projection, viewport, axes)
+        CameraView::new(projection * view, viewport, axes)
     }
 
     /// Meters of the world across and up the view, for a viewport `aspect` times wider than high: the reference
@@ -99,13 +88,4 @@ impl Camera {
             Vec2::new(width, width / aspect)
         }
     }
-}
-
-/// `view_projection` moved by less than a pixel of `viewport`, so that the world's origin shows on a corner of a
-/// pixel.
-fn snap_to_pixels(view_projection: Mat4, viewport: Vec2) -> Mat4 {
-    // Clip space spans two units across the viewport; pixel corners lie at whole pixels from its edge.
-    let origin = (view_projection.project_point3(Vec3::ZERO).truncate() + 1.0) / 2.0 * viewport;
-    let shift = (origin.round() - origin) * 2.0 / viewport;
-    Mat4::from_translation(shift.extend(0.0)) * view_projection
 }
