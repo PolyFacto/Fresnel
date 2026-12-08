@@ -1,8 +1,10 @@
 //! Named per-frame counters, behind [`profile_count!`](crate::profile_count) and
 //! [`profile_set!`](crate::profile_set).
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+
+use super::lock;
 
 /// Counters that have been used at least once, sorted by name so that equal names are adjacent.
 static COUNTERS: Mutex<Vec<&'static Counter>> = Mutex::new(Vec::new());
@@ -49,7 +51,7 @@ impl Counter {
 
     #[cold]
     fn register(&'static self) {
-        let mut counters = COUNTERS.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut counters = lock(&COUNTERS);
         // Checked again under the lock: two threads may both have seen the counter unregistered.
         if !self.is_registered.swap(true, Ordering::Relaxed) {
             let index = counters.partition_point(|counter| counter.name <= self.name);
@@ -83,7 +85,7 @@ impl CounterSample {
 /// from zero.
 pub(crate) fn drain_counters(samples: &mut Vec<CounterSample>) {
     samples.clear();
-    let counters = COUNTERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let counters = lock(&COUNTERS);
     for counter in counters.iter() {
         push_merged(
             samples,

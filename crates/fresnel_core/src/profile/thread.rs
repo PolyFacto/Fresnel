@@ -6,9 +6,10 @@
 
 use std::cell::Cell;
 use std::mem;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use super::frame::ThreadProfile;
+use super::lock;
 use super::ticks;
 use super::zone::RawZone;
 use crate::thread_label::ThreadLabel;
@@ -103,10 +104,4 @@ pub(crate) fn drain_zones(threads: &mut Vec<ThreadProfile>) {
     }
     // The registry holds the only other reference: the thread-local state that owned it has been dropped.
     registry.retain(|buffer| Arc::strong_count(buffer) > 1);
-}
-
-/// Locks `mutex`, even if another thread panicked while holding it: every critical section here leaves the
-/// data consistent (a push, a swap).
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

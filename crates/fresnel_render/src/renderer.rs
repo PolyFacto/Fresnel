@@ -17,12 +17,17 @@ use crate::debug_lines::DebugLines;
 use crate::error::Error;
 use crate::gpu::Gpu;
 use crate::gpu_textures::GpuTextures;
+use crate::gpu_timer::GpuTimer;
 use crate::line_pass::LinePass;
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::SpritePass;
 use crate::surface::{WindowSurface, WindowTarget, create_surface};
 use crate::texture::Textures;
 use crate::view_uniform::ViewUniform;
+
+/// The render pass drawing the frame: the sprites, then the debug lines over them. Also its name in the GPU
+/// timings.
+const MAIN_PASS: &str = "render.main";
 
 /// Draws the game into a window, through the GPU it chose for it.
 ///
@@ -38,6 +43,7 @@ pub struct Renderer {
     textures: GpuTextures,
     sprites: SpritePass,
     lines: LinePass,
+    timer: GpuTimer,
 }
 
 impl Renderer {
@@ -67,6 +73,7 @@ impl Renderer {
         let textures = GpuTextures::new(&gpu.device);
         let sprites = SpritePass::new(&gpu.device, surface.format(), &view, &textures);
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
+        let timer = GpuTimer::new(&gpu.device, &gpu.queue);
         Ok(Self {
             instance,
             gpu,
@@ -75,6 +82,7 @@ impl Renderer {
             textures,
             sprites,
             lines,
+            timer,
         })
     }
 
@@ -112,6 +120,7 @@ impl Renderer {
             profile_count!("render.skipped_frames", 1);
             return Ok(());
         };
+        self.timer.read_back(&self.gpu.device);
         let clear_color = world.resource::<ClearColor>().copied().unwrap_or_default();
         self.prepare(world);
         self.submit(&frame, clear_color);
@@ -142,7 +151,7 @@ impl Renderer {
     }
 
     /// Records the frame's GPU work into `frame` and submits it.
-    fn submit(&self, frame: &SurfaceTexture, clear_color: ClearColor) {
+    fn submit(&mut self, frame: &SurfaceTexture, clear_color: ClearColor) {
         profile_scope!("render.submit");
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
         let mut encoder = self
@@ -152,7 +161,7 @@ impl Renderer {
                 label: Some("render.frame"),
             });
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("render.frame"),
+            label: Some(MAIN_PASS),
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: &view,
                 depth_slice: None,
@@ -162,12 +171,14 @@ impl Renderer {
                     store: StoreOp::Store,
                 },
             })],
+            timestamp_writes: self.timer.pass(MAIN_PASS),
             ..RenderPassDescriptor::default()
         });
         let sprite_draws = self.sprites.draw(&mut pass, &self.view, &self.textures);
         let line_draws = u32::from(self.lines.draw(&mut pass, &self.view));
         profile_set!("render.draw_calls", u64::from(sprite_draws + line_draws));
         drop(pass);
+        self.timer.resolve(&mut encoder);
         self.gpu.queue.submit([encoder.finish()]);
     }
 }

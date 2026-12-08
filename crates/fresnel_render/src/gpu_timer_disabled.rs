@@ -1,0 +1,29 @@
+//! GPU timings without the `profiling` feature: nothing is timed, no GPU feature is requested, and the calls
+//! compile to nothing.
+
+use wgpu::{Adapter, CommandEncoder, Device, Features, Queue, RenderPassTimestampWrites};
+
+/// No optional GPU feature: nothing is timed.
+pub(crate) fn required_features(_adapter: &Adapter) -> Features {
+    Features::empty()
+}
+
+/// Times nothing.
+pub(crate) struct GpuTimer;
+
+impl GpuTimer {
+    pub(crate) fn new(_device: &Device, _queue: &Queue) -> Self {
+        Self
+    }
+
+    #[inline]
+    pub(crate) fn read_back(&mut self, _device: &Device) {}
+
+    #[inline]
+    pub(crate) fn pass(&mut self, _name: &'static str) -> Option<RenderPassTimestampWrites<'_>> {
+        None
+    }
+
+    #[inline]
+    pub(crate) fn resolve(&mut self, _encoder: &mut CommandEncoder) {}
+}

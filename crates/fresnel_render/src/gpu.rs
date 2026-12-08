@@ -7,6 +7,7 @@ use wgpu::{Adapter, Device, DeviceDescriptor, DeviceLostReason, Queue};
 
 use crate::block_on::block_on;
 use crate::error::Error;
+use crate::gpu_timer;
 
 /// Name of the device in graphics debuggers and driver messages.
 const DEVICE_LABEL: &str = "fresnel";
@@ -14,7 +15,8 @@ const DEVICE_LABEL: &str = "fresnel";
 /// An open GPU device and its queue.
 ///
 /// Requests the WebGPU default limits and no optional feature: what the minimum hardware target supports
-/// (ADR 0011). Rendering features ask for more when they need it.
+/// (ADR 0011). Rendering features ask for more when they need it. With the `profiling` feature, also requests
+/// timestamp queries when the GPU offers them, to time the render passes.
 pub(crate) struct Gpu {
     pub(crate) adapter: Adapter,
     pub(crate) device: Device,
@@ -32,6 +34,7 @@ impl Gpu {
     pub(crate) fn open(adapter: Adapter) -> Result<Self, Error> {
         let (device, queue) = block_on(adapter.request_device(&DeviceDescriptor {
             label: Some(DEVICE_LABEL),
+            required_features: gpu_timer::required_features(&adapter),
             ..DeviceDescriptor::default()
         }))
         .map_err(|source| Error::Device {
