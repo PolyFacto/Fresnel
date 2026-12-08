@@ -46,6 +46,17 @@ impl FrameProfile {
             .map(|index| self.counters[index].value())
     }
 
+    /// Total time of the zones named `name` over the frame, on every thread, in nanoseconds; 0 if none ran.
+    ///
+    /// A zone nested in another of the same name counts twice.
+    #[must_use]
+    pub fn zone_nanos(&self, name: &str) -> u64 {
+        self.threads
+            .iter()
+            .map(|thread| thread.zone_nanos(name))
+            .sum()
+    }
+
     /// The render passes of the latest frame the GPU has measured, in the order they ran: a frame drawn a few
     /// frames before this one, since the GPU returns its timings late. Empty when the renderer reported none
     /// (no GPU timings on this GPU, nothing drawn).
@@ -76,6 +87,18 @@ impl ThreadProfile {
     #[must_use]
     pub fn zones(&self) -> &[ZoneRecord] {
         &self.zones
+    }
+
+    /// Total time of the thread's zones named `name`, in nanoseconds; 0 if none ran.
+    ///
+    /// A zone nested in another of the same name counts twice.
+    #[must_use]
+    pub fn zone_nanos(&self, name: &str) -> u64 {
+        self.zones
+            .iter()
+            .filter(|zone| zone.name() == name)
+            .map(ZoneRecord::duration_nanos)
+            .sum()
     }
 }
 

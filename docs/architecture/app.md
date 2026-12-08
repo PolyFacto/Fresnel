@@ -196,11 +196,13 @@ ticks to real time will call `frame` in a loop, with no presentation systems, an
   give the same world as ticks run back to back.
 - Integration test (`tests/stress_determinism.rs`) on the stress scene (2,000 enemies reading their neighbours
   through a spatial grid): the same seed gives the same horde on one and on four workers, another seed another
-  horde, and killed enemies respawn without changing its size.
+  horde, killed enemies respawn without changing its size, and an order to replace the horde gives one of the
+  size ordered, with none of the previous enemies.
 - Demo: `cargo run -p fresnel_app --example headless_demo --release [-- <seed>]`.
 
 ## Performance
 
 The stress scene (a horde of 10,000 to 100,000 enemies, run headless) is the reference measurement of the
 simulation side: tick time and time per system, with the baseline of each milestone, in
-[performance.md](../performance.md).
+[performance.md](../performance.md). The sprite stress demo of `fresnel_platform` draws the same horde in a
+window, at 60 ticks per second.

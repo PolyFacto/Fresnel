@@ -15,7 +15,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use fresnel_core::profile::{FrameProfile, ThreadProfile, collect_frame};
+use fresnel_core::profile::{FrameProfile, collect_frame};
 use fresnel_jobs::{JobSystem, TaskGraph};
 
 /// Image size, in pixels.
@@ -94,22 +94,13 @@ fn print_mode(name: &str, duration: Duration, sequential: Duration) {
     );
 }
 
-/// Total time of the zones named `name` on `thread`, in nanoseconds.
-fn zone_total_nanos(thread: &ThreadProfile, name: &str) -> u64 {
-    thread
-        .zones()
-        .iter()
-        .filter(|zone| zone.name() == name)
-        .map(|zone| zone.duration_nanos())
-        .sum()
-}
-
 fn print_worker_load(frame: &FrameProfile, frame_duration: Duration) {
     println!("Worker load during the last task graph frame:");
     let frame_micros = frame_duration.as_secs_f64() * MICROS_PER_SEC;
     for thread in frame.threads() {
-        let busy_nanos = zone_total_nanos(thread, "jobs.busy")
-            .saturating_sub(zone_total_nanos(thread, "jobs.wait"));
+        let busy_nanos = thread
+            .zone_nanos("jobs.busy")
+            .saturating_sub(thread.zone_nanos("jobs.wait"));
         let busy_micros = busy_nanos as f64 / NANOS_PER_MICRO;
         let percent = PERCENT * busy_micros / frame_micros;
         println!(

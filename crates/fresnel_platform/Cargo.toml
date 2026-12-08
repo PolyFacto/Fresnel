@@ -34,7 +34,17 @@ dev = ["dep:gilrs"]
 # overlay on F3, through fresnel_core's profiling.
 profiling = ["fresnel_core/profiling", "fresnel_app/profiling", "fresnel_render/profiling"]
 
+# The sprite stress demo draws the simulation's stress scene (fresnel_app's examples), which buckets its
+# enemies in the engine's spatial grid.
+[dev-dependencies]
+fresnel_physics.workspace = true
+
 # Reports the renderer's counters, which only the profiled build measures.
 [[example]]
 name = "sprites"
+required-features = ["profiling"]
+
+# Measures from the frames' profiles, which only the profiled build collects.
+[[example]]
+name = "sprite_stress"
 required-features = ["profiling"]
