@@ -1,6 +1,6 @@
 # Checks every pull request and every push to `main` on both target platforms (ADR 0008).
 # The job names ("Check (Linux)", "Check (Windows)") are the required status checks of the `main` ruleset:
-# renaming them requires updating the ruleset in the same change.
+# renaming them requires updating the ruleset in the same change. "Concurrency (Linux)" is not required.
 # Third-party actions are pinned to a full commit SHA (the tag is kept in a comment) so that a moved or
 # compromised tag cannot change what runs here.
 name: CI
@@ -79,3 +79,39 @@ jobs:
 
       - name: Documentation (all features)
         run: cargo doc --workspace --no-deps --all-features --locked
+
+  # Model checking and undefined-behavior detection of the lock-free, `unsafe` code of fresnel_jobs
+  # (docs/architecture/jobs.md#verification). Linux only: both tools check the code, not the platform.
+  concurrency:
+    name: Concurrency (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Miri needs a nightly toolchain, pinned so that a new nightly cannot break the job unannounced.
+      MIRI_TOOLCHAIN: nightly-2026-12-07
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchains
+        run: |
+          rustup toolchain install
+          rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal --component miri
+
+      - name: Cache build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Every interleaving of the deque, injector, latch and sleep tests, up to 3 preemptions per execution.
+      # A separate target directory, since `--cfg loom` rebuilds everything.
+      - name: Loom
+        env:
+          RUSTFLAGS: --cfg loom
+          LOOM_MAX_PREEMPTIONS: 3
+        run: cargo test -p fresnel_jobs --lib --release --locked --target-dir target/loom
+
+      - name: Miri
+        run: |
+          cargo "+$MIRI_TOOLCHAIN" miri setup
+          cargo "+$MIRI_TOOLCHAIN" miri test -p fresnel_jobs --locked

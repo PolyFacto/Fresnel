@@ -15,8 +15,13 @@ publish = false
 # Every external crate is declared here once (allowlist: docs/decisions/0003-dependency-policy.md),
 # then referenced from member crates with `workspace = true`.
 [workspace.dependencies]
+# Engine crates.
+fresnel_core = { path = "crates/fresnel_core" }
+
 # Benchmarks only (dev-dependency, ADR 0016). Default features off: no plotting, no rayon.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+# Concurrency model checking of lock-free code (tests only, compiled under `--cfg loom`, ADR 0003).
+loom = "0.7.3"
 
 # Lints enforcing docs/process/coding-conventions.md. Member crates opt in with `[lints] workspace = true`.
 # Rules the conventions call non-negotiable are `deny`; the rest are `warn` and become errors in CI
@@ -24,6 +29,8 @@ criterion = { version = "0.8.2", default-features = false, features = ["cargo_be
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_op_in_unsafe_fn = "deny"
+# `loom` is the cfg under which lock-free code is model-checked (docs/architecture/jobs.md).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
 
 [workspace.lints.clippy]
 # Errors and panics.

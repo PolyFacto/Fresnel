@@ -78,11 +78,16 @@ and are enforced by `rustfmt`, `clippy` and CI wherever possible.
 - Simulation code never reads wall-clock time, the window, the GPU, audio or raw input: it uses the fixed timestep and input commands.
 - No dependence on `HashMap` / `HashSet` iteration order in simulation logic; use ordered containers or sort.
 - Randomness comes from **seeded** engine RNG streams, never from global or OS randomness.
+- Results never depend on the order in which jobs run, nor on the thread that runs them: each job writes only its
+  own data, and results are combined in a fixed order (by batch or task index, not by completion order).
 
 ## Concurrency
 
-- Parallel work goes through `fresnel_jobs`. No `std::thread::spawn` outside it (except dedicated I/O or audio threads, documented).
+- Parallel work goes through `fresnel_jobs` ([jobs.md](../architecture/jobs.md)). No `std::thread::spawn` outside it
+  (except dedicated I/O or audio threads, documented).
 - No locks in hot paths; prefer data partitioning and message passing.
+- Lock-free code synchronizes through a `sync` module that switches to `loom`'s models under `--cfg loom`, and comes
+  with loom tests (`#[cfg(all(test, loom))]`) covering its interleavings.
 
 ## `unsafe`
 

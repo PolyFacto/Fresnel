@@ -79,4 +79,7 @@ and two workers, then prints each frame's zone tree with durations and its count
 
 - GPU timings per render pass (wgpu timestamp queries): with the renderer (M2).
 - Overlay (M2), editor profiler panel (M6), capture to file.
-- External timeline profiler (Tracy): deferred until the job system (see [open-questions.md](../open-questions.md)).
+- External timeline profiler (Tracy): [issue #21](https://github.com/PolyFacto/Fresnel/issues/21).
+
+Job system zones and counters (`jobs.busy`, `jobs.wait`, `jobs.executed`, `jobs.stolen`) are described in
+[jobs.md](jobs.md#profiling).

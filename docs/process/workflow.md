@@ -52,6 +52,10 @@ pinned in `rust-toolchain.toml`. Each job runs, in order:
 
 - Lint, test and documentation run with default features (what games ship) and with all features (development
   tooling such as `profiling`, otherwise never compiled).
+- A third job, **Concurrency (Linux)**, checks the lock-free code of `fresnel_jobs`: its `loom` model tests
+  (`RUSTFLAGS="--cfg loom" LOOM_MAX_PREEMPTIONS=3 cargo test -p fresnel_jobs --lib --release --target-dir target/loom`),
+  then its tests under Miri (`cargo +nightly-2026-12-07 miri test -p fresnel_jobs`), on a pinned nightly toolchain
+  (see [jobs.md](../architecture/jobs.md#verification)). It is not a required status check.
 - `--all-targets` also lints tests, benchmarks and examples; `--locked` fails if `Cargo.lock` is out of date.
 - Build artifacts are cached with `Swatinem/rust-cache`; only `main` writes the cache, pull requests reuse it.
 - Third-party actions are pinned to a full commit SHA, never to a tag. Updating one is a CI configuration change (🟡).

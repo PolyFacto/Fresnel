@@ -24,6 +24,7 @@ audio mixing and spatialization, asset formats.
 | `cpal` | Audio device output (mixing stays in-house) | Engine |
 | `lewton` | Ogg Vorbis decoding | Engine |
 | `criterion` | Benchmark harness ([ADR 0016](0016-benchmark-tooling.md)) | Benchmarks only (dev-dependency) |
+| `loom` | Model checking of lock-free code ([ADR 0017](0017-job-system.md)) | Tests only (compiled under `--cfg loom`) |
 
 Any new crate (including dev-dependencies) is **proposed, then approved** before being added.
 Candidates under discussion: see [open-questions.md](../open-questions.md).
