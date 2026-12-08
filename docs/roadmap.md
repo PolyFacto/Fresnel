@@ -3,7 +3,7 @@
 Each milestone is a **GitHub milestone**; its tasks are **GitHub issues**, each sized for one conversation and one PR.
 Only the next two milestones are broken down into issues; later ones are broken down when they come closer.
 
-Progress is tracked on the GitHub Project board (To do → In progress → In review → Done).
+Progress is tracked on the [GitHub Project board](https://github.com/users/PolyFacto/projects/5) (Todo → In Progress → In Review → Done).
 
 ## Milestones
 
