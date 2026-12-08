@@ -144,7 +144,8 @@ uneven rows on one thread, with `parallel_for_mut` and with a task graph, and pr
 
 ## Not covered yet
 
-- Timeline profiler (Tracy): [issue #21](https://github.com/PolyFacto/Fresnel/issues/21).
+- External timeline profiler (Tracy): not for now ([ADR 0020](../decisions/0020-no-external-timeline-profiler-for-now.md));
+  timelines are drawn from the engine's own profile.
 - Stealing several jobs at once, and waking a sleeper only when no worker is already searching: would lower the
   cost of tiny stolen jobs; to measure against real workloads (ECS) first.
 - Priorities, jobs that outlive the call that spawns them (asset loading in the background), pinning work to the

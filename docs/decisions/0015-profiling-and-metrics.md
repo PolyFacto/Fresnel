@@ -33,7 +33,7 @@ Profiling is a **first-class engine feature**, built from the start and extended
 - **Editor profiler panel**: same data, plus a frame timeline view.
 - **Capture to file**: record a session, open it later in the editor (and share it).
 - **External profilers**: GPU frame capture tools (RenderDoc, PIX) work without engine dependency.
-  Integration with an external timeline profiler (e.g. Tracy) is a candidate, pending approval.
+  Integration with an external timeline profiler (e.g. Tracy): not for now, see [ADR 0020](0020-no-external-timeline-profiler-for-now.md).
 - **Player-facing**: an optional FPS counter in release builds.
 
 ### Continuous measurement
