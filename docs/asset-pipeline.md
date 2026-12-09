@@ -42,17 +42,114 @@ ProjectSettings(
 ## From Blender to the game
 
 1. **Modeling** in Blender (by the founder), with PBR materials.
-2. **Blender render script** (written by Claude):
+2. **Blender render script**, run by `fresnel_tools render` ([below](#rendering-sprites-from-blender)):
    - orthographic camera **at the project's camera angle**, read from the project settings;
    - rendering from **N directions** (8 by default, configurable);
    - for every animation frame: **albedo, normals, depth, roughness/metallic/AO, emission**;
-   - export of the anchor point (foot position on the ground) and animation metadata.
-3. **Fresnel packing tool**:
+   - export of the anchor point (foot position on the ground) and animation metadata, in a description file
+     ([the rendered sprite](#rendered-sprites-the-contract)).
+3. **Fresnel packing tool** ([issue #59](https://github.com/PolyFacto/Fresnel/issues/59)):
    - assembly into **atlases**;
    - **GPU compression** suited to each layer (e.g. BC7 for color, BC5 for normals, BC4 for single-channel layers),
      encoded by `intel_tex_2` ([ADR 0032](decisions/0032-image-decoding-file-watching-texture-compression.md));
    - generation of a description file (animations, directions, anchors).
 4. **Hot reload** in the editor and the game, in development builds only (file watching through `notify`, ADR 0032).
+
+## Rendering sprites from Blender
+
+Implemented ([issue #58](https://github.com/PolyFacto/Fresnel/issues/58)), following
+[ADR 0037](decisions/0037-blender-sprite-rendering.md). **Tested on Blender 4.5.17 LTS** (Windows); the script
+refuses any version other than 4.5.
+
+```text
+fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--blender <executable>]
+fresnel_tools test-model <model.blend> [--blender <executable>]
+```
+
+- `render` reads the project settings (`project.ron` in the working directory unless `--project` names one),
+  starts Blender in the background on the model, renders every layer of every frame of every animation from every
+  direction into the output directory, then checks that none is missing and logs a summary. The model's file is
+  never modified.
+- `test-model` builds the **test model**: a small character made of primitives, with an armature, two animations
+  (`idle`, 24 frames, and `walk`, 16 frames, at 24 fps), emissive eyes, a metallic belt and a nose showing where
+  it faces. It exists so that the pipeline can be tried without a game's model; nothing from a game is committed
+  here.
+- **Blender** is the executable `--blender` names, else the one the `FRESNEL_BLENDER` environment variable names,
+  else `blender` on the PATH. On Windows, Steam installs it in
+  `C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe`.
+- The Python scripts live in `crates/fresnel_tools/blender/` and are embedded in the tool: nothing is installed in
+  Blender, and Blender starts from its factory settings, without the user's add-ons or preferences.
+- Progress and problems reported by the script go to the log; Blender's own output shows with
+  `FRESNEL_LOG=debug`.
+- Duration: about a minute for the test model (8 directions, 40 frames, on the CPU).
+- An output directory rendered again keeps files the new render does not write (an animation removed since): the
+  description is what lists the frames.
+
+### Model conventions
+
+| Rule | Why |
+|---|---|
+| The model stands **on the origin**, its feet at z = 0 | The origin is the **anchor**: where the sprite meets the entity's position in the world |
+| It **faces −Y**, Blender's *Front* view | Direction 0 must face +Y in the game |
+| **One armature** at most | Each action is played on it; several are refused |
+| **Each action is one animation**, over its frame range | Set the action's *Manual Frame Range* to the frames of the loop, without the repeated last key |
+| Animation names: **lowercase letters, digits, `_`, `-`** | They become directory names, and the names games play them by; others are refused |
+| Materials use the **Principled BSDF** | Base color, roughness and metallic are read from it; other materials take defaults, with a warning |
+| Emission strength **up to 1** | The emission layer is clamped to 1 |
+
+A model without armature or action (a crate, a tree) gives one animation, `static`, of one frame. Cameras and
+lights of the file are ignored. The frame rate is the file's (*Output Properties › Frame Rate*).
+
+### How it renders
+
+- Cycles on the CPU, 64 samples per pixel for a smooth ambient occlusion; no denoising, no light bounces.
+- An orthographic camera at the project's angle, framing `pixels_per_meter` pixels per meter; the **model turns**
+  in front of it, so that normals are in the world's space for each heading.
+- **Sharp edges**: every sample of a pixel lands at its center, so each pixel is wholly the model or wholly empty,
+  with the normal, depth and material of one surface. A G-buffer cannot blend edges; the engine smooths them after
+  lighting.
+- One square frame size per model, large enough for every direction and frame, with the anchor at its center.
+- **Deterministic**: the images carry no metadata (date, render time, the model's path), so a model rendered again
+  gives the same bytes, and only what changed looks changed.
+
+## Rendered sprites: the contract
+
+Whatever tool renders a sprite (the Blender script is the reference, other tools may follow), the packer reads
+this. A rendered sprite is a directory holding a description file and the frames:
+
+```text
+<sprite>/sprite.ron
+<sprite>/<animation>/<layer>/<direction>_<frame>.png    e.g. walk/normal/03_012.png
+```
+
+Directions and frames are numbered from 0, padded to 2 and 3 digits. Direction `d` of `N` faces the compass heading
+`d × 360° / N`: 0 faces +Y, `N/4` faces +X, like the camera's yaw. Every frame of every layer has the same size.
+
+| Layer | PNG | Content |
+|---|---|---|
+| `albedo` | RGBA, 8 bits | Base color, sRGB. Alpha is the coverage: 0 or 255, nothing between |
+| `normal` | RGB, 16 bits | World-space normal (Z up), each component mapped from [−1, 1] to [0, 1] |
+| `depth` | Gray, 16 bits | Depth along the camera's view, from the anchor's, mapped from `depth_range_m` to [0, 1]: 0 nearest the camera. Empty pixels are 1 |
+| `orm` | RGB, 8 bits | Red: ambient occlusion (1 = open). Green: roughness. Blue: metallic. glTF's order |
+| `emission` | RGB, 8 bits | Emitted color, sRGB, clamped to 1 |
+
+Layers other than `albedo` hold no meaningful value where the albedo's alpha is 0.
+
+```ron
+// Rendered from `hero.blend` by Fresnel's Blender render script.
+RenderedSprite(
+    size_px: (236, 236),            // width and height of every frame
+    anchor_px: (118, 118),          // the anchor, in pixels from the top left corner, at a corner between pixels
+    depth_range_m: (-1.82, 1.82),   // meters along the view from the anchor's depth, for the depth layer's 0 and 1
+    directions: 8,
+    animations: [
+        (name: "idle", frames: 24, frames_per_second: 24.0),
+        (name: "walk", frames: 16, frames_per_second: 24.0),
+    ],
+)
+```
+
+`fresnel_tools` reads it (`RenderedSprite`, refusing unknown fields) and checks every frame it promises.
 
 ## Points of attention
 

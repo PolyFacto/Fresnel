@@ -688,6 +688,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fresnel_tools"
+version = "0.1.0"
+dependencies = [
+ "fresnel_assets",
+ "fresnel_core",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"

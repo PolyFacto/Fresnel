@@ -1,0 +1,23 @@
+[package]
+name = "fresnel_tools"
+description = "Command-line tools of the Fresnel engine: sprites rendered from Blender, and later packed into atlases."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# A development tool, never shipped with a game: it starts Blender, which renders the sprites through the Python
+# scripts of blender/ (docs/asset-pipeline.md).
+[dependencies]
+fresnel_core.workspace = true
+# The game's project settings (ADR 0036): the angle and scale the sprites are rendered at.
+fresnel_assets.workspace = true
+# The rendered sprite's description file is RON (ADR 0037).
+ron.workspace = true
+serde.workspace = true
