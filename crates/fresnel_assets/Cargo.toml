@@ -1,0 +1,22 @@
+[package]
+name = "fresnel_assets"
+description = "Assets of the Fresnel engine: game content read through a layered virtual file system that mods can extend."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Simulation side: a headless server reads game content too, so this crate never depends on rendering, audio or
+# the platform (docs/architecture/overview.md).
+[dependencies]
+fresnel_core.workspace = true
+
+[features]
+# Mount and read zones, and the bytes read counter (docs/architecture/assets.md), through fresnel_core's profiling.
+profiling = ["fresnel_core/profiling"]
