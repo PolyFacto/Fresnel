@@ -561,6 +561,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fresnel_assets"
+version = "0.1.0"
+dependencies = [
+ "fresnel_core",
+]
+
+[[package]]
 name = "fresnel_core"
 version = "0.1.0"
 dependencies = [

@@ -37,6 +37,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0030](0030-smooth-camera-motion.md) | Smooth camera motion: no whole-pixel snapping, the target exactly at the center | Accepted |
 | [0031](0031-profiling-overlay.md) | Profiling overlay: embedded ASCII bitmap font, drawn by the sprite pipeline in its own pass, toggled by F3 in profiled builds | Accepted |
 | [0032](0032-image-decoding-file-watching-texture-compression.md) | Image decoding through `png`, file watching through `notify` in development builds, texture compression through `intel_tex_2` in the packing tool | Accepted |
+| [0033](0033-layered-virtual-file-system.md) | Layered virtual file system: one spelling per path, exact case on every platform, layers indexed when mounted | Accepted |
 
 ## Template
 

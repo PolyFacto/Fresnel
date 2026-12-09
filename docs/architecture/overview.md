@@ -13,7 +13,8 @@
 6. **Simulation separated from presentation.** The game simulation runs at a fixed timestep and can run headless
    (dedicated server), without rendering, audio or input ([ADR 0012](../decisions/0012-multiplayer-ready-architecture.md),
    [app.md](app.md)).
-7. **Data-driven content**, loaded through a layered virtual file system that mods can extend ([ADR 0013](../decisions/0013-modding-support.md)).
+7. **Data-driven content**, loaded through a layered virtual file system that mods can extend ([ADR 0013](../decisions/0013-modding-support.md),
+   [assets.md](assets.md)).
 8. **No hard-coded user-facing text**: everything goes through localized string tables ([ADR 0014](../decisions/0014-localization.md)).
 9. **Measured, not assumed**: every system ships with its profiling zones and counters ([ADR 0015](../decisions/0015-profiling-and-metrics.md)).
 
