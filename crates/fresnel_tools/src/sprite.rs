@@ -5,16 +5,17 @@ use std::fmt::{self, Display};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use fresnel_assets::SpriteLayer;
 use serde::Deserialize;
 
 use crate::error::Error;
 
-/// Name of the description file, at the root of the rendered sprite's directory.
-const DESCRIPTION_FILE: &str = "sprite.ron";
+/// Name of the description file, at the root of a sprite's directory: rendered, or packed.
+pub(crate) const DESCRIPTION_FILE: &str = "sprite.ron";
 
 /// The description of a rendered sprite, read from its [`DESCRIPTION_FILE`].
 ///
-/// Each frame of each layer is a PNG file at [`frame_path`], all of them [`RenderedSprite::size_px`] wide and
+/// Each frame of each layer is a PNG file at [`FrameId::path`], all of them [`RenderedSprite::size_px`] wide and
 /// high.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -46,53 +47,29 @@ pub(crate) struct RenderedAnimation {
     pub(crate) frames_per_second: f32,
 }
 
-/// The layers of every frame (docs/asset-pipeline.md): the enriched sprite the engine lights.
+/// One frame of a rendered sprite, in every layer: an animation's frame seen from a direction.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Layer {
-    /// Base color in sRGB and coverage, 8 bits per channel.
-    Albedo,
-    /// World-space normal, from [-1, 1] to [0, 1], 16 bits per channel.
-    Normal,
-    /// Depth along the view, across [`RenderedSprite::depth_range_m`], 16 bits.
-    Depth,
-    /// Ambient occlusion, roughness and metallic, in that order (glTF's), 8 bits per channel.
-    Orm,
-    /// Emitted color in sRGB, 8 bits per channel.
-    Emission,
+pub(crate) struct FrameId<'a> {
+    /// The animation's name.
+    pub(crate) animation: &'a str,
+    /// The direction it is seen from, from 0.
+    pub(crate) direction: u32,
+    /// The frame, from 0.
+    pub(crate) frame: u32,
 }
 
-impl Layer {
-    /// Every layer, in the order of the documentation.
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Albedo,
-        Self::Normal,
-        Self::Depth,
-        Self::Orm,
-        Self::Emission,
-    ];
-
-    /// The layer's name, which is its directory's.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Albedo => "albedo",
-            Self::Normal => "normal",
-            Self::Depth => "depth",
-            Self::Orm => "orm",
-            Self::Emission => "emission",
-        }
+impl FrameId<'_> {
+    /// Where the frame's `layer` lies, relative to the rendered sprite's directory:
+    /// `<animation>/<layer>/<direction>_<frame>.png`, numbers padded with zeros so files sort in order.
+    pub(crate) fn path(self, layer: SpriteLayer) -> PathBuf {
+        [
+            self.animation,
+            layer.name(),
+            &format!("{:02}_{:03}.png", self.direction, self.frame),
+        ]
+        .iter()
+        .collect()
     }
-}
-
-/// Where a frame of a layer lies, relative to the rendered sprite's directory:
-/// `<animation>/<layer>/<direction>_<frame>.png`, numbers padded with zeros so files sort in order.
-pub(crate) fn frame_path(animation: &str, layer: Layer, direction: u32, frame: u32) -> PathBuf {
-    [
-        animation,
-        layer.name(),
-        &format!("{direction:02}_{frame:03}.png"),
-    ]
-    .iter()
-    .collect()
 }
 
 impl RenderedSprite {
@@ -124,23 +101,43 @@ impl RenderedSprite {
         Ok(sprite)
     }
 
-    /// Every frame file the description promises, relative to the sprite's directory.
-    pub(crate) fn frame_paths(&self) -> impl Iterator<Item = PathBuf> {
+    /// Every frame the description promises: animation by animation, direction by direction, in order.
+    pub(crate) fn frames(&self) -> impl Iterator<Item = FrameId<'_>> {
         self.animations.iter().flat_map(move |animation| {
-            Layer::ALL.into_iter().flat_map(move |layer| {
-                (0..self.directions).flat_map(move |direction| {
-                    (0..animation.frames)
-                        .map(move |frame| frame_path(&animation.name, layer, direction, frame))
+            (0..self.directions).flat_map(move |direction| {
+                (0..animation.frames).map(move |frame| FrameId {
+                    animation: &animation.name,
+                    direction,
+                    frame,
                 })
             })
         })
     }
 
-    /// The frame files the description promises that `directory` does not hold.
-    pub(crate) fn missing_frames(&self, directory: &Path) -> Vec<PathBuf> {
-        self.frame_paths()
+    /// Every frame file the description promises, relative to the sprite's directory, layer by layer.
+    fn frame_paths(&self) -> impl Iterator<Item = PathBuf> {
+        SpriteLayer::ALL
+            .into_iter()
+            .flat_map(move |layer| self.frames().map(move |frame| frame.path(layer)))
+    }
+
+    /// Checks that the sprite rendered into `directory` holds every frame file its description promises.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MissingFrames`] naming how many are missing and the first one.
+    pub(crate) fn check_frames(&self, directory: &Path) -> Result<(), Error> {
+        let missing: Vec<_> = self
+            .frame_paths()
             .filter(|path| !directory.join(path).is_file())
-            .collect()
+            .collect();
+        match missing.first() {
+            None => Ok(()),
+            Some(first) => Err(Error::MissingFrames {
+                count: missing.len(),
+                first: directory.join(first),
+            }),
+        }
     }
 }
 
@@ -170,6 +167,7 @@ impl Display for RenderedSprite {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TemporaryDirectory;
 
     /// A description as the render script writes it.
     const DESCRIPTION: &str = r#"// Rendered from `hero.blend` by Fresnel's Blender render script.
@@ -187,17 +185,6 @@ RenderedSprite(
 
     fn description() -> RenderedSprite {
         RenderedSprite::parse(DESCRIPTION).expect("the description is valid")
-    }
-
-    /// A directory of its own under the system's temporary directory, emptied when created.
-    fn temporary_directory(test: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("fresnel_tools_{test}_{}", std::process::id()));
-        if directory.exists() {
-            fs::remove_dir_all(&directory).expect("the previous run's directory can be removed");
-        }
-        fs::create_dir_all(&directory).expect("the directory can be created");
-        directory
     }
 
     #[test]
@@ -234,35 +221,68 @@ RenderedSprite(
         assert_eq!(RenderedSprite::parse(&text), Err("no animation".to_owned()));
     }
 
+    fn frame(animation: &str, direction: u32, frame: u32) -> FrameId<'_> {
+        FrameId {
+            animation,
+            direction,
+            frame,
+        }
+    }
+
     #[test]
     fn frame_paths_name_the_animation_layer_direction_and_frame() {
         assert_eq!(
-            frame_path("walk", Layer::Normal, 3, 12),
+            frame("walk", 3, 12).path(SpriteLayer::Normal),
             Path::new("walk").join("normal").join("03_012.png")
         );
     }
 
     #[test]
-    fn every_frame_of_every_layer_direction_and_animation_is_promised() {
-        let paths: Vec<_> = description().frame_paths().collect();
-        // (3 idle + 2 walk frames) × 2 directions × 5 layers.
-        assert_eq!(paths.len(), 50);
-        assert!(paths.contains(&frame_path("idle", Layer::Emission, 1, 2)));
-        assert!(!paths.contains(&frame_path("walk", Layer::Albedo, 0, 2)));
+    fn frames_go_animation_by_animation_then_direction_by_direction() {
+        let sprite = description();
+        let frames: Vec<_> = sprite.frames().collect();
+        // (3 idle + 2 walk frames) × 2 directions.
+        assert_eq!(frames.len(), 10);
+        assert_eq!(
+            frames[..4],
+            [
+                frame("idle", 0, 0),
+                frame("idle", 0, 1),
+                frame("idle", 0, 2),
+                frame("idle", 1, 0)
+            ]
+        );
+        assert_eq!(frames[9], frame("walk", 1, 1));
     }
 
     #[test]
-    fn missing_frames_are_listed() {
+    fn every_frame_of_every_layer_is_promised() {
+        let paths: Vec<_> = description().frame_paths().collect();
+        assert_eq!(paths.len(), 10 * SpriteLayer::ALL.len());
+        assert!(paths.contains(&frame("idle", 1, 2).path(SpriteLayer::Emission)));
+        assert!(!paths.contains(&frame("walk", 0, 2).path(SpriteLayer::Albedo)));
+    }
+
+    #[test]
+    fn missing_frames_are_counted_and_the_first_named() {
         let sprite = description();
-        let directory = temporary_directory("missing_frames");
-        let absent = frame_path("idle", Layer::Depth, 1, 0);
-        for path in sprite.frame_paths().filter(|path| *path != absent) {
-            let file = directory.join(path);
-            fs::create_dir_all(file.parent().expect("a frame lies in a directory"))
-                .expect("the frame's directory can be created");
-            fs::write(file, []).expect("the frame can be written");
+        let directory = TemporaryDirectory::new("missing_frames");
+        let absent = [
+            frame("idle", 1, 0).path(SpriteLayer::Depth),
+            frame("walk", 0, 1).path(SpriteLayer::Orm),
+        ];
+        for path in sprite.frame_paths().filter(|path| !absent.contains(path)) {
+            directory.write(&path, &[]);
         }
-        assert_eq!(sprite.missing_frames(&directory), [absent]);
-        fs::remove_dir_all(directory).expect("the directory can be removed");
+        match sprite.check_frames(directory.path()) {
+            Err(Error::MissingFrames { count, first }) => {
+                assert_eq!(count, 2);
+                assert_eq!(first, directory.path().join(&absent[0]));
+            }
+            other => panic!("two frames are missing, got {other:?}"),
+        }
+        directory.write(&absent[0], &[]);
+        directory.write(&absent[1], &[]);
+        assert!(sprite.check_frames(directory.path()).is_ok());
     }
 }

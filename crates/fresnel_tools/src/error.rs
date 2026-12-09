@@ -67,6 +67,42 @@ pub(crate) enum Error {
         /// The first one missing.
         first: PathBuf,
     },
+    /// A rendered frame cannot be read.
+    ReadFrame {
+        /// The frame's file.
+        path: PathBuf,
+        /// Underlying I/O error.
+        source: io::Error,
+    },
+    /// A rendered frame is not what the contract says: not a PNG image, or not of its layer's format or the
+    /// sprite's size.
+    InvalidFrame {
+        /// The frame's file.
+        path: PathBuf,
+        /// What is wrong.
+        problem: String,
+    },
+    /// A rendered frame covers more pixels than an atlas page holds.
+    FrameTooLarge {
+        /// The frame's albedo file.
+        path: PathBuf,
+        /// Width and height of the pixels it covers.
+        size_px: (u32, u32),
+        /// Largest side of a page, in pixels.
+        max_px: u32,
+    },
+    /// The sprite would be packed into the directory it was rendered into, overwriting its description.
+    OutputIsInput {
+        /// The directory.
+        path: PathBuf,
+    },
+    /// A packed file cannot be written, or a former one removed.
+    WriteOutput {
+        /// The file.
+        path: PathBuf,
+        /// Underlying I/O error.
+        source: io::Error,
+    },
 }
 
 impl fmt::Display for Error {
@@ -115,6 +151,31 @@ impl fmt::Display for Error {
                 "{count} rendered frames are missing, the first one being `{}`",
                 first.display()
             ),
+            Self::ReadFrame { path, source } => {
+                write!(f, "cannot read frame `{}`: {source}", path.display())
+            }
+            Self::InvalidFrame { path, problem } => {
+                write!(f, "invalid frame `{}`: {problem}", path.display())
+            }
+            Self::FrameTooLarge {
+                path,
+                size_px: (width, height),
+                max_px,
+            } => write!(
+                f,
+                "frame `{}` covers {width}×{height} px: with its margin, more than an atlas page of \
+                 {max_px}×{max_px} px holds",
+                path.display()
+            ),
+            Self::OutputIsInput { path } => write!(
+                f,
+                "cannot pack into `{}`, the directory the sprite was rendered into: its description would be \
+                 overwritten",
+                path.display()
+            ),
+            Self::WriteOutput { path, source } => {
+                write!(f, "cannot write `{}`: {source}", path.display())
+            }
         }
     }
 }
@@ -126,12 +187,17 @@ impl std::error::Error for Error {
             Self::CreateOutput { source, .. }
             | Self::WriteScript { source, .. }
             | Self::RunBlender { source, .. }
-            | Self::ReadDescription { source, .. } => Some(source),
+            | Self::ReadDescription { source, .. }
+            | Self::ReadFrame { source, .. }
+            | Self::WriteOutput { source, .. } => Some(source),
             Self::Usage(_)
             | Self::ModelNotFound { .. }
             | Self::BlenderFailed { .. }
             | Self::InvalidDescription { .. }
-            | Self::MissingFrames { .. } => None,
+            | Self::MissingFrames { .. }
+            | Self::InvalidFrame { .. }
+            | Self::FrameTooLarge { .. }
+            | Self::OutputIsInput { .. } => None,
         }
     }
 }

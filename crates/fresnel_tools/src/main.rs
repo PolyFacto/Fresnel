@@ -1,8 +1,9 @@
-//! Fresnel's command-line tools: Blender models rendered into enriched sprites (docs/asset-pipeline.md), later
-//! packed into atlases.
+//! Fresnel's command-line tools: Blender models rendered into enriched sprites, then packed into atlases
+//! (docs/asset-pipeline.md).
 //!
 //! ```text
 //! fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--blender <executable>]
+//! fresnel_tools pack <rendered directory> --output <directory>
 //! fresnel_tools test-model <model.blend> [--blender <executable>]
 //! ```
 //!
@@ -13,8 +14,12 @@
 mod blender;
 mod cli;
 mod error;
+mod image;
+mod pack;
 mod render;
 mod sprite;
+#[cfg(test)]
+mod test_support;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -53,6 +58,7 @@ fn init_log() {
 fn run() -> Result<(), Error> {
     match cli::parse(std::env::args_os().skip(1))? {
         Command::Render(request) => render::run(&request),
+        Command::Pack(request) => pack::run(&request),
         Command::TestModel { model, blender } => {
             Blender::locate(blender).run(Script::TestModel, None, &[OsString::from(&model)])
         }

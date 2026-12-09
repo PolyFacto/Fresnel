@@ -10,6 +10,9 @@ pub(crate) const USAGE: &str = "usage:
   fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--blender <executable>]
       Renders a Blender model into sprite layers, at the angle and scale of the project's settings
       (`project.ron` in the working directory by default).
+  fresnel_tools pack <rendered directory> --output <directory>
+      Packs the frames of a rendered sprite into atlases, one image per layer, and a description of where
+      each frame lies.
   fresnel_tools test-model <model.blend> [--blender <executable>]
       Builds the test model, a small animated character, into a new Blender file.
   fresnel_tools help
@@ -27,6 +30,8 @@ const DEFAULT_PROJECT_FILE: &str = "project.ron";
 pub(crate) enum Command {
     /// Render a Blender model into sprite layers.
     Render(RenderRequest),
+    /// Pack a rendered sprite into atlases.
+    Pack(PackRequest),
     /// Build the test model.
     TestModel {
         /// The Blender file to write.
@@ -51,6 +56,15 @@ pub(crate) struct RenderRequest {
     pub(crate) blender: Option<PathBuf>,
 }
 
+/// What `pack` packs, and where to.
+#[derive(Debug, PartialEq)]
+pub(crate) struct PackRequest {
+    /// The directory the sprite was rendered into.
+    pub(crate) input: PathBuf,
+    /// The directory the packed sprite is written into.
+    pub(crate) output: PathBuf,
+}
+
 /// Reads the command line, without the program's name.
 ///
 /// # Errors
@@ -71,6 +85,14 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Com
                 project: project.unwrap_or_else(|| DEFAULT_PROJECT_FILE.into()),
                 output: output.ok_or_else(|| usage("`render` needs `--output <directory>`"))?,
                 blender,
+            }))
+        }
+        Some("pack") => {
+            let output = arguments.option("--output")?;
+            let input = arguments.finish("<rendered directory>")?;
+            Ok(Command::Pack(PackRequest {
+                input,
+                output: output.ok_or_else(|| usage("`pack` needs `--output <directory>`"))?,
             }))
         }
         Some("test-model") => {
@@ -186,6 +208,17 @@ mod tests {
     }
 
     #[test]
+    fn pack_reads_the_rendered_directory_and_the_output() {
+        assert_eq!(
+            parse_line("pack --output content/hero target/hero").expect("the line is valid"),
+            Command::Pack(PackRequest {
+                input: "target/hero".into(),
+                output: "content/hero".into(),
+            })
+        );
+    }
+
+    #[test]
     fn test_model_reads_its_file_and_blender() {
         assert_eq!(
             parse_line("test-model --blender b.exe hero.blend").expect("the line is valid"),
@@ -222,6 +255,12 @@ mod tests {
             (
                 "test-model hero.blend --output out",
                 "unknown option `--output`",
+            ),
+            ("pack target/hero", "`pack` needs `--output <directory>`"),
+            ("pack --output out", "<rendered directory> is missing"),
+            (
+                "pack target/hero --output out --blender b.exe",
+                "unknown option `--blender`",
             ),
         ];
         for (line, problem) in cases {

@@ -48,11 +48,12 @@ ProjectSettings(
    - for every animation frame: **albedo, normals, depth, roughness/metallic/AO, emission**;
    - export of the anchor point (foot position on the ground) and animation metadata, in a description file
      ([the rendered sprite](#rendered-sprites-the-contract)).
-3. **Fresnel packing tool** ([issue #59](https://github.com/PolyFacto/Fresnel/issues/59)):
-   - assembly into **atlases**;
-   - **GPU compression** suited to each layer (e.g. BC7 for color, BC5 for normals, BC4 for single-channel layers),
-     encoded by `intel_tex_2` ([ADR 0032](decisions/0032-image-decoding-file-watching-texture-compression.md));
-   - generation of a description file (animations, directions, anchors).
+3. **Fresnel packing tool**, run by `fresnel_tools pack` ([below](#packing-sprites-into-atlases)):
+   - assembly into **atlases**, frames trimmed to the model;
+   - generation of a description file (animations, directions, anchors);
+   - later, **GPU compression** suited to each layer (e.g. BC7 for color, BC5 for normals, BC4 for single-channel
+     layers), encoded by `intel_tex_2` ([ADR 0032](decisions/0032-image-decoding-file-watching-texture-compression.md),
+     [issue #62](https://github.com/PolyFacto/Fresnel/issues/62)).
 4. **Hot reload** in the editor and the game, in development builds only (file watching through `notify`, ADR 0032).
 
 ## Rendering sprites from Blender
@@ -151,9 +152,78 @@ RenderedSprite(
 
 `fresnel_tools` reads it (`RenderedSprite`, refusing unknown fields) and checks every frame it promises.
 
+## Packing sprites into atlases
+
+Implemented ([issue #59](https://github.com/PolyFacto/Fresnel/issues/59)), following
+[ADR 0038](decisions/0038-atlas-packing.md).
+
+```text
+fresnel_tools pack <rendered directory> --output <directory>
+```
+
+- `pack` reads a rendered sprite ([its contract](#rendered-sprites-the-contract)), checks every frame it promises
+  (present, a PNG of its layer's format, of the sprite's size), and writes the **packed sprite** into the output
+  directory, typically in the game's content: `content/sprites/hero/`. The rendered directory itself is refused as
+  output, since its description would be overwritten.
+- **Trimming**: each frame is cut to the pixels its model covers (the albedo's alpha), the same way in every layer.
+  A frame covering nothing takes no room.
+- **Layout**: frames are placed tallest first by a skyline packer, with at least one empty pixel between two frames
+  (linear filtering reads one beyond an edge), on 4 × 4 pixel blocks (block compression, #62). The page is as small
+  as the packer can make it, up to **4096 × 4096 pixels**; frames that do not fit go on further pages.
+- **Every layer has the same layout**: a frame lies at the same place in each layer of its page.
+- **Deterministic**: the same frames give the same bytes, and a file already holding them is not rewritten, so a
+  running game reloads only what changed, and git shows only real changes. Pages of a former, larger pack are
+  removed.
+- The log sums it up: `` packed `target/hero` into `content/sprites/hero`: 320 frames on 1 page(s) of [(2652, 536)]
+  px, 1421472 pixels per layer where the frames had 17822720 (8%); 6 files written, 0 unchanged, 0 former removed,
+  in 1.4 s `` (test model, release build).
+
+### Packed sprites
+
+```text
+<sprite>/sprite.ron
+<sprite>/<layer>_<page>.png    e.g. normal_0.png
+```
+
+Pages are numbered from 0. Each layer keeps its [rendered format](#rendered-sprites-the-contract) (albedo RGBA
+8 bits, normal RGB 16 bits, depth gray 16 bits, ORM and emission RGB 8 bits), uncompressed for now. Pixels between
+frames are empty: transparent in albedo, 1 (farthest) in depth, 0 elsewhere.
+
+```ron
+// Packed into atlases by `fresnel_tools pack` (docs/asset-pipeline.md).
+PackedSprite(
+    page_sizes_px: [
+        (2652, 536),        // width and height of each page: multiples of 4
+    ],
+    depth_range_m: (-1.8240887, 1.8240887),
+    directions: 8,
+    animations: [
+        PackedAnimation(
+            name: "idle",
+            frames_per_second: 24.0,
+            frames: [       // direction by direction, then frame by frame
+                [
+                    PackedFrame(page: 0, position_px: (2304, 108), size_px: (34, 105), anchor_px: (17, 100)),
+                    // …
+                ],
+                // …
+            ],
+        ),
+    ],
+)
+```
+
+- `position_px`: the frame's top left corner in its page; `size_px`: its width and height, `(0, 0)` for a frame
+  where nothing shows.
+- `anchor_px`: where the sprite meets its entity's position, in pixels from the frame's top left corner, at a corner
+  between pixels. It may lie outside the frame (a model floating above its anchor).
+- The type is `PackedSprite` (`fresnel_assets`), refusing unknown fields; the engine loads it with
+  [issue #60](https://github.com/PolyFacto/Fresnel/issues/60).
+
 ## Points of attention
 
-- **Memory**: 8 directions × animations × layers is a lot of images. Compression and the number of directions per asset are key.
+- **Memory**: 8 directions × animations × layers is a lot of images. Packing keeps about a tenth of the rendered
+  pixels (8% for the test model); compression (#62) and the number of directions per asset are the next levers.
 - **Angle consistency**: changing a game's camera angle means re-rendering its assets (automatic with the script).
 
 ## Primitives
