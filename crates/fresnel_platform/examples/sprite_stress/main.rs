@@ -68,9 +68,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     // The first tick spawns the horde and its arena, which the presentation reads from the first frame on.
     app.run_ticks(1, &jobs)?;
     let mut textures = Assets::<Texture>::new();
-    let art = scene::Art::load(&mut textures, &art::content()?)?;
+    let content = art::content()?;
+    let art = scene::Art::load(&mut textures, &content)?;
     let world = app.world_mut();
     world.insert_resource(textures);
+    world.insert_resource(content);
     world.insert_resource(ClearColor(scene::BACKGROUND));
     world.insert_resource(Camera::default());
     world.insert_resource(DebugLines::new());

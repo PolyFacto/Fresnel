@@ -19,8 +19,12 @@ workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
+notify = { workspace = true, optional = true }
 
 [features]
+# Development builds only: hot reload, watching the layers' directories through notify (docs/architecture/assets.md#hot-reload).
+# Release builds leave it off: shipped games never reload.
+dev = ["dep:notify"]
 # Mount, read and load zones, and the bytes read and asset loading counters (docs/architecture/assets.md), through
 # fresnel_core's profiling.
 profiling = ["fresnel_core/profiling"]

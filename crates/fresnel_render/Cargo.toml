@@ -30,6 +30,9 @@ png.workspace = true
 wgpu.workspace = true
 
 [features]
+# Development builds only: hot reload, textures reloading when their file changes
+# (docs/architecture/assets.md#hot-reload), through fresnel_assets'.
+dev = ["fresnel_assets/dev"]
 # Frame acquisition, submission and presentation zones, sprite preparation zones, skipped frames, sprite, draw
 # call and debug line counters, GPU pass timings and the profiling overlay (docs/architecture/rendering.md),
 # through fresnel_core's profiling; the textures' loading zones and counters, through fresnel_assets'.

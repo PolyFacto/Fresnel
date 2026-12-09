@@ -40,6 +40,21 @@ impl Layer {
         physical
     }
 
+    /// The virtual path of `physical`, an entry on disk inside the layer's directory, or `None` if it lies
+    /// elsewhere, is the layer's directory itself, or has a name a virtual path cannot hold.
+    #[cfg(feature = "dev")]
+    pub(crate) fn virtual_path(&self, physical: &Path) -> Option<VirtualPath> {
+        let relative = physical.strip_prefix(&self.root).ok()?;
+        let mut path = VirtualPath::ROOT;
+        for component in relative.components() {
+            let std::path::Component::Normal(name) = component else {
+                return None;
+            };
+            path = path.join(name.to_str()?).ok()?;
+        }
+        (!path.is_root()).then_some(path)
+    }
+
     /// Lists every file and directory of the layer, sorted by path (a directory before its content).
     ///
     /// Entries content could not name the same way on every platform are skipped with a warning naming them:
@@ -164,6 +179,23 @@ mod tests {
         let mut names = entries(&["hero.png", "hero.ron", "hero"]);
         assert!(remove_case_clashes(&mut names).is_empty());
         assert_eq!(names, entries(&["hero.png", "hero.ron", "hero"]));
+    }
+
+    #[cfg(feature = "dev")]
+    #[test]
+    fn virtual_path_of_an_entry_on_disk_follows_its_names() {
+        let layer = Layer::new("base".to_owned(), PathBuf::from("content"));
+        let inside = Path::new("content").join("sprites").join("hero.png");
+        assert_eq!(
+            layer.virtual_path(&inside),
+            Some(VirtualPath::new("sprites/hero.png").unwrap())
+        );
+        assert_eq!(layer.virtual_path(Path::new("content")), None, "the root");
+        assert_eq!(layer.virtual_path(&Path::new("mods").join("a.png")), None);
+        assert_eq!(
+            layer.virtual_path(&Path::new("content").join("what?.png")),
+            None
+        );
     }
 
     #[test]

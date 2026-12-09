@@ -1,8 +1,12 @@
 //! The index of a virtual file system: every path its layers hold, and the layer each file is read from.
 
 use std::collections::BTreeMap;
+#[cfg(feature = "dev")]
+use std::collections::BTreeSet;
 use std::ops::Bound;
 
+#[cfg(feature = "dev")]
+use crate::Error;
 use crate::layer::{Layer, ScannedEntry};
 use crate::{EntryKind, VirtualPath};
 
@@ -35,6 +39,37 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    /// The index of every entry of `layers`, each scanned again, merged in mount order.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Mount`] if a directory of a layer cannot be read.
+    #[cfg(feature = "dev")]
+    pub(crate) fn scan(layers: &[Layer]) -> Result<Self, Error> {
+        let mut index = Self::default();
+        for (position, layer) in layers.iter().enumerate() {
+            index.merge(layers, position, layer.scan()?);
+        }
+        Ok(index)
+    }
+
+    /// The files whose entry differs in `newer`: added, removed, or read from another layer.
+    #[cfg(feature = "dev")]
+    pub(crate) fn changed_files(&self, newer: &Self) -> BTreeSet<VirtualPath> {
+        let differs = |path: &VirtualPath, entry: &Entry, other: &Self| {
+            matches!(entry, Entry::File { .. }) && other.entries.get(path) != Some(entry)
+        };
+        let added = newer
+            .entries
+            .iter()
+            .filter(|(path, entry)| differs(path, entry, self));
+        let removed = self
+            .entries
+            .iter()
+            .filter(|(path, entry)| differs(path, entry, newer));
+        added.chain(removed).map(|(path, _)| path.clone()).collect()
+    }
+
     /// What lies at `path`, if anything.
     pub(crate) fn get(&self, path: &VirtualPath) -> Option<Entry> {
         if path.is_root() {
@@ -202,6 +237,25 @@ mod tests {
         assert_eq!(children_of(&index, "a"), ["a/b", "a/d.png"]);
         assert_eq!(children_of(&index, "a/b"), ["a/b/c.png"]);
         assert_eq!(children_of(&index, ""), ["a", "a-b", "a.png", "ab"]);
+    }
+
+    #[cfg(feature = "dev")]
+    #[test]
+    fn changed_files_are_those_added_removed_or_read_from_another_layer() {
+        let older = index_of(&[
+            &[("kept.png", FILE), ("removed.png", FILE), ("hero", FILE)],
+            &[("moved.png", FILE)],
+        ]);
+        let newer = index_of(&[
+            &[("kept.png", FILE), ("moved.png", FILE), ("added.png", FILE)],
+            &[("hero", DIRECTORY)],
+        ]);
+        let changed: Vec<String> = older
+            .changed_files(&newer)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(changed, ["added.png", "hero", "moved.png", "removed.png"]);
     }
 
     #[test]

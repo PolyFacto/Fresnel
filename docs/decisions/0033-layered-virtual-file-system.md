@@ -39,7 +39,8 @@ by modders on either system. A path that works where it is written must work eve
 - Mounting costs one directory read per directory of the layer (a few milliseconds for thousands of files), and
   the index holds one entry per file and directory.
 - Files added to a layer's directory after it was mounted are not seen until the index is updated: hot reload
-  ([issue #56](https://github.com/PolyFacto/Fresnel/issues/56)) updates it from the file watcher's events.
+  ([issue #56](https://github.com/PolyFacto/Fresnel/issues/56)) rescans every layer after the file watcher sees changes
+  ([ADR 0035](0035-hot-reload.md)).
 - Listings come sorted by the byte order of the paths: the same order on every machine, which keeps anything built
   from a listing deterministic.
 

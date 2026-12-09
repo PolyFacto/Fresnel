@@ -77,7 +77,7 @@ the simulation must never stop.
 | Feature | Gives |
 |---|---|
 | `profiling` | The event, frame limiter and gamepad zones, the app's and the renderer's, `LastFrameProfile`, and the profiling overlay on F3 |
-| `dev` | Development builds only: gamepads through `gilrs` ([input.md](input.md#gamepads)). Needs libudev to build on Linux (`sudo apt install libudev-dev`) |
+| `dev` | Development builds only: gamepads through `gilrs` ([input.md](input.md#gamepads)), and hot reload of the content through `fresnel_render`'s (the `ContentWatcher`, [assets.md](assets.md#hot-reload)). Needs libudev to build on Linux (`sudo apt install libudev-dev`) |
 
 ## How it works
 

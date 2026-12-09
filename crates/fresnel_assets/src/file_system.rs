@@ -1,8 +1,11 @@
 //! The virtual file system: layers mounted in order, read as one tree.
 
+#[cfg(feature = "dev")]
+use std::path::Path;
 use std::path::PathBuf;
 
 use fresnel_core::profile_scope;
+use fresnel_ecs::Resource;
 
 use crate::index::{Entry, Index};
 use crate::layer::Layer;
@@ -32,14 +35,24 @@ pub struct DirEntry<'a> {
 /// A file is read from the highest layer that holds it; a directory lists the entries of every layer. Each layer is
 /// scanned once when it is mounted, so [`exists`](Self::exists) and [`list`](Self::list) never touch the disk, and
 /// a path must match a name on disk exactly, case included, on every platform. A file added to a layer's directory
-/// after it was mounted is not seen.
+/// after it was mounted is not seen, except in development builds, where hot reload scans the layers again when
+/// their files change (`ContentWatcher`, with the `dev` feature).
+///
+/// A resource: the world holds the game's content, which [`update_assets`](crate::update_assets) reads.
 #[derive(Debug, Default)]
 pub struct VirtualFileSystem {
     /// The mounted layers, in mount order: the last one is on top.
     layers: Vec<Layer>,
     /// Every path of every layer, merged.
     index: Index,
+    /// The files that changed since the layers were mounted, in the order hot reload found them: each [`Assets`]
+    /// reads the part it has not seen yet, to reload its assets from them. Always empty without hot reload.
+    ///
+    /// [`Assets`]: crate::Assets
+    changes: Vec<VirtualPath>,
 }
+
+impl Resource for VirtualFileSystem {}
 
 impl VirtualFileSystem {
     /// A virtual file system with no layer: only the empty root directory exists.
@@ -116,6 +129,50 @@ impl VirtualFileSystem {
     /// - [`Error::Read`] if the file cannot be read from its layer, for instance if it was deleted from the disk.
     pub fn read(&self, path: &VirtualPath) -> Result<Vec<u8>, Error> {
         self.open(path)?.read()
+    }
+
+    /// Every file that changed since the layers were mounted, in the order hot reload found them, repeated if it
+    /// changed again.
+    pub(crate) fn changes(&self) -> &[VirtualPath] {
+        &self.changes
+    }
+
+    /// The directory on disk of each layer, in mount order.
+    #[cfg(feature = "dev")]
+    pub(crate) fn layer_roots(&self) -> impl Iterator<Item = &Path> {
+        self.layers.iter().map(Layer::root)
+    }
+
+    /// Scans every layer again, after the entries `touched` on disk (files or directories, as paths starting with
+    /// a layer's directory, spelled as it was mounted) changed, and returns the virtual paths of the files that
+    /// changed. Every [`Assets`](crate::Assets) reloads those it holds at its next update.
+    ///
+    /// A file changed if it was added, removed, or is now read from another layer, or if it was touched in the
+    /// layer it is read from: a file touched in a layer that a higher one overrides changes nothing.
+    ///
+    /// [`ContentWatcher`](crate::ContentWatcher) calls it after each burst of changes it sees on disk.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Mount`] if a directory of a layer cannot be read: nothing changes.
+    #[cfg(feature = "dev")]
+    pub fn refresh(&mut self, touched: &[PathBuf]) -> Result<&[VirtualPath], Error> {
+        profile_scope!("assets.vfs.refresh");
+        let index = Index::scan(&self.layers)?;
+        let mut changed = self.index.changed_files(&index);
+        for physical in touched {
+            for (position, layer) in self.layers.iter().enumerate() {
+                if let Some(path) = layer.virtual_path(physical)
+                    && index.get(&path) == Some(Entry::File { layer: position })
+                {
+                    changed.insert(path);
+                }
+            }
+        }
+        self.index = index;
+        let first_new = self.changes.len();
+        self.changes.extend(changed);
+        Ok(&self.changes[first_new..])
     }
 
     /// The entries lying directly in the directory at `path`, across every layer, sorted by path, each listed once.

@@ -4,7 +4,8 @@
 > ([issue #54](https://github.com/PolyFacto/Fresnel/issues/54)), following [ADR 0013](../decisions/0013-modding-support.md)
 > and [ADR 0033](../decisions/0033-layered-virtual-file-system.md). Loading implemented
 > ([issue #55](https://github.com/PolyFacto/Fresnel/issues/55)), following [ADR 0034](../decisions/0034-asset-loading.md).
-> Hot reload and atlases come with the rest of M3 ([roadmap](../roadmap.md)).
+> Hot reload implemented ([issue #56](https://github.com/PolyFacto/Fresnel/issues/56)), following
+> [ADR 0035](../decisions/0035-hot-reload.md). Atlases come with the rest of M3 ([roadmap](../roadmap.md)).
 
 ## Goals
 
@@ -16,6 +17,7 @@
 - A headless server reads content too: the crate depends on neither rendering nor the platform.
 - Loading never blocks a frame: files are read and decoded in the background, and a missing or broken file never
   crashes the game.
+- In development builds, a file saved while the game runs reloads its assets in place.
 
 ## Usage
 
@@ -89,10 +91,9 @@ records for each file the layer it is read from.
   - names differing from another of the same directory only by case (`a.png` and `A.png`, possible on Linux):
     both are left out, since keeping either one would make the content differ between platforms;
   - links and anything that is neither a file nor a directory: links are not followed.
-- The index is built once: a file **added** to a layer's directory after it was mounted is not seen, and a file
-  deleted afterwards fails to read with an error naming its layer. Hot reload
-  ([issue #56](https://github.com/PolyFacto/Fresnel/issues/56)) will keep the index up to date while a game runs in
-  development.
+- The index is built when a layer is mounted: a file **added** to a layer's directory afterwards is not seen, and a
+  file deleted afterwards fails to read with an error naming its layer. In development builds, hot reload
+  ([below](#hot-reload)) rebuilds it after the files change.
 
 Scanning costs one directory read per directory of the layer: a few milliseconds for thousands of files.
 
@@ -105,6 +106,8 @@ background. `read` is `open` then `VirtualFile::read`.
 ```rust
 let mut textures = Assets::<Texture>::new();            // a resource of the world
 let hero = textures.load(&content, &VirtualPath::new("sprites/hero.png")?); // returns at once
+world.insert_resource(content);                         // the game's content: assets reload from it
+world.insert_resource(textures);
 world.spawn((Position::new(at), Sprite::new(hero, size)));  // drawn once loaded
 
 match textures.state(hero) {                            // in a later frame
@@ -124,13 +127,16 @@ match textures.state(hero) {                            // in a later frame
   asset) or `Failed`. Assets made in code are `add`ed, ready at once.
 - **Failures never crash**. A path no layer holds as a file fails at once, in `load`; a file that cannot be read,
   holds no valid asset, or whose decoder panics fails in the background. Each logs an error naming the virtual
-  path and why. A failed asset stays failed, even if its file is fixed: hot reload
-  ([issue #56](https://github.com/PolyFacto/Fresnel/issues/56)) will load it again.
+  path and why. A failed asset stays failed until its file changes: hot reload loads it again
+  ([below](#hot-reload)).
 - **In the background**: `load` finds the file and queues it. `Assets::update`, once per frame through the
   presentation system `update_assets::<T>` (the renderer adds the textures' one), collects the loads finished
-  since the last update, then starts waiting loads as detached jobs (`JobSystem::spawn`, [jobs.md](jobs.md)),
-  which read the file, decode it, and send the result back through a channel. States therefore change only in
-  `update`, at one point of the frame.
+  since the last update, asks to reload the assets whose file changed in the `VirtualFileSystem` resource, then
+  starts waiting loads as detached jobs (`JobSystem::spawn`, [jobs.md](jobs.md)), which read the file, decode
+  it, and send the result back through a channel. States therefore change only in `update`, at one point of the
+  frame. `Assets::pending` counts the loads not collected yet: a loading screen waits until it is zero.
+- **The content is a resource**: `update_assets` reads the game's `VirtualFileSystem` from the world. The renderer
+  adds an empty one if the game gives none, in which case nothing loads.
 - **One load per two workers**, per asset type, at most (one on a single worker): a level asking for hundreds of
   assets keeps half the workers for the frame's own work. The others wait their turn in the store.
 
@@ -141,11 +147,42 @@ Each asset's loading time, from the start of its load to the update that collect
 when none is left: `` `Texture` assets: 2 loaded, 0 failed, in 1.6 ms ``. Failures are errors:
 `` cannot load `sprites/signpost.png`: `sprites/signpost.png` not found in any layer ``.
 
+## Hot reload
+
+In development builds (`dev` feature of `fresnel_assets`, turned on by `fresnel_platform`'s and `fresnel_render`'s),
+saving a file while the game runs reloads the assets read from it: re-export from Blender, look at the game.
+Release builds compile no file watching ([ADR 0032](../decisions/0032-image-decoding-file-watching-texture-compression.md),
+[ADR 0035](../decisions/0035-hot-reload.md)).
+
+- **Watching**: the `ContentWatcher` resource watches the directory of each layer of the `VirtualFileSystem`
+  resource, through `notify` (the system's own notifications: ReadDirectoryChangesW, inotify). Its system,
+  `watch_content`, runs each frame before the textures' update; layers mounted later are watched from the next
+  frame. The windowed runner adds both: games write no code for it. If the system refuses to watch, a warning
+  says so and the game runs on without hot reload.
+- **Bursts**: changes are gathered until none came for **200 ms**, then handled at once, so an export writing many
+  files reloads each asset once. Reading files (loading assets) is not a change.
+- **Rescan**: after a burst, every layer is scanned again and the index rebuilt (`VirtualFileSystem::refresh`, a
+  few milliseconds for thousands of files). A file changed if it was added, removed, read from another layer than
+  before (an override added or removed), or touched in the layer it is read from; a file touched under a mod's
+  override changes nothing. The log says which: `` hot reload: changed `sprites/hero.png` ``. If a directory
+  cannot be read, nothing changes and the next change tries again.
+- **Reload**: each `Assets<T>` loads the assets at the changed paths again, at its next update, in the background,
+  through the same loader. **Handles stay valid.** A ready asset keeps its previous version until the new one is
+  decoded (`` reloaded `sprites/hero.png` in 2.0 ms ``, at the info level), and **keeps it for good if the new one
+  fails**: `` cannot reload `sprites/hero.png`: not a valid PNG image…; it stays as it was ``. A failed asset —
+  a file missing at first included — becomes ready once its file loads. When a file changes again before its
+  reload finishes, only the latest load counts.
+- **Copies**: `Assets::reloaded` lists the handles whose content a reload replaced, in order. The renderer copies
+  each again to the GPU, under the same handle ([rendering.md](rendering.md#sprites)).
+
+A file read while being written fails to decode: the previous version stays, and the end of the write reloads it.
+
 ## Profiling
 
 | Name | Kind | Measures |
 |---|---|---|
 | `assets.vfs.mount` | Zone | Mounting a layer: scanning its tree and merging it into the index |
+| `assets.vfs.refresh` | Zone | With the `dev` feature: scanning every layer again after a burst of changes, and finding the files that changed |
 | `assets.vfs.read` | Zone | Reading one file, from opening it to its last byte |
 | `assets.vfs.bytes_read` | Counter | Bytes read from files |
 | `assets.load` | Zone, on a worker | Loading one asset in the background: reading its file and decoding it |
@@ -166,5 +203,12 @@ Compiled with the crate's `profiling` feature only ([profiling.md](profiling.md)
     ready; missing paths and directories failing at once; invalid content and panicking decoders failing without
     stopping other loads; files deleted before they are read; failed assets staying failed; 200 loads on a single
     worker, more than the job system's queue for outside threads holds; assets added in code.
+- Hot reload (`dev` feature): bursts and the events that change content (unit tests, with chosen instants, so
+  they never depend on timing); finding changed files between two indexes, and placing a file on disk in a layer;
+  integration tests: a changed file reloading under the same handle, the previous version kept while reloading and
+  after a failed reload (invalid content, panicking decoder, deleted file), a failed asset loading once fixed, a
+  missing file appearing in a new directory, a file touched under an override changing nothing until revealed,
+  overlapping reloads, several changes between two updates, and the real watcher seeing a file overwritten (bounded
+  wait of 10 s).
 - Texture decoding is tested in `fresnel_render` ([rendering.md](rendering.md#verification)); the sprite demo loads
   its textures from PNG files, one of them missing on purpose.

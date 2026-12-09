@@ -1,5 +1,6 @@
 //! The sprite demos' art, read from the PNG files of `examples/sprites/content` through the virtual file system:
-//! an atlas of creatures, and a stone pillar. Edit the images, or replace them, and run the demo again.
+//! an atlas of creatures, and a stone pillar. Edit the images, or replace them: they reload while the demo runs
+//! with the `dev` feature.
 
 use fresnel_assets::{Assets, Handle, VirtualFileSystem, VirtualPath};
 use fresnel_core::math::Vec2;

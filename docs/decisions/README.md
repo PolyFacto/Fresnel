@@ -39,6 +39,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0032](0032-image-decoding-file-watching-texture-compression.md) | Image decoding through `png`, file watching through `notify` in development builds, texture compression through `intel_tex_2` in the packing tool | Accepted |
 | [0033](0033-layered-virtual-file-system.md) | Layered virtual file system: one spelling per path, exact case on every platform, layers indexed when mounted | Accepted |
 | [0034](0034-asset-loading.md) | Asset loading: typed handles, one store per type, background loads on detached jobs | Accepted |
+| [0035](0035-hot-reload.md) | Hot reload: the content as a world resource, a full rescan after each burst of changes, previous versions kept on failure | Accepted |
 
 ## Template
 
