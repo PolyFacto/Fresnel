@@ -158,8 +158,9 @@ What it means for the games:
 ## Sprite preparation
 
 The CPU side of the sprite renderer ([rendering.md](architecture/rendering.md#sprites)): the presentation system
-`render.sprites` gathers the sprites at their interpolated position, sorts them from the farthest to the
-nearest, puts them in that order and cuts the batches. The GPU is not involved.
+`render.sprites` gathers the sprites at their interpolated position, sorts them by material (from the farthest to
+the nearest until the G-buffer, [#76](https://github.com/PolyFacto/Fresnel/issues/76)), puts them in that order and
+cuts the batches. The GPU is not involved.
 
 | Command | Gives |
 |---|---|
@@ -257,3 +258,42 @@ What it means for the games:
   under 1 ms at 10,000. The Steam Deck has half the cores, slower ones: the scale of a horde game (about 10,000)
   should hold there with room to spare; 100,000 likely not. To confirm on the hardware.
 
+### G-buffer ([#76](https://github.com/PolyFacto/Fresnel/issues/76), December 2026)
+
+Same machine as M2 (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, driver 616.92, Windows 11,
+rustc 1.100.1, release profile with `profiling`). Sprites now fill the G-buffer, opaque and depth-tested, and are
+batched by material instead of by runs along the depth order; a second pass makes the image from the G-buffer
+([ADR 0042](decisions/0042-gbuffer-pass.md)). Each figure was taken on this branch and on `main` just before, one
+after the other.
+
+Sprite stress demo, one run of `--measure` each, window of 1280×720 pixels, VSync off:
+
+| Enemies | FPS | Frame, mean | Frame, 99th percentile | Tick | Preparation | GPU | Draw calls |
+|---|---|---|---|---|---|---|---|
+| 10,000 | 1,159 (`main`: 1,168) | 0.86 ms (0.86) | 1.41 ms (1.33) | 0.34 ms (0.33) | 0.31 ms (0.35) | 0.055 ms (0.015) | 4 (6.1) |
+| 50,000 | 408 (373) | 2.45 ms (2.68) | 3.95 ms (4.10) | 1.10 ms (1.03) | 1.31 ms (1.59) | 0.108 ms (0.032) | 4 (6.8) |
+| 100,000 | 192 (169) | 5.21 ms (5.92) | 7.95 ms (8.41) | 2.11 ms (2.06) | 3.04 ms (3.84) | 0.150 ms (0.055) | 4 (6.5) |
+
+The other demos, overlay shown (F3) or log, VSync on:
+
+| Demo | Window | Draw calls | GPU (`main`) | GPU, this change |
+|---|---|---|---|---|
+| `sprites` (5,020 sprites, log) | 1280×800 | 19 → 5 | 0.024 ms | 0.067 ms (`render.gbuffer` 0.056, `render.output` 0.009) |
+| `test_scene` (48 packed sprites, overlay) | 1280×720 | 17 → 8 | 0.008 ms | 0.029 ms (0.022 + 0.007) |
+| `test_scene` | 3440×1440, fullscreen | 17 → 8 | 0.027 ms | 0.108 ms (0.081 + 0.027) |
+
+Sprite preparation, `cargo bench -p fresnel_render --bench sprite_prepare -- --baseline main`: no change beyond
+the noise (from −1.8 % to +1.9 %, +5.4 % on every worker at 10,000 still sprites, whose 0.35 ms vary by about as
+much between runs).
+
+What it means for the games:
+
+- **Draw calls no longer depend on depth**: one per texture or page, whatever the number of sprites and how they
+  mix along the view. The stress demo's 100,000 enemies take 4 draw calls (enemies, pillars, the image, the
+  lines).
+- **The G-buffer costs the GPU a fixed price per pixel**: about 0.1 ms on this GPU at 3440×1440 (5 million
+  pixels), three to four times the blended pass of before, whose cost was almost nil. The GPUs of
+  [ADR 0011](decisions/0011-hardware-targets.md) have about a fifth of this one's bandwidth: under 0.5 ms
+  expected at 1080p, to confirm on the hardware. Lighting (#77) adds its own pass on top.
+- **The CPU's frame did not grow**: the preparation sorts by material instead of depth in the same time, and the
+  windowed figures (FPS, preparation) moved within the 10 % that separates two runs of the stress demo.

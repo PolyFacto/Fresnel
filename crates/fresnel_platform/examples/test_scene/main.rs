@@ -1,12 +1,14 @@
 //! Test scene demo: the props of the test scene, rendered in Blender and packed into atlases, set out as a small
 //! hall to develop lighting in. A floor of ground tiles, four stone pillars, two braziers, the polished metal ball
-//! and barrels turned to several directions.
+//! and barrels turned to several directions; the test model walks back and forth through a pillar.
 //!
-//! Only the props' albedo shows, unlit, until the G-buffer ([issue #76](https://github.com/PolyFacto/Fresnel/issues/76)).
-//! The floor must show no seam between its tiles, and every prop must stand on it whole.
+//! The props fill the G-buffer and show unlit, until lighting ([issue #77](https://github.com/PolyFacto/Fresnel/issues/77)).
+//! The floor must show no seam between its tiles, every prop must stand on it whole, and the walking model must
+//! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows each layer of the G-buffer in
+//! turn (docs/architecture/rendering.md#debug-view).
 //!
-//! The props are not in the repository: build, render and pack them first, from the workspace's root, with
-//! Blender 4.5 (docs/asset-pipeline.md):
+//! The props and the model are not in the repository: build, render and pack them first, from the workspace's
+//! root, with Blender 4.5 (docs/asset-pipeline.md):
 //!
 //! ```text
 //! cargo run -p fresnel_tools -- test-scene target/test_scene
@@ -20,6 +22,9 @@
 //! cargo run -p fresnel_tools -- pack target/test_scene/brazier --output target/test_scene/content/sprites/brazier
 //! cargo run -p fresnel_tools -- pack target/test_scene/ball --output target/test_scene/content/sprites/ball
 //! cargo run -p fresnel_tools -- pack target/test_scene/barrel --output target/test_scene/content/sprites/barrel
+//! cargo run -p fresnel_tools -- test-model target/test_model.blend
+//! cargo run -p fresnel_tools -- render target/test_model.blend --output target/test_model --project crates/fresnel_platform/examples/test_content/project.ron
+//! cargo run -p fresnel_tools -- pack target/test_model --output target/test_scene/content/sprites/test_model
 //! ```
 //!
 //! Then run `cargo run -p fresnel_platform --example test_scene --features dev [-- <content directory>]`: the
@@ -33,13 +38,14 @@ mod content;
 
 use std::error::Error;
 
-use fresnel_app::{App, AppSettings, Position};
+use fresnel_app::{App, AppSettings, Position, SimulationTime};
 use fresnel_assets::{
     Assets, Handle, PackedSprite, ProjectSettings, VirtualFileSystem, VirtualPath,
 };
 use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::Vec2;
+use fresnel_ecs::{Component, Query, Res};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
 use fresnel_render::{AnimatedSprite, Camera, ClearColor, Color};
@@ -58,10 +64,6 @@ const DEFAULT_CONTENT_DIR: &str = concat!(
 const TILE_M: f32 = 2.0;
 /// Tiles along each side of the floor.
 const FLOOR_TILES: i32 = 6;
-/// How far a prop stands from its tile's center, in meters, towards the camera. Until per-pixel depth (#76),
-/// sprites are drawn from the farthest anchor to the nearest: a tile whose center lay nearer the camera than the
-/// prop standing on it would be drawn over the prop's foot.
-const PROP_NEARER_M: f32 = 0.3;
 /// The zoom: meters of the world the window's height shows. The whole floor, pillars included.
 const VIEW_HEIGHT_M: f32 = 11.0;
 
@@ -92,6 +94,17 @@ impl Prop {
 
 /// The ground tiles' description, in the content.
 const GROUND: &str = "sprites/ground/sprite.ron";
+/// The test model's description, in the content, and the animation it plays.
+const MODEL: &str = "sprites/test_model/sprite.ron";
+const WALK: &str = "walk";
+
+/// The tile of the pillar the model walks through, and the direction of the ground it walks along, both ways.
+const PATROL_TILE: (i32, i32) = (4, 1);
+const PATROL_DIRECTION: Vec2 = Vec2::X;
+/// How far the model walks on each side of the pillar's center, in meters.
+const PATROL_HALF_LENGTH_M: f32 = 2.0;
+/// Walking speed of the model, in meters per second: a person's.
+const WALK_SPEED_M_PER_S: f32 = 1.4;
 
 /// Where the props stand: the tile (column and row from the floor's corner at -X -Y), and the heading they face,
 /// in degrees (0 faces +Y, 90 faces +X).
@@ -115,6 +128,44 @@ fn tile_center((column, row): (i32, i32)) -> Vec2 {
     Vec2::new(column as f32 + 0.5, row as f32 + 0.5) * TILE_M + Vec2::splat(corner)
 }
 
+/// The model walking back and forth along a line of the ground.
+struct Patrol {
+    /// The middle of the line.
+    center: Vec2,
+    /// The unit direction of the ground it walks towards now.
+    heading: Vec2,
+}
+impl Component for Patrol {}
+
+/// Simulation: walks the model along its line, turning back at each end.
+fn patrol(time: Res<SimulationTime>, mut walkers: Query<(&mut Position, &mut Patrol)>) {
+    let step_m = WALK_SPEED_M_PER_S * time.step_secs();
+    for (position, patrol) in walkers.iter_mut() {
+        let walked = position.current.truncate() + patrol.heading * step_m;
+        if (walked - patrol.center).dot(patrol.heading) >= PATROL_HALF_LENGTH_M {
+            patrol.heading = -patrol.heading;
+        }
+        position.current = walked.extend(0.0);
+    }
+}
+
+/// Presentation: the model faces where it walks.
+fn face_patrol(mut walkers: Query<(&Patrol, &mut AnimatedSprite)>) {
+    for (patrol, sprite) in walkers.iter_mut() {
+        sprite.face(patrol.heading);
+    }
+}
+
+fn add_systems(app: &mut App) {
+    let (schedule, world) = app.simulation_mut();
+    let stage = schedule.add_stage("demo.simulation");
+    schedule.add_system(world, stage, "demo.patrol", patrol);
+
+    let (schedule, world) = app.presentation_mut();
+    let stage = schedule.add_stage("demo.presentation");
+    schedule.add_system(world, stage, "demo.face_patrol", face_patrol);
+}
+
 /// A static sprite: the one frame of `sprite`, seen facing `heading_deg`.
 fn still(sprite: Handle<PackedSprite>, heading_deg: f32) -> AnimatedSprite {
     let mut still = AnimatedSprite::new(sprite, PackedSprite::STATIC_ANIMATION);
@@ -122,14 +173,14 @@ fn still(sprite: Handle<PackedSprite>, heading_deg: f32) -> AnimatedSprite {
     still
 }
 
-/// Spawns the floor, then the props on it.
+/// Spawns the floor, then the props on it, then the walking model.
 fn populate(
     app: &mut App,
     assets: &mut Assets<PackedSprite>,
     content: &VirtualFileSystem,
-    camera: &Camera,
 ) -> Result<(), Box<dyn Error>> {
     let ground = assets.load(content, &VirtualPath::new(GROUND)?);
+    let model = assets.load(content, &VirtualPath::new(MODEL)?);
     let mut props = Vec::with_capacity(Prop::ALL.len());
     for prop in Prop::ALL {
         props.push(assets.load(content, &VirtualPath::new(prop.description())?));
@@ -141,15 +192,21 @@ fn populate(
             world.spawn((Position::new(center.extend(0.0)), still(ground, 0.0)));
         }
     }
-    // Up the screen, along the ground: away from the camera.
-    let away = camera.angle.ground_direction(Vec2::Y);
     for (prop, tile, heading_deg) in LAYOUT {
-        let at = tile_center(tile) - away * PROP_NEARER_M;
         world.spawn((
-            Position::new(at.extend(0.0)),
+            Position::new(tile_center(tile).extend(0.0)),
             still(props[prop as usize], heading_deg),
         ));
     }
+    let center = tile_center(PATROL_TILE);
+    world.spawn((
+        Position::new(center.extend(0.0)),
+        Patrol {
+            center,
+            heading: PATROL_DIRECTION,
+        },
+        AnimatedSprite::new(model, WALK),
+    ));
     Ok(())
 }
 
@@ -168,7 +225,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut sprites = Assets::<PackedSprite>::new();
     let jobs = JobSystem::new()?;
     let mut app = App::new(AppSettings::new(SEED));
-    populate(&mut app, &mut sprites, &content, &camera)?;
+    populate(&mut app, &mut sprites, &content)?;
+    add_systems(&mut app);
     let world = app.world_mut();
     world.insert_resource(content);
     world.insert_resource(sprites);
@@ -177,7 +235,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(ClearColor(BACKGROUND));
 
     info!(
-        "the test scene: {} ground tiles and {} props",
+        "the test scene: {} ground tiles and {} props, the test model walking through a pillar",
         FLOOR_TILES * FLOOR_TILES,
         LAYOUT.len()
     );

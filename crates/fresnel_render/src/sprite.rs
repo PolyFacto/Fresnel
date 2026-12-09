@@ -12,9 +12,11 @@ use crate::texture::Texture;
 /// component of the presentation. Entities without a `Position` are not drawn.
 ///
 /// The image is a region of a texture, drawn `size` meters wide (across the screen) and high (up the screen),
-/// whatever the camera's angle. The renderer draws sprites from the farthest to the nearest along the view, so
-/// that nearer ones cover farther ones, and between two ticks at the position interpolated from the previous
-/// tick to the current one: their motion is smooth at any frame rate.
+/// whatever the camera's angle. It is opaque where its image covers more than half a pixel (alpha above one half)
+/// and shows nothing elsewhere, flat at its anchor's depth along the view: nearer sprites cover farther ones,
+/// whatever the order they are drawn in. Its material is the default one: facing the camera, matte, neither
+/// metallic nor glowing. It is drawn between two ticks at the position interpolated from the previous tick to
+/// the current one: its motion is smooth at any frame rate.
 ///
 /// ```
 /// use fresnel_app::Position;

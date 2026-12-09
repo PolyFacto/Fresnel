@@ -256,7 +256,7 @@ PackedSprite(
 - The type is `PackedSprite` (`fresnel_assets`), refusing unknown fields. The engine loads it as an asset, checking
   it ([assets.md](architecture/assets.md#packed-sprites)), and draws it with the `AnimatedSprite` component
   ([rendering.md](architecture/rendering.md#animated-sprites), [issue #60](https://github.com/PolyFacto/Fresnel/issues/60)):
-  the albedo of its pages only, until the G-buffer (M4) loads the other layers. Packing a sprite again into a running
+  every layer of its pages, into the G-buffer ([ADR 0042](decisions/0042-gbuffer-pass.md)). Packing a sprite again into a running
   game's content reloads it, with the `dev` feature.
 
 ### GPU compression
@@ -276,7 +276,7 @@ it:
 - **4 times less GPU memory**: 5.5 bytes per pixel for the five layers instead of 22. The test model takes 7.5 MiB
   instead of 29.8 MiB.
 - **Normals** are stored in two values by the **octahedral mapping**, which holds every direction (a surface seen
-  from above may face slightly downward). The lighting shader (M4) unfolds them: with `e` the two values,
+  from above may face slightly downward). The engine unfolds them (`shaders/octahedral.wgsl`): with `e` the two values,
   `f = 2e − 1`, `n = (f.x, f.y, 1 − |f.x| − |f.y|)`, `t = max(−n.z, 0)`, `n.x −= t × sign(n.x)`,
   `n.y −= t × sign(n.y)` (0 counting as positive), then normalize. BC5 was measured and refused: one pixel in ten
   turned by more than 5°.

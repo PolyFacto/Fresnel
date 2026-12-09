@@ -7,6 +7,9 @@ struct View {
     right: vec4<f32>,
     // Up the screen, a unit direction of the world (`w` unused).
     up: vec4<f32>,
+    // Into the screen, where the camera looks, a unit direction of the world; `w`: how much the clip space's
+    // depth grows per meter along it.
+    forward: vec4<f32>,
 }
 
 @group(0) @binding(0)

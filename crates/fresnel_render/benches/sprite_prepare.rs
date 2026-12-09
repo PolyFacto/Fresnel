@@ -1,5 +1,5 @@
 //! Time of the sprite preparation of a frame (the presentation system `render.sprites`: gathering the sprites
-//! at their interpolated position, sorting them from the farthest to the nearest, cutting the batches), at
+//! at their interpolated position, sorting them by texture, cutting the batches), at
 //! 10,000 and 100,000 sprites, on one worker and on every worker. The GPU is not involved.
 //!
 //! ```text

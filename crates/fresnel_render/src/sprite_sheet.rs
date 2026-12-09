@@ -1,5 +1,5 @@
-//! Packed sprites ready to draw: each frame of each animation and direction as the [`Sprite`] it shows, cut from
-//! the albedo of its atlas page.
+//! Packed sprites ready to draw: each frame of each animation and direction as the sprite it shows, cut from
+//! the layers of its atlas page.
 
 use std::f32::consts::TAU;
 use std::time::Duration;
@@ -15,12 +15,30 @@ use fresnel_ecs::{Res, ResMut, Resource};
 use crate::animated_sprite::AnimatedSprite;
 use crate::asset_mirror::{AssetMirror, Mirrored};
 use crate::color::Color;
-use crate::sprite::{Sprite, TextureRegion};
+use crate::drawn_sprite::{DrawnSprite, SpriteMaterial};
+use crate::sprite::TextureRegion;
 use crate::texture::Texture;
 
 /// Least time between two reports of sprites playing an animation they do not have: they may be thousands, every
 /// frame.
 const MISSING_ANIMATION_REPORT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// An atlas page of packed sprites: its index in [`SpriteSheets::pages`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpritePage(u32);
+
+impl SpritePage {
+    pub(crate) const fn from_index(index: u32) -> Self {
+        Self(index)
+    }
+
+    pub(crate) fn index(self) -> u32 {
+        self.0
+    }
+}
+
+/// The textures holding the layers of an atlas page, in the order of [`SpriteLayer::ALL`].
+pub(crate) type PageLayers = [Handle<Texture>; SpriteLayer::ALL.len()];
 
 /// A packed sprite ready to draw.
 #[derive(Debug)]
@@ -39,7 +57,7 @@ pub(crate) struct SheetAnimation {
     frames_per_direction: u32,
     /// Direction by direction, then frame by frame: `None` for a frame where nothing shows, or whose page could
     /// not be named.
-    frames: Vec<Option<Sprite>>,
+    frames: Vec<Option<DrawnSprite>>,
 }
 
 impl SpriteSheet {
@@ -48,13 +66,18 @@ impl SpriteSheet {
     fn new(
         name: String,
         packed: &PackedSprite,
-        pages: &[Handle<Texture>],
+        pages: &[SpritePage],
         pixels_per_meter: f32,
     ) -> Self {
+        let depth_range_m = Vec2::from(packed.depth_range_m);
         let frame_sprite = |frame: &PackedFrame| {
             let page = *pages.get(frame.page as usize)?;
             let page_size = packed.page_sizes_px.get(frame.page as usize)?;
-            frame_sprite(frame, page, *page_size, pixels_per_meter)
+            let sprite = frame_sprite(frame, page, *page_size, pixels_per_meter)?;
+            Some(DrawnSprite {
+                depth_range_m,
+                ..sprite
+            })
         };
         let animations = packed
             .animations
@@ -91,7 +114,7 @@ impl SheetAnimation {
 
     /// The sprite of the frame shown `time_secs` after the start, seen from the direction nearest `heading`;
     /// `None` where nothing shows.
-    fn sprite(&self, time_secs: f32, heading: f32) -> Option<&Sprite> {
+    fn sprite(&self, time_secs: f32, heading: f32) -> Option<&DrawnSprite> {
         let frame = wrapped(
             (time_secs * self.frames_per_second).floor(),
             self.frames_per_direction,
@@ -111,14 +134,14 @@ fn wrapped(step: f32, count: u32) -> u32 {
     (step as i64).rem_euclid(i64::from(count.max(1))) as u32
 }
 
-/// The sprite showing `frame`, cut from `page`, of `page_size_px`, at `pixels_per_meter`; `None` if nothing
+/// The sprite showing `frame`, cut from `page`, of `page_size_px`, at `pixels_per_meter`, flat; `None` if nothing
 /// shows in it.
 fn frame_sprite(
     frame: &PackedFrame,
-    page: Handle<Texture>,
+    page: SpritePage,
     page_size_px: (u32, u32),
     pixels_per_meter: f32,
-) -> Option<Sprite> {
+) -> Option<DrawnSprite> {
     let pixels = |(x, y): (u32, u32)| Vec2::new(x as f32, y as f32);
     let size_px = pixels(frame.size_px);
     if size_px.x == 0.0 || size_px.y == 0.0 {
@@ -127,8 +150,8 @@ fn frame_sprite(
     let page_px = pixels(page_size_px);
     let position_px = pixels(frame.position_px);
     let anchor_px = Vec2::new(frame.anchor_px.0 as f32, frame.anchor_px.1 as f32);
-    Some(Sprite {
-        texture: page,
+    Some(DrawnSprite {
+        material: SpriteMaterial::Packed(page),
         region: TextureRegion {
             min: position_px / page_px,
             max: (position_px + size_px) / page_px,
@@ -137,6 +160,7 @@ fn frame_sprite(
         // From the top left corner in the frame, from the bottom left one in sprites.
         anchor: Vec2::new(anchor_px.x / size_px.x, 1.0 - anchor_px.y / size_px.y),
         tint: Color::WHITE,
+        depth_range_m: Vec2::ZERO,
     })
 }
 
@@ -145,13 +169,20 @@ fn frame_sprite(
 #[derive(Debug, Default)]
 pub(crate) struct SpriteSheets {
     sheets: AssetMirror<PackedSprite, SpriteSheet>,
+    /// Every page of every sheet, once each, by [`SpritePage`] index: the renderer binds their layers.
+    pages: Vec<PageLayers>,
 }
 
 impl Resource for SpriteSheets {}
 
 impl SpriteSheets {
+    /// Every page of the sheets, by [`SpritePage`] index: the textures of its layers.
+    pub(crate) fn pages(&self) -> &[PageLayers] {
+        &self.pages
+    }
+
     /// Makes the sheets of the packed sprites that became ready, or were reloaded, since the previous call: loads
-    /// the albedo of their pages, next to their description in `files`, into `textures`.
+    /// every layer of their pages, next to their description in `files`, into `textures`.
     fn update(
         &mut self,
         packed: &Assets<PackedSprite>,
@@ -159,6 +190,7 @@ impl SpriteSheets {
         files: &VirtualFileSystem,
         pixels_per_meter: f32,
     ) {
+        let known_pages = &mut self.pages;
         self.sheets.update(packed, |handle, sprite| {
             let Some(path) = packed.path(handle) else {
                 warn!(
@@ -173,12 +205,15 @@ impl SpriteSheets {
                 );
             };
             let directory = path.parent();
-            let pages: Vec<Handle<Texture>> = (0..sprite.page_sizes_px.len() as u32)
+            let pages: Vec<SpritePage> = (0..sprite.page_sizes_px.len() as u32)
                 .map(|page| {
-                    let file = directory
-                        .join(&SpriteLayer::Albedo.page_file(page))
-                        .expect("page file names follow the path rules");
-                    textures.load(files, &file)
+                    let layers = SpriteLayer::ALL.map(|layer| {
+                        let file = directory
+                            .join(&layer.page_file(page))
+                            .expect("page file names follow the path rules");
+                        textures.load(files, &file)
+                    });
+                    page_of(known_pages, layers)
                 })
                 .collect();
             SpriteSheet::new(format!("`{path}`"), sprite, &pages, pixels_per_meter)
@@ -206,15 +241,30 @@ impl SpriteSheets {
     }
 
     /// What `sprite` shows now: its frame, from its direction, tinted; `None` where nothing shows.
-    pub(crate) fn sprite_of(&self, sprite: &AnimatedSprite) -> Option<Sprite> {
+    pub(crate) fn sprite_of(&self, sprite: &AnimatedSprite) -> Option<DrawnSprite> {
         let frame = self
             .animation(sprite)?
             .sprite(sprite.time_secs, sprite.heading)?;
-        Some(Sprite {
+        Some(DrawnSprite {
             tint: sprite.tint,
             ..*frame
         })
     }
+}
+
+/// The page of `pages` whose layers are `layers`, added if it is not there. Textures are loaded once per file:
+/// a sheet made again after its description reloads finds its pages under the same handles, hence the same pages.
+fn page_of(pages: &mut Vec<PageLayers>, layers: PageLayers) -> SpritePage {
+    let index = pages
+        .iter()
+        .position(|known| *known == layers)
+        .unwrap_or_else(|| {
+            pages.push(layers);
+            pages.len() - 1
+        });
+    SpritePage::from_index(
+        u32::try_from(index).expect("fewer pages than textures, counted in `u32`"),
+    )
 }
 
 /// The presentation system `render.sprite_sheets`: makes the sheets of the packed sprites that became ready or
@@ -239,7 +289,7 @@ mod tests {
 
     /// Pixels per meter of the tests: 10 pixels are half a meter.
     const PIXELS_PER_METER: f32 = 20.0;
-    const PAGE: Handle<Texture> = Handle::from_index(3);
+    const PAGE: SpritePage = SpritePage::from_index(3);
 
     /// The frame of direction `direction` and frame `frame`: on page 0, its position telling them apart.
     fn frame(direction: u32, frame: u32) -> PackedFrame {
@@ -326,7 +376,7 @@ mod tests {
     fn a_frame_is_cut_from_its_page_and_stands_on_its_anchor() {
         let sheet = sheet();
         let sprite = walk(&sheet).sprite(0.125, FRAC_PI_2).expect("shows");
-        assert_eq!(sprite.texture, PAGE);
+        assert_eq!(sprite.material, SpriteMaterial::Packed(PAGE));
         // Frame 1 of direction 1: 10 × 20 pixels at (10, 20) of a 40 × 80 page.
         assert_eq!(sprite.region.min, Vec2::new(0.25, 0.25));
         assert_eq!(sprite.region.max, Vec2::new(0.5, 0.5));
@@ -334,6 +384,18 @@ mod tests {
         // 5 pixels from the left, 15 from the top: 5 from the bottom.
         assert_eq!(sprite.anchor, Vec2::new(0.5, 0.25));
         assert_eq!(sprite.tint, Color::WHITE);
+        assert_eq!(sprite.depth_range_m, Vec2::new(-1.0, 1.0));
+    }
+
+    #[test]
+    fn a_page_is_listed_once() {
+        let mut pages = Vec::new();
+        let layers =
+            |first: u32| SpriteLayer::ALL.map(|layer| Handle::from_index(first + layer as u32));
+        let first = page_of(&mut pages, layers(0));
+        let second = page_of(&mut pages, layers(5));
+        assert_eq!(page_of(&mut pages, layers(0)), first, "made again");
+        assert_eq!((first.index(), second.index(), pages.len()), (0, 1, 2));
     }
 
     #[test]

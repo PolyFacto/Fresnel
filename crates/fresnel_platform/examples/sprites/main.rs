@@ -15,8 +15,8 @@
 //!
 //! The textures are PNG files of `examples/sprites/content`, read through the virtual file system and loaded in
 //! the background: the log says how long loading them took. The creatures share one texture, an atlas, and the
-//! pillars another: the draw calls are the runs of sprites sharing a texture from the farthest to the nearest,
-//! about two per pillar on screen and one more.
+//! pillars another: the sprites make a draw call per texture, whatever their number (the signposts' missing
+//! image a third), and the frame two more (its image, the debug lines).
 //!
 //! The camera's angle comes from the demo's project settings, `examples/sprites/project.ron`: change
 //! `camera_elevation_deg` (60 looks steeply down at the arena) and run the demo again.

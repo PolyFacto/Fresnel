@@ -18,11 +18,12 @@ use wgpu::{
 
 use crate::camera::CameraView;
 
-/// The source of a shader that reads the view, a path relative to `src/`: the declaration of the view
-/// (`shaders/view.wgsl`: `View`, group 0, binding 0), followed by the shader.
+/// The source of a shader that reads the view, from files given by paths relative to `src/`: the declaration of
+/// the view (`shaders/view.wgsl`: `View`, group 0, binding 0), followed by the files, in order (shared functions
+/// first, then the shader).
 macro_rules! with_view {
-    ($shader:literal) => {
-        concat!(include_str!("shaders/view.wgsl"), include_str!($shader))
+    ($($shader:literal),+) => {
+        concat!(include_str!("shaders/view.wgsl"), $(include_str!($shader)),+)
     };
 }
 pub(crate) use with_view;
@@ -37,6 +38,8 @@ pub(crate) struct GpuView {
     right: Vec4,
     /// Up the screen, in the world; `w` is unused.
     up: Vec4,
+    /// Into the screen, in the world; `w` is the clip space's depth per meter along it.
+    forward: Vec4,
 }
 
 impl GpuView {
@@ -47,6 +50,7 @@ impl GpuView {
             view_projection: camera.view_projection(),
             right: axes.right.extend(0.0),
             up: axes.up.extend(0.0),
+            forward: axes.forward.extend(camera.clip_depth_per_meter()),
         }
     }
 
@@ -61,6 +65,8 @@ impl GpuView {
             view_projection,
             right: Vec4::X,
             up: Vec4::NEG_Y,
+            // Nothing drawn through it has depth.
+            forward: Vec4::Z,
         }
     }
 }
@@ -87,7 +93,7 @@ impl ViewUniform {
             label: Some("render.view"),
             entries: &[BindGroupLayoutEntry {
                 binding: 0,
-                visibility: ShaderStages::VERTEX,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -151,8 +157,8 @@ mod tests {
 
     #[test]
     fn view_layout_matches_the_shader() {
-        // A 4×4 matrix, then two `vec4<f32>`, tightly packed.
-        assert_eq!(VIEW_SIZE, 96);
+        // A 4×4 matrix, then three `vec4<f32>`, tightly packed.
+        assert_eq!(VIEW_SIZE, 112);
     }
 
     #[cfg(feature = "profiling")]

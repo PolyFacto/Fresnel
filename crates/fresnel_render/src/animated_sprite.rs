@@ -20,7 +20,8 @@ use crate::sprite_sheet::{SheetAnimation, SpriteSheets};
 /// [`heading`](Self::heading). The sprite's anchor (a character's feet) stands at the entity's position, and its
 /// size follows the project's pixels per meter (the
 /// [`ProjectSettings`](fresnel_assets::ProjectSettings) resource). It is drawn like a [`Sprite`](crate::Sprite),
-/// from the farthest to the nearest, moving smoothly between two ticks.
+/// moving smoothly between two ticks, but with every layer it was rendered with: its normals, its material, its
+/// emission, and a depth for each pixel, so that it cuts into what it crosses.
 ///
 /// While the packed sprite or its pages load, nothing is drawn; a page that failed to load shows a magenta and
 /// black checkerboard. An animation the sprite does not have is reported, and the sprite plays its first one.
@@ -124,12 +125,16 @@ mod tests {
     use std::time::Duration;
 
     use fresnel_app::{App, Position};
-    use fresnel_assets::{Assets, GpuImage, GpuImageFormat, ProjectSettings, VirtualPath};
+    use fresnel_assets::{
+        Assets, GpuImage, GpuImageFormat, ProjectSettings, SpriteLayer, VirtualPath,
+    };
     use fresnel_core::math::Vec3;
 
     use super::*;
     use crate::camera::CameraAngle;
+    use crate::drawn_sprite::SpriteMaterial;
     use crate::sprite_list::{SpriteInstance, SpriteList};
+    use crate::sprite_sheet::{SpritePage, SpriteSheets};
     use crate::test_support::{Content, app, frame, jobs};
     use crate::texture::Texture;
 
@@ -137,9 +142,9 @@ mod tests {
 
     /// Pixels per meter of the drawing tests: a frame of 8 × 16 pixels is 1 × 2 meters.
     const PIXELS_PER_METER: f32 = 8.0;
-    /// The test sprite's description and page.
+    /// The test sprite's description, and the directory of its page's layers.
     const DESCRIPTION: &str = "sprites/hero/sprite.ron";
-    const PAGE: &str = "sprites/hero/albedo_0.ftex";
+    const DIRECTORY: &str = "sprites/hero";
     /// A sprite seen from 2 directions, `walk` of 2 frames at 10 per second, on a page of 16 × 32 pixels: frame
     /// `f` of direction `d` lies at (8 f, 16 d), its anchor 4 pixels from the left and 12 from the top.
     const WALK: &str = r#"PackedSprite(
@@ -160,8 +165,9 @@ mod tests {
         ],
     )"#;
 
-    /// The `.ftex` file of an albedo page of `width` × `height` pixels, as packed: BC7 blocks.
-    fn albedo_page(width: u32, height: u32) -> Vec<u8> {
+    /// The `.ftex` file of a page's layer of `width` × `height` pixels: BC7 blocks, whatever the layer (the GPU
+    /// reads its format, not the tests).
+    fn layer_page(width: u32, height: u32) -> Vec<u8> {
         let format = GpuImageFormat::Bc7Srgb;
         let data = vec![0; format.data_bytes(width, height)];
         GpuImage::new(format, width, height, data)
@@ -169,11 +175,18 @@ mod tests {
             .encode()
     }
 
-    /// The content of the test `test`: the sprite of description `description`, and its page.
+    /// Where the layer `layer` of the test sprite's page lies.
+    fn layer_file(layer: SpriteLayer) -> String {
+        format!("{DIRECTORY}/{}", layer.page_file(0))
+    }
+
+    /// The content of the test `test`: the sprite of description `description`, and every layer of its page.
     fn hero(test: &str, description: &str) -> Content {
         let content = Content::new(test);
         content.file(DESCRIPTION, description);
-        content.file(PAGE, albedo_page(16, 32));
+        for layer in SpriteLayer::ALL {
+            content.file(&layer_file(layer), layer_page(16, 32));
+        }
         content
     }
 
@@ -277,17 +290,33 @@ mod tests {
             Vec2::new(0.5, 0.5)
         );
         assert_eq!(corner_px(&instance), Vec2::ZERO);
-        let page = app
+        assert_eq!(instance.depth_range_m, Vec2::new(-1.0, 1.0));
+        let world = app.world();
+        assert_eq!(
+            world
+                .resource::<SpriteList>()
+                .map(|list| list.batches()[0].material),
+            Some(SpriteMaterial::Packed(SpritePage::from_index(0)))
+        );
+    }
+
+    #[test]
+    fn a_packed_sprite_page_reads_every_layer() {
+        let content = hero("animated_page_layers", WALK);
+        let (mut app, jobs) = (hero_app(&content, Vec3::ZERO, |_| {}), jobs());
+        settle(&mut app, &jobs);
+        let files = content.mount();
+        let textures = app
             .world_mut()
             .resource_mut::<Assets<Texture>>()
-            .expect("added with the systems")
-            .load(&content.mount(), &path(PAGE));
-        assert_eq!(
-            app.world()
-                .resource::<SpriteList>()
-                .map(|list| list.batches()[0].texture),
-            Some(page)
-        );
+            .expect("added with the systems");
+        // Loading a file again gives the handle it was loaded under.
+        let layers = SpriteLayer::ALL.map(|layer| textures.load(&files, &path(&layer_file(layer))));
+        let sheets = app
+            .world()
+            .resource::<SpriteSheets>()
+            .expect("added with the systems");
+        assert_eq!(sheets.pages(), [layers]);
     }
 
     #[test]

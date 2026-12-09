@@ -4,7 +4,7 @@
 > [ADR 0005 (deferred + PBR)](../decisions/0005-deferred-pbr.md), [ADR 0024 (GPU device and surface)](../decisions/0024-gpu-device-surface-and-frame-pacing.md),
 > [ADR 0025 (WGSL shaders)](../decisions/0025-wgsl-shaders.md), [ADR 0026 (sprite renderer)](../decisions/0026-sprite-renderer.md),
 > [ADR 0029 (GPU pass timings)](../decisions/0029-gpu-pass-timings.md), [ADR 0031 (profiling overlay)](../decisions/0031-profiling-overlay.md),
-> [ADR 0039 (animated sprites)](../decisions/0039-animated-sprites.md).
+> [ADR 0039 (animated sprites)](../decisions/0039-animated-sprites.md), [ADR 0042 (G-buffer pass)](../decisions/0042-gbuffer-pass.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -78,17 +78,57 @@ The view depends on nothing but the camera and the viewport's size, so the edito
 Internally the eye stands 1000 m back from the target along the view: what lies within 1000 m of the target,
 in front or behind, is drawn. The projection follows wgpu's clip space (depth from 0 to 1, y up).
 
-## G-buffer (proposal)
+## G-buffer
 
-| Layer | Content |
+Implemented ([issue #76](https://github.com/PolyFacto/Fresnel/issues/76),
+[ADR 0042](../decisions/0042-gbuffer-pass.md)). The world's sprites fill the G-buffer, opaque, each pixel at its
+own depth; the passes after it read it instead of drawing the world again (`gbuffer.rs`). It follows the window's
+size: 20 bytes per pixel, 41 MB at 1080p.
+
+| Target | Format | Content | Precision |
+|---|---|---|---|
+| Albedo | `Rgba8UnormSrgb` | Base color; alpha unused | As packed sprites hold it (BC7 sRGB) |
+| Normal | `Rgb10a2Unorm` | World-space normal (Z up), octahedral mapping in red and green ([asset-pipeline.md](../asset-pipeline.md#gpu-compression)); blue and alpha unused | Mean 0.08°, max 0.24° |
+| ORM | `Rgba8Unorm` | Ambient occlusion (1 = open), roughness, metallic; alpha unused | As packed (BC7) |
+| Emission | `Rg11b10Ufloat` | Emitted light, linear, above 1 if need be (HDR) | 2 to 3 % of the value |
+| Depth | `Depth32Float` | Depth along the view, 0 nearest, 1 where nothing was drawn | 0.12 mm or better |
+
+Drawing into `Rg11b10Ufloat` needs the GPU feature `RG11B10UFLOAT_RENDERABLE`, which every hardware target has:
+the device requires it, like block-compressed textures ([GPU choice](#gpu-choice)).
+
+- **Per-pixel depth.** A sprite's quad faces the camera at its anchor's depth. A packed sprite adds, at each
+  pixel, the offset its depth layer holds: `mix(depth_range_m.0, depth_range_m.1, depth)` meters along the view.
+  The depth test keeps the nearest pixel: a character walking through a pillar is cut by it pixel by pixel, and a
+  prop stands on a floor whatever its anchor.
+- **Coverage.** A pixel shows where the albedo's alpha, sampled between texels, is at least one half, and nothing
+  shows elsewhere: edges are hard. Translucency waits for the forward pass.
+- **Plain sprites** (`Sprite`, from a PNG or made in code) have the **default material**: their texture as base
+  color, the normal facing the camera, flat at their anchor's depth, ambient occlusion 1, roughness 1 (matte),
+  metallic 0, no emission. They look as before, edges aside.
+- **Packed sprites** bring every layer of their page: normals, depth, ORM and emission, sampled at the same place.
+
+### Output
+
+Until lighting ([issue #77](https://github.com/PolyFacto/Fresnel/issues/77)), the frame's image is the
+G-buffer's albedo, unlit, and `ClearColor` where nothing was drawn (`render.output`, `output_pass.rs`): one
+triangle covering the screen, reading the G-buffer's texels. The debug lines are drawn over it, then the profiling
+overlay.
+
+### Debug view
+
+With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
+picture, each layer of the G-buffer in turn, then the picture again; the view shown is logged (`debug view:
+Normal`). Where nothing was drawn, the layers show black.
+
+| View | Shows |
 |---|---|
-| Albedo + alpha | Base color |
-| Normals | Surface orientation |
-| Depth | Pixel depth = sprite anchor depth + offset read from the sprite's depth map |
-| Roughness / metallic / AO | PBR properties |
-| Emission | Glowing parts (HDR) |
-
-Exact formats will be chosen during implementation (compactness vs precision).
+| `Albedo` | The picture: the base color, unlit |
+| `Normal` | World-space normals: X, Y and Z as red, green and blue, 0.5 for 0 (a floor is lavender) |
+| `Depth` | Depth along the view: white 10 m before the camera's target, black 10 m behind it, a darker contour line every meter |
+| `Roughness` | Black polished, white matte |
+| `Metallic` | White metal |
+| `AmbientOcclusion` | Black fully occluded, white open |
+| `Emission` | Emitted light |
 
 ## Pipeline stages
 
@@ -133,10 +173,11 @@ the chosen GPU at info level (name, kind, API, driver). The `FRESNEL_GPU_BACKEND
 `dx12`) restricts the choice to one API. Only the Vulkan and DX12 backends are compiled; DX12 compiles shaders with
 FXC, never with a DXC found on the `PATH` ([ADR 0024](../decisions/0024-gpu-device-surface-and-frame-pacing.md)).
 
-The device asks for the WebGPU default limits and block-compressed textures (`TEXTURE_COMPRESSION_BC`, in which
-sprites are packed, [ADR 0041](../decisions/0041-gpu-texture-compression.md)): what the minimum target supports
-([ADR 0011](../decisions/0011-hardware-targets.md)). A GPU without them stops the renderer at startup with
-`Error::MissingFeature`. Features ask for more when they need it. Profiled builds also
+The device asks for the WebGPU default limits, block-compressed textures (`TEXTURE_COMPRESSION_BC`, in which
+sprites are packed, [ADR 0041](../decisions/0041-gpu-texture-compression.md)) and drawing into 11- and 10-bit
+floats (`RG11B10UFLOAT_RENDERABLE`, the G-buffer's emission, [ADR 0042](../decisions/0042-gbuffer-pass.md)): what
+the minimum target supports ([ADR 0011](../decisions/0011-hardware-targets.md)). A GPU without them stops the
+renderer at startup with `Error::MissingFeature`. Features ask for more when they need it. Profiled builds also
 ask for timestamp queries when the GPU offers them, to time the render passes ([Profiling](#profiling)).
 
 ### Surface
@@ -160,11 +201,13 @@ ask for timestamp queries when the GPU offers them, to time the render passes ([
 ### Frame
 
 `Renderer::render(&world)`: checks the device, acquires the surface's image, writes the camera (its
-view-projection matrix and the screen's right and up directions in the world) to a uniform buffer (group 0,
-binding 0 of every pass that draws the world), copies the textures that became ready, the frame's sprites and the debug lines
-to the GPU, records one pass (`render.main`) clearing the image to `ClearColor`, drawing the sprites then the lines,
-then, in profiled builds while it shows, the profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
-submits, presents. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
+view-projection matrix, the screen's right and up directions in the world, and the view's direction with the
+depth buffer's units per meter) to a uniform buffer (group 0, binding 0 of every pass that draws the world),
+copies the textures that became ready, binds the pages of packed sprites whose layers are all there, copies the
+frame's sprites and the debug lines to the GPU, records the G-buffer's pass (`render.gbuffer`: clears it, draws
+the sprites), the output's (`render.output`: the image from the G-buffer, then the lines over it), then, in
+profiled builds while it shows, the profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
+submits, presents. The G-buffer is made again when the window's size changes. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
 that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
 
 ### Profiling
@@ -174,13 +217,14 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.acquire` | Zone | Acquiring the frame's image; includes waiting for the display with VSync on |
 | `render.submit` | Zone | Recording and submitting the frame's GPU work |
 | `render.present` | Zone | Presenting the image |
-| `render.sprites.sort` | Zone, in `render.sprites` | Sorting the frame's sprites into draw order |
+| `render.sprites.sort` | Zone, in `render.sprites` | Sorting the frame's sprites into draw order: by material |
 | `render.sprites.fill` | Zone, in `render.sprites` | Copying them, in draw order, into the list the GPU reads |
 | `render.skipped_frames` | Counter | Frames skipped for want of an image |
 | `render.sprites` | Counter | Sprites drawn in the frame |
-| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the debug lines, one for the profiling overlay |
+| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the output, one for the debug lines, one for the profiling overlay |
 | `render.debug_lines` | Counter | Debug line segments drawn in the frame |
-| `render.main` | GPU zone | Time the GPU spent in the frame's pass, measured a few frames late |
+| `render.gbuffer` | GPU zone | Time the GPU spent filling the G-buffer with the sprites, measured a few frames late |
+| `render.output` | GPU zone | Time the GPU spent making the image from the G-buffer and drawing the debug lines |
 | `render.overlay` | Zone, GPU zone | The profiling overlay, while it shows: recording a frame's profile and laying the overlay out (CPU), drawing it (GPU) |
 | `render.gpu_frame_ns` | Counter | GPU time of the latest measured frame, from the start of its first pass to the end of its last |
 
@@ -235,8 +279,8 @@ The presentation system `render.textures` (`update_assets::<Texture>`) collects 
 background each frame; the renderer copies each texture that became ready to the GPU before drawing. **While a
 texture loads, its sprites are not drawn. Once it failed, they show a magenta and black checkerboard** (64 px,
 8 px squares, sampled without blending so the squares stay sharp): missing art shows at once. Sampling blends the
-four nearest pixels and stretches the edges: the colors of fully transparent pixels show at the edges of what
-they surround, so give them the color of the edge.
+four nearest pixels and stretches the edges: at the edge of what a sprite covers, the colors of the transparent
+pixels beside it blend into the last pixels shown, so give them the color of the edge.
 
 **Hot reload** (`dev` feature, [assets.md](assets.md#hot-reload)): a texture whose file changes is copied again to
 the GPU, into a new texture under the same handle, once reloaded: its sprites show the new image from the next
@@ -249,16 +293,16 @@ them:
 
 1. **Gather** (`par_map_into`): each sprite at its interpolated position, `previous + (current - previous) ×
    interpolation`: motion is smooth at any frame rate, a tick behind the simulation at most.
-2. **Sort** (`JobSystem::parallel_sort`) into draw order: the farthest first along the view (the anchor's
-   depth), so that nearer sprites cover farther ones; at equal depth by texture, then by entity, so that the
-   order of equals never changes between frames (a top-down view puts everything on the ground at one depth).
-3. **Fill** (`parallel_for_mut`) the list the GPU reads, in that order: one 56-byte instance per sprite.
-4. **Batch**: consecutive sprites sharing a texture make one draw call of instanced quads.
+2. **Sort** (`JobSystem::parallel_sort`) by material: plain sprites first, by texture, then packed sprites, by
+   page; then by entity, so that which of two sprites at the same depth shows never changes between frames (a
+   top-down view puts everything on the ground at one depth). The depth buffer decides what shows in front:
+   sprites need no order along the view.
+3. **Fill** (`parallel_for_mut`) the list the GPU reads, in that order: one 64-byte instance per sprite.
+4. **Batch**: consecutive sprites sharing a material make one draw call of instanced quads.
 
-Draw calls therefore depend on how textures alternate along the depth order: a texture whose sprites are
-interleaved in depth with another's costs a draw call per run. Atlases keep it low (the sprite demo: 5,000
-creatures on one atlas among 16 pillars of another texture, 16 draw calls). With the G-buffer's per-pixel depth
-(M4), opaque sprites need no sorting and draw calls become one per texture.
+Draw calls are therefore one per texture of plain sprites and one per page of packed sprites, however many sprites
+share them (the sprite demo: 5,000 creatures on one atlas among 16 pillars of another texture and 4 signposts,
+3 draw calls of sprites).
 
 The buffers (gathered sprites, order, instances, batches, the GPU's instance buffer) are kept from frame to
 frame: once they fit the busiest frame, nothing is allocated. The instance buffer starts at 1,024 sprites and
@@ -266,8 +310,7 @@ doubles when outgrown; beyond the GPU's largest buffer (256 MiB at the minimum l
 sprites), the nearest sprites are left out with a warning. A sprite whose texture handle came from another
 `Assets<Texture>` resource is not drawn, with a warning.
 
-Sprites are blended over what is behind them (alpha), without depth test: the G-buffer pass of M4 will draw
-opaque sprites with an alpha test and per-pixel depth.
+Sprites fill the [G-buffer](#g-buffer): opaque, their coverage tested against one half, each pixel depth-tested.
 
 Cost of the preparation: [performance.md](../performance.md#sprite-preparation).
 
@@ -303,27 +346,30 @@ Scene files write `Sprite` and `AnimatedSprite` with assets by path and the head
 ([scenes.md](scenes.md#the-engines-components)).
 
 - **Loading**: `Assets<PackedSprite>` reads and checks the description in the background
-  ([assets.md](assets.md#loading)); once it is ready, the presentation system `render.sprite_sheets` loads the
-  albedo of its pages (`albedo_<page>.ftex`, next to the description, BC7) as textures, and turns each frame into
-  the sprite it shows, once: its region of the page, its size (pixels ÷ the project's `pixels_per_meter`), its
-  anchor. The other layers (normals, depth, ORM, emission) are loaded with the G-buffer (M4), in the formats they
-  were packed in ([asset-pipeline.md](../asset-pipeline.md#gpu-compression)).
+  ([assets.md](assets.md#loading)); once it is ready, the presentation system `render.sprite_sheets` loads every
+  layer of its pages (`<layer>_<page>.ftex`, next to the description, in the formats they were packed in,
+  [asset-pipeline.md](../asset-pipeline.md#gpu-compression)) as textures, and turns each frame into the sprite it
+  shows, once: its page, its region of the page, its size (pixels ÷ the project's `pixels_per_meter`), its
+  anchor, its depth range. The renderer binds the five layers of a page together once they are all on the GPU.
 - **Time**: the presentation system `render.animate` advances `time_secs` by the frame's duration, on every
   core, looping over the animation: animations play smoothly at any frame rate. Every animation loops.
 - **Frame and direction**: the frame shown is `⌊time × frames per second⌋`, wrapped over the animation's frames;
   the direction is the nearest of the `N` rendered, direction `d` facing `d × 360° / N`. Sprites are rendered at the
   project's camera angle, so the heading is taken in the world: it is the heading relative to the camera, as long
   as the camera keeps the project's angle (the only one the sprites are right at).
-- **Drawing**: `render.sprites` gathers animated sprites with the others, as the `Sprite` of their frame, tinted:
-  they are sorted, batched and interpolated the same way ([Sprites](#sprites)). The anchor (a character's feet,
-  the model's origin in Blender) stands on the entity's position. Frames where nothing shows are left out.
+- **Drawing**: `render.sprites` gathers animated sprites with the others, as the sprite of their frame, tinted:
+  they are sorted, batched and interpolated the same way ([Sprites](#sprites)), a draw call per page. The anchor
+  (a character's feet, the model's origin in Blender) stands on the entity's position. Frames where nothing shows
+  are left out. They fill the G-buffer with every layer, each pixel at its own depth ([G-buffer](#g-buffer)).
 - **Mistakes**: a description that fails its checks fails to load, with the problem logged, and its sprites are
-  not drawn; while it or its pages load, nothing is drawn; a page that failed shows the checkerboard; an
+  not drawn; while it or a layer of its pages loads, nothing is drawn; a page a layer of which failed shows the
+  checkerboard; an
   animation the sprite lacks is reported (at most every 5 s: `` `sprites/hero/sprite.ron` has no animation `fly`:
   playing `idle` ``) and its first animation plays. A packed sprite added in code has no pages: it is not drawn,
   with a warning.
-- **Hot reload** (`dev` feature): a re-exported sprite reloads its description and its pages, under the same
-  handles: every entity showing it changes in the next frames. A page added by the new description is loaded.
+- **Hot reload** (`dev` feature): a re-exported sprite reloads its description and every layer of its pages,
+  under the same handles: every entity showing it changes in the next frames. A page added by the new description
+  is loaded.
 - **Static sprites**: a model without animation (a pillar, a crate) is rendered as one animation of one frame,
   `PackedSprite::STATIC_ANIMATION`, and drawn the same way: `AnimatedSprite::new(pillar,
   PackedSprite::STATIC_ANIMATION)`, its heading choosing the direction it is seen from.
@@ -342,9 +388,9 @@ windowed runner ([profiling.md](profiling.md#overlay), [ADR 0031](../decisions/0
 
 - **Font**: printable ASCII, 5×7 pixels and a descender row, embedded (`profiling_overlay/font.rs`), in a 96×63
   atlas with a solid and a translucent cell for rectangles and the panel.
-- **Drawing**: quads in the window's pixels, from its top-left corner, through the sprite pipeline and a second
-  view (`GpuView::screen`), in one instanced draw call, in its own pass (`render.overlay`) loading the frame's
-  image. The atlas is sampled at the nearest pixel and drawn at a whole number of window pixels per font pixel.
+- **Drawing**: quads in the window's pixels, from its top-left corner, through the sprite shader (blended, its
+  `fragment_blended`) and a second view (`GpuView::screen`), in one instanced draw call, in its own pass
+  (`render.overlay`) loading the frame's image. The atlas is sampled at the nearest pixel and drawn at a whole number of window pixels per font pixel.
 - **Buffers**: the quads (a few thousand) go to a growing vertex buffer kept from frame to frame, like the sprites.
 
 ### Debug lines
@@ -362,13 +408,15 @@ segments), the last segments are left out with a warning. Sprites and lines shar
 
 WGSL ([ADR 0025](../decisions/0025-wgsl-shaders.md)), in `crates/fresnel_render/src/shaders/`, embedded in the
 binary. Each one has a unit test validating it with naga, so a broken shader fails CI without a GPU. Shaders
-that draw the world start with `view.wgsl`, the declaration of the camera's uniform, joined at compile time
-(`with_view!`).
+that draw the world start with `view.wgsl`, the declaration of the camera's uniform, followed by the shared files
+they use, joined at compile time (`with_view!`).
 
 | Shader | Draws |
 |---|---|
 | `view.wgsl` | Nothing: the camera's uniform (`View`), shared |
-| `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, alpha blended |
+| `octahedral.wgsl` | Nothing: the octahedral mapping of normals, shared by the sprites and the output |
+| `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, into the G-buffer (`fragment_plain`, `fragment_packed`); the profiling overlay's quads, alpha blended (`fragment_blended`) |
+| `output.wgsl` | The frame's image from the G-buffer: its albedo, or a layer for the debug view |
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
 
 ### Verification
@@ -378,14 +426,17 @@ a glyph of its own for every printable character, drawn from the top left, `?` f
 scale per window height; the history's current, average and worst times and frames per second; the CPU time
 without waits, from real profiles; averages per frame since the last refresh and the costliest zones first; the
 graph's steps; the panel holding everything; the window-pixel view), the backend variable, the present mode and format choices, `block_on`, the
-shaders' validity, the sprites' preparation (draw order from the farthest to the nearest, batches as runs of a
-texture, grouping by texture at equal depth, the order of equals kept when the world changes, 5,000 sprites on
-four workers sorted and whole, interpolation between ticks, what reaches the GPU, sprites without a position left
-out), animated sprites (the frame following the time and looping, before the start too; the direction nearest
-the heading, whatever the turns; a frame's region, size and anchor; empty frames and frames without a page left
-out; playing, facing and looping; and from files on disk: a packed sprite drawn on its anchor with its page, the
-frame and direction following time and heading, a missing animation playing the first, a failed description
-drawing nothing, a re-exported description showing its new frames), textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
+shaders' validity, the sprites' preparation (a draw call per texture whatever the depths, plain materials
+before packed ones, 5,000 sprites on four workers in a draw call per texture, the order of sprites sharing a
+texture kept when the world changes, interpolation between ticks, what reaches the GPU, plain sprites flat,
+sprites without a position left out), animated sprites (the frame following the time and looping, before the
+start too; the direction nearest the heading, whatever the turns; a frame's page, region, size, anchor and depth
+range; empty frames and frames without a page left out; a page listed once; playing, facing and looping; and
+from files on disk: a packed sprite drawn on its anchor with its page and depth range, every layer of its page
+loaded, the frame and direction following time and heading, a missing animation playing the first, a failed
+description drawing nothing, a re-exported description showing its new frames), the G-buffer (its targets
+within what every GPU draws into at once, 20 bytes per pixel), a page ready once its five layers are and failed
+with any, the debug views' cycle, the depth buffer's units per meter along the view under every angle, textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
 transparency, images too large, invalid and truncated files), the growing buffer's limits, and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
 isometric, axis directions in top-down and side views), the round trips screen →
@@ -403,8 +454,8 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   black checkerboard, with an error logged. With `--features profiling,dev`, images reload while it runs: a saved
   `pillar.png` changes the pillars, a `signpost.png` copied next to it replaces the checkerboard, and an invalid
   file logs an error and leaves the previous image. Motion must be smooth at any frame rate (try a
-  limit of 30, 144, and above the display's refresh rate), nearer sprites must cover farther ones, and the
-  pillars must not shimmer as the camera drifts. The camera's angle comes from `examples/sprites/project.ron`
+  limit of 30, 144, and above the display's refresh rate), nearer sprites must cover farther ones, with hard
+  edges, and the pillars must not shimmer as the camera drifts. The camera's angle comes from `examples/sprites/project.ron`
   (shared with `sprite_stress`): a `camera_elevation_deg` of 60 shows the arena steeply from above, a misspelled
   setting stops the demo with the file and line.
 - `cargo run -p fresnel_platform --example sprite_stress --features profiling --release [-- <enemies>] [--measure]`:
@@ -427,10 +478,15 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   again while the demo runs must change every copy on screen.
 - `cargo run -p fresnel_platform --example test_scene --features dev [-- <content directory>]`: the props of the
   test scene ([asset-pipeline.md](../asset-pipeline.md#the-test-scene)) set out as a small hall, unlit: a 12 m
-  floor of 36 ground tiles, four pillars, two braziers, the metal ball, barrels turned to several directions. Build,
-  render and pack them first (commands at the top of `examples/test_scene/main.rs`): they are read from
-  `target/test_scene/content`. The floor must show no seam between its tiles, and every prop must stand on it
-  whole; rendering and packing a prop again while the demo runs must change it on screen.
+  floor of 36 ground tiles, four pillars, two braziers, the metal ball, barrels turned to several directions, and
+  the test model walking back and forth through a pillar. Build, render and pack them first (commands at the top
+  of `examples/test_scene/main.rs`): they are read from `target/test_scene/content`. The floor must show no seam
+  between its tiles, every prop must stand on it whole, and the model must be cut by the pillar it crosses pixel
+  by pixel; rendering and packing a prop again while the demo runs must change it on screen. F4 must show each
+  layer of the G-buffer in turn ([Debug view](#debug-view)): smooth normals (the pillars' flutes, the ball), the
+  depth growing darker away from the camera with straight contour lines across the floor, the ball polished and
+  metallic, the hoops of the barrels metallic, ambient occlusion in the flutes and under the props, the braziers'
+  flames alone glowing.
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
   one-meter cube under each preset angle in turn (8 s each), with a yellow cross on the point under the cursor,
   which is also logged. The cross must stay exactly under the cursor at every angle and window size.
@@ -438,10 +494,12 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
 ### Limits
 
 - Sprites have no mipmaps: zoomed far out, their textures alias. They come with the asset pipeline (M3).
-- Draw calls follow the runs of a texture along the depth order, until per-pixel depth (M4).
-- Until per-pixel depth (M4, [issue #76](https://github.com/PolyFacto/Fresnel/issues/76)), a flat sprite drawn by
-  its anchor's depth, such as a floor tile, covers the foot of a prop standing on it farther from the camera than
-  that anchor: the test scene's props stand on the near half of their tiles.
+- Sprites are opaque with hard edges: translucent sprites wait for the forward pass, smooth edges for
+  anti-aliasing after lighting.
+- Packed sprites write their own depth, so the GPU shades their hidden pixels before discarding them: overdraw of
+  packed sprites costs their whole fragment shader.
+- Plain sprites are flat billboards: a plain sprite crossing another sprite is cut along a straight line, at its
+  anchor's depth.
 - The camera does not keep what stands still on the same pixels: fine for pre-rendered art, not for pixel art,
   which would need the view snapped to whole pixels and the final image shifted by the remaining fraction
   ([ADR 0030](../decisions/0030-smooth-camera-motion.md)).

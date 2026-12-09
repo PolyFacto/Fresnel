@@ -1,4 +1,5 @@
-//! Draws the frame's sprites: instanced quads, one draw call per batch of sprites sharing a texture.
+//! Draws the frame's sprites into the G-buffer: instanced quads, one draw call per batch of sprites sharing a
+//! material.
 
 use std::mem::size_of;
 use std::time::Duration;
@@ -6,20 +7,23 @@ use std::time::Duration;
 use fresnel_core::log::Level;
 use fresnel_core::{log_every, profile_set};
 use wgpu::{
-    BindGroupLayout, BlendState, BufferAddress, ColorTargetState, ColorWrites, Device,
+    BindGroup, BindGroupLayout, BufferAddress, ColorTargetState, DepthStencilState, Device,
     FragmentState, MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor,
     PrimitiveState, PrimitiveTopology, Queue, RenderPass, RenderPipeline, RenderPipelineDescriptor,
-    ShaderModuleDescriptor, ShaderSource, TextureFormat, VertexBufferLayout, VertexState,
-    VertexStepMode, vertex_attr_array,
+    ShaderModuleDescriptor, ShaderSource, VertexBufferLayout, VertexState, VertexStepMode,
+    vertex_attr_array,
 };
 
+use crate::drawn_sprite::SpriteMaterial;
 use crate::frame_buffer::{BufferContents, FrameVertexBuffer};
+use crate::gbuffer::{color_target_states, depth_stencil_state};
+use crate::gpu_pages::{GpuPages, PageBinding};
 use crate::gpu_textures::{GpuTextures, TextureBinding};
 use crate::sprite_list::{SpriteBatch, SpriteInstance, SpriteList};
 use crate::view_uniform::{ViewUniform, with_view};
 
 /// The sprite shader: textured quads facing the camera.
-const SHADER: &str = with_view!("shaders/sprites.wgsl");
+const SHADER: &str = with_view!("shaders/octahedral.wgsl", "shaders/sprites.wgsl");
 
 /// The instance buffer: it starts at a thousand sprites.
 const INSTANCES: BufferContents = BufferContents {
@@ -39,39 +43,63 @@ const INSTANCE_SIZE: BufferAddress = size_of::<SpriteInstance>() as BufferAddres
 /// frame.
 const UNKNOWN_TEXTURE_REPORT_INTERVAL: Duration = Duration::from_secs(1);
 
-/// The sprite pipeline, the GPU buffer the frame's sprites are copied into, and the frame's batches.
+/// What a sprite pipeline draws, and into what.
+pub(crate) struct SpriteOutput<'a> {
+    /// Its name in graphics debuggers and GPU errors.
+    pub(crate) label: &'a str,
+    /// The fragment shader's entry point in `shaders/sprites.wgsl`.
+    pub(crate) fragment_entry: &'a str,
+    /// How the textures it reads are bound: group 1.
+    pub(crate) textures: &'a BindGroupLayout,
+    pub(crate) targets: &'a [Option<ColorTargetState>],
+    pub(crate) depth_stencil: Option<DepthStencilState>,
+}
+
+/// The sprite pipelines filling the G-buffer, the GPU buffer the frame's sprites are copied into, and the frame's
+/// batches.
 pub(crate) struct SpritePass {
-    pipeline: RenderPipeline,
+    /// Plain sprites: their texture, the default material.
+    plain: RenderPipeline,
+    /// Packed sprites: every layer of their page.
+    packed: RenderPipeline,
     instances: FrameVertexBuffer<SpriteInstance>,
     /// The frame's batches, copied from the [`SpriteList`]: drawing reads no resource of the world.
     batches: Vec<SpriteBatch>,
 }
 
 impl SpritePass {
-    /// The pass drawing into images of `format`, reading the camera from `view` and the textures from
-    /// `textures`.
+    /// The pass filling the G-buffer, reading the camera from `view`, plain sprites' textures from `textures`
+    /// and packed sprites' pages from `pages`.
     pub(crate) fn new(
         device: &Device,
-        format: TextureFormat,
         view: &ViewUniform,
         textures: &GpuTextures,
+        pages: &GpuPages,
     ) -> Self {
-        let pipeline = create_sprite_pipeline(
-            device,
-            format,
-            view.layout(),
-            textures.layout(),
-            "render.sprites",
-        );
+        let targets = color_target_states();
+        let gbuffer_pipeline = |label, fragment_entry, layout| {
+            create_sprite_pipeline(
+                device,
+                view.layout(),
+                &SpriteOutput {
+                    label,
+                    fragment_entry,
+                    textures: layout,
+                    targets: &targets,
+                    depth_stencil: Some(depth_stencil_state()),
+                },
+            )
+        };
         Self {
-            pipeline,
+            plain: gbuffer_pipeline("render.sprites.plain", "fragment_plain", textures.layout()),
+            packed: gbuffer_pipeline("render.sprites.packed", "fragment_packed", pages.layout()),
             instances: FrameVertexBuffer::new(device, INSTANCES),
             batches: Vec::new(),
         }
     }
 
     /// Copies the frame's sprites to the GPU, and keeps its batches for [`draw`](Self::draw). Beyond the
-    /// largest buffer the GPU accepts, the nearest sprites are left out, with a warning.
+    /// largest buffer the GPU accepts, the last sprites are left out, with a warning.
     pub(crate) fn prepare(&mut self, device: &Device, queue: &Queue, list: &SpriteList) {
         let count = self.instances.write(device, queue, list.instances());
         profile_set!("render.sprites", u64::from(count));
@@ -81,71 +109,93 @@ impl SpritePass {
                 .iter()
                 .filter(|batch| batch.instances.start < count)
                 .map(|batch| SpriteBatch {
-                    texture: batch.texture,
+                    material: batch.material,
                     instances: batch.instances.start..batch.instances.end.min(count),
                 }),
         );
     }
 
-    /// Draws the sprites [`prepare`](Self::prepare)d for the frame into `pass`; returns the draw calls made.
-    /// Batches whose texture is still loading are left out; so are, with a warning, those naming a texture the
-    /// renderer does not have.
+    /// Draws the sprites [`prepare`](Self::prepare)d for the frame into `pass`, which fills the G-buffer;
+    /// returns the draw calls made. Batches whose textures are still loading are left out; so are, with a
+    /// warning, those naming a texture the renderer does not have. Pages a layer of which failed show the
+    /// checkerboard.
     pub(crate) fn draw(
         &self,
         pass: &mut RenderPass<'_>,
         view: &ViewUniform,
         textures: &GpuTextures,
+        pages: &GpuPages,
     ) -> u32 {
         if self.batches.is_empty() {
             return 0;
         }
-        pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, view.bind_group(), &[]);
         pass.set_vertex_buffer(0, self.instances.slice());
+        let mut bound: Option<&RenderPipeline> = None;
         let mut draw_calls = 0;
         for batch in &self.batches {
-            let texture = match textures.binding(batch.texture) {
-                TextureBinding::Ready(texture) => texture,
-                TextureBinding::Loading => continue,
-                TextureBinding::Unknown => {
-                    log_every!(
-                        UNKNOWN_TEXTURE_REPORT_INTERVAL,
-                        Level::Warn,
-                        "sprites name {:?}, which the `Assets<Texture>` resource of the world never gave: not drawn",
-                        batch.texture
-                    );
-                    continue;
-                }
+            let Some((pipeline, bind_group)) = self.binding(batch.material, textures, pages) else {
+                continue;
             };
-            pass.set_bind_group(1, texture, &[]);
+            if !bound.is_some_and(|bound| std::ptr::eq(bound, pipeline)) {
+                pass.set_pipeline(pipeline);
+                bound = Some(pipeline);
+            }
+            pass.set_bind_group(1, bind_group, &[]);
             pass.draw(0..QUAD_CORNERS, batch.instances.clone());
             draw_calls += 1;
         }
         draw_calls
     }
+
+    /// The pipeline and the textures sprites of `material` are drawn with; `None` while they load, or if the
+    /// renderer does not have them (reported).
+    fn binding<'a>(
+        &'a self,
+        material: SpriteMaterial,
+        textures: &'a GpuTextures,
+        pages: &'a GpuPages,
+    ) -> Option<(&'a RenderPipeline, &'a BindGroup)> {
+        match material {
+            SpriteMaterial::Plain(texture) => match textures.binding(texture) {
+                TextureBinding::Ready(bind_group) => Some((&self.plain, bind_group)),
+                TextureBinding::Loading => None,
+                TextureBinding::Unknown => {
+                    log_every!(
+                        UNKNOWN_TEXTURE_REPORT_INTERVAL,
+                        Level::Warn,
+                        "sprites name {texture:?}, which the `Assets<Texture>` resource of the world never gave: not drawn"
+                    );
+                    None
+                }
+            },
+            SpriteMaterial::Packed(page) => match pages.binding(page) {
+                PageBinding::Ready(bind_group) => Some((&self.packed, bind_group)),
+                PageBinding::Failed => Some((&self.plain, textures.missing())),
+                PageBinding::Loading => None,
+            },
+        }
+    }
 }
 
-/// The sprite pipeline, labeled `label`, drawing into images of `format`: instanced quads of
-/// [`SpriteInstance`]s, alpha blended, with the view of `view_layout` (group 0) and a texture of
-/// `texture_layout` (group 1). Draw [`QUAD_CORNERS`] vertices per instance.
+/// A sprite pipeline drawing `output`, with the view of `view_layout` (group 0): instanced quads of
+/// [`SpriteInstance`]s. Draw [`QUAD_CORNERS`] vertices per instance.
 pub(crate) fn create_sprite_pipeline(
     device: &Device,
-    format: TextureFormat,
     view_layout: &BindGroupLayout,
-    texture_layout: &BindGroupLayout,
-    label: &str,
+    output: &SpriteOutput<'_>,
 ) -> RenderPipeline {
     let shader = device.create_shader_module(ShaderModuleDescriptor {
-        label: Some(label),
+        label: Some(output.label),
         source: ShaderSource::Wgsl(SHADER.into()),
     });
     let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-        label: Some(label),
-        bind_group_layouts: &[Some(view_layout), Some(texture_layout)],
+        label: Some(output.label),
+        bind_group_layouts: &[Some(view_layout), Some(output.textures)],
         immediate_size: 0,
     });
     device.create_render_pipeline(&RenderPipelineDescriptor {
-        label: Some(label),
+        label: Some(output.label),
         layout: Some(&layout),
         vertex: VertexState {
             module: &shader,
@@ -161,6 +211,7 @@ pub(crate) fn create_sprite_pipeline(
                     3 => Float32x2,
                     4 => Float32x2,
                     5 => Float32x2,
+                    6 => Float32x2,
                 ],
             })],
         },
@@ -168,18 +219,13 @@ pub(crate) fn create_sprite_pipeline(
             topology: PrimitiveTopology::TriangleStrip,
             ..PrimitiveState::default()
         },
-        depth_stencil: None,
+        depth_stencil: output.depth_stencil.clone(),
         multisample: MultisampleState::default(),
         fragment: Some(FragmentState {
             module: &shader,
-            entry_point: Some("fragment_main"),
+            entry_point: Some(output.fragment_entry),
             compilation_options: PipelineCompilationOptions::default(),
-            targets: &[Some(ColorTargetState {
-                format,
-                // Alpha not premultiplied, as `Texture` takes it.
-                blend: Some(BlendState::ALPHA_BLENDING),
-                write_mask: ColorWrites::ALL,
-            })],
+            targets: output.targets,
         }),
         multiview_mask: None,
         cache: None,
@@ -198,7 +244,7 @@ mod tests {
 
     #[test]
     fn instance_layout_matches_the_shader() {
-        // Two `vec3<f32>` and four `vec2<f32>`, tightly packed.
-        assert_eq!(INSTANCE_SIZE, 56);
+        // Two `vec3<f32>` and five `vec2<f32>`, tightly packed.
+        assert_eq!(INSTANCE_SIZE, 64);
     }
 }

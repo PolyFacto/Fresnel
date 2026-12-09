@@ -33,7 +33,8 @@ wgpu.workspace = true
 
 [features]
 # Development builds only: hot reload, textures reloading when their file changes
-# (docs/architecture/assets.md#hot-reload), through fresnel_assets'.
+# (docs/architecture/assets.md#hot-reload), through fresnel_assets'; the debug view showing each layer of the
+# G-buffer (`Renderer::show_next_debug_view`, docs/architecture/rendering.md#debug-view).
 dev = ["fresnel_assets/dev"]
 # Frame acquisition, submission and presentation zones, sprite preparation zones, skipped frames, sprite, draw
 # call and debug line counters, GPU pass timings and the profiling overlay (docs/architecture/rendering.md),

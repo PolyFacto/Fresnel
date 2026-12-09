@@ -5,14 +5,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fresnel_assets::Assets;
+#[cfg(feature = "dev")]
+use fresnel_core::info;
 #[cfg(feature = "profiling")]
 use fresnel_core::profile::FrameProfile;
 use fresnel_core::{profile_count, profile_scope, profile_set};
 use fresnel_ecs::World;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 use wgpu::{
-    CommandEncoderDescriptor, Instance, LoadOp, Operations, RenderPassColorAttachment,
-    RenderPassDescriptor, StoreOp, SurfaceTexture, TextureViewDescriptor,
+    CommandEncoder, CommandEncoderDescriptor, Instance, LoadOp, Operations,
+    RenderPassColorAttachment, RenderPassDescriptor, StoreOp, SurfaceTexture, TextureView,
+    TextureViewDescriptor,
 };
 
 use crate::adapter::{backends_from_env, choose_adapter, create_instance};
@@ -20,20 +23,26 @@ use crate::camera::Camera;
 use crate::clear_color::ClearColor;
 use crate::debug_lines::DebugLines;
 use crate::error::Error;
+use crate::gbuffer::GBuffer;
 use crate::gpu::Gpu;
+use crate::gpu_pages::GpuPages;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
 use crate::line_pass::LinePass;
+use crate::output_pass::OutputPass;
 use crate::profiling_overlay::ProfilingOverlay;
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::SpritePass;
+use crate::sprite_sheet::SpriteSheets;
 use crate::surface::{WindowSurface, WindowTarget, create_surface};
 use crate::texture::Texture;
 use crate::view_uniform::{GpuView, ViewUniform};
 
-/// The render pass drawing the frame: the sprites, then the debug lines over them. Also its name in the GPU
-/// timings.
-const MAIN_PASS: &str = "render.main";
+/// The render pass filling the G-buffer with the world's sprites. Also its name in the GPU timings.
+const GBUFFER_PASS: &str = "render.gbuffer";
+/// The render pass making the frame's image from the G-buffer, then drawing the debug lines over it. Also its
+/// name in the GPU timings.
+const OUTPUT_PASS: &str = "render.output";
 
 /// The zone acquiring the frame's image, which waits for the display with VSync on.
 pub(crate) const ACQUIRE_ZONE: &str = "render.acquire";
@@ -50,7 +59,10 @@ pub struct Renderer {
     surface: WindowSurface,
     view: ViewUniform,
     textures: GpuTextures,
+    pages: GpuPages,
+    gbuffer: GBuffer,
     sprites: SpritePass,
+    output: OutputPass,
     lines: LinePass,
     timer: GpuTimer,
     overlay: ProfilingOverlay,
@@ -81,7 +93,10 @@ impl Renderer {
         let surface = WindowSurface::new(window, surface, &gpu, (width, height), is_vsync_enabled)?;
         let view = ViewUniform::new(&gpu.device);
         let textures = GpuTextures::new(&gpu.device, &gpu.queue);
-        let sprites = SpritePass::new(&gpu.device, surface.format(), &view, &textures);
+        let pages = GpuPages::new(&gpu.device);
+        let gbuffer = GBuffer::new(&gpu.device, surface.size());
+        let sprites = SpritePass::new(&gpu.device, &view, &textures, &pages);
+        let output = OutputPass::new(&gpu.device, surface.format(), &gbuffer);
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
         let timer = GpuTimer::new(&gpu.device, &gpu.queue);
         let overlay = ProfilingOverlay::new(&gpu.device, &gpu.queue, surface.format(), &textures);
@@ -91,7 +106,10 @@ impl Renderer {
             surface,
             view,
             textures,
+            pages,
+            gbuffer,
             sprites,
+            output,
             lines,
             timer,
             overlay,
@@ -110,6 +128,14 @@ impl Renderer {
         self.surface.set_vsync(&self.gpu.device, is_vsync_enabled);
     }
 
+    /// Shows the next view of the frame: its picture, then each layer of the G-buffer in turn (albedo, normals,
+    /// depth, roughness, metallic, ambient occlusion, emission), then the picture again; logs it. With the `dev`
+    /// feature: the windowed runner calls it when the developer presses its key.
+    #[cfg(feature = "dev")]
+    pub fn show_next_debug_view(&mut self) {
+        info!("debug view: {:?}", self.output.show_next());
+    }
+
     /// Shows the profiling overlay over the frames, or hides it. With the `profiling` feature: the windowed
     /// runner calls it when the player presses its key.
     #[cfg(feature = "profiling")]
@@ -124,9 +150,10 @@ impl Renderer {
         self.overlay.record(profile, frame);
     }
 
-    /// Draws a frame of `world` and presents it: clears it to [`ClearColor`], then draws the sprites the
-    /// presentation prepared (see [`add_render_systems`](crate::add_render_systems)) and the [`DebugLines`]
-    /// over them, through the [`Camera`] (each resource's default when the world lacks it). With VSync on,
+    /// Draws a frame of `world` and presents it: fills the G-buffer with the sprites the presentation prepared
+    /// (see [`add_render_systems`](crate::add_render_systems)), makes the image from it, the [`ClearColor`]
+    /// where nothing was drawn, then draws the [`DebugLines`] over it, through the [`Camera`] (each resource's
+    /// default when the world lacks it). With VSync on,
     /// waits for the display when frames come faster than it shows them.
     ///
     /// The frame is skipped, without error, when there is nothing to draw into: the window has no area, the
@@ -147,9 +174,8 @@ impl Renderer {
             return Ok(());
         };
         self.timer.read_back(&self.gpu.device);
-        let clear_color = world.resource::<ClearColor>().copied().unwrap_or_default();
         self.prepare(world);
-        self.submit(&frame, clear_color);
+        self.submit(&frame);
         {
             profile_scope!("render.present");
             self.gpu.queue.present(frame);
@@ -158,17 +184,25 @@ impl Renderer {
         Ok(())
     }
 
-    /// Copies what the frame draws from `world` to the GPU: the camera, the new textures, the sprites, the debug
-    /// lines, and the profiling overlay if it shows.
+    /// Copies what the frame draws from `world` to the GPU: the camera, the new textures and pages, the sprites,
+    /// the output's settings, the debug lines, and the profiling overlay if it shows. Follows the window's size
+    /// with the G-buffer.
     fn prepare(&mut self, world: &World) {
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
+        if self.gbuffer.resize(device, self.surface.size()) {
+            self.output.bind(device, &self.gbuffer);
+        }
         let camera = world.resource::<Camera>().copied().unwrap_or_default();
-        self.view.write(
-            queue,
-            &GpuView::of_camera(&camera.view(self.surface.size())),
-        );
+        let camera_view = camera.view(self.surface.size());
+        self.view.write(queue, &GpuView::of_camera(&camera_view));
+        let clear_color = world.resource::<ClearColor>().copied().unwrap_or_default();
+        self.output
+            .prepare(queue, clear_color, &camera_view, camera.target);
         if let Some(textures) = world.resource::<Assets<Texture>>() {
             self.textures.update(device, queue, textures);
+        }
+        if let Some(sheets) = world.resource::<SpriteSheets>() {
+            self.pages.update(device, &self.textures, sheets.pages());
         }
         let empty = SpriteList::default();
         let sprites = world.resource::<SpriteList>().unwrap_or(&empty);
@@ -180,9 +214,9 @@ impl Renderer {
         self.overlay.prepare(device, queue, self.surface.size());
     }
 
-    /// Records the frame's GPU work into `frame` and submits it: the main pass, then the profiling overlay's if it
-    /// shows.
-    fn submit(&mut self, frame: &SurfaceTexture, clear_color: ClearColor) {
+    /// Records the frame's GPU work into `frame` and submits it: the G-buffer's pass, the output's, then the
+    /// profiling overlay's if it shows.
+    fn submit(&mut self, frame: &SurfaceTexture) {
         profile_scope!("render.submit");
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
         let mut encoder = self
@@ -191,29 +225,49 @@ impl Renderer {
             .create_command_encoder(&CommandEncoderDescriptor {
                 label: Some("render.frame"),
             });
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some(MAIN_PASS),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Clear(clear_color.0.to_wgpu()),
-                    store: StoreOp::Store,
-                },
-            })],
-            timestamp_writes: self.timer.pass(MAIN_PASS),
-            ..RenderPassDescriptor::default()
-        });
-        let sprite_draws = self.sprites.draw(&mut pass, &self.view, &self.textures);
-        let line_draws = u32::from(self.lines.draw(&mut pass, &self.view));
-        drop(pass);
+        let sprite_draws = self.fill_gbuffer(&mut encoder);
+        let output_draws = self.draw_output(&mut encoder, &view);
         let overlay_draws = self.overlay.draw(&mut encoder, &view, &mut self.timer);
         profile_set!(
             "render.draw_calls",
-            u64::from(sprite_draws + line_draws + overlay_draws)
+            u64::from(sprite_draws + output_draws + overlay_draws)
         );
         self.timer.resolve(&mut encoder);
         self.gpu.queue.submit([encoder.finish()]);
+    }
+
+    /// Records the pass filling the G-buffer with the frame's sprites; returns its draw calls.
+    fn fill_gbuffer(&mut self, encoder: &mut CommandEncoder) -> u32 {
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some(GBUFFER_PASS),
+            color_attachments: &self.gbuffer.color_attachments(),
+            depth_stencil_attachment: Some(self.gbuffer.depth_attachment()),
+            timestamp_writes: self.timer.pass(GBUFFER_PASS),
+            ..RenderPassDescriptor::default()
+        });
+        self.sprites
+            .draw(&mut pass, &self.view, &self.textures, &self.pages)
+    }
+
+    /// Records the pass making the frame's image into `target` from the G-buffer, then drawing the debug lines
+    /// over it; returns its draw calls.
+    fn draw_output(&mut self, encoder: &mut CommandEncoder, target: &TextureView) -> u32 {
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some(OUTPUT_PASS),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                // Every pixel is drawn over: what it starts as never shows.
+                ops: Operations {
+                    load: LoadOp::Clear(wgpu::Color::BLACK),
+                    store: StoreOp::Store,
+                },
+            })],
+            timestamp_writes: self.timer.pass(OUTPUT_PASS),
+            ..RenderPassDescriptor::default()
+        });
+        self.output.draw(&mut pass);
+        1 + u32::from(self.lines.draw(&mut pass, &self.view))
     }
 }

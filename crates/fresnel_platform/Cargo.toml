@@ -26,9 +26,9 @@ gilrs = { workspace = true, optional = true }
 winit.workspace = true
 
 [features]
-# Development builds only: gamepads through gilrs (docs/architecture/input.md#gamepads), and hot reload of the
-# content (docs/architecture/assets.md#hot-reload), through fresnel_render's. Release builds leave it off; they will
-# read gamepads through Steam Input, and never reload content.
+# Development builds only: gamepads through gilrs (docs/architecture/input.md#gamepads), hot reload of the
+# content (docs/architecture/assets.md#hot-reload) and the renderer's debug view on F4, through fresnel_render's.
+# Release builds leave it off; they will read gamepads through Steam Input, and never reload content.
 dev = ["dep:gilrs", "fresnel_render/dev"]
 # Event handling and frame limiter zones and counters (docs/architecture/platform.md), the app's frame and tick
 # zones, the renderer's zones, the collection of the frame profile once per displayed frame, and the profiling

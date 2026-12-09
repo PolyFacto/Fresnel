@@ -1,30 +1,25 @@
-//! The frame's sprites, ready for the GPU: interpolated, sorted from the farthest to the nearest, and cut into
-//! batches that share a texture.
+//! The frame's sprites, ready for the GPU: interpolated, grouped by material, and cut into batches that share
+//! one.
 
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 use fresnel_app::{FrameTime, Position};
-use fresnel_assets::Handle;
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_core::profile_scope;
 use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
 use fresnel_jobs::JobSystem;
 
 use crate::animated_sprite::AnimatedSprite;
-use crate::camera::Camera;
 use crate::color::Color;
+use crate::drawn_sprite::{DrawnSprite, SpriteMaterial};
 use crate::sprite::Sprite;
 use crate::sprite_sheet::SpriteSheets;
-use crate::texture::Texture;
 
 /// Sprites per batch of the parallel loops: a few microseconds of work each.
 pub(crate) const BATCH_LEN: usize = 1_024;
 /// Sprites per batch of the parallel sort: sorting one takes some tens of microseconds.
 const SORT_BATCH_LEN: usize = 4_096;
-
-/// The sign bit of an `f32`.
-const SIGN_BIT: u32 = 1 << 31;
 
 /// A sprite as the sprite shader reads it (`shaders/sprites.wgsl`): one instance of the quad.
 #[repr(C)]
@@ -41,12 +36,14 @@ pub(crate) struct SpriteInstance {
     pub(crate) region_min: Vec2,
     /// Bottom-right corner of the texture's region, fractions of the texture.
     pub(crate) region_max: Vec2,
+    /// Meters along the view from the anchor's depth that the depth layer's 0 and 1 stand for.
+    pub(crate) depth_range_m: Vec2,
 }
 
-/// Consecutive sprites of the frame's list drawn with one texture: one draw call.
+/// Consecutive sprites of the frame's list drawn with one material: one draw call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpriteBatch {
-    pub(crate) texture: Handle<Texture>,
+    pub(crate) material: SpriteMaterial,
     /// Indices of the sprites in [`SpriteList::instances`].
     pub(crate) instances: Range<u32>,
 }
@@ -60,9 +57,12 @@ struct GatheredSprite {
 }
 
 /// Where a sprite comes in the frame, as one integer that sorts in draw order. From the most significant
-/// bits: the depth along the view, the farthest first ([`far_first`]); the texture, so that sprites at equal
-/// depth share batches; the entity's index, so that the order of equals stays the same from frame to frame;
-/// the row the sprite was gathered at in [`SpriteList::gathered`]. Every key differs, as entities do.
+/// bits: its material's kind and index ([`SpriteMaterial::key`]), so that sprites sharing a material share a
+/// batch; the entity's index, so that the order of sprites standing at the same depth, which decides the one
+/// shown, stays the same from frame to frame; the row the sprite was gathered at in [`SpriteList::gathered`].
+/// Every key differs, as entities do.
+///
+/// The depth buffer decides which sprite shows at each pixel: sprites need no order along the view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct DrawOrder(u128);
 
@@ -70,10 +70,10 @@ impl DrawOrder {
     /// Bits of each of the four fields.
     const FIELD_BITS: u32 = u32::BITS;
 
-    /// The order of a sprite at `depth` (from [`far_first`]) with the texture of index `texture`, of the entity
-    /// of index `entity`; its row is set later.
-    fn new(depth: u32, texture: u32, entity: u32) -> Self {
-        let fields = [depth, texture, entity];
+    /// The order of a sprite drawn with `material`, of the entity of index `entity`; its row is set later.
+    fn new(material: SpriteMaterial, entity: u32) -> Self {
+        let (kind, index) = material.key();
+        let fields = [kind, index, entity];
         Self(fields.into_iter().fold(0, |key, field| {
             (key | u128::from(field)) << Self::FIELD_BITS
         }))
@@ -84,9 +84,10 @@ impl DrawOrder {
         Self(self.0 | u128::from(row))
     }
 
-    /// The texture's index.
-    fn texture(self) -> u32 {
-        (self.0 >> (2 * Self::FIELD_BITS)) as u32
+    /// The material.
+    fn material(self) -> SpriteMaterial {
+        let field = |position: u32| (self.0 >> (position * Self::FIELD_BITS)) as u32;
+        SpriteMaterial::from_key((field(3), field(2)))
     }
 
     /// The row the sprite was gathered at.
@@ -114,31 +115,34 @@ pub(crate) struct SpriteList {
 impl Resource for SpriteList {}
 
 impl SpriteList {
-    /// The frame's sprites, from the farthest to the nearest.
+    /// The frame's sprites, grouped by material.
     pub(crate) fn instances(&self) -> &[SpriteInstance] {
         &self.instances
     }
 
-    /// The frame's draw calls, in order: runs of [`instances`](Self::instances) sharing a texture.
+    /// The frame's draw calls, in order: runs of [`instances`](Self::instances) sharing a material, plain
+    /// sprites first.
     pub(crate) fn batches(&self) -> &[SpriteBatch] {
         &self.batches
     }
 
-    /// Sets the list to the sprites of `still` and `animated`, cut from `sheets`, seen through `view`; in
-    /// parallel on `jobs`.
+    /// Sets the list to the sprites of `still` and `animated`, cut from `sheets`, at `interpolation` of the way
+    /// from the previous tick to the current one; in parallel on `jobs`.
     fn prepare(
         &mut self,
         still: &Query<'_, (Entity, &Sprite, &Position)>,
         animated: &Query<'_, (Entity, &AnimatedSprite, &Position)>,
         sheets: &SpriteSheets,
-        view: &FrameView,
+        interpolation: f32,
         jobs: &JobSystem,
     ) {
         still.par_map_into(
             jobs,
             BATCH_LEN,
             &mut self.gathered,
-            |(entity, sprite, position)| view.gather(entity, sprite, position),
+            |(entity, sprite, position)| {
+                gather(entity, &DrawnSprite::from(sprite), position, interpolation)
+            },
         );
         animated.par_map_into(
             jobs,
@@ -146,7 +150,7 @@ impl SpriteList {
             &mut self.gathered_animated,
             |(entity, animated, position)| {
                 let sprite = sheets.sprite_of(animated)?;
-                Some(view.gather(entity, &sprite, position))
+                Some(gather(entity, &sprite, position, interpolation))
             },
         );
         self.gathered
@@ -182,15 +186,15 @@ impl SpriteList {
         });
     }
 
-    /// Cuts the sorted sprites into runs that share a texture.
+    /// Cuts the sorted sprites into runs that share a material.
     fn cut_batches(&mut self) {
         self.batches.clear();
         for (order, index) in self.order.iter().zip(0..) {
-            let texture = Handle::from_index(order.texture());
+            let material = order.material();
             match self.batches.last_mut() {
-                Some(batch) if batch.texture == texture => batch.instances.end = index + 1,
+                Some(batch) if batch.material == material => batch.instances.end = index + 1,
                 _ => self.batches.push(SpriteBatch {
-                    texture,
+                    material,
                     instances: index..index + 1,
                 }),
             }
@@ -198,46 +202,26 @@ impl SpriteList {
     }
 }
 
-/// How the frame sees the world: along `forward`, at `interpolation` of the way from the previous tick to the
-/// current one.
-struct FrameView {
-    forward: Vec3,
+/// `sprite`, of `entity`, at `position`, as the frame draws it at `interpolation` of the way from the previous
+/// tick to the current one.
+fn gather(
+    entity: Entity,
+    sprite: &DrawnSprite,
+    position: &Position,
     interpolation: f32,
-}
-
-impl FrameView {
-    /// `sprite`, of `entity`, at `position`, as the frame draws it.
-    fn gather(&self, entity: Entity, sprite: &Sprite, position: &Position) -> GatheredSprite {
-        let anchor = position.interpolated(self.interpolation);
-        GatheredSprite {
-            order: DrawOrder::new(
-                far_first(anchor.dot(self.forward)),
-                sprite.texture.index(),
-                entity.index(),
-            ),
-            instance: SpriteInstance {
-                position: anchor,
-                tint: sprite.tint,
-                size: sprite.size,
-                anchor: sprite.anchor,
-                region_min: sprite.region.min,
-                region_max: sprite.region.max,
-            },
-        }
+) -> GatheredSprite {
+    GatheredSprite {
+        order: DrawOrder::new(sprite.material, entity.index()),
+        instance: SpriteInstance {
+            position: position.interpolated(interpolation),
+            tint: sprite.tint,
+            size: sprite.size,
+            anchor: sprite.anchor,
+            region_min: sprite.region.min,
+            region_max: sprite.region.max,
+            depth_range_m: sprite.depth_range_m,
+        },
     }
-}
-
-/// `depth` along the view (meters, larger is farther) as a key that sorts the farthest first.
-fn far_first(depth: f32) -> u32 {
-    let bits = depth.to_bits();
-    // As unsigned integers, floats sort like their values once negatives have every bit flipped and positives
-    // their sign bit set.
-    let nearest_first = if bits & SIGN_BIT == 0 {
-        bits | SIGN_BIT
-    } else {
-        !bits
-    };
-    !nearest_first
 }
 
 /// The presentation system `render.sprites`: fills the [`SpriteList`] with the world's sprites and animated
@@ -246,27 +230,25 @@ pub(crate) fn prepare_sprites(
     still: Query<(Entity, &Sprite, &Position)>,
     animated: Query<(Entity, &AnimatedSprite, &Position)>,
     sheets: Res<SpriteSheets>,
-    camera: Res<Camera>,
     time: Res<FrameTime>,
     mut list: ResMut<SpriteList>,
     jobs: &JobSystem,
 ) {
-    let view = FrameView {
-        forward: camera.angle.axes().forward,
-        interpolation: time.interpolation(),
-    };
-    list.prepare(&still, &animated, &sheets, &view, jobs);
+    list.prepare(&still, &animated, &sheets, time.interpolation(), jobs);
 }
 
 #[cfg(test)]
 mod tests {
     use fresnel_app::App;
+    use fresnel_assets::Handle;
 
     use super::*;
     use crate::camera::CameraAngle;
     use crate::presentation::add_render_systems;
     use crate::sprite::TextureRegion;
+    use crate::sprite_sheet::SpritePage;
     use crate::test_support::{HALF_TICK, app, frame, jobs};
+    use crate::texture::Texture;
 
     /// Sprites of the large tests: several batches of the parallel loops.
     const MANY_SPRITES: u32 = 5_000;
@@ -291,49 +273,25 @@ mod tests {
             .collect()
     }
 
-    fn batches(list: &SpriteList) -> Vec<(Handle<Texture>, Range<u32>)> {
+    fn batches(list: &SpriteList) -> Vec<(SpriteMaterial, Range<u32>)> {
         list.batches()
             .iter()
-            .map(|batch| (batch.texture, batch.instances.clone()))
+            .map(|batch| (batch.material, batch.instances.clone()))
             .collect()
     }
 
     #[test]
     fn draw_orders_keep_their_fields() {
-        let order = DrawOrder::new(7, 3, 11).with_row(5);
-        assert_eq!((order.texture(), order.row()), (3, 5));
-        assert!(DrawOrder::new(7, 3, 11) < DrawOrder::new(7, 3, 12));
-        assert!(DrawOrder::new(7, 3, 12) < DrawOrder::new(7, 4, 0));
-        assert!(DrawOrder::new(7, 4, 0) < DrawOrder::new(8, 0, 0));
+        let packed = SpriteMaterial::Packed(SpritePage::from_index(3));
+        let order = DrawOrder::new(packed, 11).with_row(5);
+        assert_eq!((order.material(), order.row()), (packed, 5));
+        let plain = SpriteMaterial::Plain(GRASS);
+        assert!(DrawOrder::new(plain, 11) < DrawOrder::new(plain, 12));
+        assert!(DrawOrder::new(plain, 12) < DrawOrder::new(packed, 0));
     }
 
     #[test]
-    fn farther_depths_come_first() {
-        let depths = [-1e9, -3.5, -1.0, -0.0, 0.0, 1e-6, 2.0, 7.25, 1e9];
-        for pair in depths.windows(2) {
-            assert!(far_first(pair[1]) < far_first(pair[0]), "{pair:?}");
-        }
-    }
-
-    #[test]
-    fn sprites_are_drawn_from_the_farthest_to_the_nearest() {
-        // Seen from the south-west (yaw 45°): +X+Y is farther, and so is lower (the camera looks down).
-        let (mut app, jobs) = (app(CameraAngle::DIMETRIC), jobs());
-        let near = Vec3::new(-2.0, -2.0, 0.0);
-        let far = Vec3::new(3.0, 3.0, 0.0);
-        let middle = Vec3::ZERO;
-        let flying = Vec3::new(0.0, 0.0, 2.0);
-        for at in [near, far, flying, middle] {
-            spawn(&mut app, at, STONE);
-        }
-        assert_eq!(
-            positions(prepare(&mut app, &jobs)),
-            [far, middle, flying, near]
-        );
-    }
-
-    #[test]
-    fn sprites_sharing_a_texture_in_a_row_share_a_draw_call() {
+    fn sprites_sharing_a_texture_share_a_draw_call_whatever_their_depth() {
         let (mut app, jobs) = (app(CameraAngle::DIMETRIC), jobs());
         // From the farthest: stone, stone, grass, stone.
         for (step, texture) in [(3.0, STONE), (2.0, STONE), (1.0, GRASS), (0.0, STONE)] {
@@ -341,27 +299,38 @@ mod tests {
         }
         assert_eq!(
             batches(prepare(&mut app, &jobs)),
-            [(STONE, 0..2), (GRASS, 2..3), (STONE, 3..4)]
+            [
+                (SpriteMaterial::Plain(STONE), 0..3),
+                (SpriteMaterial::Plain(GRASS), 3..4)
+            ]
         );
     }
 
     #[test]
-    fn equal_depths_are_grouped_by_texture() {
-        // Seen from above, everything on the ground is at the same depth.
-        let (mut app, jobs) = (app(CameraAngle::TOP_DOWN), jobs());
+    fn many_sprites_make_a_draw_call_per_texture() {
+        let (mut app, jobs) = (app(CameraAngle::ISOMETRIC), jobs());
         for index in 0..MANY_SPRITES {
+            // Scattered depths, in no order.
+            let scattered = (index * 7_919 % MANY_SPRITES) as f32;
             let texture = if index % 2 == 0 { STONE } else { GRASS };
-            spawn(&mut app, Vec3::new(index as f32, 0.0, 0.0), texture);
+            spawn(
+                &mut app,
+                Vec3::new(scattered, -scattered / 2.0, 0.0),
+                texture,
+            );
         }
         let half = MANY_SPRITES / 2;
         assert_eq!(
             batches(prepare(&mut app, &jobs)),
-            [(STONE, 0..half), (GRASS, half..MANY_SPRITES)]
+            [
+                (SpriteMaterial::Plain(STONE), 0..half),
+                (SpriteMaterial::Plain(GRASS), half..MANY_SPRITES)
+            ]
         );
     }
 
     #[test]
-    fn the_order_of_equals_survives_changes_to_the_world() {
+    fn the_order_of_sprites_sharing_a_texture_survives_changes_to_the_world() {
         let (mut app, jobs) = (app(CameraAngle::TOP_DOWN), jobs());
         let entities: Vec<Entity> = (0..MANY_SPRITES)
             .map(|index| spawn(&mut app, Vec3::new(index as f32, 0.0, 0.0), STONE))
@@ -379,32 +348,6 @@ mod tests {
             .map(|(_, position)| *position)
             .collect();
         assert_eq!(after, kept);
-    }
-
-    #[test]
-    fn many_sprites_come_out_sorted_and_whole() {
-        let (mut app, jobs) = (app(CameraAngle::ISOMETRIC), jobs());
-        for index in 0..MANY_SPRITES {
-            // Scattered depths, in no order.
-            let scattered = (index * 7_919 % MANY_SPRITES) as f32;
-            let texture = if index % 3 == 0 { STONE } else { GRASS };
-            spawn(
-                &mut app,
-                Vec3::new(scattered, -scattered / 2.0, 0.0),
-                texture,
-            );
-        }
-        let forward = CameraAngle::ISOMETRIC.axes().forward;
-        let list = prepare(&mut app, &jobs);
-        assert_eq!(list.instances().len(), MANY_SPRITES as usize);
-        let depths: Vec<f32> = positions(list).iter().map(|at| at.dot(forward)).collect();
-        assert!(depths.windows(2).all(|pair| pair[0] >= pair[1]));
-        let drawn: u32 = list
-            .batches()
-            .iter()
-            .map(|batch| batch.instances.len() as u32)
-            .sum();
-        assert_eq!(drawn, MANY_SPRITES);
     }
 
     #[test]
@@ -444,9 +387,10 @@ mod tests {
                 anchor: sprite.anchor,
                 region_min: sprite.region.min,
                 region_max: sprite.region.max,
+                depth_range_m: Vec2::ZERO,
             }]
         );
-        assert_eq!(batches(list), [(GRASS, 0..1)]);
+        assert_eq!(batches(list), [(SpriteMaterial::Plain(GRASS), 0..1)]);
     }
 
     #[test]
