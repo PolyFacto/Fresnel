@@ -1,6 +1,7 @@
 # 0043 — Deferred lighting: physical light units, lights as components, a pre-exposed 32-bit light buffer
 
-- **Status**: Accepted
+- **Status**: Accepted; every point light at every pixel, 64 at most, is superseded by
+  [0044](0044-tiled-light-culling.md): each pixel reads the lights its tile lists, thousands at most
 - **Date**: 2026-12-09
 
 ## Context
@@ -46,7 +47,8 @@ must mean the same in every scene, and a scene must be adjustable as a whole.
 - **The light buffer is `Rg11b10Ufloat`, pre-exposed**: the lighting pass multiplies by the exposure before
   writing, so that values stay near those shown, where 6 and 5 bits of mantissa keep 2 to 3 % of each value. 4
   bytes per pixel; the device already requires drawing into the format (ADR 0042).
-- **Every point light at every pixel, at most 64**, in a read-only storage buffer, until tiled culling (#78):
+- **Every point light at every pixel, at most 64** (superseded by [ADR 0044](0044-tiled-light-culling.md)), in a
+  read-only storage buffer, until tiled culling (#78):
   beyond, the first ones found are kept, with a warning. The limit bounds the worst case: 64 lights reaching every
   pixel cost 0.5 ms at 3440×1440 on the reference GPU.
 - **A temporary clip** of the light buffer to what the screen shows, in the output pass, until tonemapping (#79).

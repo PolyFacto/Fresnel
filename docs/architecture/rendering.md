@@ -5,7 +5,8 @@
 > [ADR 0025 (WGSL shaders)](../decisions/0025-wgsl-shaders.md), [ADR 0026 (sprite renderer)](../decisions/0026-sprite-renderer.md),
 > [ADR 0029 (GPU pass timings)](../decisions/0029-gpu-pass-timings.md), [ADR 0031 (profiling overlay)](../decisions/0031-profiling-overlay.md),
 > [ADR 0039 (animated sprites)](../decisions/0039-animated-sprites.md), [ADR 0042 (G-buffer pass)](../decisions/0042-gbuffer-pass.md),
-> [ADR 0043 (deferred lighting)](../decisions/0043-deferred-lighting-and-light-units.md).
+> [ADR 0043 (deferred lighting)](../decisions/0043-deferred-lighting-and-light-units.md),
+> [ADR 0044 (tiled light culling)](../decisions/0044-tiled-light-culling.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -111,7 +112,9 @@ the device requires it, like block-compressed textures ([GPU choice](#gpu-choice
 ## Lighting
 
 Implemented ([issue #77](https://github.com/PolyFacto/Fresnel/issues/77),
-[ADR 0043](../decisions/0043-deferred-lighting-and-light-units.md)). The world's lights light the G-buffer,
+[ADR 0043](../decisions/0043-deferred-lighting-and-light-units.md); culling:
+[issue #78](https://github.com/PolyFacto/Fresnel/issues/78), [ADR 0044](../decisions/0044-tiled-light-culling.md)).
+The world's lights light the G-buffer,
 physically based: each sprite's base color, normals, roughness and metallic decide how it scatters and reflects
 them, its ambient occlusion how much of the surroundings it sees. Lights are in **physical units**, and the
 **exposure** sets how bright the world shows.
@@ -135,20 +138,52 @@ world.insert_resource(Exposure { ev100: 1.5 });
 | Resource | Meaning | Default |
 |---|---|---|
 | `Exposure` | `ev100`, the exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night | 0: 1.2 cd/m² shows as white |
+| `LightCulling` | `max_point_lights`: point lights in view lighting the frame, at most; `max_lights_per_tile`: lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`: off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)) | 4,096 lights, 256 per tile, enabled |
 
 - **One directional light and one ambient light** are used: those of the entity of the smallest index, with a
   warning (every 5 s) if there are several. Without a directional light, there is none (a night inside). Without
   an ambient light, `AmbientLight::default()`: white all around, as bright as shows matte base colors as they are
   at the default exposure. A world without lights therefore looks as the sprites were drawn.
-- **Point lights**: at most 64 light the frame; beyond, the first found are kept, with a warning (every 5 s). Every
-  pixel pays for each, until tiled light culling ([issue #78](https://github.com/PolyFacto/Fresnel/issues/78)).
+- **Point lights**: thousands; each pixel pays only for those whose range reaches what its tile of the screen shows
+  ([Light culling](#light-culling)). Beyond the limits of `LightCulling`, the **brightest** are kept (the most
+  lumens, then the entity of the smallest index), with a warning every 5 s. Lights out of view cost nothing and
+  never count.
 - **Emission**: an animated sprite's emission layer gives the color; `AnimatedSprite::emission_nits` its
   brightness, the luminance of the layer's white (100 cd/m² by default, a glow for torch-lit scenes; thousands to
   show in daylight). Emission lights nothing around it: give a fire a `PointLight`.
 - **Scene files** write the lights ([scenes.md](scenes.md#the-engines-components)).
 
 The presentation system `render.lights` (stage `render.prepare`, after `render.sprites`) gathers them each frame:
-point lights at their interpolated position, the directional and ambient lights in use.
+point lights at their interpolated position, sorted by luminous power (the brightest first, then by entity), the
+directional and ambient lights in use. The renderer keeps the point lights the camera may show (their sphere
+against the view's box), as many as `max_point_lights`, in that order.
+
+### Light culling
+
+Before the lighting, a compute pass (`light_culling_pass.rs`, `shaders/light_culling.wgsl`) lists for each tile of
+**32×32 pixels** the point lights reaching what it shows:
+
+1. A workgroup of 16×16 invocations per tile takes the tile's nearest and farthest depths from the G-buffer
+   (each invocation reads 4 pixels). A tile showing nothing lists nothing.
+2. The camera being orthographic, what the tile shows between these depths is a box aligned with the view: a
+   light reaches the tile when its sphere (`range_m`, plus 1 mm against rounding) touches the box. The test is
+   exact.
+3. Every light in view is tested, 256 at a time (one per invocation); those touching the tile are listed **in
+   their order**, the brightest first, up to `max_lights_per_tile`.
+
+The lighting then adds, for each pixel, its tile's lights in that order: **the picture is identical, bit for bit,
+to every light at every pixel** (`LightCulling::is_enabled` off). Beyond `max_lights_per_tile`, a tile lists its
+brightest; the culling counts the tiles that overflowed and the most lights touching a tile, which come back to the
+CPU a few frames later, without waiting (`readback.rs`, shared with the GPU timings): counters, and a warning every
+5 s.
+
+| Buffer | Content | Size |
+|---|---|---|
+| Point lights | The lights in view, the brightest first: position, range, intensity in candelas | 32 bytes a light, `max_point_lights` |
+| Tiles' lists | For each tile, row by row: how many lights touch it (more than it lists when it overflows), then the indices of those it lists | 4 bytes × (`max_lights_per_tile` + 1) a tile: 2 MB at 1080p, 8 MB at 4K for 256; made again with the window's size and when the limits change |
+
+Tiles over a silhouette (a pillar's edge before the floor far behind) have deep boxes and list the most lights:
+they are the first to overflow. Cost: [performance.md](../performance.md#tiled-light-culling-78-december-2026).
 
 ### Lighting pass
 
@@ -163,8 +198,8 @@ drawn:
 3. **Ambient light**: the hemisphere of sky and ground, scattered according to the normal, and reflected along the
    reflected direction (a sharp horizon on polished surfaces, blurred on rough ones, weighted by Karis's fit of
    the environment's reflection), so that metal never goes black; both times the ambient occlusion.
-4. The **directional light**, then **every point light**: inverse square of the distance, faded to nothing at the
-   range (`(1 − (d/r)⁴)²`), never closer than 1 cm.
+4. The **directional light**, then **the point lights its tile lists** ([Light culling](#light-culling)): inverse
+   square of the distance, faded to nothing at the range (`(1 − (d/r)⁴)²`), never closer than 1 cm.
 5. Plus the **emission**, times the **exposure** (`1 / (1.2 × 2^ev100)`), into the light buffer.
 
 Where nothing was drawn, the light buffer holds the `ClearColor`, as it is: not lit, not exposed.
@@ -183,13 +218,14 @@ drawn over it, then the profiling overlay.
 ### Debug view
 
 With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
-picture, the light alone, then each layer of the G-buffer in turn, then the picture again; the view shown is logged
+picture, the light alone, the lights per tile, then each layer of the G-buffer in turn, then the picture again; the view shown is logged
 (`debug view: Normal`). Where nothing was drawn, the layers show black.
 
 | View | Shows |
 |---|---|
 | `Picture` | The lit picture |
 | `LightAlone` | The light: the picture with white base colors and no emission |
+| `LightsPerTile` | The heat map of the light culling: the picture in grey under the color of how many lights each tile lists, from blue (one) through green and yellow to red (`max_lights_per_tile`), on a logarithmic scale (with 256: green about 6, yellow about 40); magenta where a tile is touched by more than it lists; the tiles' edges darker; nothing over tiles listing no light |
 | `Albedo` | The base color, unlit |
 | `Normal` | World-space normals: X, Y and Z as red, green and blue, 0.5 for 0 (a floor is lavender) |
 | `Depth` | Depth along the view: white 10 m before the camera's target, black 10 m behind it, a darker contour line every meter |
@@ -202,9 +238,8 @@ picture, the light alone, then each layer of the G-buffer in turn, then the pict
 
 1. **G-buffer pass**: opaque sprites (alpha test) and static meshes.
 2. **Shadows**: reconstruct world positions from depth, then compute shadows against that geometry. Exact technique to be prototyped.
-3. **Direct lighting** in deferred, PBR (GGX / Cook-Torrance), with **tiled light culling** to support hundreds of lights.
-   Implemented without culling ([Lighting](#lighting)); culling comes with
-   [issue #78](https://github.com/PolyFacto/Fresnel/issues/78).
+3. **Direct lighting** in deferred, PBR (GGX / Cook-Torrance), with **tiled light culling** to support thousands
+   of lights. Implemented ([Lighting](#lighting), [Light culling](#light-culling)).
 4. **Global illumination** with **radiance cascades** (dedicated milestone, after direct lighting).
 5. **Reflections**:
    - **environment probes** per area, for metallic surfaces;
@@ -225,6 +260,7 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 |---|---|---|
 | `ClearColor` | The `Color` shown where nothing was drawn, as it is: not lit, not exposed | Black (also without the resource) |
 | `Exposure` | How bright the world shows ([Lighting](#lighting)) | EV100 0 |
+| `LightCulling` | How many point lights the frame and each tile of the screen take ([Lighting](#lighting)) | 4,096, 256 per tile |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
 | `Assets<Texture>` | The images sprites are cut from, loaded from PNG or `.ftex` files or made in code ([Sprites](#sprites)) | Empty, added by the renderer's systems |
 | `Assets<PackedSprite>` | The packed sprites animated sprites play ([Animated sprites](#animated-sprites)) | Empty, added by the renderer's systems |
@@ -278,8 +314,8 @@ view-projection matrix and its inverse, the screen's right and up directions in 
 with the depth buffer's units per meter) to a uniform buffer (group 0, binding 0 of every pass that draws the world
 or reads it back), copies the textures that became ready, binds the pages of packed sprites whose layers are all
 there, copies the frame's sprites, lights and debug lines to the GPU, records the G-buffer's pass
-(`render.gbuffer`: clears it, draws the sprites), the lighting's (`render.lighting`: the light buffer from the
-G-buffer), the output's (`render.output`: the image from the light buffer, then the lines over it), then, in
+(`render.gbuffer`: clears it, draws the sprites), the light culling's (`render.light_culling`: each tile's lights
+from the depth), the lighting's (`render.lighting`: the light buffer from the G-buffer), the output's (`render.output`: the image from the light buffer, then the lines over it), then, in
 profiled builds while it shows, the profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
 submits, presents. The G-buffer and the light buffer are made again when the window's size changes. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
 that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
@@ -296,9 +332,12 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.skipped_frames` | Counter | Frames skipped for want of an image |
 | `render.sprites` | Counter | Sprites drawn in the frame |
 | `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the lighting, one for the output, one for the debug lines, one for the profiling overlay |
-| `render.lights` | Counter | Point lights lighting the frame |
+| `render.lights` | Counter | Point lights lighting the frame: those in view, `max_point_lights` at most |
+| `render.light_tiles_full` | Counter | Tiles touched by more lights than they list, in the latest frame the GPU finished |
+| `render.lights_per_tile_max` | Counter | The most lights touching a tile, in the latest frame the GPU finished |
 | `render.debug_lines` | Counter | Debug line segments drawn in the frame |
 | `render.gbuffer` | GPU zone | Time the GPU spent filling the G-buffer with the sprites, measured a few frames late |
+| `render.light_culling` | GPU zone | Time the GPU spent listing each tile's lights (a compute pass) |
 | `render.lighting` | GPU zone | Time the GPU spent lighting the G-buffer into the light buffer |
 | `render.output` | GPU zone | Time the GPU spent making the image from the light buffer and drawing the debug lines |
 | `render.overlay` | Zone, GPU zone | The profiling overlay, while it shows: recording a frame's profile and laying the overlay out (CPU), drawing it (GPU) |
@@ -490,13 +529,15 @@ they use, joined at compile time (`with_view!`).
 
 | Shader | Draws |
 |---|---|
-| `view.wgsl` | Nothing: the camera's uniform (`View`), shared |
+| `view.wgsl` | Nothing: the camera's uniform (`View`), and where a pixel of given depth stands in the world, shared |
 | `octahedral.wgsl` | Nothing: the octahedral mapping of normals, shared by the sprites and the passes reading the G-buffer |
 | `screen_triangle.wgsl` | The triangle covering the screen: the vertex shader of the lighting and the output (`screen_pass.rs`) |
 | `gbuffer.wgsl` | Nothing: the G-buffer's textures (group 1) and how a pixel's surface is read from them, shared by the lighting and the output |
 | `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, into the G-buffer (`fragment_plain`, `fragment_packed`); the profiling overlay's quads, alpha blended (`fragment_blended`) |
+| `light_tiles.wgsl` | Nothing: the point lights, the lighting's settings and the tiles' lists, shared by the culling, the lighting and the output |
+| `light_culling.wgsl` | Nothing: a compute shader listing each tile's lights ([Light culling](#light-culling)) |
 | `lighting.wgsl` | The light buffer: each pixel of the G-buffer lit ([Lighting pass](#lighting-pass)) |
-| `output.wgsl` | The frame's image: the light buffer clipped, or a layer of the G-buffer for the debug view |
+| `output.wgsl` | The frame's image: the light buffer clipped, or for the debug view the lights per tile or a layer of the G-buffer |
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
 
 ### Verification
@@ -519,8 +560,11 @@ within what every GPU draws into at once, 20 bytes per pixel), a page ready once
 with any, the debug views' cycle, lighting (lumens spread over the sphere into candelas, the directional light's
 direction from its heading and elevation, the default ambient light showing base colors as they are at the default
 exposure, each exposure step halving the brightness, point lights interpolated between ticks, left out without a
-position or beyond 64, one directional and one ambient light used whatever their number, lights in lux on the GPU,
-the light buffer's 4 bytes per pixel, the lighting shader's and its buffers' layouts), the lights and the emission's
+position, sorted brightest first then by entity, ten thousand listed, one directional and one ambient light used
+whatever their number, lights in lux on the GPU, the light buffer's 4 bytes per pixel, the lighting shader's and
+its buffers' layouts), light culling (spheres reaching into the view kept, the tiles covering the screen, a
+workgroup per tile within WebGPU's limits, the default lists fitting a storage binding up to 8K and oversized ones
+shortened, the culling shader valid), the lights and the emission's
 brightness in scene files, the depth buffer's units per meter along the view under every angle, textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
 transparency, images too large, invalid and truncated files), the growing buffer's limits, and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
@@ -574,10 +618,20 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   only the ambient light falls; by day, the fires' light must vanish. The floor must show no seam between its
   tiles, every prop must stand on it whole, and the model must be cut by the pillar it crosses pixel by pixel;
   rendering and packing a prop again while the demo runs must change it on screen. F4 must show the light alone,
-  then each layer of the G-buffer in turn ([Debug view](#debug-view)): smooth normals (the pillars' flutes, the
+  the lights per tile (blue tiles around the braziers' and the cursor's lights), then each layer of the G-buffer in
+  turn ([Debug view](#debug-view)): smooth normals (the pillars' flutes, the
   ball), the depth growing darker away from the camera with straight contour lines across the floor, the ball
   polished and metallic, the hoops of the barrels metallic, ambient occlusion in the flutes and under the props,
   the braziers' flames alone glowing.
+- `cargo run -p fresnel_platform --example light_stress --release --features profiling,dev [-- <content directory>]
+  [--sparks=N] [--size=WxH] [--measure]`: the test scene's hall at night ([Light culling](#light-culling)), filled
+  with colored sparks of 1 m range flying and bouncing between its walls (1,024 at first). Keys 1 to 5 set 256,
+  1,024, 4,096, 16,384 or 65,536 sparks; U turns the culling off and on; V switches VSync; M runs the measurement
+  series (each step 60 frames of warm-up then 300 measured, logged as a Markdown table, as in
+  [performance.md](../performance.md#tiled-light-culling-78-december-2026)); `--measure` runs it at start. Same
+  content as `test_scene`. The floor must show pools of colored light moving with the sparks; turning the culling
+  off must change nothing on screen but the frame time; F3's overlay counts the lights and the overflowing tiles;
+  F4 shows the heat map, red along the silhouettes, with magenta tiles and a warning from about 4,096 sparks.
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
   one-meter cube under each preset angle in turn (8 s each), with a yellow cross on the point under the cursor,
   which is also logged. The cross must stay exactly under the cursor at every angle and window size.
@@ -595,8 +649,9 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   which would need the view snapped to whole pixels and the final image shifted by the remaining fraction
   ([ADR 0030](../decisions/0030-smooth-camera-motion.md)).
 - Debug lines are not hidden by what stands in front of them, and have no thickness.
-- Lighting: no shadows yet (M5): every light passes through walls and roofs. Every point light is evaluated at
-  every pixel, 64 at most, until tiled culling (#78). The light buffer is clipped to white until tonemapping (#79).
+- Lighting: no shadows yet (M5): every light passes through walls and roofs. Tiles over silhouettes list every
+  light between the prop and what lies behind it: splitting their depth (2.5D culling) would help if games show
+  it matters. The light buffer is clipped to white until tonemapping (#79).
   Emission lights nothing around it. No spot or area lights: to add when a game needs them.
 - Animated sprites: animations always loop, without events or blending; names are `&'static str`, known when the
   game is built; a camera turning around the scene would need the yaw the sprites were rendered at. Re-exporting a

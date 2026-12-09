@@ -1,5 +1,5 @@
-//! The frame's lights, ready for the GPU: point lights at their interpolated position, the directional light and
-//! the ambient light the renderer uses.
+//! The frame's lights, ready for the GPU: point lights at their interpolated position, the brightest first, the
+//! directional light and the ambient light the renderer uses.
 
 use std::time::Duration;
 
@@ -11,11 +11,6 @@ use fresnel_core::math::Vec3;
 use fresnel_ecs::{Component, Entity, Query, Res, ResMut, Resource};
 
 use crate::light::{AmbientLight, DirectionalLight, PointLight};
-
-/// Point lights the lighting pass evaluates at each pixel, at most: every pixel pays for each, until tiled
-/// light culling ([issue #78](https://github.com/PolyFacto/Fresnel/issues/78)). Measured in
-/// `docs/performance.md#deferred-lighting-77-december-2026`.
-pub(crate) const MAX_POINT_LIGHTS: usize = 64;
 
 /// Interval between two warnings about the frame's lights, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
@@ -38,17 +33,43 @@ pub(crate) struct GpuPointLight {
 /// GPU. Its buffer is kept from frame to frame.
 #[derive(Debug, Default)]
 pub(crate) struct LightList {
-    point_lights: Vec<GpuPointLight>,
+    /// Every point light of the world, the brightest first ([`PointLightEntry::order`]).
+    point_lights: Vec<PointLightEntry>,
     sun: Option<DirectionalLight>,
     ambient: AmbientLight,
+}
+
+/// A point light of the list, and where it ranks.
+#[derive(Clone, Copy, Debug)]
+struct PointLightEntry {
+    /// Sorts the brightest first (the most lumens), then by entity index: the order never changes between frames
+    /// while the lights stay as they are, so that the lights left out beyond the limits stay the same.
+    order: u64,
+    light: GpuPointLight,
+}
+
+impl PointLightEntry {
+    fn new(entity: Entity, light: &PointLight, position: Vec3) -> Self {
+        // The bits of a positive float grow with it: flipped, the brightest comes first.
+        let brightness = light.intensity_lm.max(0.0).to_bits();
+        Self {
+            order: (u64::from(!brightness) << u32::BITS) | u64::from(entity.index()),
+            light: GpuPointLight {
+                position,
+                range_m: light.range_m,
+                intensity_cd: light.intensity_cd(),
+                padding: 0.0,
+            },
+        }
+    }
 }
 
 impl Resource for LightList {}
 
 impl LightList {
-    /// The frame's point lights, [`MAX_POINT_LIGHTS`] at most.
-    pub(crate) fn point_lights(&self) -> &[GpuPointLight] {
-        &self.point_lights
+    /// The frame's point lights, the brightest first.
+    pub(crate) fn point_lights(&self) -> impl ExactSizeIterator<Item = &GpuPointLight> {
+        self.point_lights.iter().map(|entry| &entry.light)
     }
 
     /// The directional light, if the world has one.
@@ -62,37 +83,20 @@ impl LightList {
     }
 
     /// Sets the list to the lights of the world, point lights at `interpolation` of the way from the previous
-    /// tick to the current one. Beyond [`MAX_POINT_LIGHTS`], the first ones found are kept, with a warning.
+    /// tick to the current one, the brightest first.
     fn prepare(
         &mut self,
-        points: &Query<'_, (&PointLight, &Position)>,
+        points: &Query<'_, (Entity, &PointLight, &Position)>,
         suns: &Query<'_, (Entity, &DirectionalLight)>,
         ambients: &Query<'_, (Entity, &AmbientLight)>,
         interpolation: f32,
     ) {
         self.point_lights.clear();
-        self.point_lights.extend(
-            points
-                .iter()
-                .take(MAX_POINT_LIGHTS)
-                .map(|(light, position)| GpuPointLight {
-                    position: position.interpolated(interpolation),
-                    range_m: light.range_m,
-                    intensity_cd: light.intensity_cd(),
-                    padding: 0.0,
-                }),
-        );
-        if self.point_lights.len() == MAX_POINT_LIGHTS {
-            let count = points.iter().count();
-            if count > MAX_POINT_LIGHTS {
-                log_every!(
-                    REPORT_INTERVAL,
-                    Level::Warn,
-                    "{count} point lights, only {MAX_POINT_LIGHTS} lighting the frame: the most the lighting \
-                     pass takes until tiled light culling"
-                );
-            }
-        }
+        self.point_lights
+            .extend(points.iter().map(|(entity, light, position)| {
+                PointLightEntry::new(entity, light, position.interpolated(interpolation))
+            }));
+        self.point_lights.sort_unstable_by_key(|entry| entry.order);
         self.sun = the_one(suns, "directional lights");
         self.ambient = the_one(ambients, "ambient lights").unwrap_or_default();
     }
@@ -122,7 +126,7 @@ fn the_one<T: Component + Copy>(lights: &Query<'_, (Entity, &T)>, kind: &str) ->
 /// The presentation system `render.lights`: fills the [`LightList`] with the world's lights as the frame shows
 /// them.
 pub(crate) fn prepare_lights(
-    points: Query<(&PointLight, &Position)>,
+    points: Query<(Entity, &PointLight, &Position)>,
     suns: Query<(Entity, &DirectionalLight)>,
     ambients: Query<(Entity, &AmbientLight)>,
     time: Res<FrameTime>,
@@ -162,7 +166,7 @@ mod tests {
             .get_mut::<Position>(light)
             .expect("alive")
             .current = Vec3::new(2.0, 0.0, 4.0);
-        let lights = prepare(&mut app).point_lights();
+        let lights: Vec<_> = prepare(&mut app).point_lights().copied().collect();
         assert_eq!(lights.len(), 1);
         assert_eq!(lights[0].position, Vec3::new(1.0, 0.0, 2.0));
         assert!((lights[0].range_m - 5.0).abs() < f32::EPSILON);
@@ -170,21 +174,42 @@ mod tests {
     }
 
     #[test]
-    fn point_lights_beyond_the_most_are_left_out() {
+    fn point_lights_come_brightest_first_then_by_entity() {
         let mut app = app(CameraAngle::DIMETRIC);
-        for index in 0..MAX_POINT_LIGHTS + 10 {
+        let candle = PointLight::new(Color::WHITE, 12.0, 1.0);
+        let bulb = PointLight::new(Color::WHITE, 1_500.0, 1.0);
+        let world = app.world_mut();
+        for (x, light) in [
+            (0.0, candle),
+            (1.0, torch(1.0)),
+            (2.0, bulb),
+            (3.0, torch(1.0)),
+        ] {
+            world.spawn((Position::new(Vec3::X * x), light));
+        }
+        let order: Vec<f32> = prepare(&mut app)
+            .point_lights()
+            .map(|light| light.position.x)
+            .collect();
+        assert_eq!(order, [2.0, 1.0, 3.0, 0.0]);
+    }
+
+    #[test]
+    fn thousands_of_point_lights_are_listed() {
+        let mut app = app(CameraAngle::DIMETRIC);
+        let count = 10_000;
+        for index in 0..count {
             app.world_mut()
                 .spawn((Position::new(Vec3::X * index as f32), torch(1.0)));
         }
-        app.world_mut().spawn((torch(1.0),));
-        assert_eq!(prepare(&mut app).point_lights().len(), MAX_POINT_LIGHTS);
+        assert_eq!(prepare(&mut app).point_lights().len(), count);
     }
 
     #[test]
     fn point_lights_without_a_position_give_no_light() {
         let mut app = app(CameraAngle::DIMETRIC);
         app.world_mut().spawn((torch(1.0),));
-        assert!(prepare(&mut app).point_lights().is_empty());
+        assert_eq!(prepare(&mut app).point_lights().len(), 0);
     }
 
     #[test]

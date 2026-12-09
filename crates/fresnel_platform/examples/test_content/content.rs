@@ -14,12 +14,13 @@ pub const PROJECT_FILE: &str = concat!(
     "/examples/test_content/project.ron"
 );
 
-/// The content: the directory the command line gives, or `default_directory`, where the demo's sprites are
-/// packed. `demo` names the demo's source, which explains how to render and pack them, for the error logged when
-/// the directory is missing.
+/// The content: the directory the command line gives (its first argument not starting with `--`, a flag), or
+/// `default_directory`, where the demo's sprites are packed. `demo` names the demo's source, which explains how to
+/// render and pack them, for the error logged when the directory is missing.
 pub fn mount(default_directory: &str, demo: &str) -> Result<VirtualFileSystem, Box<dyn Error>> {
     let directory = std::env::args()
-        .nth(1)
+        .skip(1)
+        .find(|arg| !arg.starts_with("--"))
         .map_or_else(|| PathBuf::from(default_directory), PathBuf::from);
     let mut content = VirtualFileSystem::new();
     if let Err(problem) = content.mount_directory("demo", &directory) {

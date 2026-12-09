@@ -1,42 +1,16 @@
 // Deferred lighting (`lighting_pass.rs`, ADR 0043): each pixel of the G-buffer lit by the ambient light, the
-// directional light and every point light, physically based (metallic and roughness: GGX, Smith, Schlick's
-// Fresnel, Lambert), plus its emission, into the light buffer, multiplied by the exposure. Follows `view.wgsl`,
-// `octahedral.wgsl`, `screen_triangle.wgsl` and `gbuffer.wgsl`.
+// directional light and the point lights its tile lists (ADR 0044), physically based (metallic and roughness: GGX,
+// Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer, multiplied by the exposure.
+// Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`, `gbuffer.wgsl` and `light_tiles.wgsl`.
 //
 // Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
-
-// A point light (`GpuPointLight` in `light_list.rs`).
-struct PointLight {
-    // Meters.
-    position: vec3<f32>,
-    // Meters beyond which it lights nothing.
-    range_m: f32,
-    // Luminous intensity, candelas, per color component.
-    intensity_cd: vec3<f32>,
-}
-
-// The frame's lighting (`GpuLighting` in `lighting_pass.rs`).
-struct Lighting {
-    // Towards the directional light, a unit direction of the world; `w` unused.
-    sun_direction: vec4<f32>,
-    // Illuminance of a surface facing the directional light, lux, per color component: zero without one.
-    sun_illuminance: vec4<f32>,
-    // Illuminance of a surface facing up from the sky, and of one facing down from the ground, lux.
-    sky_illuminance: vec4<f32>,
-    ground_illuminance: vec4<f32>,
-    // What shows where nothing was drawn, linear, as shown: not lit, not exposed.
-    clear_color: vec4<f32>,
-    // Multiplies luminance into the value shown (`Exposure::scale`).
-    exposure: f32,
-    point_light_count: u32,
-    // Not 0: base colors are taken as white and emission left out, to show the light alone.
-    shows_light_alone: u32,
-}
 
 @group(2) @binding(0)
 var<uniform> lighting: Lighting;
 @group(2) @binding(1)
 var<storage, read> point_lights: array<PointLight>;
+@group(2) @binding(2)
+var<storage, read> tile_lights: array<u32>;
 
 const PI: f32 = 3.14159265358979;
 
@@ -167,14 +141,6 @@ fn ambient_light(surface: Shading, occlusion: f32) -> vec3<f32> {
     return (diffuse + specular) * occlusion;
 }
 
-// Where the pixel at `position` (its center, in pixels) of depth `depth` stands in the world.
-fn world_position(position: vec2<f32>, depth: f32) -> vec3<f32> {
-    let size = vec2<f32>(textureDimensions(depth_target));
-    let clip = vec2<f32>(position.x / size.x * 2.0 - 1.0, 1.0 - position.y / size.y * 2.0);
-    let world = view.inverse_view_projection * vec4<f32>(clip, depth, 1.0);
-    return world.xyz / world.w;
-}
-
 @fragment
 fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(position.xy);
@@ -188,11 +154,20 @@ fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
         surface.emission = vec3<f32>(0.0);
     }
     let shaded = shading(surface);
-    let at = world_position(position.xy, depth);
+    let at = world_position(position.xy, vec2<f32>(textureDimensions(depth_target)), depth);
     var luminance = surface.emission + ambient_light(shaded, surface.ambient_occlusion);
     luminance += direct_light(shaded, lighting.sun_direction.xyz, lighting.sun_illuminance.rgb);
-    for (var index = 0u; index < lighting.point_light_count; index += 1u) {
-        luminance += point_light(shaded, at, point_lights[index]);
+    if lighting.culls_lights != 0u {
+        // The lights the tile lists, in the order of `point_lights`: the sum is the same as over every light.
+        let list = tile_list(vec2<u32>(pixel));
+        let count = min(tile_light_count(list), lighting.max_lights_per_tile);
+        for (var rank = 0u; rank < count; rank += 1u) {
+            luminance += point_light(shaded, at, point_lights[tile_light(list, rank)]);
+        }
+    } else {
+        for (var index = 0u; index < lighting.point_light_count; index += 1u) {
+            luminance += point_light(shaded, at, point_lights[index]);
+        }
     }
     return vec4<f32>(luminance * lighting.exposure, 1.0);
 }

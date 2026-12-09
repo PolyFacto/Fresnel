@@ -51,3 +51,8 @@ required-features = ["profiling"]
 [[example]]
 name = "sprite_stress"
 required-features = ["profiling"]
+
+# Measures from the frames' profiles, which only the profiled build collects.
+[[example]]
+name = "light_stress"
+required-features = ["profiling"]

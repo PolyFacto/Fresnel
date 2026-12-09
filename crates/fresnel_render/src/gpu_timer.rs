@@ -1,22 +1,22 @@
-//! GPU timings of the render passes, with the `profiling` feature (ADR 0029).
+//! GPU timings of the render and compute passes, with the `profiling` feature (ADR 0029).
 //!
-//! The GPU writes a timestamp when each pass starts and ends. At the end of the frame they are copied into a
-//! readback buffer, which the GPU maps once it has finished the frame; a later frame reads it, and reports the
-//! passes to the profiler. Nothing ever waits for the GPU: the timings arrive a few frames late, and a frame
-//! that finds every readback buffer still on its way is not timed.
+//! The GPU writes a timestamp when each pass starts and ends. At the end of the frame they are sent back through
+//! a [`Readback`] ring; a later frame reads them, and reports the passes to the profiler. Nothing ever waits for
+//! the GPU: the timings arrive a few frames late, and a frame that finds every readback buffer still on its way
+//! is not timed.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use fresnel_core::log::Level;
 use fresnel_core::profile::{GpuZone, record_gpu_zones};
-use fresnel_core::{debug, info, log_every, profile_set};
+use fresnel_core::{info, log_every, profile_set};
 use wgpu::{
-    Adapter, Buffer, BufferAddress, BufferDescriptor, BufferUsages, CommandEncoder, Device,
-    Features, MapMode, PollType, QUERY_SIZE, QuerySet, QuerySetDescriptor, QueryType, Queue,
-    RenderPassTimestampWrites,
+    Adapter, Buffer, BufferAddress, BufferDescriptor, BufferUsages, CommandEncoder,
+    ComputePassTimestampWrites, Device, Features, QUERY_SIZE, QuerySet, QuerySetDescriptor,
+    QueryType, Queue, RenderPassTimestampWrites,
 };
+
+use crate::readback::{READBACK_SLOTS, Readback};
 
 /// The counter of the GPU time of the latest measured frame, in nanoseconds.
 pub(crate) const GPU_FRAME_COUNTER: &str = "render.gpu_frame_ns";
@@ -32,27 +32,15 @@ const MAX_TIMESTAMPS: u32 = (MAX_TIMED_PASSES * TIMESTAMPS_PER_PASS) as u32;
 /// Bytes of a frame's timestamps, at most.
 const MAX_TIMESTAMPS_SIZE: BufferAddress =
     MAX_TIMESTAMPS as BufferAddress * QUERY_SIZE as BufferAddress;
-/// Frames whose timings can be on their way back at once. The GPU runs up to two frames behind the CPU (frames
-/// in flight), and a buffer is mapped at the first poll after the GPU finishes its frame: four leave a margin.
-const READBACK_SLOTS: usize = 4;
 /// Interval between two warnings that a frame has more passes than can be timed, which may repeat every frame.
 const TOO_MANY_PASSES_REPORT_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Where a readback buffer stands, in [`ReadbackSlot::state`].
-const FREE: u8 = 0;
-/// Its frame was submitted; the GPU maps the buffer once the frame is done.
-const IN_FLIGHT: u8 = 1;
-/// Mapped: its timestamps can be read.
-const READY: u8 = 2;
-/// The mapping failed (GPU lost): its timestamps are lost.
-const FAILED: u8 = 3;
 
 /// The optional GPU features GPU timings need, among those `adapter` offers.
 pub(crate) fn required_features(adapter: &Adapter) -> Features {
     adapter.features() & Features::TIMESTAMP_QUERY
 }
 
-/// Times the render passes on the GPU and reports them to the profiler.
+/// Times the render and compute passes on the GPU and reports them to the profiler.
 pub(crate) struct GpuTimer {
     /// `None` when the GPU writes no timestamps.
     timestamps: Option<Timestamps>,
@@ -73,19 +61,38 @@ impl GpuTimer {
         }
     }
 
-    /// Reads the timings the GPU has returned since the previous frame, without waiting, and reports the latest
-    /// measured frame to the profiler (again if no newer one has arrived): its passes as GPU zones, and the
-    /// time from the start of its first pass to the end of its last as the `render.gpu_frame_ns` counter.
-    pub(crate) fn read_back(&mut self, device: &Device) {
+    /// Reads the timings the GPU has returned since the previous frame, without waiting (the device must have
+    /// been polled), and reports the latest measured frame to the profiler (again if no newer one has arrived):
+    /// its passes as GPU zones, and the time from the start of its first pass to the end of its last as the
+    /// `render.gpu_frame_ns` counter.
+    pub(crate) fn read_back(&mut self) {
         if let Some(timestamps) = &mut self.timestamps {
-            timestamps.read_back(device);
+            timestamps.read_back();
         }
     }
 
-    /// The timestamps to write around the next pass of the frame, named `name`; `None` if the frame is not
+    /// The timestamps to write around the next render pass of the frame, named `name`; `None` if the frame is not
     /// timed (no timestamps, every readback buffer on its way, or more than [`MAX_TIMED_PASSES`] passes).
     pub(crate) fn pass(&mut self, name: &'static str) -> Option<RenderPassTimestampWrites<'_>> {
-        self.timestamps.as_mut()?.pass(name)
+        let (query_set, start) = self.timestamps.as_mut()?.next_pass(name)?;
+        Some(RenderPassTimestampWrites {
+            query_set,
+            beginning_of_pass_write_index: Some(start),
+            end_of_pass_write_index: Some(start + 1),
+        })
+    }
+
+    /// What [`pass`](Self::pass) gives for a compute pass.
+    pub(crate) fn compute_pass(
+        &mut self,
+        name: &'static str,
+    ) -> Option<ComputePassTimestampWrites<'_>> {
+        let (query_set, start) = self.timestamps.as_mut()?.next_pass(name)?;
+        Some(ComputePassTimestampWrites {
+            query_set,
+            beginning_of_pass_write_index: Some(start),
+            end_of_pass_write_index: Some(start + 1),
+        })
     }
 
     /// Records into `encoder`, after the frame's last pass, the copy of its timestamps to the GPU's readback
@@ -102,9 +109,9 @@ struct Timestamps {
     queries: QuerySet,
     /// Where the timestamps are written for the GPU's copy to a readback buffer.
     resolved: Buffer,
-    /// Ring of readback buffers, used in turn: the one of the frame being recorded is `slots[next]`.
-    slots: [ReadbackSlot; READBACK_SLOTS],
-    next: usize,
+    readback: Readback,
+    /// Names of the timed passes of each readback slot's frame, in the order they run.
+    passes: [Vec<&'static str>; READBACK_SLOTS],
     /// Nanoseconds per timestamp tick.
     nanos_per_tick: f64,
     /// The passes of the latest measured frame, and its time from the first start to the last end.
@@ -120,32 +127,39 @@ impl Timestamps {
                 ty: QueryType::Timestamp,
                 count: MAX_TIMESTAMPS,
             }),
-            resolved: create_buffer(device, BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC),
-            slots: std::array::from_fn(|_| ReadbackSlot::new(device)),
-            next: 0,
+            resolved: device.create_buffer(&BufferDescriptor {
+                label: Some("render.gpu_timer"),
+                size: MAX_TIMESTAMPS_SIZE,
+                usage: BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
+            readback: Readback::new(device, "render.gpu_timer", MAX_TIMESTAMPS_SIZE),
+            passes: std::array::from_fn(|_| Vec::with_capacity(MAX_TIMED_PASSES)),
             nanos_per_tick,
             latest: Vec::with_capacity(MAX_TIMED_PASSES),
             latest_frame_nanos: 0,
         }
     }
 
-    fn read_back(&mut self, device: &Device) {
-        // Fires the callbacks of the mappings the GPU has completed.
-        if let Err(error) = device.poll(PollType::Poll) {
-            debug!("GPU timings: polling the device failed: {error}");
-        }
+    fn read_back(&mut self) {
         // From the oldest frame to the newest, so that the newest measured is the one kept.
-        for offset in 0..READBACK_SLOTS {
-            let slot = &mut self.slots[(self.next + offset) % READBACK_SLOTS];
-            match slot.state.load(Ordering::Acquire) {
-                READY => {
-                    if let Some(frame_nanos) = slot.read(self.nanos_per_tick, &mut self.latest) {
-                        self.latest_frame_nanos = frame_nanos;
-                    }
-                }
-                FAILED => slot.free(),
-                _ => {}
+        let (passes, latest, nanos_per_tick) =
+            (&mut self.passes, &mut self.latest, self.nanos_per_tick);
+        let mut frame_nanos = None;
+        self.readback.receive(|slot, bytes| {
+            if let Some(bytes) = bytes {
+                let size = passes[slot].len() * TIMESTAMPS_PER_PASS * TIMESTAMP_SIZE;
+                frame_nanos = Some(passes_from_timestamps(
+                    &passes[slot],
+                    &bytes[..size],
+                    nanos_per_tick,
+                    latest,
+                ));
             }
+            passes[slot].clear();
+        });
+        if let Some(frame_nanos) = frame_nanos {
+            self.latest_frame_nanos = frame_nanos;
         }
         if !self.latest.is_empty() {
             record_gpu_zones(&self.latest);
@@ -153,100 +167,35 @@ impl Timestamps {
         }
     }
 
-    fn pass(&mut self, name: &'static str) -> Option<RenderPassTimestampWrites<'_>> {
-        let slot = &mut self.slots[self.next];
-        if slot.state.load(Ordering::Acquire) != FREE {
-            return None;
-        }
-        if slot.passes.len() == MAX_TIMED_PASSES {
+    /// The query set and the index of the first of the two timestamps of the next pass, named `name`.
+    fn next_pass(&mut self, name: &'static str) -> Option<(&QuerySet, u32)> {
+        let passes = &mut self.passes[self.readback.free_slot()?];
+        if passes.len() == MAX_TIMED_PASSES {
             log_every!(
                 TOO_MANY_PASSES_REPORT_INTERVAL,
                 Level::Warn,
-                "the frame has more than {MAX_TIMED_PASSES} render passes: {name} and the next ones are not timed"
+                "the frame has more than {MAX_TIMED_PASSES} passes: {name} and the next ones are not timed"
             );
             return None;
         }
-        let start = (slot.passes.len() * TIMESTAMPS_PER_PASS) as u32;
-        slot.passes.push(name);
-        Some(RenderPassTimestampWrites {
-            query_set: &self.queries,
-            beginning_of_pass_write_index: Some(start),
-            end_of_pass_write_index: Some(start + 1),
-        })
+        let start = (passes.len() * TIMESTAMPS_PER_PASS) as u32;
+        passes.push(name);
+        Some((&self.queries, start))
     }
 
     fn resolve(&mut self, encoder: &mut CommandEncoder) {
-        let slot = &self.slots[self.next];
-        if slot.passes.is_empty() || slot.state.load(Ordering::Acquire) != FREE {
+        let Some(slot) = self.readback.free_slot() else {
+            return;
+        };
+        let passes = self.passes[slot].len();
+        if passes == 0 {
             return;
         }
-        let timestamps = (slot.passes.len() * TIMESTAMPS_PER_PASS) as u32;
+        let timestamps = (passes * TIMESTAMPS_PER_PASS) as u32;
         let size = BufferAddress::from(timestamps) * BufferAddress::from(QUERY_SIZE);
         encoder.resolve_query_set(&self.queries, 0..timestamps, &self.resolved, 0);
-        encoder.copy_buffer_to_buffer(&self.resolved, 0, &slot.buffer, 0, size);
-        slot.state.store(IN_FLIGHT, Ordering::Release);
-        let state = Arc::clone(&slot.state);
-        encoder.map_buffer_on_submit(&slot.buffer, MapMode::Read, ..size, move |result| {
-            let new_state = if result.is_ok() { READY } else { FAILED };
-            state.store(new_state, Ordering::Release);
-        });
-        self.next = (self.next + 1) % READBACK_SLOTS;
+        self.readback.send(encoder, &self.resolved, size);
     }
-}
-
-/// A buffer the timestamps of a frame come back through, and the passes they time.
-struct ReadbackSlot {
-    buffer: Buffer,
-    /// Names of the frame's timed passes, in the order they run.
-    passes: Vec<&'static str>,
-    /// [`FREE`], [`IN_FLIGHT`], [`READY`] or [`FAILED`]; set to the last two by the GPU's mapping callback.
-    state: Arc<AtomicU8>,
-}
-
-impl ReadbackSlot {
-    fn new(device: &Device) -> Self {
-        Self {
-            buffer: create_buffer(device, BufferUsages::MAP_READ | BufferUsages::COPY_DST),
-            passes: Vec::with_capacity(MAX_TIMED_PASSES),
-            state: Arc::new(AtomicU8::new(FREE)),
-        }
-    }
-
-    /// Reads the mapped timestamps into `zones`, then frees the slot; returns the frame's time from the start of
-    /// its first pass to the end of its last, or `None` (and `zones` untouched) if the buffer cannot be read.
-    fn read(&mut self, nanos_per_tick: f64, zones: &mut Vec<GpuZone>) -> Option<u64> {
-        let size = (self.passes.len() * TIMESTAMPS_PER_PASS * TIMESTAMP_SIZE) as BufferAddress;
-        let frame_nanos = match self.buffer.get_mapped_range(..size) {
-            Ok(bytes) => Some(passes_from_timestamps(
-                &self.passes,
-                &bytes,
-                nanos_per_tick,
-                zones,
-            )),
-            Err(error) => {
-                debug!("GPU timings: cannot read the timestamps: {error}");
-                None
-            }
-        };
-        self.buffer.unmap();
-        self.free();
-        frame_nanos
-    }
-
-    fn free(&mut self) {
-        self.passes.clear();
-        self.state.store(FREE, Ordering::Release);
-    }
-}
-
-/// A buffer of `usage` holding a frame's timestamps.
-fn create_buffer(device: &Device, usage: BufferUsages) -> Buffer {
-    device.create_buffer(&BufferDescriptor {
-        label: Some("render.gpu_timer"),
-        size: MAX_TIMESTAMPS_SIZE,
-        usage,
-        mapped_at_creation: false,
-    })
 }
 
 /// Replaces `zones` with the `passes` timed by `timestamps` (the start then the end of each pass, in ticks of
