@@ -43,13 +43,7 @@ pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
     )?;
 
     let sprite = RenderedSprite::load(&request.output)?;
-    let missing = sprite.missing_frames(&request.output);
-    if let Some(first) = missing.first() {
-        return Err(Error::MissingFrames {
-            count: missing.len(),
-            first: request.output.join(first),
-        });
-    }
+    sprite.check_frames(&request.output)?;
     fresnel_core::info!("rendered sprite: {sprite}");
     Ok(())
 }

@@ -1,0 +1,370 @@
+//! The `pack` command: a rendered sprite's frames packed into atlas pages, one image per layer and page, and a
+//! description of where each frame lies (docs/asset-pipeline.md, ADR 0038).
+//!
+//! Each frame is trimmed to the pixels its model covers, read from the albedo's alpha; every layer of the frame
+//! is cut the same way and placed at the same spot of its page. Layers are packed one after the other, so that a
+//! sprite of thousands of frames never holds more than one layer's pages in memory.
+
+mod description;
+mod layout;
+mod output;
+
+use std::fs;
+use std::path::Path;
+use std::time::Instant;
+
+use fresnel_assets::SpriteLayer;
+
+use crate::cli::PackRequest;
+use crate::error::Error;
+use crate::image::{Image, LayerFormat, Rect};
+use crate::sprite::{DESCRIPTION_FILE, FrameId, RenderedSprite};
+use layout::Layout;
+use output::Output;
+
+/// Largest side of an atlas page, in pixels: every target GPU reads textures this large (ADR 0011), and one page
+/// of one layer stays within 128 MiB before compression, 16 MiB after.
+const MAX_PAGE_PX: u32 = 4096;
+
+/// A frame of the rendered sprite, and the pixels its model covers: `None` if it covers none.
+#[derive(Clone, Copy, Debug)]
+struct Frame<'a> {
+    id: FrameId<'a>,
+    bounds: Option<Rect>,
+}
+
+/// Packs the sprite rendered into `request.input` into `request.output`.
+///
+/// # Errors
+///
+/// Any [`Error`] about the rendered sprite (its description, a missing or invalid frame, a frame larger than a
+/// page), or about the output directory.
+pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
+    let started = Instant::now();
+    let rendered = RenderedSprite::load(&request.input)?;
+    rendered.check_frames(&request.input)?;
+    prepare_output(&request.input, &request.output)?;
+
+    let frames = rendered
+        .frames()
+        .map(|id| {
+            let albedo = read_frame(&request.input, &rendered, id, SpriteLayer::Albedo)?;
+            Ok(Frame {
+                id,
+                bounds: albedo.coverage_bounds(),
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let sizes: Vec<_> = frames
+        .iter()
+        .map(|frame| {
+            frame
+                .bounds
+                .map_or((0, 0), |bounds| (bounds.width, bounds.height))
+        })
+        .collect();
+    let layout =
+        layout::lay_out(&sizes, MAX_PAGE_PX).map_err(|too_large| Error::FrameTooLarge {
+            path: request
+                .input
+                .join(frames[too_large.index].id.path(SpriteLayer::Albedo)),
+            size_px: too_large.size_px,
+            max_px: MAX_PAGE_PX,
+        })?;
+
+    let mut output = Output::new(&request.output);
+    for layer in SpriteLayer::ALL {
+        let pages = compose(&request.input, &rendered, &frames, &layout, layer)?;
+        for (page, image) in (0..).zip(&pages) {
+            output.write(&layer.page_file(page), &image.encode())?;
+        }
+    }
+    let page_count = u32::try_from(layout.page_sizes_px.len()).expect("fewer pages than frames");
+    let removed = output.remove_former_pages(page_count)?;
+    let packed = description::describe(&rendered, &frames, &layout);
+    output.write(DESCRIPTION_FILE, description::to_text(&packed).as_bytes())?;
+
+    let (width, height) = rendered.size_px;
+    let rendered_pixels = frames.len() as u64 * u64::from(width) * u64::from(height);
+    let packed_pixels: u64 = layout
+        .page_sizes_px
+        .iter()
+        .map(|&(width, height)| u64::from(width) * u64::from(height))
+        .sum();
+    fresnel_core::info!(
+        "packed `{}` into `{}`: {} frames on {page_count} page(s) of {:?} px, {packed_pixels} pixels per layer \
+         where the frames had {rendered_pixels} ({:.0}%); {} files written, {} unchanged, {removed} former \
+         removed, in {:.1} s",
+        request.input.display(),
+        request.output.display(),
+        frames.len(),
+        layout.page_sizes_px,
+        percent(packed_pixels, rendered_pixels),
+        output.written,
+        output.unchanged,
+        started.elapsed().as_secs_f32()
+    );
+    Ok(())
+}
+
+/// Creates the output directory, refusing the rendered sprite's own: its description would be overwritten.
+fn prepare_output(input: &Path, output: &Path) -> Result<(), Error> {
+    fs::create_dir_all(output).map_err(|source| Error::CreateOutput {
+        path: output.to_owned(),
+        source,
+    })?;
+    if let (Ok(input), Ok(output)) = (fs::canonicalize(input), fs::canonicalize(output))
+        && input == output
+    {
+        return Err(Error::OutputIsInput { path: output });
+    }
+    Ok(())
+}
+
+/// Reads the `layer` of the frame `id` of the sprite rendered into `directory`, checking its format and size.
+fn read_frame(
+    directory: &Path,
+    rendered: &RenderedSprite,
+    id: FrameId<'_>,
+    layer: SpriteLayer,
+) -> Result<Image, Error> {
+    let path = directory.join(id.path(layer));
+    let bytes = fs::read(&path).map_err(|source| Error::ReadFrame {
+        path: path.clone(),
+        source,
+    })?;
+    let image =
+        Image::decode(&bytes, LayerFormat::of(layer)).map_err(|problem| Error::InvalidFrame {
+            path: path.clone(),
+            problem,
+        })?;
+    if image.size() != rendered.size_px {
+        let ((width, height), (expected_width, expected_height)) = (image.size(), rendered.size_px);
+        return Err(Error::InvalidFrame {
+            path,
+            problem: format!(
+                "it is {width}×{height} px, expected {expected_width}×{expected_height}"
+            ),
+        });
+    }
+    Ok(image)
+}
+
+/// The pages of `layer`: each frame's covered pixels copied where `layout` places it, empty pixels elsewhere.
+fn compose(
+    directory: &Path,
+    rendered: &RenderedSprite,
+    frames: &[Frame<'_>],
+    layout: &Layout,
+    layer: SpriteLayer,
+) -> Result<Vec<Image>, Error> {
+    let format = LayerFormat::of(layer);
+    let mut pages: Vec<_> = layout
+        .page_sizes_px
+        .iter()
+        .map(|&(width, height)| Image::empty(format, width, height))
+        .collect();
+    for (frame, placement) in frames.iter().zip(&layout.placements) {
+        let (Some(bounds), Some(placement)) = (frame.bounds, placement) else {
+            continue;
+        };
+        let image = read_frame(directory, rendered, frame.id, layer)?;
+        pages[placement.page as usize].copy(&image, bounds, placement.x, placement.y);
+    }
+    Ok(pages)
+}
+
+/// `part` as a percentage of `whole`, for the log.
+fn percent(part: u64, whole: u64) -> f64 {
+    const PERCENT: f64 = 100.0;
+    if whole == 0 {
+        0.0
+    } else {
+        PERCENT * part as f64 / whole as f64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use fresnel_assets::{PackedFrame, PackedSprite};
+
+    use super::*;
+    use crate::test_support::TemporaryDirectory;
+
+    /// A rendered sprite of 6 frames of 24 × 24 pixels: 2 directions of `idle` (2 frames) and `walk` (1 frame).
+    const RENDERED: &str = r#"RenderedSprite(
+    size_px: (24, 24),
+    anchor_px: (12, 20),
+    depth_range_m: (-1.0, 1.0),
+    directions: 2,
+    animations: [
+        (name: "idle", frames: 2, frames_per_second: 8.0),
+        (name: "walk", frames: 1, frames_per_second: 12.0),
+    ],
+)"#;
+    /// Index of the frame of [`RENDERED`] that covers nothing.
+    const EMPTY_FRAME: u32 = 3;
+
+    /// What frame `index` of [`RENDERED`] covers: a rectangle growing and moving with the index.
+    fn coverage(index: u32) -> Option<Rect> {
+        (index != EMPTY_FRAME).then_some(Rect {
+            x: 2 + index,
+            y: 1 + index,
+            width: 4 + index,
+            height: 6 + index,
+        })
+    }
+
+    /// Frame `index`'s pixel at `(x, y)` in `layer`: a byte telling the frame and layer apart where the frame
+    /// covers the pixel. Only albedo is empty elsewhere: other layers hold values there, which no one reads.
+    fn rendered_pixel(index: u32, layer: SpriteLayer, x: u32, y: u32) -> Vec<u8> {
+        let value = 1 + 10 * index as u8 + layer as u8;
+        let bytes = LayerFormat::of(layer).bytes_per_pixel();
+        let is_covered = coverage(index).is_some_and(|rect| {
+            (rect.x..rect.x + rect.width).contains(&x)
+                && (rect.y..rect.y + rect.height).contains(&y)
+        });
+        match layer {
+            SpriteLayer::Albedo if is_covered => vec![value, value, value, u8::MAX],
+            SpriteLayer::Albedo => vec![0; bytes],
+            _ => vec![value; bytes],
+        }
+    }
+
+    /// Renders [`RENDERED`] into `directory`.
+    fn render(directory: &TemporaryDirectory) {
+        directory.write(Path::new(DESCRIPTION_FILE), RENDERED.as_bytes());
+        let sprite = RenderedSprite::load(directory.path()).expect("the description is valid");
+        let (width, height) = sprite.size_px;
+        for (index, id) in (0..).zip(sprite.frames()) {
+            for layer in SpriteLayer::ALL {
+                let image = Image::from_fn(LayerFormat::of(layer), width, height, |x, y| {
+                    rendered_pixel(index, layer, x, y)
+                });
+                directory.write(&id.path(layer), &image.encode());
+            }
+        }
+    }
+
+    fn pack(input: &TemporaryDirectory, output: &Path) -> Result<(), Error> {
+        run(&PackRequest {
+            input: input.path().to_owned(),
+            output: output.to_owned(),
+        })
+    }
+
+    /// The files of `directory`, by name, with their bytes.
+    fn files(directory: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files: Vec<_> = fs::read_dir(directory)
+            .expect("the directory can be listed")
+            .map(|entry| {
+                let path = entry.expect("the entry can be read").path();
+                let bytes = fs::read(&path).expect("the file can be read");
+                (
+                    path.strip_prefix(directory)
+                        .expect("in the directory")
+                        .to_owned(),
+                    bytes,
+                )
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn every_layer_of_every_frame_lies_where_the_description_says() {
+        let rendered = TemporaryDirectory::new("pack_rendered");
+        render(&rendered);
+        let packed = TemporaryDirectory::new("pack_packed");
+        pack(&rendered, packed.path()).expect("the sprite packs");
+
+        let text = fs::read_to_string(packed.path().join(DESCRIPTION_FILE))
+            .expect("the description exists");
+        let sprite: PackedSprite = ron::from_str(&text).expect("the description is valid");
+        assert_eq!((sprite.directions, sprite.depth_range_m), (2, (-1.0, 1.0)));
+        let frames: Vec<PackedFrame> = sprite
+            .animations
+            .iter()
+            .flat_map(|animation| animation.frames.iter().flatten())
+            .copied()
+            .collect();
+        assert_eq!(frames.len(), 6);
+        for layer in SpriteLayer::ALL {
+            let pages: Vec<_> = (0..)
+                .zip(&sprite.page_sizes_px)
+                .map(|(page, _)| {
+                    let bytes = fs::read(packed.path().join(layer.page_file(page)))
+                        .expect("the page exists");
+                    Image::decode(&bytes, LayerFormat::of(layer)).expect("the page is valid")
+                })
+                .collect();
+            for (index, frame) in (0..).zip(&frames) {
+                let Some(rect) = coverage(index) else {
+                    assert_eq!(frame.size_px, (0, 0));
+                    continue;
+                };
+                assert_eq!(frame.size_px, (rect.width, rect.height));
+                assert_eq!(frame.anchor_px, (12 - rect.x as i32, 20 - rect.y as i32));
+                let page = &pages[frame.page as usize];
+                let (left, top) = frame.position_px;
+                for y in 0..rect.height {
+                    for x in 0..rect.width {
+                        let expected = rendered_pixel(index, layer, rect.x + x, rect.y + y);
+                        assert_eq!(
+                            page.pixel(left + x, top + y),
+                            expected,
+                            "frame {index}, {layer:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_frames_pack_into_the_same_bytes() {
+        let rendered = TemporaryDirectory::new("pack_twice_rendered");
+        render(&rendered);
+        let first = TemporaryDirectory::new("pack_twice_first");
+        let second = TemporaryDirectory::new("pack_twice_second");
+        pack(&rendered, first.path()).expect("the sprite packs");
+        pack(&rendered, second.path()).expect("the sprite packs again");
+        let files = files(first.path());
+        // The description and one page of each layer.
+        assert_eq!(files.len(), 1 + SpriteLayer::ALL.len());
+        assert_eq!(files, self::files(second.path()));
+    }
+
+    #[test]
+    fn a_frame_of_another_size_is_refused_naming_it() {
+        let rendered = TemporaryDirectory::new("pack_wrong_size");
+        render(&rendered);
+        let frame = Path::new("walk").join("orm").join("01_000.png");
+        let small = Image::empty(LayerFormat::of(SpriteLayer::Orm), 8, 8);
+        rendered.write(&frame, &small.encode());
+        let output = rendered.path().join("packed");
+        match pack(&rendered, &output) {
+            Err(Error::InvalidFrame { path, problem }) => {
+                assert_eq!(path, rendered.path().join(frame));
+                assert_eq!(problem, "it is 8×8 px, expected 24×24");
+            }
+            other => panic!("the frame is too small, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn packing_into_the_rendered_directory_is_refused() {
+        let rendered = TemporaryDirectory::new("pack_into_itself");
+        render(&rendered);
+        let result = pack(&rendered, rendered.path());
+        assert!(
+            matches!(result, Err(Error::OutputIsInput { .. })),
+            "{result:?}"
+        );
+        let description = fs::read_to_string(rendered.path().join(DESCRIPTION_FILE));
+        assert_eq!(description.expect("the description is left"), RENDERED);
+    }
+}

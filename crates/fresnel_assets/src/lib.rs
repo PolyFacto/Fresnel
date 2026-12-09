@@ -45,6 +45,12 @@
 //! from and the sprites' pixels per meter, which the engine and the asset tools must agree on. The file lies next
 //! to the game's content, not in it: mods cannot change it.
 //!
+//! # Sprites
+//!
+//! [`PackedSprite`] describes an enriched sprite packed into atlases by `fresnel_tools pack`: the atlas pages,
+//! one PNG file per [`SpriteLayer`] and page, and where each frame of each animation and direction lies in them,
+//! with its anchor.
+//!
 //! # Features
 //!
 //! - `dev`: hot reload, through `notify`. Release builds leave it off: shipped games never reload.
@@ -69,6 +75,7 @@ mod load;
 mod path;
 mod project;
 mod report;
+mod sprite;
 #[cfg(feature = "dev")]
 mod watch;
 
@@ -80,5 +87,6 @@ pub use file_system::{DirEntry, EntryKind, VirtualFileSystem};
 pub use handle::{Handle, LoadState};
 pub use path::{PathRule, VirtualPath};
 pub use project::{ProjectSettings, SettingsProblem};
+pub use sprite::{PackedAnimation, PackedFrame, PackedSprite, SpriteLayer};
 #[cfg(feature = "dev")]
 pub use watch::{ContentWatcher, watch_content};

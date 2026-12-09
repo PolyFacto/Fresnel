@@ -1,0 +1,131 @@
+//! Enriched sprites: the layers each frame is made of, and the description of a sprite packed into atlases by
+//! `fresnel_tools pack` (docs/asset-pipeline.md, ADR 0038).
+
+use serde::{Deserialize, Serialize};
+
+/// The layers of every frame of an enriched sprite (ADR 0004): the G-buffer the engine lights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SpriteLayer {
+    /// Base color in sRGB, and coverage in alpha: 0 or 1, nothing between.
+    Albedo,
+    /// World-space normal (Z up), each component mapped from [-1, 1] to [0, 1].
+    Normal,
+    /// Depth along the camera's view, across the sprite's depth range: 0 nearest the camera.
+    Depth,
+    /// Ambient occlusion, roughness and metallic, in that order (glTF's).
+    Orm,
+    /// Emitted color, in sRGB.
+    Emission,
+}
+
+impl SpriteLayer {
+    /// Every layer, in the order of the documentation.
+    pub const ALL: [Self; 5] = [
+        Self::Albedo,
+        Self::Normal,
+        Self::Depth,
+        Self::Orm,
+        Self::Emission,
+    ];
+
+    /// The layer's name, which names its files: `albedo`, `normal`, `depth`, `orm` or `emission`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Albedo => "albedo",
+            Self::Normal => "normal",
+            Self::Depth => "depth",
+            Self::Orm => "orm",
+            Self::Emission => "emission",
+        }
+    }
+
+    /// The name of the PNG file holding this layer of atlas page `page`, next to the packed sprite's
+    /// description: `<layer>_<page>.png`, such as `normal_0.png`.
+    #[must_use]
+    pub fn page_file(self, page: u32) -> String {
+        format!("{}_{page}.png", self.name())
+    }
+}
+
+/// A sprite packed into atlases: where each frame of each animation and direction lies in the atlas pages, and
+/// where its anchor is. Written by `fresnel_tools pack` as RON, next to the pages it describes.
+///
+/// Each page holds every [`SpriteLayer`], one PNG file per layer ([`SpriteLayer::page_file`]), all laid out
+/// alike: a frame lies at the same place in every layer of its page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackedSprite {
+    /// Width and height of each atlas page, in pixels: multiples of 4, for block compression.
+    pub page_sizes_px: Vec<(u32, u32)>,
+    /// Depths the depth layer spans, in meters along the camera's view from the anchor's: the layer's 0 is the
+    /// first, nearer the camera, its 1 the second.
+    pub depth_range_m: (f32, f32),
+    /// Directions the sprite was rendered from, evenly spread: direction `d` faces the compass heading
+    /// `d × 360° / directions`, 0 facing +Y.
+    pub directions: u32,
+    /// The animations, at least one.
+    pub animations: Vec<PackedAnimation>,
+}
+
+/// One animation of a packed sprite.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackedAnimation {
+    /// Its name, which games play it by: lowercase letters, digits, `_` and `-`.
+    pub name: String,
+    /// How fast it plays.
+    pub frames_per_second: f32,
+    /// Its frames, direction by direction: `frames[d][f]` is frame `f` seen from direction `d`. Every direction
+    /// has the same number of frames.
+    pub frames: Vec<Vec<PackedFrame>>,
+}
+
+/// Where one frame lies in the atlas pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackedFrame {
+    /// The page it lies on, from 0.
+    pub page: u32,
+    /// Its top left corner in the page, in pixels from the page's top left corner.
+    pub position_px: (u32, u32),
+    /// Its width and height, in pixels: (0, 0) for a frame where nothing shows, which takes no room.
+    pub size_px: (u32, u32),
+    /// The anchor, where the sprite meets its entity's position in the world: in pixels from the frame's top
+    /// left corner, at a corner between pixels. It may lie outside the frame (a model floating above its anchor).
+    pub anchor_px: (i32, i32),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_files_are_named_after_their_layer_and_page() {
+        assert_eq!(SpriteLayer::Albedo.page_file(0), "albedo_0.png");
+        assert_eq!(SpriteLayer::Emission.page_file(12), "emission_12.png");
+    }
+
+    #[test]
+    fn a_packed_sprite_reads_back_as_written() {
+        let frame = PackedFrame {
+            page: 1,
+            position_px: (64, 8),
+            size_px: (40, 96),
+            anchor_px: (20, -3),
+        };
+        let sprite = PackedSprite {
+            page_sizes_px: vec![(512, 256), (128, 128)],
+            depth_range_m: (-1.5, 1.5),
+            directions: 2,
+            animations: vec![PackedAnimation {
+                name: "walk".to_owned(),
+                frames_per_second: 12.0,
+                frames: vec![vec![frame], vec![frame]],
+            }],
+        };
+        let text = ron::to_string(&sprite).expect("a packed sprite can be written");
+        let read: PackedSprite = ron::from_str(&text).expect("a packed sprite can be read");
+        assert_eq!(read, sprite);
+    }
+}

@@ -42,6 +42,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0035](0035-hot-reload.md) | Hot reload: the content as a world resource, a full rescan after each burst of changes, previous versions kept on failure | Accepted |
 | [0036](0036-project-settings.md) | Project settings: one RON file next to the content, angles in degrees, unknown fields refused, missing ones defaulted with a warning | Accepted |
 | [0037](0037-blender-sprite-rendering.md) | Blender sprite rendering: Cycles without edge blending, model conventions, PNG layers and a RON description as the contract | Accepted |
+| [0038](0038-atlas-packing.md) | Atlas packing: one atlas per sprite, trimmed frames in a skyline layout shared by every layer, a RON description in `fresnel_assets` | Accepted |
 
 ## Template
 

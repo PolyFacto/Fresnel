@@ -7,7 +7,9 @@
 > Hot reload implemented ([issue #56](https://github.com/PolyFacto/Fresnel/issues/56)), following
 > [ADR 0035](../decisions/0035-hot-reload.md). The crate also reads a game's project settings
 > ([asset-pipeline.md](../asset-pipeline.md#project-settings), [ADR 0036](../decisions/0036-project-settings.md)).
-> Atlases come with the rest of M3 ([roadmap](../roadmap.md)).
+> It defines the description of sprites packed into atlases, `PackedSprite`
+> ([asset-pipeline.md](../asset-pipeline.md#packed-sprites), [ADR 0038](../decisions/0038-atlas-packing.md)); loading
+> them comes with [issue #60](https://github.com/PolyFacto/Fresnel/issues/60).
 
 ## Goals
 

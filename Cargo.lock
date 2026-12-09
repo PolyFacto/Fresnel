@@ -693,6 +693,7 @@ version = "0.1.0"
 dependencies = [
  "fresnel_assets",
  "fresnel_core",
+ "png",
  "ron",
  "serde",
 ]
