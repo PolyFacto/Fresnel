@@ -5,11 +5,12 @@ use std::f32::consts::TAU;
 use std::ops::Range;
 
 use fresnel_app::{FrameTime, Position};
+use fresnel_assets::{Assets, Handle, VirtualFileSystem};
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{
     Commands, Component, Entity, Query, Res, ResMut, Resource, With, Without, World,
 };
-use fresnel_render::{Camera, Color, DebugLines, Sprite, TextureId, Textures};
+use fresnel_render::{Camera, Color, DebugLines, Sprite, Texture};
 
 use crate::art;
 use crate::horde::{AURA_RADIUS_M, Arena, Hero};
@@ -40,17 +41,20 @@ const HERO_VIEW_HEIGHT_M: f32 = 24.0;
 
 /// The textures of the creatures and of the pillars.
 pub struct Art {
-    creatures: TextureId,
-    pillar: TextureId,
+    creatures: Handle<Texture>,
+    pillar: Handle<Texture>,
 }
 impl Resource for Art {}
 
 impl Art {
-    /// Adds the demo's textures to `textures`.
-    pub fn add_to(textures: &mut Textures) -> Result<Self, fresnel_render::Error> {
+    /// Starts loading the demo's textures from `content` into `textures`.
+    pub fn load(
+        textures: &mut Assets<Texture>,
+        content: &VirtualFileSystem,
+    ) -> Result<Self, fresnel_assets::Error> {
         Ok(Self {
-            creatures: textures.add(art::creature_atlas()?),
-            pillar: textures.add(art::pillar()?),
+            creatures: art::load(textures, content, art::CREATURES)?,
+            pillar: art::load(textures, content, art::PILLAR)?,
         })
     }
 

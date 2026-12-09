@@ -2,7 +2,6 @@
 
 use std::marker::PhantomData;
 use std::panic::{self, AssertUnwindSafe};
-use std::ptr;
 use std::sync::Arc;
 
 use crate::heap_job::HeapJob;
@@ -91,11 +90,8 @@ impl<'scope> Scope<'scope> {
         // SAFETY: the job is pushed to a queue, which hands it to exactly one worker; the scope waits for it,
         // so everything it borrows outlives it.
         let job_ref = unsafe { HeapJob::into_job_ref(wrapper) };
-        WorkerThread::with_current(|current| match current {
-            Some(worker) if ptr::eq(worker.registry(), &*self.registry) => worker.push(job_ref),
-            // A scope reference sent to another thread: hand the job to the pool from outside.
-            _ => self.registry.inject(job_ref),
-        });
+        // From a scope reference sent to another thread, the job is handed to the pool from outside.
+        self.registry.submit(job_ref);
     }
 }
 

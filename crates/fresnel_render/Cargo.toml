@@ -18,20 +18,22 @@ bench = false
 
 # Presentation side: the simulation crates never depend on it (docs/architecture/overview.md).
 # Reads the simulation's positions and the frame's interpolation from fresnel_app: presentation depends on
-# simulation, never the other way.
+# simulation, never the other way. Textures are assets (fresnel_assets), loaded from PNG files (png, ADR 0032).
 [dependencies]
 bytemuck.workspace = true
 fresnel_app.workspace = true
+fresnel_assets.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
+png.workspace = true
 wgpu.workspace = true
 
 [features]
 # Frame acquisition, submission and presentation zones, sprite preparation zones, skipped frames, sprite, draw
 # call and debug line counters, GPU pass timings and the profiling overlay (docs/architecture/rendering.md),
-# through fresnel_core's profiling.
-profiling = ["fresnel_core/profiling"]
+# through fresnel_core's profiling; the textures' loading zones and counters, through fresnel_assets'.
+profiling = ["fresnel_core/profiling", "fresnel_assets/profiling"]
 
 [dev-dependencies]
 criterion.workspace = true

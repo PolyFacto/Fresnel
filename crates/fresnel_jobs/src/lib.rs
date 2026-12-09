@@ -9,10 +9,11 @@
 //! - [`JobSystem::scope`]: any number of jobs ([`Scope::spawn`]) borrowing the caller's data;
 //! - [`JobSystem::run`]: a [`TaskGraph`] of tasks with dependencies, built once and run every frame;
 //! - [`JobSystem::run_graph`]: a [`DependencyGraph`] of values, each visited after those it depends on, by a
-//!   function that borrows data for that run only (the ECS scheduler's systems and their world).
+//!   function that borrows data for that run only (the ECS scheduler's systems and their world);
+//! - [`JobSystem::spawn`]: a job run in the background, waited for by nobody (asset loading).
 //!
-//! Each call returns once its work is done, so jobs can borrow local data without copies or reference
-//! counting. A worker waiting for jobs runs other jobs meanwhile, so jobs may wait for jobs without
+//! Each call but `spawn` returns once its work is done, so jobs can borrow local data without copies or
+//! reference counting. A worker waiting for jobs runs other jobs meanwhile, so jobs may wait for jobs without
 //! deadlocking the pool. A panic in a job is resumed on the thread that waits for it.
 //!
 //! No lock is taken anywhere: each worker owns a Chase-Lev deque that others steal from, external threads
@@ -28,6 +29,7 @@
 //! Design notes: `docs/architecture/jobs.md`.
 
 mod deque;
+mod detached;
 mod error;
 mod graph;
 mod heap_job;

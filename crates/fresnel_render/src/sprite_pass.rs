@@ -14,7 +14,7 @@ use wgpu::{
 };
 
 use crate::frame_buffer::{BufferContents, FrameVertexBuffer};
-use crate::gpu_textures::GpuTextures;
+use crate::gpu_textures::{GpuTextures, TextureBinding};
 use crate::sprite_list::{SpriteBatch, SpriteInstance, SpriteList};
 use crate::view_uniform::{ViewUniform, with_view};
 
@@ -88,7 +88,8 @@ impl SpritePass {
     }
 
     /// Draws the sprites [`prepare`](Self::prepare)d for the frame into `pass`; returns the draw calls made.
-    /// Batches naming a texture the renderer does not have are left out, with a warning.
+    /// Batches whose texture is still loading are left out; so are, with a warning, those naming a texture the
+    /// renderer does not have.
     pub(crate) fn draw(
         &self,
         pass: &mut RenderPass<'_>,
@@ -103,14 +104,18 @@ impl SpritePass {
         pass.set_vertex_buffer(0, self.instances.slice());
         let mut draw_calls = 0;
         for batch in &self.batches {
-            let Some(texture) = textures.bind_group(batch.texture) else {
-                log_every!(
-                    UNKNOWN_TEXTURE_REPORT_INTERVAL,
-                    Level::Warn,
-                    "sprites name {:?}, which no `Textures` resource of the world gave: not drawn",
-                    batch.texture
-                );
-                continue;
+            let texture = match textures.binding(batch.texture) {
+                TextureBinding::Ready(texture) => texture,
+                TextureBinding::Loading => continue,
+                TextureBinding::Unknown => {
+                    log_every!(
+                        UNKNOWN_TEXTURE_REPORT_INTERVAL,
+                        Level::Warn,
+                        "sprites name {:?}, which the `Assets<Texture>` resource of the world never gave: not drawn",
+                        batch.texture
+                    );
+                    continue;
+                }
             };
             pass.set_bind_group(1, texture, &[]);
             pass.draw(0..QUAD_CORNERS, batch.instances.clone());

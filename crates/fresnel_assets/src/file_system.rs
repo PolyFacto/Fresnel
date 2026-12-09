@@ -1,13 +1,12 @@
 //! The virtual file system: layers mounted in order, read as one tree.
 
-use std::fs;
 use std::path::PathBuf;
 
-use fresnel_core::{profile_count, profile_scope};
+use fresnel_core::profile_scope;
 
 use crate::index::{Entry, Index};
 use crate::layer::Layer;
-use crate::{Error, VirtualPath};
+use crate::{Error, VirtualFile, VirtualPath};
 
 /// Whether an entry is a file or a directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,6 +86,27 @@ impl VirtualFileSystem {
         self.index.get(path).is_some()
     }
 
+    /// The file at `path`, in the highest layer that holds it, to read now or later, on any thread.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotFound`] if no layer holds `path`.
+    /// - [`Error::NotAFile`] if `path` is a directory.
+    pub fn open(&self, path: &VirtualPath) -> Result<VirtualFile, Error> {
+        match self.index.get(path) {
+            Some(Entry::File { layer }) => {
+                let layer = &self.layers[layer];
+                Ok(VirtualFile::new(
+                    path.clone(),
+                    layer.name().to_owned(),
+                    layer.physical_path(path),
+                ))
+            }
+            Some(Entry::Directory) => Err(Error::NotAFile { path: path.clone() }),
+            None => Err(Error::NotFound { path: path.clone() }),
+        }
+    }
+
     /// The bytes of the file at `path`, read from the highest layer that holds it.
     ///
     /// # Errors
@@ -95,19 +115,7 @@ impl VirtualFileSystem {
     /// - [`Error::NotAFile`] if `path` is a directory.
     /// - [`Error::Read`] if the file cannot be read from its layer, for instance if it was deleted from the disk.
     pub fn read(&self, path: &VirtualPath) -> Result<Vec<u8>, Error> {
-        profile_scope!("assets.vfs.read");
-        let layer = match self.index.get(path) {
-            Some(Entry::File { layer }) => &self.layers[layer],
-            Some(Entry::Directory) => return Err(Error::NotAFile { path: path.clone() }),
-            None => return Err(Error::NotFound { path: path.clone() }),
-        };
-        let bytes = fs::read(layer.physical_path(path)).map_err(|source| Error::Read {
-            path: path.clone(),
-            layer: layer.name().to_owned(),
-            source,
-        })?;
-        profile_count!("assets.vfs.bytes_read", bytes.len() as u64);
-        Ok(bytes)
+        self.open(path)?.read()
     }
 
     /// The entries lying directly in the directory at `path`, across every layer, sorted by path, each listed once.

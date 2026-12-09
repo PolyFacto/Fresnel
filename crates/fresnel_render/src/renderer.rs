@@ -4,6 +4,7 @@ use std::sync::Arc;
 #[cfg(feature = "profiling")]
 use std::time::Duration;
 
+use fresnel_assets::Assets;
 #[cfg(feature = "profiling")]
 use fresnel_core::profile::FrameProfile;
 use fresnel_core::{profile_count, profile_scope, profile_set};
@@ -27,7 +28,7 @@ use crate::profiling_overlay::ProfilingOverlay;
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::SpritePass;
 use crate::surface::{WindowSurface, WindowTarget, create_surface};
-use crate::texture::Textures;
+use crate::texture::Texture;
 use crate::view_uniform::{GpuView, ViewUniform};
 
 /// The render pass drawing the frame: the sprites, then the debug lines over them. Also its name in the GPU
@@ -42,7 +43,7 @@ pub(crate) const ACQUIRE_ZONE: &str = "render.acquire";
 /// The windowed runner of `fresnel_platform` creates it with the window, keeps it the window's size, and calls
 /// [`render`](Self::render) after the presentation of each visible frame. Games do not call it: they describe
 /// what to draw through components ([`Sprite`](crate::Sprite)) and resources ([`ClearColor`], [`Camera`],
-/// [`Textures`], [`DebugLines`]).
+/// [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`]).
 pub struct Renderer {
     instance: Instance,
     gpu: Gpu,
@@ -79,7 +80,7 @@ impl Renderer {
         let gpu = Gpu::open(choose_adapter(&instance, backends, &surface)?)?;
         let surface = WindowSurface::new(window, surface, &gpu, (width, height), is_vsync_enabled)?;
         let view = ViewUniform::new(&gpu.device);
-        let textures = GpuTextures::new(&gpu.device);
+        let textures = GpuTextures::new(&gpu.device, &gpu.queue);
         let sprites = SpritePass::new(&gpu.device, surface.format(), &view, &textures);
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
         let timer = GpuTimer::new(&gpu.device, &gpu.queue);
@@ -166,7 +167,7 @@ impl Renderer {
             queue,
             &GpuView::of_camera(&camera.view(self.surface.size())),
         );
-        if let Some(textures) = world.resource::<Textures>() {
+        if let Some(textures) = world.resource::<Assets<Texture>>() {
             self.textures.update(device, queue, textures);
         }
         let empty = SpriteList::default();

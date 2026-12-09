@@ -13,7 +13,7 @@
 ## Usage
 
 The engine creates one `JobSystem` (one worker thread per logical CPU) and passes it to the systems that need it.
-Every operation returns once all the work it started is done:
+Every operation but `spawn` returns once all the work it started is done:
 
 | Operation | Use | Allocation |
 |---|---|---|
@@ -25,6 +25,7 @@ Every operation returns once all the work it started is done:
 | `jobs.scope(\|scope\| scope.spawn(\|scope\| ..))` | Any number of jobs borrowing local data, spawning more jobs | One per spawn |
 | `jobs.run(&mut graph)` | A `TaskGraph`: tasks with dependencies, built once, run every frame | None per run |
 | `jobs.run_graph(&mut graph, \|value\| ..)` | A `DependencyGraph<T>`: values visited in dependency order, by a function that borrows data for that run only (the ECS schedule's systems and their world) | None per run |
+| `jobs.spawn(\|\| ..)` | A **detached** job, run in the background and waited for by nobody: it owns its data (`'static`) and reports through it, such as a channel (asset loading) | One per spawn |
 
 ```rust
 let mut frame = TaskGraph::new();
@@ -47,6 +48,11 @@ loop {
 - **Calling from anywhere**: called from a job, an operation runs on that worker, which runs other jobs while it
   waits. Called from another thread (the main thread), it hands the work to the pool and blocks: every core runs
   a worker, so the blocked thread leaves no core unused.
+- **Detached jobs** (`spawn`): for work that outlives a frame. A panic is logged (by the panic hook) and goes no
+  further. Dropping the pool waits for every detached job, those they spawn included, before stopping the workers;
+  never drop a pool from one of its own jobs. From a thread outside the pool, `spawn` goes through the injector:
+  beyond 64 jobs waiting there, it yields until a worker takes one, so callers keep only a few in flight
+  (`Assets` starts one load per two workers, [assets.md](assets.md#loading)).
 - **Determinism**: the order in which jobs run, and which thread runs them, changes from run to run. Simulation
   code must produce the same result whatever the order ([coding conventions](../process/coding-conventions.md#simulation-rules-multiplayer-and-replays)):
   each job writes only its own data, and reductions combine results in a fixed order (by batch index, not by
@@ -65,7 +71,7 @@ loop {
   job; pushing and popping are one atomic operation each.
 - **Jobs** are a pointer to a header (`#[repr(C)]`, first field of every job type) holding the function that runs
   it. `join` and the root job of an external call live on the waiting thread's stack (`StackJob`), graph tasks in
-  the graph, scope spawns on the heap (`HeapJob`).
+  the graph, scope spawns and detached jobs on the heap (`HeapJob`).
 - **Finding work**: own deque, then steal from the others (starting at a random worker), then the injector.
 - **Help while waiting**: a worker waiting for a latch (a `join` half, the end of a scope or a graph run) runs any
   job it finds meanwhile. A thread that waits never blocks a core that has work to do, so jobs can wait for jobs
@@ -78,8 +84,9 @@ loop {
   always sees the other: a wake-up is never lost. Parking uses `std::thread::park` (futex on Linux,
   `WaitOnAddress` on Windows), which takes no lock. New work wakes a sleeping worker chosen from a random start,
   so that all workers share the load.
-- **Shutdown**: dropping the `JobSystem` sets each worker's termination latch and joins the threads. No work is
-  in flight then: every operation waits for its work.
+- **Shutdown**: dropping the `JobSystem` waits until its detached jobs have finished (a counter of those not
+  finished, which the dropping thread polls, yielding), then sets each worker's termination latch and joins the
+  threads. No other work is in flight then: every other operation waits for its work.
 
 ## Profiling
 
@@ -100,7 +107,8 @@ was idle. A zone is reported in the frame where it ends.
 - **Tests** (`cargo test -p fresnel_jobs`): every operation on pools of 1, 2 and 4 workers, borrowed data,
   panics, sorting (against the standard sort, every batch length, scratch reuse), graph ordering and reuse
   (task graphs and dependency graphs), external threads sharing a pool (more of them than injector slots), pools
-  used from another pool's jobs, and stress cases (mixed frame-like workloads, 100,000 tiny jobs, deep recursion
+  used from another pool's jobs, detached jobs (returning before they run, reporting through channels, spawned
+  from jobs, a panicking one sparing the pool, the pool waiting for them when dropped), and stress cases (mixed frame-like workloads, 100,000 tiny jobs, deep recursion
   on a single worker).
 - **Model checking** of the lock-free primitives with [`loom`](https://github.com/tokio-rs/loom), which runs a
   test under every interleaving of its threads: deque (each job taken exactly once, the last job goes to one
@@ -150,5 +158,4 @@ uneven rows on one thread, with `parallel_for_mut` and with a task graph, and pr
   timelines are drawn from the engine's own profile.
 - Stealing several jobs at once, and waking a sleeper only when no worker is already searching: would lower the
   cost of tiny stolen jobs; to measure against real workloads (ECS) first.
-- Priorities, jobs that outlive the call that spawns them (asset loading in the background), pinning work to the
-  main thread: with the systems that need them.
+- Priorities (loads using idle workers only), pinning work to the main thread: with the systems that need them.

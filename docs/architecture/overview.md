@@ -75,8 +75,8 @@ on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that 
 ## Job system (in-house)
 
 - Thread pool, one thread per logical CPU, with lock-free **work stealing**.
-- Scoped jobs borrowing the caller's data (`join`, `parallel_for`, `scope`), and task graphs with dependencies,
-  built once and run every frame.
+- Scoped jobs borrowing the caller's data (`join`, `parallel_for`, `scope`), task graphs with dependencies,
+  built once and run every frame, and detached jobs running in the background (`spawn`, asset loading).
 - Used by the ECS, physics, render preparation and asset loading.
 - Details: [jobs.md](jobs.md), [ADR 0017](../decisions/0017-job-system.md).
 

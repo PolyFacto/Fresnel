@@ -109,7 +109,7 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 |---|---|---|
 | `ClearColor` | The `Color` each frame starts from | Black (also without the resource) |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
-| `Textures` | The images sprites are cut from ([Sprites](#sprites)) | None |
+| `Assets<Texture>` | The images sprites are cut from, loaded from PNG files or made in code ([Sprites](#sprites)) | Empty, added by the renderer's systems |
 | `DebugLines` | Segments drawn over the frame ([Debug lines](#debug-lines)) | None |
 
 `Color` is an opaque linear color (`red`, `green`, `blue`, not sRGB-encoded): the surface encodes it for the
@@ -151,7 +151,7 @@ ask for timestamp queries when the GPU offers them, to time the render passes ([
 
 `Renderer::render(&world)`: checks the device, acquires the surface's image, writes the camera (its
 view-projection matrix and the screen's right and up directions in the world) to a uniform buffer (group 0,
-binding 0 of every pass that draws the world), copies the new textures, the frame's sprites and the debug lines
+binding 0 of every pass that draws the world), copies the textures that became ready, the frame's sprites and the debug lines
 to the GPU, records one pass (`render.main`) clearing the image to `ClearColor`, drawing the sprites then the lines,
 then, in profiled builds while it shows, the profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
 submits, presents. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
@@ -188,8 +188,8 @@ Implemented ([issue #35](https://github.com/PolyFacto/Fresnel/issues/35),
 [app.md](app.md#positions-and-interpolation)) and a `Sprite` is drawn: an image of the world facing the camera.
 
 ```rust
-let mut textures = Textures::new();
-let creatures = textures.add(Texture::from_fn(128, 32, |x, y| creature_pixel(x, y))?);
+let mut textures = Assets::<Texture>::new();
+let creatures = textures.load(&content, &VirtualPath::new("sprites/creatures.png")?);
 app.world_mut().insert_resource(textures);
 app.world_mut().spawn((
     Position::new(Vec3::new(2.0, 3.0, 0.0)),
@@ -199,18 +199,29 @@ app.world_mut().spawn((
 
 | `Sprite` field | Meaning | `Sprite::new(texture, size)` |
 |---|---|---|
-| `texture` | The `TextureId` the image is cut from | (given) |
+| `texture` | The `Handle<Texture>` the image is cut from | (given) |
 | `region` | The `TextureRegion` drawn: `min` and `max` corners, fractions of the texture from its top-left corner | `TextureRegion::WHOLE` |
 | `size` | Width (across the screen) and height (up the screen), meters, whatever the camera's angle | (given) |
 | `anchor` | The point of the image at the entity's position, fractions of the size from its bottom-left corner | `Sprite::BOTTOM_CENTER` (0.5, 0): a character's feet |
 | `tint` | Multiplies the image's colors | `Color::WHITE` |
 
-**Textures** are built in code for now: `Texture::from_fn(width, height, |x, y| [r, g, b, a])`, 8 bits per
-channel, colors sRGB-encoded as image files store them, alpha not premultiplied, 1 to 8192 pixels a side
-(`Error::TextureSize` otherwise). `Textures::add` gives the `TextureId`; the renderer copies each new texture to
-the GPU before the next frame. Sampling blends the four nearest pixels and stretches the edges: the colors of
-fully transparent pixels show at the edges of what they surround, so give them the color of the edge. Image
-files come with the asset pipeline (M3).
+**Textures** are assets ([assets.md](assets.md#loading), [ADR 0034](../decisions/0034-asset-loading.md)): 8 bits
+per channel, colors sRGB-encoded as image files store them, alpha not premultiplied, 1 to 8192 pixels a side
+(`Error::TextureSize` otherwise), in the `Assets<Texture>` resource, named by `Handle<Texture>`.
+
+- **From PNG files**: `Assets::load` reads and decodes them in the background
+  ([ADR 0032](../decisions/0032-image-decoding-file-watching-texture-compression.md)). Every color type and bit
+  depth becomes RGBA: palettes and grey are expanded, a missing alpha is opaque, 16-bit channels keep their high
+  byte. Colors are read as sRGB, the color space of image files and of Blender's color exports. The size is checked
+  before the pixels are decoded. A file that is no valid PNG fails with `Error::Image`.
+- **In code**: `Texture::from_fn(width, height, |x, y| [r, g, b, a])`, then `Assets::add`.
+
+The presentation system `render.textures` (`update_assets::<Texture>`) collects the textures loaded in the
+background each frame; the renderer copies each texture that became ready to the GPU before drawing. **While a
+texture loads, its sprites are not drawn. Once it failed, they show a magenta and black checkerboard** (64 px,
+8 px squares, sampled without blending so the squares stay sharp): missing art shows at once. Sampling blends the
+four nearest pixels and stretches the edges: the colors of fully transparent pixels show at the edges of what
+they surround, so give them the color of the edge.
 
 **Each frame**, the presentation system `render.sprites` (stage `render.prepare`, added by the windowed runner
 after the game's stages) prepares the sprites on every core, then the renderer copies them to the GPU and draws
@@ -232,8 +243,8 @@ creatures on one atlas among 16 pillars of another texture, 16 draw calls). With
 The buffers (gathered sprites, order, instances, batches, the GPU's instance buffer) are kept from frame to
 frame: once they fit the busiest frame, nothing is allocated. The instance buffer starts at 1,024 sprites and
 doubles when outgrown; beyond the GPU's largest buffer (256 MiB at the minimum limits, about 4.8 million
-sprites), the nearest sprites are left out with a warning. A sprite whose `TextureId` came from another
-`Textures` resource is not drawn, with a warning.
+sprites), the nearest sprites are left out with a warning. A sprite whose texture handle came from another
+`Assets<Texture>` resource is not drawn, with a warning.
 
 Sprites are blended over what is behind them (alpha), without depth test: the G-buffer pass of M4 will draw
 opaque sprites with an alpha test and per-pixel depth.
@@ -291,7 +302,8 @@ graph's steps; the panel holding everything; the window-pixel view), the backend
 shaders' validity, the sprites' preparation (draw order from the farthest to the nearest, batches as runs of a
 texture, grouping by texture at equal depth, the order of equals kept when the world changes, 5,000 sprites on
 four workers sorted and whole, interpolation between ticks, what reaches the GPU, sprites without a position left
-out), textures (pixel order, sizes), the growing buffer's limits, and the camera: the target exactly at the center under every
+out), textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
+transparency, images too large, invalid and truncated files), the growing buffer's limits, and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
 isometric, axis directions in top-down and side views), the round trips screen →
 ground → screen and ground → screen → ground under every angle and window shape (16:9, 16:10, 21:9, 4:3, a
@@ -301,7 +313,10 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
 - `cargo run -p fresnel_platform --example window`: device, surface, VSync, resizing.
 - `cargo run -p fresnel_platform --example sprites --features profiling --release [-- <creatures> [<max FPS>]]`:
   5,000 creatures (by default) wandering an arena among 16 stone pillars, the camera drifting slowly around it;
-  logs the frames per second, sprites, draw calls, the main thread's CPU zones and the GPU passes every 2 s. Motion must be smooth at any frame rate (try a
+  logs the frames per second, sprites, draw calls, the main thread's CPU zones and the GPU passes every 2 s. Its
+  textures are PNG files of `examples/sprites/content`, loaded in the background (the log sums up how long it
+  took); the four signposts at the arena's corners name a missing image on purpose and must show the magenta and
+  black checkerboard, with an error logged. Motion must be smooth at any frame rate (try a
   limit of 30, 144, and above the display's refresh rate), nearer sprites must cover farther ones, and the
   pillars must not shimmer as the camera drifts.
 - `cargo run -p fresnel_platform --example sprite_stress --features profiling --release [-- <enemies>] [--measure]`:

@@ -1,10 +1,11 @@
 //! Sprites: images of the world, facing the camera.
 
+use fresnel_assets::Handle;
 use fresnel_core::math::Vec2;
 use fresnel_ecs::Component;
 
 use crate::color::Color;
-use crate::texture::TextureId;
+use crate::texture::Texture;
 
 /// An image drawn in the world, facing the camera, at the entity's [`Position`](fresnel_app::Position): a
 /// component of the presentation. Entities without a `Position` are not drawn.
@@ -18,10 +19,11 @@ use crate::texture::TextureId;
 /// use fresnel_app::Position;
 /// use fresnel_core::math::{Vec2, Vec3};
 /// use fresnel_ecs::World;
-/// use fresnel_render::{Sprite, Texture, Textures};
+/// use fresnel_assets::Assets;
+/// use fresnel_render::{Sprite, Texture};
 ///
 /// let mut world = World::new();
-/// let mut textures = Textures::new();
+/// let mut textures = Assets::<Texture>::new();
 /// let crate_texture = textures.add(Texture::from_fn(32, 32, |_, _| [150, 100, 50, 255])?);
 /// world.insert_resource(textures);
 /// // A one-meter crate standing at (2, 3) on the ground.
@@ -30,8 +32,9 @@ use crate::texture::TextureId;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sprite {
-    /// The texture the image is cut from.
-    pub texture: TextureId,
+    /// The texture the image is cut from. While it loads, the sprite is not drawn; if it failed to load, the
+    /// sprite shows a magenta and black checkerboard.
+    pub texture: Handle<Texture>,
     /// The part of the texture drawn.
     pub region: TextureRegion,
     /// Width and height of the image in the world, in meters.
@@ -53,7 +56,7 @@ impl Sprite {
     /// The whole of `texture`, `size` meters wide and high, standing on its [`BOTTOM_CENTER`](Self::BOTTOM_CENTER),
     /// untinted.
     #[must_use]
-    pub fn new(texture: TextureId, size: Vec2) -> Self {
+    pub fn new(texture: Handle<Texture>, size: Vec2) -> Self {
         Self {
             texture,
             region: TextureRegion::WHOLE,

@@ -9,8 +9,14 @@
 //! [<max FPS>]]`: 5,000 creatures by default; a frame rate limit turns VSync off and caps the frames per second
 //! (try 30, 144, and a limit above the display's refresh rate).
 //!
-//! The creatures share one texture, an atlas, and the pillars another: the draw calls are the runs of sprites
-//! sharing a texture from the farthest to the nearest, about two per pillar on screen and one more.
+//! The textures are PNG files of `examples/sprites/content`, read through the virtual file system and loaded in
+//! the background: the log says how long loading them took. Edit them and run the demo again. The creatures share one
+//! texture, an atlas, and the pillars another: the draw calls are the runs of sprites sharing a texture from the
+//! farthest to the nearest, about two per pillar on screen and one more.
+//!
+//! A signpost stands at each corner of the arena, but its image, `sprites/signpost.png`, is missing on purpose:
+//! the log reports it, and the signposts show the engine's magenta and black checkerboard instead. Add a
+//! `signpost.png` next to the other images to see it.
 //!
 //! Each report also gives the main thread's zones of the frame (CPU time; `render.acquire` includes waiting for
 //! the display with VSync on) and the time the GPU spent in each render pass, measured a few frames earlier.
@@ -24,6 +30,7 @@ use std::num::NonZeroU32;
 use fresnel_app::{
     App, AppSettings, FrameTime, Position, RngStream, RngStreamName, SimulationTime,
 };
+use fresnel_assets::Assets;
 use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::{Vec2, Vec3};
@@ -31,7 +38,7 @@ use fresnel_core::profile::FrameProfile;
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{FramePacing, LastFrameProfile, WindowSettings};
-use fresnel_render::{Camera, ClearColor, Color, DebugLines, Sprite, Textures};
+use fresnel_render::{Camera, ClearColor, Color, DebugLines, Sprite, Texture};
 
 /// Seed of the app: where the creatures start and how they wander.
 const SEED: u64 = 7;
@@ -53,6 +60,10 @@ const CREATURE_SIZE_M: Vec2 = Vec2::splat(0.6);
 const PILLARS_PER_SIDE: u32 = 4;
 /// Width and height of a pillar, in meters.
 const PILLAR_SIZE_M: Vec2 = Vec2::new(1.0, 3.0);
+/// The signposts' image, missing on purpose: they show the checkerboard of textures that failed to load.
+const SIGNPOST: &str = "sprites/signpost.png";
+/// Width and height of a signpost, in meters.
+const SIGNPOST_SIZE_M: Vec2 = Vec2::new(1.0, 2.0);
 
 /// Distance of the camera's target from the arena's center, in meters, and seconds for it to go around.
 const CAMERA_DRIFT_RADIUS_M: f32 = 2.0;
@@ -185,11 +196,14 @@ fn gpu_passes(profile: &FrameProfile) -> String {
     format!("{} (frame {})", passes.join(", "), millis(frame_nanos))
 }
 
-/// Spawns `count` creatures at random places of the arena, of random kinds, heading anywhere; and the pillars.
+/// Spawns `count` creatures at random places of the arena, of random kinds, heading anywhere; the pillars, and
+/// the signposts. Their textures start loading in the background.
 fn populate(app: &mut App, count: u32) -> Result<(), Box<dyn Error>> {
-    let mut textures = Textures::new();
-    let creatures = textures.add(art::creature_atlas()?);
-    let pillar = textures.add(art::pillar()?);
+    let content = art::content()?;
+    let mut textures = Assets::<Texture>::new();
+    let creatures = art::load(&mut textures, &content, art::CREATURES)?;
+    let pillar = art::load(&mut textures, &content, art::PILLAR)?;
+    let signpost = art::load(&mut textures, &content, SIGNPOST)?;
     let world = app.world_mut();
     world.insert_resource(textures);
     for _ in 0..count {
@@ -218,6 +232,13 @@ fn populate(app: &mut App, count: u32) -> Result<(), Box<dyn Error>> {
                 Sprite::new(pillar, PILLAR_SIZE_M),
             ));
         }
+    }
+    for corner in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let at = Vec2::from(corner) * ARENA_HALF_SIDE_M;
+        world.spawn((
+            Position::new(at.extend(0.0)),
+            Sprite::new(signpost, SIGNPOST_SIZE_M),
+        ));
     }
     Ok(())
 }

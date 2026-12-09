@@ -36,7 +36,9 @@ profiling = ["fresnel_core/profiling", "fresnel_app/profiling", "fresnel_render/
 
 # The sprite stress demo draws the simulation's stress scene (fresnel_app's examples), which buckets its
 # enemies in the engine's spatial grid.
+# The sprite demos load their textures through the virtual file system (fresnel_assets).
 [dev-dependencies]
+fresnel_assets.workspace = true
 fresnel_physics.workspace = true
 
 # Reports the renderer's counters, which only the profiled build measures.

@@ -1,6 +1,6 @@
 //! Textures as games describe them: images in memory, which the renderer copies to the GPU.
 
-use fresnel_ecs::Resource;
+mod decode;
 
 use crate::error::Error;
 
@@ -11,9 +11,10 @@ pub(crate) const MAX_TEXTURE_SIDE: u32 = 8192;
 /// An image sprites are cut from: 8-bit red, green, blue and alpha per pixel, colors sRGB-encoded as image
 /// files store them, alpha not premultiplied.
 ///
-/// Built in code for now (loading image files comes with the asset pipeline). The colors of fully transparent
-/// pixels still show at the edges of what they surround, where the GPU blends neighbouring pixels: give them
-/// the color of the edge.
+/// Textures are assets: games load them from PNG files into the [`Assets<Texture>`](fresnel_assets::Assets)
+/// resource, and sprites name them by their [`Handle`](fresnel_assets::Handle). Textures made in code are
+/// [`add`](fresnel_assets::Assets::add)ed to it. The colors of fully transparent pixels still show at the edges of
+/// what they surround, where the GPU blends neighbouring pixels: give them the color of the edge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Texture {
     width: u32,
@@ -45,10 +46,7 @@ impl Texture {
         height: u32,
         mut pixel: impl FnMut(u32, u32) -> [u8; 4],
     ) -> Result<Self, Error> {
-        let sides = 1..=MAX_TEXTURE_SIDE;
-        if !sides.contains(&width) || !sides.contains(&height) {
-            return Err(Error::TextureSize { width, height });
-        }
+        check_size(width, height)?;
         let pixels = (0..height)
             .flat_map(|y| (0..width).map(move |x| (x, y)))
             .map(|(x, y)| pixel(x, y))
@@ -78,55 +76,17 @@ impl Texture {
     }
 }
 
-/// Names a texture of the [`Textures`] resource, which gave it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TextureId(u32);
-
-impl TextureId {
-    /// Where the texture stands among the textures, in the order they were added.
-    pub(crate) fn index(self) -> u32 {
-        self.0
-    }
-
-    /// The texture `index`, as [`index`](Self::index) gives it.
-    pub(crate) const fn from_index(index: u32) -> Self {
-        Self(index)
-    }
-}
-
-/// The textures sprites are drawn with, a resource games add to: the renderer copies each one to the GPU
-/// before the first frame that follows its addition.
+/// Checks that a texture of `width`×`height` pixels can be drawn.
 ///
-/// Textures are kept for the whole run; add to the resource rather than replacing it, which would mix up the
-/// [`TextureId`]s the renderer knows.
-#[derive(Debug, Default)]
-pub struct Textures {
-    textures: Vec<Texture>,
-}
-
-impl Resource for Textures {}
-
-impl Textures {
-    /// No texture.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Adds `texture`; sprites name it by the [`TextureId`] returned.
-    ///
-    /// # Panics
-    ///
-    /// Beyond four billion textures.
-    pub fn add(&mut self, texture: Texture) -> TextureId {
-        let index = u32::try_from(self.textures.len()).expect("fewer than 2^32 textures");
-        self.textures.push(texture);
-        TextureId(index)
-    }
-
-    /// The textures added since the first `count`, in the order they were added.
-    pub(crate) fn added_since(&self, count: usize) -> &[Texture] {
-        self.textures.get(count..).unwrap_or_default()
+/// # Errors
+///
+/// [`Error::TextureSize`] if a side has no pixel or more than the GPUs of the hardware targets hold (8192).
+fn check_size(width: u32, height: u32) -> Result<(), Error> {
+    let sides = 1..=MAX_TEXTURE_SIDE;
+    if sides.contains(&width) && sides.contains(&height) {
+        Ok(())
+    } else {
+        Err(Error::TextureSize { width, height })
     }
 }
 
@@ -158,17 +118,5 @@ mod tests {
                 Err(Error::TextureSize { .. })
             ));
         }
-    }
-
-    #[test]
-    fn ids_follow_the_order_of_addition() {
-        let mut textures = Textures::new();
-        let pixel = || Texture::from_fn(1, 1, |_, _| RED).expect("valid size");
-        let first = textures.add(pixel());
-        let second = textures.add(pixel());
-        assert_eq!((first.index(), second.index()), (0, 1));
-        assert_eq!(textures.added_since(1).len(), 1);
-        assert!(textures.added_since(2).is_empty());
-        assert!(textures.added_since(5).is_empty());
     }
 }

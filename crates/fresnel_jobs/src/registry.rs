@@ -5,6 +5,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use crate::deque::{self, Stealer};
+use crate::detached::DetachedJobs;
 use crate::injector::Injector;
 use crate::job::JobRef;
 use crate::latch::Latch;
@@ -20,6 +21,8 @@ pub(crate) struct Registry {
     sleep: Sleep,
     /// Set when the pool shuts down; worker `index` returns once its latch is set.
     terminate: Box<[Latch]>,
+    /// Detached jobs not finished yet, which the pool waits for before setting `terminate`.
+    detached: DetachedJobs,
 }
 
 impl Registry {
@@ -31,6 +34,7 @@ impl Registry {
             injector: Injector::new(),
             sleep: Sleep::new(worker_count),
             terminate: (0..worker_count).map(Latch::for_worker).collect(),
+            detached: DetachedJobs::new(),
         };
         (Arc::new(registry), deques)
     }
@@ -51,6 +55,19 @@ impl Registry {
         &self.terminate[index]
     }
 
+    pub(crate) const fn detached(&self) -> &DetachedJobs {
+        &self.detached
+    }
+
+    /// Queues `job` on the calling worker's deque if it is one of this pool's, or hands it to the pool from
+    /// outside otherwise.
+    pub(crate) fn submit(&self, job: JobRef) {
+        WorkerThread::with_current(|current| match current {
+            Some(worker) if ptr::eq(worker.registry(), self) => worker.push(job),
+            _ => self.inject(job),
+        });
+    }
+
     /// Hands `job` to the pool from a thread outside it.
     pub(crate) fn inject(&self, job: JobRef) {
         self.injector.push(job);
@@ -63,8 +80,10 @@ impl Registry {
         self.injector.pop(start)
     }
 
-    /// Makes every worker return once it runs out of work. Called once, when the pool is dropped.
+    /// Waits for the detached jobs, then makes every worker return once it runs out of work. Called once, when
+    /// the pool is dropped.
     pub(crate) fn terminate(&self) {
+        self.detached.wait_all();
         for latch in &*self.terminate {
             // SAFETY: the registry owns its termination latches and outlives this call; each is set once.
             unsafe { Latch::set(latch, &self.sleep) };

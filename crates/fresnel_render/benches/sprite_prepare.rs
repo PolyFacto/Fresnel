@@ -21,9 +21,10 @@ use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use fresnel_app::{App, AppSettings, Position};
+use fresnel_assets::Assets;
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_jobs::JobSystem;
-use fresnel_render::{Sprite, Texture, Textures, add_render_systems};
+use fresnel_render::{Sprite, Texture, add_render_systems};
 
 /// Sprites per frame: the scale of the games targeted, then ten times more.
 const SPRITE_COUNTS: [u32; 2] = [10_000, 100_000];
@@ -39,7 +40,7 @@ const SECOND_TEXTURE_EVERY: u32 = 3;
 /// An app with the renderer's systems and `count` sprites standing still.
 fn app(count: u32) -> App {
     let mut app = App::new(AppSettings::new(SEED));
-    let mut textures = Textures::new();
+    let mut textures = Assets::new();
     let pixel = || Texture::from_fn(1, 1, |_, _| [255; 4]).expect("one pixel fits");
     let ids = [textures.add(pixel()), textures.add(pixel())];
     app.world_mut().insert_resource(textures);
