@@ -9,7 +9,7 @@
 ## Goals
 
 - Every engine system measures its CPU time and exposes its counters from the day it is written.
-- One per-frame data structure feeds every tool: the in-game overlay (M2), the editor profiler panel (M6) and
+- One per-frame data structure feeds every tool: the in-game overlay (M2), the editor profiler panel (M7) and
   captures to file.
 - Instrumentation costs nothing in builds without profiling, so engine code can be instrumented freely.
 
@@ -149,7 +149,7 @@ thread next to the GPU passes:
 
 ## Not covered yet
 
-- Editor profiler panel (M6), capture to file.
+- Editor profiler panel (M7), capture to file.
 - Overlay panels per area, selectable (ADR 0015); a timeline view.
 - External timeline profiler (Tracy): not for now ([ADR 0020](../decisions/0020-no-external-timeline-profiler-for-now.md));
   timelines are drawn from the frame profile, as text where Claude reads them.

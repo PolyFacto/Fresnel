@@ -3,7 +3,7 @@
 //! For now, its broadphase: a [`SpatialGrid`] buckets points of the ground plane by cell, so that the points
 //! near a place are found by looking at a few cells instead of every point. It is rebuilt from scratch every
 //! tick, in parallel on the job system, with a result that does not depend on the threads. Collisions
-//! (milestone M5) build on it.
+//! (milestone M6) build on it.
 //!
 //! # Features
 //!

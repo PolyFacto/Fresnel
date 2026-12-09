@@ -14,10 +14,19 @@ Progress is tracked on the [GitHub Project board](https://github.com/users/PolyF
 | M2 | **First pixels** | Window (`winit`), wgpu init, batched sprite rendering, input actions (keyboard, mouse, gamepad), profiling overlay v1 | A window with thousands of moving sprites |
 | M3 | **Assets** | Layered virtual file system, loading, hot reload, RON scenes, Blender render script v1, atlas packer | The founder's Blender models in the engine |
 | M4 | **Lighting v1** | G-buffer, deferred PBR, tiled light culling, HDR, bloom, tonemapping, quality presets | The first "stylish" render |
-| M5 | **First playable prototype** | Luau integration, collisions v1, audio v1 | A character fighting in a lit scene |
-| M6 | **Editor v1** | egui shell, scene view, placement, gizmos, Play mode, project settings (camera angle) | The founder builds scenes |
-| Later | — | Shadows, GPU particles, volumes + post-processing, game UI + text + localization, reflections, radiance cascades, Steam integration, networking, modding | Order set by the first game |
+| M5 | **Shadows v1** | Shadow techniques for pre-rendered sprites compared on the lighting test scene, the chosen one implemented with its Low-tier path | Pillars and characters cast shadows under torches and the sun |
+| M6 | **First playable prototype** | Luau integration, collisions v1, audio v1 | A character fighting in a lit scene |
+| M7 | **Editor v1** | egui shell, scene view, placement, gizmos, Play mode, project settings (camera angle) | The founder builds scenes |
+| Later | — | GPU particles, volumes + post-processing, game UI + text + localization, reflections, radiance cascades, Steam integration, networking, modding | Order set by the first game |
 
 ## Rule
 
-From M5 on, **the first game drives priorities**: it must be chosen before M5 starts.
+From M6 on, **the first game drives priorities**: it must be chosen before M6 starts.
+
+## Why shadows have their own milestone
+
+Shadows used to sit in "Later", ordered by the first game. They come right after lighting because every game
+needs them: a lit scene without them lets light pass through walls and pillars. They are a milestone of their own, not part of M4,
+because pre-rendered sprites exist only as seen from the camera: the technique (screen-space, proxy shapes, or both)
+must be chosen by prototypes first, and that research must not hold back M4's visible result
+([rendering.md](architecture/rendering.md#pipeline-stages)).

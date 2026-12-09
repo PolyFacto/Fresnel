@@ -48,7 +48,7 @@ to its entities.
 - Game code can hold the entities of a scene (`SceneSpawner::entity`) across reloads.
 - Each scene component writes its saved form and two small conversions by hand: a few lines per component. A
   derive macro would need a procedural macro crate: to reconsider if this boilerplate grows.
-- Comments written in a scene file are lost when the engine saves it (the editor, M6).
+- Comments written in a scene file are lost when the engine saves it (the editor, M7).
 - Numbers are the base for references between entities (a parent, a door's key), to come with the features that
   need them, and for prefabs.
 

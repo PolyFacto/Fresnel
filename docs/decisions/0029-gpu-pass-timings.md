@@ -39,7 +39,7 @@ come with them:
 - The founder and Claude see where GPU time goes per pass, on every GPU that supports timestamps (every desktop GPU
   of the hardware targets and the Steam Deck, through Vulkan and DX12), at the cost of a few hundred bytes of
   buffers and two timestamps per pass.
-- GPU and CPU times sit side by side but cannot be placed on one timeline: a timeline view (editor, M6) draws the
+- GPU and CPU times sit side by side but cannot be placed on one timeline: a timeline view (editor, M7) draws the
   GPU on its own row, aligned on nothing but the frame.
 - Finer timings inside a pass need a GPU capture (RenderDoc, PIX), which works without the engine.
 - A GPU running more than four frames behind leaves frames untimed: the profile then keeps showing the latest
