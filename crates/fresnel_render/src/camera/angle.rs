@@ -2,7 +2,7 @@
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6};
 
-use fresnel_core::math::Vec3;
+use fresnel_core::math::{Vec2, Vec3};
 
 /// Elevation of true isometry, in radians: `atan(1/√2)`, about 35.26°, the angle at which the world's three axes
 /// look equally long on screen.
@@ -47,6 +47,26 @@ impl CameraAngle {
         elevation: 0.0,
         yaw: 0.0,
     };
+
+    /// The direction of the ground (X and Y) that goes along `screen`, a direction of the screen (x right, y up),
+    /// with the same length: what a stick or the arrow keys mean to a character walking on the ground. Up the
+    /// screen is the way the camera faces, whatever its elevation.
+    ///
+    /// ```
+    /// use fresnel_core::math::Vec2;
+    /// use fresnel_render::CameraAngle;
+    ///
+    /// // Seen from above, up the screen is +Y.
+    /// let up = CameraAngle::TOP_DOWN.ground_direction(Vec2::Y);
+    /// assert!(up.abs_diff_eq(Vec2::Y, 1e-6));
+    /// ```
+    #[must_use]
+    pub fn ground_direction(self, screen: Vec2) -> Vec2 {
+        let (yaw_sin, yaw_cos) = self.yaw.sin_cos();
+        let right = Vec2::new(yaw_cos, -yaw_sin);
+        let up = Vec2::new(yaw_sin, yaw_cos);
+        right * screen.x + up * screen.y
+    }
 
     /// The directions of the screen in the world, for this angle.
     pub(crate) fn axes(self) -> CameraAxes {
@@ -107,6 +127,26 @@ mod tests {
             assert!(axes.forward.dot(axes.up).abs() < TOLERANCE, "{angle:?}");
             assert!(axes.forward.dot(axes.right).abs() < TOLERANCE, "{angle:?}");
             assert!(axes.right.dot(axes.up).abs() < TOLERANCE, "{angle:?}");
+        }
+    }
+
+    #[test]
+    fn ground_directions_follow_the_screen_whatever_the_elevation() {
+        for angle in [
+            CameraAngle::DIMETRIC,
+            CameraAngle::ISOMETRIC,
+            CameraAngle::SIDE,
+        ] {
+            let axes = angle.axes();
+            let right = angle.ground_direction(Vec2::X);
+            assert!(
+                right.extend(0.0).abs_diff_eq(axes.right, TOLERANCE),
+                "{angle:?}"
+            );
+            // Up the screen: where the camera looks, along the ground.
+            let up = angle.ground_direction(Vec2::new(0.0, 2.0));
+            let forward = axes.forward.truncate().normalize() * 2.0;
+            assert!(up.abs_diff_eq(forward, TOLERANCE), "{angle:?}");
         }
     }
 

@@ -6,10 +6,11 @@ use std::fs;
 use std::ops::RangeInclusive;
 use std::path::Path;
 
+use fresnel_ecs::Resource;
 use ron::extensions::Extensions;
 use serde::Deserialize;
 
-use crate::Error;
+use crate::{Error, ron_syntax};
 
 /// Camera elevation when the file does not give it, in degrees: 2:1 dimetric, the classic "game isometric".
 const DEFAULT_CAMERA_ELEVATION_DEG: f32 = 30.0;
@@ -27,6 +28,9 @@ const CAMERA_ELEVATION_RANGE_DEG: RangeInclusive<f32> = 0.0..=90.0;
 /// A game's project settings: what the engine and the asset tools must agree on, read from the game's
 /// `project.ron` (ADR 0036, `docs/asset-pipeline.md#project-settings`).
 ///
+/// It is also a resource of the world, which games insert once loaded: the renderer reads the sprites' pixels per
+/// meter from it.
+///
 /// The file lies at the root of the game's repository, next to its content, not in it: a mod cannot change the
 /// angle the game's sprites were rendered at. Angles are written in degrees in the file, and held in radians here,
 /// like every angle of the engine.
@@ -42,6 +46,8 @@ pub struct ProjectSettings {
     /// Pixels of a pre-rendered sprite per meter of the world: above 0.
     pub pixels_per_meter: f32,
 }
+
+impl Resource for ProjectSettings {}
 
 impl Default for ProjectSettings {
     /// 2:1 dimetric (30° down, facing +X+Y), 8 directions, 64 pixels per meter.
@@ -159,13 +165,14 @@ struct DefaultedSetting {
 fn parse(text: &str) -> Result<Parsed, SettingsProblem> {
     // Settings are written bare (`pixels_per_meter: 64.0`), not as `Some(64.0)`.
     let options = ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME);
-    let file: SettingsFile = options
-        .from_str(text)
-        .map_err(|error| SettingsProblem::Syntax {
-            line: error.span.start.line,
-            column: error.span.start.col,
-            message: error.code.to_string(),
-        })?;
+    let file: SettingsFile = options.from_str(text).map_err(|error| {
+        let (line, column, message) = ron_syntax::locate(&error);
+        SettingsProblem::Syntax {
+            line,
+            column,
+            message,
+        }
+    })?;
     let mut defaulted = Vec::new();
     let elevation_deg = or_default(
         file.camera_elevation_deg,

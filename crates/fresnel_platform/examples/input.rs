@@ -201,7 +201,9 @@ fn send_commands(
 ) {
     let direction = actions.axis(MOVE);
     if direction != Vec2::ZERO {
-        player.send(PlayerCommand::Move(screen_to_ground(&camera, direction)));
+        player.send(PlayerCommand::Move(
+            camera.angle.ground_direction(direction),
+        ));
     }
     if actions.just_pressed(MARK) {
         let view = camera.view(UVec2::new(window.width(), window.height()));
@@ -215,14 +217,6 @@ fn send_commands(
     if actions.just_pressed(MARK_MARKER) {
         player.send(PlayerCommand::MarkMarker);
     }
-}
-
-/// The direction of the ground that goes along `direction` of the screen (x right, y up), with the same length.
-fn screen_to_ground(camera: &Camera, direction: Vec2) -> Vec2 {
-    let (yaw_sin, yaw_cos) = camera.angle.yaw.sin_cos();
-    let right = Vec2::new(yaw_cos, -yaw_sin);
-    let up = Vec2::new(yaw_sin, yaw_cos);
-    right * direction.x + up * direction.y
 }
 
 /// Simulation: moves the marker as the commands say, within the arena.

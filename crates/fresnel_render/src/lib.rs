@@ -16,6 +16,12 @@
 //! background into the [`Assets<Texture>`](fresnel_assets::Assets) resource: a sprite is drawn once its texture
 //! is ready, and shows a magenta and black checkerboard if it failed to load.
 //!
+//! An entity with a `Position` and an [`AnimatedSprite`] is drawn the same way, from a sprite packed into atlases
+//! by `fresnel_tools pack` ([`PackedSprite`](fresnel_assets::PackedSprite), loaded into the
+//! [`Assets<PackedSprite>`](fresnel_assets::Assets) resource): the frame of its animation at its time, seen from
+//! the direction nearest the one it faces, its anchor on the entity's position, at the project's pixels per
+//! meter.
+//!
 //! The [`Camera`] is orthographic, at the project's [`CameraAngle`]. Its [`CameraView`] converts between the
 //! window's pixels and the world, for instance to find the point of the ground under the cursor:
 //!
@@ -51,6 +57,8 @@
 #![forbid(unsafe_code)]
 
 mod adapter;
+mod animated_sprite;
+mod asset_mirror;
 mod block_on;
 mod camera;
 mod clear_color;
@@ -79,10 +87,14 @@ mod renderer;
 mod sprite;
 mod sprite_list;
 mod sprite_pass;
+mod sprite_sheet;
 mod surface;
+#[cfg(test)]
+mod test_support;
 mod texture;
 mod view_uniform;
 
+pub use animated_sprite::AnimatedSprite;
 pub use camera::{Camera, CameraAngle, CameraView};
 pub use clear_color::ClearColor;
 pub use color::Color;

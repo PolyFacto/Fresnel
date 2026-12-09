@@ -80,10 +80,12 @@ pub struct Assets<T: Asset> {
     receiver: Mutex<Receiver<Loaded<T>>>,
 }
 
-/// An asset, or where its loading stands, and its latest load.
+/// An asset, or where its loading stands, its file and its latest load.
 #[derive(Debug)]
 struct Slot<T> {
     state: SlotState<T>,
+    /// The path it is loaded from; `None` for an asset made in code.
+    path: Option<VirtualPath>,
     /// The [`LoadRequest::version`] of the latest load asked for: the results of earlier ones are dropped.
     version: u32,
 }
@@ -134,7 +136,7 @@ impl<T: Asset> Assets<T> {
         }
         let handle = match files.open(path) {
             Ok(file) => {
-                let handle = self.push(SlotState::Loading);
+                let handle = self.push(SlotState::Loading, Some(path.clone()));
                 self.waiting.push_back(LoadRequest {
                     index: handle.index(),
                     version: 0,
@@ -144,7 +146,7 @@ impl<T: Asset> Assets<T> {
             }
             Err(error) => {
                 report_failure(path, &error);
-                self.push(SlotState::Failed)
+                self.push(SlotState::Failed, Some(path.clone()))
             }
         };
         self.by_path.insert(path.clone(), handle);
@@ -153,7 +155,7 @@ impl<T: Asset> Assets<T> {
 
     /// Adds `asset`, made in code rather than loaded: it is ready at once.
     pub fn add(&mut self, asset: T) -> Handle<T> {
-        self.push(SlotState::Ready(asset))
+        self.push(SlotState::Ready(asset), None)
     }
 
     /// Where the asset of `handle` stands, or `None` if `handle` comes from another `Assets`.
@@ -179,6 +181,14 @@ impl<T: Asset> Assets<T> {
             Some(SlotState::Ready(asset)) => Some(asset),
             _ => None,
         }
+    }
+
+    /// The path the asset of `handle` is loaded from, or `None` if it was made in code or `handle` comes from
+    /// another `Assets`. For assets whose content names other files beside it, such as the atlas pages of a
+    /// packed sprite.
+    #[must_use]
+    pub fn path(&self, handle: Handle<T>) -> Option<&VirtualPath> {
+        self.slots.get(handle.index() as usize)?.path.as_ref()
     }
 
     /// Every handle given so far, in the order they were given.
@@ -287,10 +297,14 @@ impl<T: Asset> Assets<T> {
         }
     }
 
-    /// Adds an asset in `state` and returns its handle.
-    fn push(&mut self, state: SlotState<T>) -> Handle<T> {
+    /// Adds an asset in `state`, loaded from `path`, and returns its handle.
+    fn push(&mut self, state: SlotState<T>, path: Option<VirtualPath>) -> Handle<T> {
         let index = u32::try_from(self.slots.len()).expect("fewer than 2^32 assets of a type");
-        self.slots.push(Slot { state, version: 0 });
+        self.slots.push(Slot {
+            state,
+            path,
+            version: 0,
+        });
         Handle::from_index(index)
     }
 }

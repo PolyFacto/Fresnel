@@ -25,7 +25,9 @@ ProjectSettings(
 
 - **Engine**: `ProjectSettings::load(path)` (`fresnel_assets`) reads the file at startup, and
   `Camera::for_project(&settings)` (`fresnel_render`) is the game's camera at that angle
-  ([rendering.md](architecture/rendering.md#camera)). Angles are converted to radians.
+  ([rendering.md](architecture/rendering.md#camera)). Angles are converted to radians. The game inserts the
+  settings as a resource: animated sprites are drawn at its `pixels_per_meter`
+  ([rendering.md](architecture/rendering.md#animated-sprites)).
 - **Tools**: the same function reads it; the Blender render script receives the values from `fresnel_tools`, since
   Blender's Python cannot read RON ([issue #58](https://github.com/PolyFacto/Fresnel/issues/58)).
 - **Mistakes are reported**, never guessed at:
@@ -217,8 +219,11 @@ PackedSprite(
   where nothing shows.
 - `anchor_px`: where the sprite meets its entity's position, in pixels from the frame's top left corner, at a corner
   between pixels. It may lie outside the frame (a model floating above its anchor).
-- The type is `PackedSprite` (`fresnel_assets`), refusing unknown fields; the engine loads it with
-  [issue #60](https://github.com/PolyFacto/Fresnel/issues/60).
+- The type is `PackedSprite` (`fresnel_assets`), refusing unknown fields. The engine loads it as an asset, checking
+  it ([assets.md](architecture/assets.md#packed-sprites)), and draws it with the `AnimatedSprite` component
+  ([rendering.md](architecture/rendering.md#animated-sprites), [issue #60](https://github.com/PolyFacto/Fresnel/issues/60)):
+  the albedo of its pages only, until the G-buffer (M4) loads the other layers. Packing a sprite again into a running
+  game's content reloads it, with the `dev` feature.
 
 ## Points of attention
 
