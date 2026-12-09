@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(textures);
     world.insert_resource(content);
     world.insert_resource(ClearColor(scene::BACKGROUND));
-    world.insert_resource(Camera::default());
+    world.insert_resource(Camera::for_project(&art::project()?));
     world.insert_resource(DebugLines::new());
     world.insert_resource(View::default());
     world.insert_resource(HordeOrder::default());

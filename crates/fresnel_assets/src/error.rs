@@ -4,7 +4,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use crate::{PathRule, VirtualPath};
+use crate::{PathRule, SettingsProblem, VirtualPath};
 
 /// Errors reported by `fresnel_assets`.
 #[derive(Debug)]
@@ -50,6 +50,20 @@ pub enum Error {
         /// Underlying I/O error.
         source: io::Error,
     },
+    /// The project settings file could not be read.
+    ReadProjectSettings {
+        /// The file on disk.
+        path: PathBuf,
+        /// Underlying I/O error.
+        source: io::Error,
+    },
+    /// The project settings file is not valid.
+    InvalidProjectSettings {
+        /// The file on disk.
+        path: PathBuf,
+        /// What is wrong with it.
+        problem: SettingsProblem,
+    },
 }
 
 impl fmt::Display for Error {
@@ -75,6 +89,18 @@ impl fmt::Display for Error {
             } => {
                 write!(f, "cannot read `{path}` from layer `{layer}`: {source}")
             }
+            Self::ReadProjectSettings { path, source } => write!(
+                f,
+                "cannot read project settings `{}`: {source}",
+                path.display()
+            ),
+            Self::InvalidProjectSettings { path, problem } => {
+                write!(
+                    f,
+                    "invalid project settings `{}`: {problem}",
+                    path.display()
+                )
+            }
         }
     }
 }
@@ -82,8 +108,11 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Mount { source, .. } | Self::Read { source, .. } => Some(source),
+            Self::Mount { source, .. }
+            | Self::Read { source, .. }
+            | Self::ReadProjectSettings { source, .. } => Some(source),
             Self::InvalidPath { .. }
+            | Self::InvalidProjectSettings { .. }
             | Self::NotFound { .. }
             | Self::NotAFile { .. }
             | Self::NotADirectory { .. } => None,

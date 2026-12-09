@@ -14,6 +14,9 @@
 //! pillars another: the draw calls are the runs of sprites sharing a texture from the farthest to the nearest,
 //! about two per pillar on screen and one more.
 //!
+//! The camera's angle comes from the demo's project settings, `examples/sprites/project.ron`: change
+//! `camera_elevation_deg` (60 looks steeply down at the arena) and run the demo again.
+//!
 //! A signpost stands at each corner of the arena, but its image, `sprites/signpost.png`, is missing on purpose:
 //! the log reports it, and the signposts show the engine's magenta and black checkerboard instead.
 //!
@@ -283,6 +286,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut app = App::new(AppSettings::new(SEED));
     app.add_rng_stream::<WanderRng>();
     populate(&mut app, count)?;
+    app.world_mut()
+        .insert_resource(Camera::for_project(&art::project()?));
     app.world_mut().insert_resource(ClearColor(BACKGROUND));
     app.world_mut().insert_resource(arena_border());
     app.world_mut().insert_resource(DemoClock::default());

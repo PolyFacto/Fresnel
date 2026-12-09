@@ -5,7 +5,9 @@
 > and [ADR 0033](../decisions/0033-layered-virtual-file-system.md). Loading implemented
 > ([issue #55](https://github.com/PolyFacto/Fresnel/issues/55)), following [ADR 0034](../decisions/0034-asset-loading.md).
 > Hot reload implemented ([issue #56](https://github.com/PolyFacto/Fresnel/issues/56)), following
-> [ADR 0035](../decisions/0035-hot-reload.md). Atlases come with the rest of M3 ([roadmap](../roadmap.md)).
+> [ADR 0035](../decisions/0035-hot-reload.md). The crate also reads a game's project settings
+> ([asset-pipeline.md](../asset-pipeline.md#project-settings), [ADR 0036](../decisions/0036-project-settings.md)).
+> Atlases come with the rest of M3 ([roadmap](../roadmap.md)).
 
 ## Goals
 
@@ -210,5 +212,9 @@ Compiled with the crate's `profiling` feature only ([profiling.md](profiling.md)
   missing file appearing in a new directory, a file touched under an override changing nothing until revealed,
   overlapping reloads, several changes between two updates, and the real watcher seeing a file overwritten (bounded
   wait of 10 s).
+- Project settings: every setting read, angles converted to radians, the defaults, settings left out named,
+  misspelled settings, wrong types, duplicates and text that is not RON refused with their line, values out of
+  range refused naming the setting (unit tests); a file read from disk, a missing file and an invalid one naming
+  the file (integration tests).
 - Texture decoding is tested in `fresnel_render` ([rendering.md](rendering.md#verification)); the sprite demo loads
   its textures from PNG files, one of them missing on purpose.

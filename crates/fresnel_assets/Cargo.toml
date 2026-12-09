@@ -20,6 +20,9 @@ fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
 notify = { workspace = true, optional = true }
+# The project settings file is RON (ADR 0036).
+ron.workspace = true
+serde.workspace = true
 
 [features]
 # Development builds only: hot reload, watching the layers' directories through notify (docs/architecture/assets.md#hot-reload).

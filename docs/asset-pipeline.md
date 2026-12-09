@@ -1,5 +1,44 @@
 # Asset pipeline
 
+## Project settings
+
+Implemented ([issue #57](https://github.com/PolyFacto/Fresnel/issues/57)), following
+[ADR 0036](decisions/0036-project-settings.md). Each game has one `project.ron`, at the root of its repository,
+**next to its content directory, not in it**: it holds what the engine and the asset tools must agree on.
+
+```ron
+// The game's project settings.
+ProjectSettings(
+    camera_elevation_deg: 30.0, // 0 = side view, 90 = top-down; 30 = 2:1 dimetric
+    camera_yaw_deg: 45.0,       // compass heading: 0 faces +Y, 90 faces +X
+    sprite_directions: 8,
+    pixels_per_meter: 64.0,
+)
+```
+
+| Setting | Meaning | Accepted | Default |
+|---|---|---|---|
+| `camera_elevation_deg` | How far the camera looks down, degrees | 0 to 90 | 30 (2:1 dimetric) |
+| `camera_yaw_deg` | Where the camera faces, degrees, like a compass heading seen from above | Any number | 45 (facing +X+Y) |
+| `sprite_directions` | Directions each sprite is rendered from, evenly spread around it | At least 1 | 8 |
+| `pixels_per_meter` | Pixels of a pre-rendered sprite per meter of the world | Above 0 | 64 (a 1.8 m character is about 115 px high) |
+
+- **Engine**: `ProjectSettings::load(path)` (`fresnel_assets`) reads the file at startup, and
+  `Camera::for_project(&settings)` (`fresnel_render`) is the game's camera at that angle
+  ([rendering.md](architecture/rendering.md#camera)). Angles are converted to radians.
+- **Tools**: the same function reads it; the Blender render script receives the values from `fresnel_tools`, since
+  Blender's Python cannot read RON ([issue #58](https://github.com/PolyFacto/Fresnel/issues/58)).
+- **Mistakes are reported**, never guessed at:
+  - a field the settings do not have (a misspelled one), a value of the wrong type, or text that is not RON stops
+    the loading with the file, line and column: `` invalid project settings `project.ron`: line 3, column 5:
+    Unexpected field named `camera_yaw_dg` in `ProjectSettings`, expected one of `camera_elevation_deg`,
+    `camera_yaw_deg`, `sprite_directions`, or `pixels_per_meter` instead ``;
+  - a value out of its range stops it too: `` `camera_elevation_deg` is 120, expected between 0 and 90 ``;
+  - a setting left out takes its default, with a warning: `` `pixels_per_meter` missing, using 64 ``.
+- **Why not in the content**: everything in the content can be overridden by a mod, and a mod changing the angle
+  would make every sprite of the game wrong. The settings describe how the content was made.
+- The file is read once, at startup: changing the angle means rendering every sprite again (below).
+
 ## From Blender to the game
 
 1. **Modeling** in Blender (by the founder), with PBR materials.
