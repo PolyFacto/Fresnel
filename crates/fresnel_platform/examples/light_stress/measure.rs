@@ -13,7 +13,7 @@ use fresnel_core::info;
 use fresnel_core::profile::FrameProfile;
 use fresnel_ecs::{Res, ResMut, Resource};
 use fresnel_platform::{LastFrameProfile, WindowState};
-use fresnel_render::{AntiAliasing, Bloom, BloomResolution, EdgeAntiAliasing, LightCulling};
+use fresnel_render::{AntiAliasing, Bloom, BloomResolution, LightCulling};
 
 use crate::controls::SparkOrder;
 
@@ -34,10 +34,7 @@ impl Step {
             sparks,
             is_culled,
             bloom: Some(BloomResolution::Half),
-            anti_aliasing: AntiAliasing {
-                edges: EdgeAntiAliasing::Smaa,
-                is_specular_enabled: true,
-            },
+            anti_aliasing: AntiAliasing::Smaa,
         }
     }
 
@@ -51,9 +48,9 @@ impl Step {
 }
 
 /// The steps measured, in turn. Every light at every pixel costs too much beyond a few thousand to be worth
-/// measuring; the bloom at a quarter resolution and off, FXAA, the edge anti-aliasing from coverage, no edge
-/// anti-aliasing and no specular anti-aliasing are measured once.
-const STEPS: [Step; 14] = [
+/// measuring; the bloom at a quarter resolution and off, FXAA, the anti-aliasing from coverage and no
+/// anti-aliasing are measured once.
+const STEPS: [Step; 13] = [
     Step::new(256, true),
     Step::new(256, false),
     Step::new(1_024, true),
@@ -70,22 +67,9 @@ const STEPS: [Step; 14] = [
         bloom: None,
         ..Step::new(1_024, true)
     },
-    Step::anti_aliased(AntiAliasing {
-        edges: EdgeAntiAliasing::Fxaa,
-        is_specular_enabled: true,
-    }),
-    Step::anti_aliased(AntiAliasing {
-        edges: EdgeAntiAliasing::Coverage,
-        is_specular_enabled: true,
-    }),
-    Step::anti_aliased(AntiAliasing {
-        edges: EdgeAntiAliasing::Off,
-        is_specular_enabled: true,
-    }),
-    Step::anti_aliased(AntiAliasing {
-        edges: EdgeAntiAliasing::Smaa,
-        is_specular_enabled: false,
-    }),
+    Step::anti_aliased(AntiAliasing::Fxaa),
+    Step::anti_aliased(AntiAliasing::Coverage),
+    Step::anti_aliased(AntiAliasing::Off),
 ];
 /// Frames each step waits before measuring: the sparks spawn at the next tick, the GPU's timings arrive a few
 /// frames late.
@@ -230,9 +214,9 @@ impl Series {
     fn log_table(&self) {
         info!("measurement done:");
         info!(
-            "| Resolution | Lights | Culling | Bloom | Edges | Specular AA | Frame (ms) | `render.gbuffer` (ms) | `render.light_culling` (ms) | `render.lighting` (ms) | `render.bloom` (ms) | `render.output` (ms) | `render.anti_aliasing` (ms) | GPU frame (ms) | Most lights in a tile | Gathering, CPU (ms) |"
+            "| Resolution | Lights | Culling | Bloom | Anti-aliasing | Frame (ms) | `render.gbuffer` (ms) | `render.light_culling` (ms) | `render.lighting` (ms) | `render.bloom` (ms) | `render.output` (ms) | `render.anti_aliasing` (ms) | GPU frame (ms) | Most lights in a tile | Gathering, CPU (ms) |"
         );
-        info!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        info!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         for figures in &self.figures {
             info!("{}", figures.table_row());
         }
@@ -354,7 +338,7 @@ struct Figures {
 impl Figures {
     fn table_row(&self) -> String {
         format!(
-            "| {}×{} | {} ({:.0} in view) | {} | {} | {:?} | {} | {:.2} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {} | {:.3} |",
+            "| {}×{} | {} ({:.0} in view) | {} | {} | {} | {:.2} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {} | {:.3} |",
             self.size.0,
             self.size.1,
             self.step.sparks,
@@ -363,12 +347,7 @@ impl Figures {
             self.step
                 .bloom
                 .map_or_else(|| "off".to_owned(), |bloom| format!("{bloom:?}")),
-            self.step.anti_aliasing.edges,
-            if self.step.anti_aliasing.is_specular_enabled {
-                "on"
-            } else {
-                "off"
-            },
+            self.step.anti_aliasing,
             self.frame_millis,
             self.gbuffer_millis,
             self.culling_millis,

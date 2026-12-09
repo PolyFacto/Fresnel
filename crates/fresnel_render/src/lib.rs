@@ -138,7 +138,7 @@ mod tonemapping;
 mod view_uniform;
 
 pub use animated_sprite::AnimatedSprite;
-pub use anti_aliasing::{AntiAliasing, EdgeAntiAliasing};
+pub use anti_aliasing::AntiAliasing;
 pub use bloom::{Bloom, BloomResolution};
 pub use camera::{Camera, CameraAngle, CameraView};
 pub use clear_color::ClearColor;

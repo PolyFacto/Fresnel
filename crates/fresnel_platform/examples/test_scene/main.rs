@@ -6,7 +6,7 @@
 //! ambient light, a fire over each brazier, and a light following the cursor. L changes the time of day (dusk,
 //! night, day), the up and down arrows the exposure, T the tonemapper (AgX or ACES filmic), B the bloom's intensity
 //! (then off), R its resolution (half or a quarter of the screen's). A goes to the next edge anti-aliasing (off,
-//! FXAA, SMAA, from coverage), S switches specular anti-aliasing, C drifts the camera or stops it. Polished metal must shine, rough
+//! FXAA, SMAA, from coverage), C drifts the camera or stops it, P snaps it to whole pixels or not. Polished metal must shine, rough
 //! stone not; the fires must glow and roll off toward white, a soft glow around them and around the model's eyes,
 //! without flickering as the model walks; nothing must go black where only the ambient light falls, and the dark
 //! gradients must show no bands. Sprites' edges must be smooth with edge anti-aliasing, still and moving.
@@ -129,7 +129,7 @@ fn add_systems(app: &mut App) {
     schedule.add_system(world, stage, "demo.turn_sun", lighting::turn_sun);
     schedule.add_system(world, stage, "demo.follow_cursor", lighting::follow_cursor);
     schedule.add_system(world, stage, "demo.anti_aliasing", smoothing::control);
-    schedule.add_system(world, stage, "demo.drift_camera", smoothing::drift_camera);
+    schedule.add_system(world, stage, "demo.move_camera", smoothing::move_camera);
 }
 
 /// Spawns the hall, its lights, then the walking model.

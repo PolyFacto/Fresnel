@@ -1,4 +1,4 @@
-//! Smooths sprites' edges after tonemapping, as [`EdgeAntiAliasing`] says: the output draws the frame's image,
+//! Smooths sprites' edges after tonemapping, as [`AntiAliasing`] says: the output draws the frame's image,
 //! sRGB-encoded, into an image of its own, which FXAA, SMAA or the coverage the G-buffer records smooths into the
 //! surface, dithered. Off, the output draws into the surface and nothing here runs.
 
@@ -8,7 +8,7 @@ use wgpu::{
     TextureView,
 };
 
-use crate::anti_aliasing::EdgeAntiAliasing;
+use crate::anti_aliasing::AntiAliasing;
 use crate::gbuffer::GBuffer;
 use crate::gpu_textures::create_sampler;
 use crate::gpu_timer::GpuTimer;
@@ -44,7 +44,7 @@ pub(crate) struct AntiAliasingPass {
 
 /// The textures of a method at a size.
 struct Targets {
-    edges: EdgeAntiAliasing,
+    anti_aliasing: AntiAliasing,
     size: UVec2,
     image: TextureView,
     method: MethodTargets,
@@ -75,35 +75,35 @@ impl AntiAliasingPass {
         }
     }
 
-    /// Smooths the edges of the next frames, `size` pixels, as `edges` says: makes the image and the method's
-    /// textures again when the method or the size changes; frees them when the edges are not smoothed.
-    pub(crate) fn prepare(&mut self, device: &Device, edges: EdgeAntiAliasing, size: UVec2) {
-        if edges == EdgeAntiAliasing::Off {
-            self.targets = None;
-            return;
-        }
+    /// Smooths the edges of the next frames, `size` pixels, as `anti_aliasing` says: makes the image and the
+    /// method's textures again when the method or the size changes; frees them when the edges are not smoothed.
+    pub(crate) fn prepare(&mut self, device: &Device, anti_aliasing: AntiAliasing, size: UVec2) {
+        let bind: fn(&Self, &Device, &TextureView, UVec2) -> MethodTargets = match anti_aliasing {
+            AntiAliasing::Off => {
+                self.targets = None;
+                return;
+            }
+            AntiAliasing::Fxaa => |pass, device, image, _| {
+                MethodTargets::Fxaa(pass.fxaa.bind(device, image, &pass.sampler))
+            },
+            AntiAliasing::Smaa => |pass, device, image, size| {
+                MethodTargets::Smaa(pass.smaa.bind(device, image, size, &pass.sampler))
+            },
+            AntiAliasing::Coverage => |pass, device, image, _| {
+                MethodTargets::Coverage(pass.coverage.bind(device, image, &pass.sampler))
+            },
+        };
         let is_current = self
             .targets
             .as_ref()
-            .is_some_and(|targets| targets.edges == edges && targets.size == size);
+            .is_some_and(|targets| targets.anti_aliasing == anti_aliasing && targets.size == size);
         if is_current {
             return;
         }
         let image = ENCODED_IMAGE.create(device, size);
-        let method = match edges {
-            EdgeAntiAliasing::Off => unreachable!("the edges are smoothed"),
-            EdgeAntiAliasing::Fxaa => {
-                MethodTargets::Fxaa(self.fxaa.bind(device, &image, &self.sampler))
-            }
-            EdgeAntiAliasing::Smaa => {
-                MethodTargets::Smaa(self.smaa.bind(device, &image, size, &self.sampler))
-            }
-            EdgeAntiAliasing::Coverage => {
-                MethodTargets::Coverage(self.coverage.bind(device, &image, &self.sampler))
-            }
-        };
+        let method = bind(self, device, &image, size);
         self.targets = Some(Targets {
-            edges,
+            anti_aliasing,
             size,
             image,
             method,

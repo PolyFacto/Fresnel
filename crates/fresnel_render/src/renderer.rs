@@ -302,11 +302,10 @@ impl Renderer {
             .copied()
             .unwrap_or_default();
         self.anti_aliasing
-            .prepare(device, anti_aliasing.edges, self.gbuffer.size());
+            .prepare(device, anti_aliasing, self.gbuffer.size());
         let empty = SpriteList::default();
         let sprites = world.resource::<SpriteList>().unwrap_or(&empty);
-        self.sprites
-            .prepare(device, queue, sprites, anti_aliasing.is_specular_enabled);
+        self.sprites.prepare(device, queue, sprites);
         let vertices = world
             .resource::<DebugLines>()
             .map_or(&[][..], DebugLines::vertices);
