@@ -1,4 +1,5 @@
-//! Assets of the Fresnel engine: game content, read through a **layered virtual file system**.
+//! Assets of the Fresnel engine: game content, read through a **layered virtual file system** and loaded in the
+//! background.
 //!
 //! Content is never read from the disk directly. A [`VirtualFileSystem`] mounts **layers**, directories on disk,
 //! in order: the game's content is the base layer, and each later layer (a mod, ADR 0013) adds files or overrides
@@ -25,20 +26,38 @@
 //! A path must match a file's name exactly, case included, on every platform: content that works on Windows
 //! works on Linux. Each layer is indexed when it is mounted, so existence tests and listings never touch the disk.
 //!
+//! # Loading
+//!
+//! Each type of asset implements [`Asset`], its loader, and lives in an [`Assets`] resource of the world, which
+//! names each asset by a typed [`Handle`]. [`Assets::load`] returns at once: the file is read and decoded on the
+//! job system, and its [`LoadState`] goes from loading to ready (or failed, with an error logged naming its path)
+//! in the [`update_assets`] system of a later frame. A path asked for twice is loaded once.
+//!
 //! # Features
 //!
-//! - `profiling`: mount and read zones, and the bytes read counter, through `fresnel_core`'s profiling.
+//! - `profiling`: mount, read and load zones, and the bytes read, assets loaded, assets failed and loading time
+//!   counters, through `fresnel_core`'s profiling.
 //!
 //! Design notes: `docs/architecture/assets.md`.
 
 #![forbid(unsafe_code)]
 
+mod asset;
+mod assets;
 mod error;
+mod file;
 mod file_system;
+mod handle;
 mod index;
 mod layer;
+mod load;
 mod path;
+mod report;
 
+pub use asset::Asset;
+pub use assets::{Assets, update_assets};
 pub use error::Error;
+pub use file::VirtualFile;
 pub use file_system::{DirEntry, EntryKind, VirtualFileSystem};
+pub use handle::{Handle, LoadState};
 pub use path::{PathRule, VirtualPath};

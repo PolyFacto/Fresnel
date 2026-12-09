@@ -3,6 +3,7 @@
 //! A single test binary with one module per topic, so that the shared helpers of `common` compile once.
 
 mod common;
+mod detached;
 mod job_system;
 mod join;
 mod parallel_for;

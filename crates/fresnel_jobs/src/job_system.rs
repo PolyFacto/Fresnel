@@ -25,8 +25,8 @@ const WORKER_NAME_PREFIX: &str = "fresnel-worker-";
 /// The order in which jobs run is not deterministic. Simulation code must produce the same result for every
 /// order (see `docs/architecture/jobs.md`).
 ///
-/// Dropping the pool stops its threads; it never has work in flight then, since every operation waits for
-/// its work.
+/// Dropping the pool waits for its [detached jobs](Self::spawn), then stops its threads; no other work is in
+/// flight then, since every other operation waits for its work.
 pub struct JobSystem {
     registry: Arc<Registry>,
     threads: Vec<JoinHandle<()>>,

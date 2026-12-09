@@ -14,9 +14,13 @@ workspace = true
 
 # Simulation side: a headless server reads game content too, so this crate never depends on rendering, audio or
 # the platform (docs/architecture/overview.md).
+# Assets are resources of the world (fresnel_ecs), loaded in the background on the job system (fresnel_jobs).
 [dependencies]
 fresnel_core.workspace = true
+fresnel_ecs.workspace = true
+fresnel_jobs.workspace = true
 
 [features]
-# Mount and read zones, and the bytes read counter (docs/architecture/assets.md), through fresnel_core's profiling.
+# Mount, read and load zones, and the bytes read and asset loading counters (docs/architecture/assets.md), through
+# fresnel_core's profiling.
 profiling = ["fresnel_core/profiling"]

@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 use fresnel_app::{FrameTime, Position};
+use fresnel_assets::Handle;
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_core::profile_scope;
 use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
@@ -13,7 +14,7 @@ use fresnel_jobs::JobSystem;
 use crate::camera::Camera;
 use crate::color::Color;
 use crate::sprite::Sprite;
-use crate::texture::TextureId;
+use crate::texture::Texture;
 
 /// Sprites per batch of the parallel loops: a few microseconds of work each.
 const BATCH_LEN: usize = 1_024;
@@ -43,7 +44,7 @@ pub(crate) struct SpriteInstance {
 /// Consecutive sprites of the frame's list drawn with one texture: one draw call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpriteBatch {
-    pub(crate) texture: TextureId,
+    pub(crate) texture: Handle<Texture>,
     /// Indices of the sprites in [`SpriteList::instances`].
     pub(crate) instances: Range<u32>,
 }
@@ -185,7 +186,7 @@ impl SpriteList {
     fn cut_batches(&mut self) {
         self.batches.clear();
         for (order, index) in self.order.iter().zip(0..) {
-            let texture = TextureId::from_index(order.texture());
+            let texture = Handle::from_index(order.texture());
             match self.batches.last_mut() {
                 Some(batch) if batch.texture == texture => batch.instances.end = index + 1,
                 _ => self.batches.push(SpriteBatch {
@@ -244,8 +245,8 @@ mod tests {
     /// Sprites of the large tests: several batches of the parallel loops.
     const MANY_SPRITES: u32 = 5_000;
 
-    const STONE: TextureId = TextureId::from_index(0);
-    const GRASS: TextureId = TextureId::from_index(1);
+    const STONE: Handle<Texture> = Handle::from_index(0);
+    const GRASS: Handle<Texture> = Handle::from_index(1);
 
     fn jobs() -> JobSystem {
         JobSystem::with_worker_count(NonZeroUsize::new(WORKERS).expect("not zero"))
@@ -266,7 +267,7 @@ mod tests {
         app
     }
 
-    fn spawn(app: &mut App, at: Vec3, texture: TextureId) -> Entity {
+    fn spawn(app: &mut App, at: Vec3, texture: Handle<Texture>) -> Entity {
         app.world_mut()
             .spawn((Position::new(at), Sprite::new(texture, Vec2::ONE)))
     }
@@ -287,7 +288,7 @@ mod tests {
             .collect()
     }
 
-    fn batches(list: &SpriteList) -> Vec<(TextureId, Range<u32>)> {
+    fn batches(list: &SpriteList) -> Vec<(Handle<Texture>, Range<u32>)> {
         list.batches()
             .iter()
             .map(|batch| (batch.texture, batch.instances.clone()))

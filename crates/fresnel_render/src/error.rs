@@ -38,6 +38,11 @@ pub enum Error {
         /// Height asked for, in pixels.
         height: u32,
     },
+    /// The bytes of a texture's file are not a valid PNG image.
+    Image {
+        /// Underlying decoding error (boxed: the engine does not expose its PNG decoder's types).
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 }
 
 impl fmt::Display for Error {
@@ -55,6 +60,7 @@ impl fmt::Display for Error {
                 f,
                 "a texture of {width}×{height} pixels cannot be drawn: each side takes 1 to {MAX_TEXTURE_SIDE} pixels"
             ),
+            Self::Image { source } => write!(f, "not a valid PNG image: {source}"),
         }
     }
 }
@@ -62,7 +68,9 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Surface { source } | Self::Device { source } => Some(source.as_ref()),
+            Self::Surface { source } | Self::Device { source } | Self::Image { source } => {
+                Some(source.as_ref())
+            }
             Self::UnknownBackend { .. }
             | Self::NoAdapter
             | Self::DeviceLost { .. }

@@ -2,8 +2,9 @@
 
 > Living document. Crate `fresnel_assets`. Layered virtual file system implemented
 > ([issue #54](https://github.com/PolyFacto/Fresnel/issues/54)), following [ADR 0013](../decisions/0013-modding-support.md)
-> and [ADR 0033](../decisions/0033-layered-virtual-file-system.md). Loading, hot reload and atlases come with the rest
-> of M3 ([roadmap](../roadmap.md)).
+> and [ADR 0033](../decisions/0033-layered-virtual-file-system.md). Loading implemented
+> ([issue #55](https://github.com/PolyFacto/Fresnel/issues/55)), following [ADR 0034](../decisions/0034-asset-loading.md).
+> Hot reload and atlases come with the rest of M3 ([roadmap](../roadmap.md)).
 
 ## Goals
 
@@ -13,6 +14,8 @@
 - Content written on Windows works on Linux (and the Steam Deck), and the other way round: a mistake shows on the
   machine where it was made.
 - A headless server reads content too: the crate depends on neither rendering nor the platform.
+- Loading never blocks a frame: files are read and decoded in the background, and a missing or broken file never
+  crashes the game.
 
 ## Usage
 
@@ -93,13 +96,62 @@ records for each file the layer it is read from.
 
 Scanning costs one directory read per directory of the layer: a few milliseconds for thousands of files.
 
+`open` finds a file in the index and returns a `VirtualFile`: its path, its layer and where it lies on disk, which
+no longer needs the virtual file system. It can be read later, on another thread: that is how assets load in the
+background. `read` is `open` then `VirtualFile::read`.
+
+## Loading
+
+```rust
+let mut textures = Assets::<Texture>::new();            // a resource of the world
+let hero = textures.load(&content, &VirtualPath::new("sprites/hero.png")?); // returns at once
+world.spawn((Position::new(at), Sprite::new(hero, size)));  // drawn once loaded
+
+match textures.state(hero) {                            // in a later frame
+    Some(LoadState::Ready) => { let texture = textures.get(hero); }
+    Some(LoadState::Loading) => {}                      // read and decoded in the background
+    Some(LoadState::Failed) | None => {}                // error logged with the path
+}
+```
+
+- **One store per type**: `Assets<T>` holds every asset of type `T`, each named by a `Handle<T>`, a copyable
+  32-bit index that cannot name an asset of another type. Handles stay valid for the whole run: assets are never
+  unloaded for now ([ADR 0034](../decisions/0034-asset-loading.md)).
+- **Loaders**: a type becomes loadable by implementing `Asset`: `decode(bytes) -> Result<Self, Self::Error>`, run
+  on a worker. Textures are the first ([rendering.md](rendering.md#sprites)).
+- **A path is loaded once**: `load` gives back the handle of a path already asked for, whatever its state.
+- **States**: `Loading` from `load` until the update that collects the result, then `Ready` (`get` gives the
+  asset) or `Failed`. Assets made in code are `add`ed, ready at once.
+- **Failures never crash**. A path no layer holds as a file fails at once, in `load`; a file that cannot be read,
+  holds no valid asset, or whose decoder panics fails in the background. Each logs an error naming the virtual
+  path and why. A failed asset stays failed, even if its file is fixed: hot reload
+  ([issue #56](https://github.com/PolyFacto/Fresnel/issues/56)) will load it again.
+- **In the background**: `load` finds the file and queues it. `Assets::update`, once per frame through the
+  presentation system `update_assets::<T>` (the renderer adds the textures' one), collects the loads finished
+  since the last update, then starts waiting loads as detached jobs (`JobSystem::spawn`, [jobs.md](jobs.md)),
+  which read the file, decode it, and send the result back through a channel. States therefore change only in
+  `update`, at one point of the frame.
+- **One load per two workers**, per asset type, at most (one on a single worker): a level asking for hundreds of
+  assets keeps half the workers for the frame's own work. The others wait their turn in the store.
+
+### Logs
+
+Each asset's loading time, from the start of its load to the update that collects it, is logged at the debug level
+(`` loaded `sprites/hero.png` in 2.1 ms ``). Release builds compile debug logs out. The loads that run together are a **batch**, summed up in one info line
+when none is left: `` `Texture` assets: 2 loaded, 0 failed, in 1.6 ms ``. Failures are errors:
+`` cannot load `sprites/signpost.png`: `sprites/signpost.png` not found in any layer ``.
+
 ## Profiling
 
 | Name | Kind | Measures |
 |---|---|---|
 | `assets.vfs.mount` | Zone | Mounting a layer: scanning its tree and merging it into the index |
-| `assets.vfs.read` | Zone | Reading one file, from the index lookup to its last byte |
+| `assets.vfs.read` | Zone | Reading one file, from opening it to its last byte |
 | `assets.vfs.bytes_read` | Counter | Bytes read from files |
+| `assets.load` | Zone, on a worker | Loading one asset in the background: reading its file and decoding it |
+| `assets.loaded` | Counter | Assets that became ready in the frame |
+| `assets.failed` | Counter | Assets that failed to load in the frame |
+| `assets.load_ns` | Counter | Loading time of the assets that became ready in the frame, summed: from the start of each load to the update that collected it |
 
 Compiled with the crate's `profiling` feature only ([profiling.md](profiling.md)).
 
@@ -107,6 +159,12 @@ Compiled with the crate's `profiling` feature only ([profiling.md](profiling.md)
 
 - Unit tests: every path rule, joining, case clashes within a directory, and the index's override, hiding and
   listing rules.
-- Integration tests (`tests/virtual_file_system.rs`) mount real directories under Cargo's temporary directory:
-  override order, listings across layers, existence, exact case on every platform, wrong kinds, files deleted
-  after mounting, failed mounts. Names only Linux can create are tested on Linux.
+- Integration tests (`tests/assets/`) mount real directories under Cargo's temporary directory:
+  - virtual file system: override order, listings across layers, existence, exact case on every platform, wrong
+    kinds, files deleted after mounting, failed mounts. Names only Linux can create are tested on Linux;
+  - loading: an asset loading until an update collects it, then ready; a path loaded once, while loading and once
+    ready; missing paths and directories failing at once; invalid content and panicking decoders failing without
+    stopping other loads; files deleted before they are read; failed assets staying failed; 200 loads on a single
+    worker, more than the job system's queue for outside threads holds; assets added in code.
+- Texture decoding is tested in `fresnel_render` ([rendering.md](rendering.md#verification)); the sprite demo loads
+  its textures from PNG files, one of them missing on purpose.

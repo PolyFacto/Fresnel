@@ -27,11 +27,12 @@ mod scene;
 
 use std::error::Error;
 
+use fresnel_assets::Assets;
 use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{FramePacing, WindowSettings};
-use fresnel_render::{Camera, ClearColor, DebugLines, Textures};
+use fresnel_render::{Camera, ClearColor, DebugLines, Texture};
 
 use controls::HordeOrder;
 use measure::Series;
@@ -66,8 +67,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut app = horde::app(SEED, enemy_count);
     // The first tick spawns the horde and its arena, which the presentation reads from the first frame on.
     app.run_ticks(1, &jobs)?;
-    let mut textures = Textures::new();
-    let art = scene::Art::add_to(&mut textures)?;
+    let mut textures = Assets::<Texture>::new();
+    let art = scene::Art::load(&mut textures, &art::content()?)?;
     let world = app.world_mut();
     world.insert_resource(textures);
     world.insert_resource(ClearColor(scene::BACKGROUND));

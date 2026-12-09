@@ -1,6 +1,7 @@
 # 0026 — Sprite renderer: an engine `Position` that keeps the previous tick, sprites prepared by presentation systems, sorted back to front and batched by runs of a texture
 
-- **Status**: Accepted; the whole-pixel camera is superseded by [0030](0030-smooth-camera-motion.md)
+- **Status**: Accepted; the whole-pixel camera is superseded by [0030](0030-smooth-camera-motion.md), the textures
+  resource by [0034](0034-asset-loading.md)
 - **Date**: 2026-12-08
 
 ## Context
@@ -37,7 +38,9 @@ M2's visible result is thousands of moving sprites drawn in a handful of draw ca
   are instanced quads (4 corners, one 56-byte instance each) facing the camera, `size` meters wide and high,
   standing on their `anchor`.
 - **Textures are built in code** (`Texture::from_fn`, `Textures::add` → `TextureId`), copied to the GPU before
-  the first frame that follows; image files come with the asset pipeline (M3). sRGB colors, alpha not
+  the first frame that follows; image files come with the asset pipeline (M3) (superseded by
+  [ADR 0034](0034-asset-loading.md): textures are assets, `Assets<Texture>` and `Handle<Texture>`, loaded from PNG
+  files or added in code). sRGB colors, alpha not
   premultiplied, linear filtering, no mipmaps.
 - **The camera moves by whole pixels** (superseded by [ADR 0030](0030-smooth-camera-motion.md): it moves
   smoothly): the world's origin always shows on a pixel corner, so what stands still

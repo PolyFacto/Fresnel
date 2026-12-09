@@ -23,6 +23,7 @@ fresnel_physics = { path = "crates/fresnel_physics" }
 fresnel_app = { path = "crates/fresnel_app" }
 fresnel_input = { path = "crates/fresnel_input" }
 fresnel_render = { path = "crates/fresnel_render" }
+fresnel_assets = { path = "crates/fresnel_assets" }
 
 # Math (ADR 0022), re-exported as `fresnel_core::math`: nothing else names it. `bytemuck` lets its types be uploaded
 # to the GPU as they are.
@@ -41,6 +42,9 @@ gilrs = "0.11.2"
 # Vulkan everywhere, DX12 as Windows' fallback (ADR 0024). No GL, Metal or web backends. Shaders are written in
 # WGSL (ADR 0025).
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "dx12", "wgsl"] }
+
+# PNG decoding (ADR 0032): the images textures are loaded from, 8 and 16 bits per channel. Pure Rust.
+png = "0.18.1"
 
 # Benchmarks only (dev-dependency, ADR 0016). Default features off: no plotting, no rayon.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }

@@ -10,9 +10,11 @@
 //! The windowed runner of `fresnel_platform` owns the renderer: it creates it with the window, adds the
 //! renderer's presentation systems ([`add_render_systems`]) and calls it after the presentation of each visible
 //! frame. Games describe what to draw through components and resources: an entity with a
-//! [`Position`](fresnel_app::Position) and a [`Sprite`] cut from one of the [`Textures`] is drawn, facing the
+//! [`Position`](fresnel_app::Position) and a [`Sprite`] cut from a [`Texture`] is drawn, facing the
 //! camera, from the farthest to the nearest, moving smoothly between two ticks. Sprites sharing a texture in a
-//! row of that order are drawn together, in one draw call.
+//! row of that order are drawn together, in one draw call. Textures are assets, loaded from PNG files in the
+//! background into the [`Assets<Texture>`](fresnel_assets::Assets) resource: a sprite is drawn once its texture
+//! is ready, and shows a magenta and black checkerboard if it failed to load.
 //!
 //! The [`Camera`] is orthographic, at the project's [`CameraAngle`]. Its [`CameraView`] converts between the
 //! window's pixels and the world, for instance to find the point of the ground under the cursor:
@@ -41,7 +43,8 @@
 //!   (GPU zones, measured a few frames late) and sets the GPU time of the frame (`render.gpu_frame_ns`), when
 //!   the GPU supports timestamp queries. Draws the profiling overlay over the frame while it shows
 //!   (`Renderer::toggle_profiling_overlay`, fed by `Renderer::record_frame_profile`): the frame's times and
-//!   their graph, the costliest zones, the GPU passes and the counters, in an embedded bitmap font.
+//!   their graph, the costliest zones, the GPU passes and the counters, in an embedded bitmap font. Enables
+//!   `fresnel_assets`' profiling: the textures' loading zones and counters.
 //!
 //! Design notes: `docs/architecture/rendering.md`.
 
@@ -88,4 +91,4 @@ pub use error::Error;
 pub use presentation::add_render_systems;
 pub use renderer::Renderer;
 pub use sprite::{Sprite, TextureRegion};
-pub use texture::{Texture, TextureId, Textures};
+pub use texture::Texture;
