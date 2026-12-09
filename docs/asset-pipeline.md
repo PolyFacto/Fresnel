@@ -10,9 +10,10 @@
    - export of the anchor point (foot position on the ground) and animation metadata.
 3. **Fresnel packing tool**:
    - assembly into **atlases**;
-   - **GPU compression** suited to each layer (e.g. BC7 for color, BC5 for normals, BC4 for single-channel layers);
+   - **GPU compression** suited to each layer (e.g. BC7 for color, BC5 for normals, BC4 for single-channel layers),
+     encoded by `intel_tex_2` ([ADR 0032](decisions/0032-image-decoding-file-watching-texture-compression.md));
    - generation of a description file (animations, directions, anchors).
-4. **Hot reload** in the editor and the game.
+4. **Hot reload** in the editor and the game, in development builds only (file watching through `notify`, ADR 0032).
 
 ## Points of attention
 
