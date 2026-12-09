@@ -1,7 +1,8 @@
 # 0039 — Animated sprites: a component naming the animation, sheets derived from packed sprites, drawn through the sprite renderer, albedo only until the G-buffer
 
 - **Status**: Accepted; the other layers' GPU formats are chosen by [0041](0041-gpu-texture-compression.md), at
-  pack time
+  pack time; loading the albedo only is superseded by [0042](0042-gbuffer-pass.md): every layer is loaded and drawn
+  into the G-buffer
 - **Date**: 2026-12-09
 
 ## Context

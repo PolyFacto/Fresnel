@@ -1,6 +1,7 @@
 //! Colors as the renderer takes them.
 
 use bytemuck::{Pod, Zeroable};
+use fresnel_core::math::Vec4;
 use serde::{Deserialize, Serialize};
 
 /// An opaque color, linear (not sRGB-encoded): the surface encodes it for the display.
@@ -29,13 +30,8 @@ impl Color {
         Self { red, green, blue }
     }
 
-    /// The color as wgpu takes it: opaque.
-    pub(crate) fn to_wgpu(self) -> wgpu::Color {
-        wgpu::Color {
-            r: f64::from(self.red),
-            g: f64::from(self.green),
-            b: f64::from(self.blue),
-            a: 1.0,
-        }
+    /// The color as shaders read it: red, green, blue, and an opaque alpha.
+    pub(crate) fn to_vec4(self) -> Vec4 {
+        Vec4::new(self.red, self.green, self.blue, 1.0)
     }
 }

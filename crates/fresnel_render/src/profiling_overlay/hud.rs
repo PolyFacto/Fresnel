@@ -85,6 +85,8 @@ impl Hud {
             anchor: Vec2::ZERO,
             region_min: region.min,
             region_max: region.max,
+            // Flat on the screen.
+            depth_range_m: Vec2::ZERO,
         });
     }
 }

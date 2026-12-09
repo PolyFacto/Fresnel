@@ -12,13 +12,15 @@ use crate::gpu_timer;
 /// Name of the device in graphics debuggers and driver messages.
 const DEVICE_LABEL: &str = "fresnel";
 /// What the engine cannot render without: block-compressed textures (BC1 to BC7), in which sprites are packed
-/// (ADR 0041). Every GPU of the hardware targets reads them (ADR 0011).
-const REQUIRED_FEATURES: Features = Features::TEXTURE_COMPRESSION_BC;
+/// (ADR 0041), and drawing into 11- and 10-bit floats, the G-buffer's emission (ADR 0042). Every GPU of the
+/// hardware targets has both (ADR 0011).
+const REQUIRED_FEATURES: Features =
+    Features::TEXTURE_COMPRESSION_BC.union(Features::RG11B10UFLOAT_RENDERABLE);
 
 /// An open GPU device and its queue.
 ///
-/// Requests the WebGPU default limits and block-compressed textures: what the minimum hardware target supports
-/// (ADR 0011). Rendering features ask for more when they need it. With the `profiling` feature, also requests
+/// Requests the WebGPU default limits, block-compressed textures and drawing into 11- and 10-bit floats: what
+/// the minimum hardware target supports (ADR 0011). Rendering features ask for more when they need it. With the `profiling` feature, also requests
 /// timestamp queries when the GPU offers them, to time the render passes.
 pub(crate) struct Gpu {
     pub(crate) adapter: Adapter,
@@ -33,8 +35,8 @@ impl Gpu {
     ///
     /// # Errors
     ///
-    /// [`Error::MissingFeature`] if the GPU cannot read block-compressed textures, [`Error::Device`] if it
-    /// refuses to open a device.
+    /// [`Error::MissingFeature`] if the GPU cannot read block-compressed textures or draw into 11- and 10-bit
+    /// floats, [`Error::Device`] if it refuses to open a device.
     pub(crate) fn open(adapter: Adapter) -> Result<Self, Error> {
         let missing = REQUIRED_FEATURES - adapter.features();
         if !missing.is_empty() {

@@ -37,6 +37,17 @@ impl CameraView {
         self.axes
     }
 
+    /// The GPU's clip space depth of `point`: from 0, nearest, to 1.
+    pub(crate) fn clip_depth(&self, point: Vec3) -> f32 {
+        self.view_projection.project_point3(point).z
+    }
+
+    /// How much the GPU's clip space depth grows per meter along the view: what turns a sprite's depth offsets,
+    /// in meters, into depth buffer values.
+    pub(crate) fn clip_depth_per_meter(&self) -> f32 {
+        self.clip_depth(self.axes.forward) - self.clip_depth(Vec3::ZERO)
+    }
+
     /// The matrix taking world positions to the GPU's clip space (depth from 0, nearest, to 1).
     #[must_use]
     pub fn view_projection(&self) -> Mat4 {
@@ -136,6 +147,21 @@ mod tests {
                 let center = camera.view(viewport).world_to_screen(camera.target);
                 assert_pixels_near(center, viewport.as_vec2() / 2.0);
             }
+        }
+    }
+
+    #[test]
+    fn clip_depth_grows_steadily_along_the_view() {
+        for angle in GROUND_ANGLES.into_iter().chain([CameraAngle::SIDE]) {
+            let camera = camera(angle);
+            let view = camera.view(VIEWPORTS[0]);
+            let depth = |point: Vec3| view.clip_depth(point);
+            let forward = angle.axes().forward;
+            let per_meter = view.clip_depth_per_meter();
+            assert!(per_meter > 0.0, "farther is deeper");
+            let behind = camera.target + forward * 3.5;
+            let expected = depth(camera.target) + 3.5 * per_meter;
+            assert!((depth(behind) - expected).abs() < 1e-6, "{angle:?}");
         }
     }
 

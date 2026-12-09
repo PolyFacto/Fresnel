@@ -28,6 +28,8 @@ use crate::frame_profile::LastFrameProfile;
 use crate::gamepads::Gamepads;
 use crate::pacing::{FrameLimiter, FramePacing};
 use crate::settings::WindowSettings;
+#[cfg(feature = "dev")]
+use crate::shortcut::is_debug_view_switch;
 use crate::shortcut::is_fullscreen_toggle;
 #[cfg(feature = "profiling")]
 use crate::shortcut::is_profiling_overlay_toggle;
@@ -240,6 +242,21 @@ impl<'a> Runner<'a> {
             } if is_profiling_overlay_toggle(physical_key, state, repeat) => {
                 if let Some(open) = &mut self.window {
                     open.renderer.toggle_profiling_overlay();
+                }
+            }
+            #[cfg(feature = "dev")]
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key,
+                        state,
+                        repeat,
+                        ..
+                    },
+                ..
+            } if is_debug_view_switch(physical_key, state, repeat) => {
+                if let Some(open) = &mut self.window {
+                    open.renderer.show_next_debug_view();
                 }
             }
             WindowEvent::KeyboardInput {

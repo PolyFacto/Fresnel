@@ -1,11 +1,30 @@
-// Sprites (docs/architecture/rendering.md): textured quads of the world, facing the camera, drawn from the
-// farthest to the nearest and blended over what is behind them. Follows `view.wgsl`.
+// Sprites (docs/architecture/rendering.md): textured quads of the world, facing the camera. Follows `view.wgsl`
+// and `octahedral.wgsl`.
+//
+// The world's sprites fill the G-buffer (`gbuffer.rs`), opaque, their coverage tested against a half: plain
+// sprites (`fragment_plain`) with the default material, packed sprites (`fragment_packed`) with every layer of
+// their page and their depth per pixel. The profiling overlay blends its quads over the frame
+// (`fragment_blended`).
 
-// The texture of the batch (`gpu_textures.rs`).
+// The batch's textures (`gpu_textures.rs`, `gpu_pages.rs`). Plain sprites and the overlay bind the first two;
+// packed sprites bind them all, a layer of their page each.
 @group(1) @binding(0)
-var sprite_texture: texture_2d<f32>;
+var albedo_texture: texture_2d<f32>;
 @group(1) @binding(1)
 var sprite_sampler: sampler;
+@group(1) @binding(2)
+var normal_texture: texture_2d<f32>;
+@group(1) @binding(3)
+var depth_texture: texture_2d<f32>;
+@group(1) @binding(4)
+var orm_texture: texture_2d<f32>;
+@group(1) @binding(5)
+var emission_texture: texture_2d<f32>;
+
+// Coverage below which a pixel shows nothing: albedo's alpha is 0 or 1, blended between pixels by sampling.
+const COVERAGE_THRESHOLD: f32 = 0.5;
+// The material of plain sprites: open to the sky (ambient occlusion 1), matte (roughness 1), not metallic.
+const PLAIN_ORM: vec3<f32> = vec3<f32>(1.0, 1.0, 0.0);
 
 // A sprite (`SpriteInstance` in `sprite_list.rs`).
 struct Instance {
@@ -20,12 +39,36 @@ struct Instance {
     // Corners of the texture's region, fractions of the texture from its top-left corner.
     @location(4) region_min: vec2<f32>,
     @location(5) region_max: vec2<f32>,
+    // Meters along the view from the anchor's depth that the depth layer's 0 and 1 stand for.
+    @location(6) depth_range: vec2<f32>,
 }
 
 struct Fragment {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) tint: vec3<f32>,
+    @location(2) @interpolate(flat) depth_range: vec2<f32>,
+}
+
+// What a sprite writes to the G-buffer's color targets, in the order of `GBuffer::color_targets`.
+struct GBufferColors {
+    // Linear base color; alpha unused.
+    @location(0) albedo: vec4<f32>,
+    // The world-space normal in the octahedral mapping; blue and alpha unused.
+    @location(1) normal: vec4<f32>,
+    // Ambient occlusion, roughness, metallic; alpha unused.
+    @location(2) orm: vec4<f32>,
+    // Emitted light, linear; alpha unused.
+    @location(3) emission: vec4<f32>,
+}
+
+// The G-buffer's colors, as `GBufferColors`, and a depth of its own for each pixel.
+struct GBufferPixel {
+    @location(0) albedo: vec4<f32>,
+    @location(1) normal: vec4<f32>,
+    @location(2) orm: vec4<f32>,
+    @location(3) emission: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
 }
 
 @vertex
@@ -39,11 +82,56 @@ fn vertex_main(@builtin(vertex_index) corner_index: u32, sprite: Instance) -> Fr
     // Texture rows go down from the top.
     fragment.uv = mix(sprite.region_min, sprite.region_max, vec2<f32>(corner.x, 1.0 - corner.y));
     fragment.tint = sprite.tint;
+    fragment.depth_range = sprite.depth_range;
     return fragment;
 }
 
+// The G-buffer's colors of a pixel of base color `albedo`, facing `normal`, of material `orm`, glowing `emission`.
+fn gbuffer_colors(albedo: vec3<f32>, normal: vec3<f32>, orm: vec3<f32>, emission: vec3<f32>) -> GBufferColors {
+    var colors: GBufferColors;
+    colors.albedo = vec4<f32>(albedo, 1.0);
+    colors.normal = vec4<f32>(octahedral_encode(normal), 0.0, 0.0);
+    colors.orm = vec4<f32>(orm, 0.0);
+    colors.emission = vec4<f32>(emission, 0.0);
+    return colors;
+}
+
+// A plain sprite: its image as the base color, the default material, facing the camera, flat at its anchor's depth.
 @fragment
-fn fragment_main(fragment: Fragment) -> @location(0) vec4<f32> {
-    let texel = textureSample(sprite_texture, sprite_sampler, fragment.uv);
+fn fragment_plain(fragment: Fragment) -> GBufferColors {
+    let albedo = textureSample(albedo_texture, sprite_sampler, fragment.uv);
+    if albedo.a < COVERAGE_THRESHOLD {
+        discard;
+    }
+    return gbuffer_colors(albedo.rgb * fragment.tint, -view.forward.xyz, PLAIN_ORM, vec3<f32>(0.0));
+}
+
+// A packed sprite: every layer of its page, each pixel at the depth its depth layer gives.
+@fragment
+fn fragment_packed(fragment: Fragment) -> GBufferPixel {
+    let albedo = textureSample(albedo_texture, sprite_sampler, fragment.uv);
+    let normal = textureSample(normal_texture, sprite_sampler, fragment.uv).rg;
+    let depth = textureSample(depth_texture, sprite_sampler, fragment.uv).r;
+    let orm = textureSample(orm_texture, sprite_sampler, fragment.uv).rgb;
+    let emission = textureSample(emission_texture, sprite_sampler, fragment.uv).rgb;
+    if albedo.a < COVERAGE_THRESHOLD {
+        discard;
+    }
+    let colors = gbuffer_colors(albedo.rgb * fragment.tint, octahedral_decode(normal), orm, emission);
+    // The quad stands at its anchor's depth; the depth layer tells how far behind or before it each pixel lies.
+    let offset_m = mix(fragment.depth_range.x, fragment.depth_range.y, depth);
+    return GBufferPixel(
+        colors.albedo,
+        colors.normal,
+        colors.orm,
+        colors.emission,
+        fragment.clip_position.z + offset_m * view.forward.w,
+    );
+}
+
+// The profiling overlay: its quads blended over the frame, alpha not premultiplied.
+@fragment
+fn fragment_blended(fragment: Fragment) -> @location(0) vec4<f32> {
+    let texel = textureSample(albedo_texture, sprite_sampler, fragment.uv);
     return vec4<f32>(texel.rgb * fragment.tint, texel.a);
 }

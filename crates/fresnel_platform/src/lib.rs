@@ -32,7 +32,8 @@
 //!
 //! - `dev`, for development builds only: reads the gamepads through `gilrs` (Xbox, PlayStation and most others),
 //!   plugged in before or during the run, and reports their buttons and sticks to the game's actions. Release
-//!   builds will read them through Steam Input. On Linux, building it needs libudev (`libudev-dev`).
+//!   builds will read them through Steam Input. On Linux, building it needs libudev (`libudev-dev`). F4 shows
+//!   the renderer's next debug view: each layer of the G-buffer in turn, then the picture again.
 //! - `profiling`: records a zone per window event handled (`platform.event`) and counts them
 //!   (`platform.events`), records the frame limiter's wait (`platform.frame_limit`) and, with `dev`, the
 //!   polling of the gamepads (`platform.gamepads`), enables the app's and the

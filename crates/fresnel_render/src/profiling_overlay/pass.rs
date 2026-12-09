@@ -3,9 +3,9 @@
 
 use fresnel_core::math::UVec2;
 use wgpu::{
-    BindGroup, CommandEncoder, Device, FilterMode, LoadOp, Operations, Queue,
-    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, StoreOp, TextureFormat,
-    TextureView,
+    BindGroup, BlendState, ColorTargetState, ColorWrites, CommandEncoder, Device, FilterMode,
+    LoadOp, Operations, Queue, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
+    StoreOp, TextureFormat, TextureView,
 };
 
 use super::OVERLAY;
@@ -14,7 +14,7 @@ use crate::frame_buffer::{BufferContents, FrameVertexBuffer};
 use crate::gpu_textures::{GpuTextures, create_sampler, upload_texture};
 use crate::gpu_timer::GpuTimer;
 use crate::sprite_list::SpriteInstance;
-use crate::sprite_pass::{QUAD_CORNERS, create_sprite_pipeline};
+use crate::sprite_pass::{QUAD_CORNERS, SpriteOutput, create_sprite_pipeline};
 use crate::view_uniform::{GpuView, ViewUniform};
 
 /// The overlay's quads: a few thousand at most (characters, and the graph's bars).
@@ -44,8 +44,22 @@ impl OverlayPass {
         textures: &GpuTextures,
     ) -> Self {
         let view = ViewUniform::new(device);
-        let pipeline =
-            create_sprite_pipeline(device, format, view.layout(), textures.layout(), OVERLAY);
+        let pipeline = create_sprite_pipeline(
+            device,
+            view.layout(),
+            &SpriteOutput {
+                label: OVERLAY,
+                fragment_entry: "fragment_blended",
+                textures: textures.layout(),
+                // Over the frame, alpha not premultiplied, as `Texture` takes it.
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                depth_stencil: None,
+            },
+        );
         let sampler = create_sampler(device, FilterMode::Nearest);
         let font = upload_texture(device, queue, textures.layout(), &sampler, &font::atlas());
         Self {

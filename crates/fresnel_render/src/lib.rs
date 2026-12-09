@@ -2,8 +2,9 @@
 //! see wgpu.
 //!
 //! A [`Renderer`] chooses the GPU (a discrete one first, Vulkan before DX12: ADR 0024), opens it, and draws each
-//! frame into the window's surface: it clears it to the [`ClearColor`] resource, draws the [`Sprite`]s of the
-//! world, then the [`DebugLines`] resource over them, through the [`Camera`] resource. It follows the window's
+//! frame into the window's surface: the [`Sprite`]s of the world fill a G-buffer (ADR 0042), from which it makes
+//! the image, the [`ClearColor`] resource where nothing was drawn, then draws the [`DebugLines`] resource over
+//! it, through the [`Camera`] resource. It follows the window's
 //! size, presents with VSync on or off, and recovers on its own when the surface goes out of date or is lost; a
 //! lost GPU is reported as [`Error::DeviceLost`].
 //!
@@ -11,8 +12,9 @@
 //! renderer's presentation systems ([`add_render_systems`]) and calls it after the presentation of each visible
 //! frame. Games describe what to draw through components and resources: an entity with a
 //! [`Position`](fresnel_app::Position) and a [`Sprite`] cut from a [`Texture`] is drawn, facing the
-//! camera, from the farthest to the nearest, moving smoothly between two ticks. Sprites sharing a texture in a
-//! row of that order are drawn together, in one draw call. Textures are assets, loaded from PNG files in the
+//! camera, opaque where its image covers more than half a pixel, moving smoothly between two ticks; a depth
+//! buffer keeps the nearest sprite at each pixel. Sprites sharing a texture are drawn together, in one draw
+//! call. Textures are assets, loaded from PNG files in the
 //! background into the [`Assets<Texture>`](fresnel_assets::Assets) resource: a sprite is drawn once its texture
 //! is ready, and shows a magenta and black checkerboard if it failed to load.
 //!
@@ -20,7 +22,8 @@
 //! by `fresnel_tools pack` ([`PackedSprite`](fresnel_assets::PackedSprite), loaded into the
 //! [`Assets<PackedSprite>`](fresnel_assets::Assets) resource): the frame of its animation at its time, seen from
 //! the direction nearest the one it faces, its anchor on the entity's position, at the project's pixels per
-//! meter.
+//! meter, with every layer of its page: normals, a depth for each pixel, its material and its emission. Sprites
+//! sharing a page are drawn together.
 //!
 //! The [`Camera`] is orthographic, at the project's [`CameraAngle`]. Its [`CameraView`] converts between the
 //! window's pixels and the world, for instance to find the point of the ground under the cursor:
@@ -40,6 +43,8 @@
 //!
 //! # Features
 //!
+//! - `dev`: hot reload of textures and packed sprites, through `fresnel_assets`' own; the debug view, showing
+//!   each layer of the G-buffer in turn instead of the picture (`Renderer::show_next_debug_view`).
 //! - `profiling`: records zones for acquiring the frame's image (`render.acquire`, which includes waiting for
 //!   the display with VSync on), sorting the sprites and putting them in order (`render.sprites.sort`,
 //!   `render.sprites.fill`), recording and submitting the GPU work (`render.submit`) and presenting
@@ -64,9 +69,12 @@ mod camera;
 mod clear_color;
 mod color;
 mod debug_lines;
+mod drawn_sprite;
 mod error;
 mod frame_buffer;
+mod gbuffer;
 mod gpu;
+mod gpu_pages;
 mod gpu_textures;
 // The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.
 #[cfg(feature = "profiling")]
@@ -75,6 +83,7 @@ mod gpu_timer;
 #[path = "gpu_timer_disabled.rs"]
 mod gpu_timer;
 mod line_pass;
+mod output_pass;
 mod present;
 mod presentation;
 // The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.

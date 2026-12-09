@@ -30,7 +30,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0023](0023-window-and-windowed-runner.md) | Window and windowed runner: `winit` 0.30, borderless fullscreen toggled by Alt+Enter, frames keep running while hidden | Accepted |
 | [0024](0024-gpu-device-surface-and-frame-pacing.md) | GPU device and surface: Vulkan first and DX12 with FXC as fallback, renderer owned by the windowed runner, frame limiter before the frame | Accepted |
 | [0025](0025-wgsl-shaders.md) | Shaders in WGSL, embedded in the binary and validated in CI | Accepted |
-| [0026](0026-sprite-renderer.md) | Sprite renderer: engine `Position` keeping the previous tick, preparation as presentation systems, back-to-front order, batches as runs of a texture | Accepted; whole-pixel camera superseded by [0030](0030-smooth-camera-motion.md), textures resource by [0034](0034-asset-loading.md) |
+| [0026](0026-sprite-renderer.md) | Sprite renderer: engine `Position` keeping the previous tick, preparation as presentation systems, back-to-front order, batches as runs of a texture | Accepted; whole-pixel camera superseded by [0030](0030-smooth-camera-motion.md), textures resource by [0034](0034-asset-loading.md), draw order and batches by [0042](0042-gbuffer-pass.md) |
 | [0027](0027-input-actions.md) | Input actions: an input schedule before each tick, presses counted per phase through phase hooks, physical keys, rebindable bindings | Accepted |
 | [0028](0028-gamepads.md) | Gamepads: buttons named by their place, sticks as axis bindings, dead zone in the backend, gilrs in development builds | Accepted |
 | [0029](0029-gpu-pass-timings.md) | GPU pass timings: timestamp queries around each pass, read back a few frames late without waiting, in their own list of the frame profile | Accepted |
@@ -43,9 +43,10 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0036](0036-project-settings.md) | Project settings: one RON file next to the content, angles in degrees, unknown fields refused, missing ones defaulted with a warning | Accepted |
 | [0037](0037-blender-sprite-rendering.md) | Blender sprite rendering: Cycles without edge blending, model conventions, PNG layers and a RON description as the contract | Accepted |
 | [0038](0038-atlas-packing.md) | Atlas packing: one atlas per sprite, trimmed frames in a skyline layout shared by every layer, a RON description in `fresnel_assets` | Accepted |
-| [0039](0039-animated-sprites.md) | Animated sprites: a component naming the animation, sheets derived from packed sprites, drawn through the sprite renderer, albedo only until the G-buffer | Accepted |
+| [0039](0039-animated-sprites.md) | Animated sprites: a component naming the animation, sheets derived from packed sprites, drawn through the sprite renderer, albedo only until the G-buffer | Accepted; albedo only superseded by [0042](0042-gbuffer-pass.md) |
 | [0040](0040-scene-files.md) | Scene files: `.scene.ron`, entities by stable number, components by registered name, updated in place on reload | Accepted |
 | [0041](0041-gpu-texture-compression.md) | GPU texture compression: BC7 colors, BC4 depth, octahedral RG8 normals, in `.ftex` files, no mipmaps | Accepted |
+| [0042](0042-gbuffer-pass.md) | G-buffer pass: four 32-bit color targets and a 32-bit float depth, per-pixel depth from the depth layer, opaque sprites batched by material | Accepted |
 
 ## Template
 
