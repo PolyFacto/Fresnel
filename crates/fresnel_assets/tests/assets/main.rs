@@ -7,4 +7,5 @@ mod common;
 mod hot_reload;
 mod loading;
 mod project_settings;
+mod scenes;
 mod virtual_file_system;

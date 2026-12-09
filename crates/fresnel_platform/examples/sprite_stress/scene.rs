@@ -20,6 +20,9 @@ pub const BACKGROUND: Color = Color::new(0.02, 0.025, 0.02);
 const BORDER: Color = Color::new(0.3, 0.3, 0.25);
 const AURA: Color = Color::new(1.0, 0.8, 0.1);
 
+/// The stone pillar standing at each corner of the arena.
+const PILLAR: &str = "sprites/pillar.png";
+
 /// The hero's creature in the atlas (green), and the enemies' (the others).
 const HERO_KIND: usize = 0;
 const ENEMY_KINDS: Range<usize> = 1..art::CREATURE_KINDS;
@@ -54,7 +57,7 @@ impl Art {
     ) -> Result<Self, fresnel_assets::Error> {
         Ok(Self {
             creatures: art::load(textures, content, art::CREATURES)?,
-            pillar: art::load(textures, content, art::PILLAR)?,
+            pillar: art::load(textures, content, PILLAR)?,
         })
     }
 

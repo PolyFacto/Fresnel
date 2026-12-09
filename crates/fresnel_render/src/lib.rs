@@ -84,6 +84,7 @@ mod profiling_overlay;
 #[path = "profiling_overlay_disabled.rs"]
 mod profiling_overlay;
 mod renderer;
+mod scene;
 mod sprite;
 mod sprite_list;
 mod sprite_pass;

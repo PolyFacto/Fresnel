@@ -1,0 +1,144 @@
+(
+    entities: {
+        1: (
+            Position: (-9.0, -9.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        2: (
+            Position: (-3.0, -9.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        3: (
+            Position: (3.0, -9.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        4: (
+            Position: (9.0, -9.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        5: (
+            Position: (-9.0, -3.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        6: (
+            Position: (-3.0, -3.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        7: (
+            Position: (3.0, -3.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        8: (
+            Position: (9.0, -3.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        9: (
+            Position: (-9.0, 3.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        10: (
+            Position: (-3.0, 3.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        11: (
+            Position: (3.0, 3.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        12: (
+            Position: (9.0, 3.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        13: (
+            Position: (-9.0, 9.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        14: (
+            Position: (-3.0, 9.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        15: (
+            Position: (3.0, 9.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        16: (
+            Position: (9.0, 9.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        17: (
+            Position: (-12.0, -12.0, 0.0),
+            Sprite: (
+                texture: "sprites/signpost.png",
+                size: (1.0, 2.0),
+            ),
+        ),
+        18: (
+            Position: (12.0, -12.0, 0.0),
+            Sprite: (
+                texture: "sprites/signpost.png",
+                size: (1.0, 2.0),
+            ),
+        ),
+        19: (
+            Position: (12.0, 12.0, 0.0),
+            Sprite: (
+                texture: "sprites/signpost.png",
+                size: (1.0, 2.0),
+            ),
+        ),
+        20: (
+            Position: (-12.0, 12.0, 0.0),
+            Sprite: (
+                texture: "sprites/signpost.png",
+                size: (1.0, 2.0),
+            ),
+        ),
+    },
+)

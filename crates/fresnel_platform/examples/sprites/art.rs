@@ -1,6 +1,6 @@
 //! The sprite demos' art, read from the PNG files of `examples/sprites/content` through the virtual file system:
-//! an atlas of creatures, and a stone pillar. Edit the images, or replace them: they reload while the demo runs
-//! with the `dev` feature. The camera's angle comes from the demos' project settings, `examples/sprites/project.ron`.
+//! an atlas of creatures, and a stone pillar (`sprites/pillar.png`). Edit the images, or replace them: they reload
+//! while the demo runs with the `dev` feature. The content also holds the sprite demo's arena, a scene. The camera's angle comes from the demos' project settings, `examples/sprites/project.ron`.
 
 use fresnel_assets::{Assets, Handle, ProjectSettings, VirtualFileSystem, VirtualPath};
 use fresnel_core::math::Vec2;
@@ -12,8 +12,6 @@ const PROJECT_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/sprite
 const CONTENT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/sprites/content");
 /// The atlas of creatures: square cells side by side, one per creature.
 pub const CREATURES: &str = "sprites/creatures.png";
-/// The stone pillar.
-pub const PILLAR: &str = "sprites/pillar.png";
 
 /// Creatures in the atlas.
 pub const CREATURE_KINDS: usize = 4;

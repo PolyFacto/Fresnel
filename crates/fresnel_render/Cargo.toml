@@ -27,6 +27,8 @@ fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
 png.workspace = true
+# Sprites are written in scene files (ADR 0040).
+serde.workspace = true
 wgpu.workspace = true
 
 [features]

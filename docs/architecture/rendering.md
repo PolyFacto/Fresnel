@@ -182,9 +182,9 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.overlay` | Zone, GPU zone | The profiling overlay, while it shows: recording a frame's profile and laying the overlay out (CPU), drawing it (GPU) |
 | `render.gpu_frame_ns` | Counter | GPU time of the latest measured frame, from the start of its first pass to the end of its last |
 
-The presentation systems (`render.packed_sprites`, `render.sprite_sheets`, `render.textures`, `render.animate`,
-`render.sprites`) and their stage `render.prepare` are zones of the presentation schedule too
-([ecs.md](ecs.md#profiling)).
+The presentation systems (`assets.scenes`, `assets.spawn_scenes`, `render.packed_sprites`, `render.sprite_sheets`,
+`render.textures`, `render.animate`, `render.sprites`) and their stage `render.prepare` are zones of the
+presentation schedule too ([ecs.md](ecs.md#profiling)).
 
 GPU zones are timed with timestamp queries around each pass, read back a few frames later without waiting, on
 GPUs that support them ([profiling.md](profiling.md#gpu-timings), [ADR 0029](../decisions/0029-gpu-pass-timings.md)).
@@ -293,6 +293,9 @@ sprite.face(stride);    // a direction of the ground
 | `time_secs` | Seconds since the animation started: the renderer advances it each frame, looping | 0 |
 | `heading` | The direction the entity faces, radians, like the camera's yaw: 0 faces +Y, π/2 faces +X | 0 |
 | `tint` | Multiplies the image's colors | `Color::WHITE` |
+
+Scene files write `Sprite` and `AnimatedSprite` with assets by path and the heading in degrees
+([scenes.md](scenes.md#the-engines-components)).
 
 - **Loading**: `Assets<PackedSprite>` reads and checks the description in the background
   ([assets.md](assets.md#loading)); once it is ready, the presentation system `render.sprite_sheets` loads the

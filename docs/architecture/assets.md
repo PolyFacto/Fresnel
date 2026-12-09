@@ -10,6 +10,7 @@
 > It defines the description of sprites packed into atlases, `PackedSprite`
 > ([asset-pipeline.md](../asset-pipeline.md#packed-sprites), [ADR 0038](../decisions/0038-atlas-packing.md)), an asset
 > since [issue #60](https://github.com/PolyFacto/Fresnel/issues/60) ([ADR 0039](../decisions/0039-animated-sprites.md)).
+> Scenes, an asset too, have their own document: [scenes.md](scenes.md) ([ADR 0040](../decisions/0040-scene-files.md)).
 
 ## Goals
 
@@ -125,8 +126,8 @@ match textures.state(hero) {                            // in a later frame
   32-bit index that cannot name an asset of another type. Handles stay valid for the whole run: assets are never
   unloaded for now ([ADR 0034](../decisions/0034-asset-loading.md)).
 - **Loaders**: a type becomes loadable by implementing `Asset`: `decode(bytes) -> Result<Self, Self::Error>`, run
-  on a worker. Textures ([rendering.md](rendering.md#sprites)) and packed sprites ([below](#packed-sprites)) are
-  loadable.
+  on a worker. Textures ([rendering.md](rendering.md#sprites)), packed sprites ([below](#packed-sprites)) and
+  scenes ([scenes.md](scenes.md)) are loadable.
 - **Paths**: `Assets::path(handle)` gives the path an asset is loaded from (`None` for one made in code): an asset
   naming other files beside it finds them there, as a packed sprite its pages (`VirtualPath::parent`).
 - **A path is loaded once**: `load` gives back the handle of a path already asked for, whatever its state.

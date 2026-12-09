@@ -1,0 +1,219 @@
+//! The scenes spawned into the world, and the system that spawns them once loaded and keeps their entities in
+//! step with their files.
+
+use std::collections::BTreeMap;
+
+use fresnel_core::profile_scope;
+use fresnel_ecs::{Commands, Entity, Res, Resource, World};
+
+use super::Scene;
+use super::registry::SceneRegistry;
+use super::sync::{SyncCounts, sync};
+use crate::{Assets, Handle, LoadState, VirtualFileSystem, VirtualPath};
+
+/// The scenes to spawn into the world, and the entity each of their entities became: a resource.
+///
+/// [`spawn`](Self::spawn) asks for a scene; the [`spawn_scenes`] system spawns its entities once it is loaded,
+/// all or nothing: if a component of the file cannot be read, none of its entities appears, and each problem is
+/// logged with its line. With hot reload, when the file changes, its entities are updated **in place, by number**:
+/// those still in the file keep their [`Entity`], so the game's references to them stay valid; those no longer in
+/// it are despawned, and new ones spawned. A file that cannot be read leaves the world as it was.
+///
+/// ```no_run
+/// use fresnel_assets::{Assets, Scene, SceneSpawner, VirtualFileSystem, VirtualPath};
+/// use fresnel_ecs::World;
+///
+/// # fn main() -> Result<(), fresnel_assets::Error> {
+/// let mut world = World::new();
+/// let mut content = VirtualFileSystem::new();
+/// content.mount_directory("base", "content")?;
+/// let mut scenes = Assets::<Scene>::new();
+/// let village = scenes.load(&content, &VirtualPath::new("scenes/village.scene.ron")?);
+/// let mut spawner = SceneSpawner::new();
+/// spawner.spawn(village); // its entities appear once the file is loaded
+/// world.insert_resource(scenes);
+/// world.insert_resource(spawner);
+/// world.insert_resource(content);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Default)]
+pub struct SceneSpawner {
+    /// In the order they were asked for.
+    scenes: Vec<SpawnedScene>,
+    /// How many entries of [`Assets::reloaded`] were already handled.
+    reloads_seen: usize,
+}
+
+/// A scene asked for.
+#[derive(Debug)]
+struct SpawnedScene {
+    scene: Handle<Scene>,
+    /// Its entities, by number in the file, once it was first spawned or tried to be; `None` before.
+    entities: Option<BTreeMap<u32, Entity>>,
+}
+
+impl Resource for SceneSpawner {}
+
+impl SceneSpawner {
+    /// No scene.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Spawns the entities of `scene` once it is loaded, and keeps them in step with its file. A scene asked for
+    /// again is spawned once.
+    pub fn spawn(&mut self, scene: Handle<Scene>) {
+        if self.find(scene).is_none() {
+            self.scenes.push(SpawnedScene {
+                scene,
+                entities: None,
+            });
+        }
+    }
+
+    /// The entity that the entity numbered `id` in the file of `scene` became, once spawned.
+    #[must_use]
+    pub fn entity(&self, scene: Handle<Scene>, id: u32) -> Option<Entity> {
+        self.entities(scene)?.get(&id).copied()
+    }
+
+    /// The entities of `scene`, by number in its file, once it was spawned.
+    pub(super) fn entities(&self, scene: Handle<Scene>) -> Option<&BTreeMap<u32, Entity>> {
+        self.find(scene)?.entities.as_ref()
+    }
+
+    fn find(&self, scene: Handle<Scene>) -> Option<&SpawnedScene> {
+        self.scenes.iter().find(|spawned| spawned.scene == scene)
+    }
+
+    /// Whether a scene is to be spawned, or updated, now.
+    fn is_due(&self, scenes: &Assets<Scene>) -> bool {
+        scenes.reloaded().len() > self.reloads_seen
+            || self
+                .scenes
+                .iter()
+                .any(|spawned| is_ready_to_spawn(spawned, scenes))
+    }
+
+    /// The scenes to spawn, or update, now, as indices of `self.scenes`: those ready and never spawned, and those
+    /// spawned whose file reloaded since the previous call.
+    fn take_due(&mut self, scenes: &Assets<Scene>) -> Vec<usize> {
+        let reloaded = scenes
+            .reloaded()
+            .get(self.reloads_seen..)
+            .unwrap_or_default();
+        self.reloads_seen = scenes.reloaded().len();
+        (0..self.scenes.len())
+            .filter(|&index| {
+                let spawned = &self.scenes[index];
+                is_ready_to_spawn(spawned, scenes)
+                    || (spawned.entities.is_some() && reloaded.contains(&spawned.scene))
+            })
+            .collect()
+    }
+
+    /// Spawns, or updates, the scenes due now in `world`.
+    fn sync_due(&mut self, world: &mut World, registry: &SceneRegistry, files: &VirtualFileSystem) {
+        let due: Vec<(usize, Scene, Option<VirtualPath>)> = {
+            let Some(scenes) = world.resource::<Assets<Scene>>() else {
+                return;
+            };
+            self.take_due(scenes)
+                .into_iter()
+                .filter_map(|index| {
+                    let handle = self.scenes[index].scene;
+                    Some((
+                        index,
+                        scenes.get(handle)?.clone(),
+                        scenes.path(handle).cloned(),
+                    ))
+                })
+                .collect()
+        };
+        for (index, scene, path) in due {
+            let spawned = &mut self.scenes[index];
+            let is_first = spawned.entities.is_none();
+            let entities = spawned.entities.get_or_insert_default();
+            let result = sync(world, registry, files, &scene, entities);
+            report(path.as_ref(), is_first, &result);
+        }
+    }
+}
+
+fn is_ready_to_spawn(spawned: &SpawnedScene, scenes: &Assets<Scene>) -> bool {
+    spawned.entities.is_none() && scenes.state(spawned.scene) == Some(LoadState::Ready)
+}
+
+/// Logs what spawning, or updating (unless `is_first`), the scene of `path` did.
+fn report(
+    path: Option<&VirtualPath>,
+    is_first: bool,
+    result: &Result<SyncCounts, Vec<super::SceneProblem>>,
+) {
+    let name = path.map_or_else(|| "made in code".to_owned(), ToString::to_string);
+    match (result, is_first) {
+        (Ok(counts), true) => {
+            fresnel_core::info!("scene `{name}`: {} entities spawned", counts.spawned);
+        }
+        (Ok(counts), false) => fresnel_core::info!(
+            "scene `{name}` reloaded: {} spawned, {} updated, {} despawned",
+            counts.spawned,
+            counts.updated,
+            counts.despawned
+        ),
+        (Err(problems), true) => {
+            for problem in problems {
+                fresnel_core::error!("cannot spawn scene `{name}`: {problem}");
+            }
+        }
+        (Err(problems), false) => {
+            for problem in problems {
+                fresnel_core::error!(
+                    "cannot update scene `{name}`: {problem}; its entities stay as they were"
+                );
+            }
+        }
+    }
+}
+
+/// System spawning the scenes the [`SceneSpawner`] resource asks for once they are loaded, and updating their
+/// entities when their file reloads (see [`SceneSpawner`]).
+///
+/// The entities change when the stage's commands apply: they exist from the next stage on. Their components are
+/// read through the [`SceneRegistry`] resource, and the assets they name load from the [`VirtualFileSystem`]
+/// resource: a stage without either fails (`MissingResource`), rather than spawning nothing without a word.
+pub fn spawn_scenes(
+    spawner: Res<SceneSpawner>,
+    scenes: Res<Assets<Scene>>,
+    // Read by the command, when it applies: asked for here so that the stage checks they exist.
+    _registry: Res<SceneRegistry>,
+    _files: Res<VirtualFileSystem>,
+    mut commands: Commands,
+) {
+    if spawner.is_due(&scenes) {
+        commands.add(sync_due_scenes);
+    }
+}
+
+/// Spawns, or updates, the scenes due now: the change [`spawn_scenes`] records.
+fn sync_due_scenes(world: &mut World) {
+    profile_scope!("assets.scenes.spawn");
+    // Taken out of the world while its entities change, and put back after.
+    let Some(mut spawner) = world.remove_resource::<SceneSpawner>() else {
+        return;
+    };
+    let registry = world.remove_resource::<SceneRegistry>();
+    let files = world.remove_resource::<VirtualFileSystem>();
+    if let (Some(registry), Some(files)) = (&registry, &files) {
+        spawner.sync_due(world, registry, files);
+    }
+    world.insert_resource(spawner);
+    if let Some(registry) = registry {
+        world.insert_resource(registry);
+    }
+    if let Some(files) = files {
+        world.insert_resource(files);
+    }
+}

@@ -26,8 +26,8 @@ fresnel_render = { path = "crates/fresnel_render" }
 fresnel_assets = { path = "crates/fresnel_assets" }
 
 # Math (ADR 0022), re-exported as `fresnel_core::math`: nothing else names it. `bytemuck` lets its types be uploaded
-# to the GPU as they are.
-glam = { version = "0.34.3", features = ["bytemuck"] }
+# to the GPU as they are; `serde` lets scene files hold vectors, as `(2.0, 3.0, 0.0)` (ADR 0040).
+glam = { version = "0.34.3", features = ["bytemuck", "serde"] }
 # Typed slices as bytes for GPU uploads, checked at compile time by its derive (ADR 0022).
 bytemuck = { version = "1.25.2", features = ["derive"] }
 
@@ -44,7 +44,7 @@ gilrs = "0.11.2"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "dx12", "wgsl"] }
 
 # Serialization (ADR 0003, ADR 0010): RON text files read into typed structs, such as a game's project settings
-# (ADR 0036). `derive` writes the deserializers.
+# (ADR 0036) and scenes (ADR 0040). `derive` writes the serializers and deserializers.
 serde = { version = "1.0.230", features = ["derive"] }
 ron = "0.12.3"
 

@@ -1,0 +1,261 @@
+//! The engine's components in scene files (ADR 0040): what describes each, assets named by their path, angles in
+//! degrees, fields at their default value left out.
+
+use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
+
+use fresnel_app::Position;
+use fresnel_assets::{
+    SaveProblem, SceneComponent, SceneLoadContext, SceneRegistry, SceneSaveContext, VirtualPath,
+};
+use fresnel_core::math::Vec2;
+use serde::{Deserialize, Serialize};
+
+use crate::animated_sprite::AnimatedSprite;
+use crate::color::Color;
+use crate::sprite::{Sprite, TextureRegion};
+
+/// Steps per degree that headings are rounded to when written: thousandths of a degree. A heading read from a
+/// file goes through radians, which would otherwise come back as `90.00001`; the file stays as written.
+const HEADING_STEPS_PER_DEG: f32 = 1_000.0;
+
+/// Animation names read from scene files, each kept once for the whole run: [`AnimatedSprite`] names its
+/// animation with a `&'static str`. As many as the content has distinct names.
+static ANIMATION_NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
+/// Makes the engine's components known to scene files: `Position`, `Sprite` and `AnimatedSprite`.
+pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
+    registry
+        .register::<Position>()
+        .register::<Sprite>()
+        .register::<AnimatedSprite>();
+}
+
+/// A [`Sprite`] as scene files write it: `Sprite: (texture: "sprites/pillar.png", size: (1.0, 3.0))`, with
+/// `region`, `anchor` and `tint` when they are not the whole texture, the bottom center and white.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedSprite {
+    texture: VirtualPath,
+    #[serde(default = "whole", skip_serializing_if = "is_whole")]
+    region: TextureRegion,
+    size: Vec2,
+    #[serde(default = "bottom_center", skip_serializing_if = "is_bottom_center")]
+    anchor: Vec2,
+    #[serde(default = "white", skip_serializing_if = "is_white")]
+    tint: Color,
+}
+
+impl SceneComponent for Sprite {
+    const NAME: &'static str = "Sprite";
+    type Saved = SavedSprite;
+
+    fn from_saved(saved: SavedSprite, context: &mut SceneLoadContext<'_>) -> Self {
+        Self {
+            texture: context.load(&saved.texture),
+            region: saved.region,
+            size: saved.size,
+            anchor: saved.anchor,
+            tint: saved.tint,
+        }
+    }
+
+    fn to_saved(&self, context: &SceneSaveContext<'_>) -> Result<SavedSprite, SaveProblem> {
+        Ok(SavedSprite {
+            texture: context.path(self.texture)?,
+            region: self.region,
+            size: self.size,
+            anchor: self.anchor,
+            tint: self.tint,
+        })
+    }
+}
+
+/// An [`AnimatedSprite`] as scene files write it: `AnimatedSprite: (sprite: "sprites/hero/sprite.ron",
+/// animation: "walk")`, with `heading_deg`, in degrees, and `tint` when they are not 0 and white. It starts its
+/// animation when spawned: its time is not written.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedAnimatedSprite {
+    sprite: VirtualPath,
+    animation: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    heading_deg: f32,
+    #[serde(default = "white", skip_serializing_if = "is_white")]
+    tint: Color,
+}
+
+impl SceneComponent for AnimatedSprite {
+    const NAME: &'static str = "AnimatedSprite";
+    type Saved = SavedAnimatedSprite;
+
+    fn from_saved(saved: SavedAnimatedSprite, context: &mut SceneLoadContext<'_>) -> Self {
+        Self {
+            heading: saved.heading_deg.to_radians(),
+            tint: saved.tint,
+            ..Self::new(context.load(&saved.sprite), animation_name(saved.animation))
+        }
+    }
+
+    fn to_saved(&self, context: &SceneSaveContext<'_>) -> Result<SavedAnimatedSprite, SaveProblem> {
+        Ok(SavedAnimatedSprite {
+            sprite: context.path(self.sprite)?,
+            animation: self.animation.to_owned(),
+            heading_deg: (self.heading.to_degrees() * HEADING_STEPS_PER_DEG).round()
+                / HEADING_STEPS_PER_DEG,
+            tint: self.tint,
+        })
+    }
+}
+
+/// `name`, kept for the whole run, once whatever the number of sprites playing it.
+fn animation_name(name: String) -> &'static str {
+    let mut names = ANIMATION_NAMES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(&kept) = names.get(name.as_str()) {
+        return kept;
+    }
+    let kept: &'static str = Box::leak(name.into_boxed_str());
+    names.insert(kept);
+    kept
+}
+
+fn whole() -> TextureRegion {
+    TextureRegion::WHOLE
+}
+
+fn is_whole(region: &TextureRegion) -> bool {
+    *region == TextureRegion::WHOLE
+}
+
+fn bottom_center() -> Vec2 {
+    Sprite::BOTTOM_CENTER
+}
+
+fn is_bottom_center(anchor: &Vec2) -> bool {
+    *anchor == Sprite::BOTTOM_CENTER
+}
+
+fn white() -> Color {
+    Color::WHITE
+}
+
+fn is_white(color: &Color) -> bool {
+    *color == Color::WHITE
+}
+
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::FRAC_PI_2;
+    use std::thread;
+    use std::time::Duration;
+
+    use fresnel_assets::{Assets, Scene, SceneSpawner, VirtualPath, save_scene};
+
+    use fresnel_app::App;
+
+    use super::*;
+    use crate::camera::CameraAngle;
+    use crate::test_support::{Content, app, frame, jobs};
+
+    /// Where the test's scene lies in its content.
+    const SCENE: &str = "scenes/test.scene.ron";
+
+    /// A scene of the engine's components, as the engine writes it. Its assets are missing: they fail to load,
+    /// but keep their paths. A heading of 7.5° comes back as 7.5000005° through radians, unless rounded.
+    const SCENE_FILE: &str = r#"(
+    entities: {
+        1: (
+            Position: (2.0, 3.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                region: (
+                    min: (0.25, 0.0),
+                    max: (0.5, 1.0),
+                ),
+                size: (1.0, 3.0),
+                anchor: (0.5, 0.5),
+                tint: (
+                    red: 1.0,
+                    green: 0.5,
+                    blue: 0.25,
+                ),
+            ),
+        ),
+        2: (
+            AnimatedSprite: (
+                sprite: "sprites/hero/sprite.ron",
+                animation: "walk",
+                heading_deg: 7.5,
+            ),
+            Position: (-4.0, 0.5, 0.0),
+        ),
+        3: (
+            AnimatedSprite: (
+                sprite: "sprites/hero/sprite.ron",
+                animation: "idle",
+                heading_deg: 90.0,
+            ),
+        ),
+        4: (
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+    },
+)
+"#;
+
+    #[test]
+    fn the_engine_s_components_are_saved_as_they_were_read() {
+        let content = Content::new("scene_round_trip");
+        content.file(SCENE, SCENE_FILE);
+        let jobs = jobs();
+        let mut app = app(CameraAngle::DIMETRIC);
+        let world = app.world_mut();
+        let files = content.mount();
+        let scene = world
+            .resource_mut::<Assets<Scene>>()
+            .expect("added with the systems")
+            .load(&files, &VirtualPath::new(SCENE).expect("valid"));
+        world.insert_resource(files);
+        world
+            .resource_mut::<SceneSpawner>()
+            .expect("added with the systems")
+            .spawn(scene);
+        let spawned = |app: &App| {
+            app.world()
+                .resource::<SceneSpawner>()
+                .expect("added with the systems")
+                .entity(scene, 3)
+        };
+        let third = loop {
+            frame(&mut app, Duration::ZERO, &jobs);
+            if let Some(third) = spawned(&app) {
+                break third;
+            }
+            thread::yield_now();
+        };
+
+        let looks = app.world().get::<AnimatedSprite>(third).expect("spawned");
+        assert_eq!(looks.animation, "idle");
+        assert!((looks.heading - FRAC_PI_2).abs() < f32::EPSILON);
+        assert_eq!(
+            save_scene(app.world(), scene).expect("the scene can be saved"),
+            SCENE_FILE
+        );
+    }
+
+    #[test]
+    fn animation_names_are_kept_once() {
+        let walk = animation_name("walk".to_owned());
+        assert_eq!(walk, "walk");
+        assert!(std::ptr::eq(walk, animation_name("walk".to_owned())));
+    }
+}

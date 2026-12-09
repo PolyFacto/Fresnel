@@ -3,6 +3,7 @@
 use fresnel_assets::Handle;
 use fresnel_core::math::Vec2;
 use fresnel_ecs::Component;
+use serde::{Deserialize, Serialize};
 
 use crate::color::Color;
 use crate::texture::Texture;
@@ -68,8 +69,9 @@ impl Sprite {
 }
 
 /// A rectangle of a texture, as fractions of its width and height from its top-left corner: (0, 0) is the
-/// top-left corner, (1, 1) the bottom-right one.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// top-left corner, (1, 1) the bottom-right one. Scene files write it `(min: (0.0, 0.0), max: (0.5, 1.0))`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TextureRegion {
     /// The top-left corner.
     pub min: Vec2,
