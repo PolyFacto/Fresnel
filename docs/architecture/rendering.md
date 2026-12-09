@@ -324,6 +324,9 @@ Scene files write `Sprite` and `AnimatedSprite` with assets by path and the head
   with a warning.
 - **Hot reload** (`dev` feature): a re-exported sprite reloads its description and its pages, under the same
   handles: every entity showing it changes in the next frames. A page added by the new description is loaded.
+- **Static sprites**: a model without animation (a pillar, a crate) is rendered as one animation of one frame,
+  `PackedSprite::STATIC_ANIMATION`, and drawn the same way: `AnimatedSprite::new(pillar,
+  PackedSprite::STATIC_ANIMATION)`, its heading choosing the direction it is seen from.
 
 Cost: [performance.md](../performance.md#animated-sprites).
 
@@ -422,6 +425,12 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   The model must walk while a direction is held and stand idle otherwise, facing where it walks in all eight
   directions; going round the ring, the copies must turn one step at a time; rendering and packing the model
   again while the demo runs must change every copy on screen.
+- `cargo run -p fresnel_platform --example test_scene --features dev [-- <content directory>]`: the props of the
+  test scene ([asset-pipeline.md](../asset-pipeline.md#the-test-scene)) set out as a small hall, unlit: a 12 m
+  floor of 36 ground tiles, four pillars, two braziers, the metal ball, barrels turned to several directions. Build,
+  render and pack them first (commands at the top of `examples/test_scene/main.rs`): they are read from
+  `target/test_scene/content`. The floor must show no seam between its tiles, and every prop must stand on it
+  whole; rendering and packing a prop again while the demo runs must change it on screen.
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
   one-meter cube under each preset angle in turn (8 s each), with a yellow cross on the point under the cursor,
   which is also logged. The cross must stay exactly under the cursor at every angle and window size.
@@ -430,6 +439,9 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
 
 - Sprites have no mipmaps: zoomed far out, their textures alias. They come with the asset pipeline (M3).
 - Draw calls follow the runs of a texture along the depth order, until per-pixel depth (M4).
+- Until per-pixel depth (M4, [issue #76](https://github.com/PolyFacto/Fresnel/issues/76)), a flat sprite drawn by
+  its anchor's depth, such as a floor tile, covers the foot of a prop standing on it farther from the camera than
+  that anchor: the test scene's props stand on the near half of their tiles.
 - The camera does not keep what stands still on the same pixels: fine for pre-rendered art, not for pixel art,
   which would need the view snapped to whole pixels and the final image shifted by the remaining fraction
   ([ADR 0030](../decisions/0030-smooth-camera-motion.md)).

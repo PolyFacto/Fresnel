@@ -23,12 +23,14 @@ const SCRIPT_FAILURE_EXIT_CODE: &str = "1";
 const REPORT_PREFIX: &str = "fresnel:";
 
 /// The Python scripts run in Blender, embedded in the tool so that nothing has to be installed in Blender.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Script {
     /// Renders the open model into sprite layers (`blender/render_sprites.py`).
     RenderSprites,
     /// Builds the test model (`blender/test_model.py`).
     TestModel,
+    /// Builds the test scene (`blender/test_scene.py`).
+    TestScene,
 }
 
 impl Script {
@@ -36,6 +38,7 @@ impl Script {
         match self {
             Self::RenderSprites => "render_sprites.py",
             Self::TestModel => "test_model.py",
+            Self::TestScene => "test_scene.py",
         }
     }
 
@@ -43,6 +46,7 @@ impl Script {
         match self {
             Self::RenderSprites => include_str!("../blender/render_sprites.py"),
             Self::TestModel => include_str!("../blender/test_model.py"),
+            Self::TestScene => include_str!("../blender/test_scene.py"),
         }
     }
 }
@@ -226,7 +230,7 @@ mod tests {
 
     #[test]
     fn scripts_are_embedded() {
-        for script in [Script::RenderSprites, Script::TestModel] {
+        for script in [Script::RenderSprites, Script::TestModel, Script::TestScene] {
             assert!(script.source().contains("import bpy"), "{script:?}");
         }
     }
