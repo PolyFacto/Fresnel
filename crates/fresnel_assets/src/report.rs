@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use fresnel_core::profile_count;
 
 use crate::VirtualPath;
+use crate::load::LoadRequest;
 
 /// Milliseconds in one second, for the logs.
 const MILLIS_PER_SEC: f64 = 1e3;
@@ -27,10 +28,15 @@ impl LoadBatch {
         self.started_at.get_or_insert(started_at);
     }
 
-    /// Logs at the debug level and counts the asset at `path`, ready after loading since `started_at`.
-    pub(crate) fn loaded(&mut self, path: &VirtualPath, started_at: Instant) {
-        let elapsed = started_at.elapsed();
-        fresnel_core::debug!("loaded `{path}` in {:.1} ms", millis(elapsed));
+    /// Logs and counts the asset `request` loaded, ready after loading since `started_at`: at the debug level,
+    /// or at the info level if it was reloaded after its file changed.
+    pub(crate) fn loaded(&mut self, request: &LoadRequest, started_at: Instant) {
+        let (path, elapsed) = (request.file.path(), started_at.elapsed());
+        if request.is_reload() {
+            fresnel_core::info!("reloaded `{path}` in {:.1} ms", millis(elapsed));
+        } else {
+            fresnel_core::debug!("loaded `{path}` in {:.1} ms", millis(elapsed));
+        }
         profile_count!("assets.loaded", 1);
         profile_count!(
             "assets.load_ns",
@@ -39,9 +45,15 @@ impl LoadBatch {
         self.loaded += 1;
     }
 
-    /// Reports the asset at `path`, which failed to load in the background because of `failure`.
-    pub(crate) fn failed(&mut self, path: &VirtualPath, failure: &dyn Display) {
-        report_failure(path, failure);
+    /// Reports the asset `request` loaded, which failed to load, or to reload, in the background because of
+    /// `failure`.
+    pub(crate) fn failed(&mut self, request: &LoadRequest, failure: &dyn Display) {
+        let path = request.file.path();
+        if request.is_reload() {
+            report_reload_failure(path, failure);
+        } else {
+            report_failure(path, failure);
+        }
         self.failed += 1;
     }
 
@@ -65,6 +77,13 @@ impl LoadBatch {
 /// Logs and counts an asset that failed to load.
 pub(crate) fn report_failure(path: &VirtualPath, failure: &dyn Display) {
     fresnel_core::error!("cannot load `{path}`: {failure}");
+    profile_count!("assets.failed", 1);
+}
+
+/// Logs and counts an asset that failed to load again after its file changed: it stays as it was, the previous
+/// version kept if it had one.
+pub(crate) fn report_reload_failure(path: &VirtualPath, failure: &dyn Display) {
+    fresnel_core::error!("cannot reload `{path}`: {failure}; it stays as it was");
     profile_count!("assets.failed", 1);
 }
 

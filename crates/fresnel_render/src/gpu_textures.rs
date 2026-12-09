@@ -25,7 +25,7 @@ const MISSING_COLORS: [[u8; 4]; 2] = [[255, 0, 255, 255], [0, 0, 0, 255]];
 
 /// Every texture of the [`Assets<Texture>`] resource on the GPU, each with the bind group the sprite pass binds
 /// it through (group 1). Textures that failed to load are drawn with a magenta and black checkerboard, so that
-/// they show.
+/// they show. A texture reloaded after its file changed replaces its copy, under the same handle.
 pub(crate) struct GpuTextures {
     layout: BindGroupLayout,
     /// Blends the four nearest pixels, and stretches the edges beyond the texture.
@@ -34,6 +34,8 @@ pub(crate) struct GpuTextures {
     slots: Vec<GpuSlot>,
     /// The first slot still waiting: every slot before it is settled.
     first_waiting: usize,
+    /// How many entries of [`Assets::reloaded`] were copied to the GPU already.
+    reloads_seen: usize,
     /// The checkerboard drawn in place of textures that failed to load, with sharp squares.
     missing: BindGroup,
 }
@@ -94,6 +96,7 @@ impl GpuTextures {
             sampler,
             slots: Vec::new(),
             first_waiting: 0,
+            reloads_seen: 0,
             missing,
         }
     }
@@ -103,9 +106,23 @@ impl GpuTextures {
         &self.layout
     }
 
+    /// Copies the textures of `textures` that became ready or were reloaded since the previous call to the GPU,
+    /// and draws those that failed with the checkerboard.
+    pub(crate) fn update(&mut self, device: &Device, queue: &Queue, textures: &Assets<Texture>) {
+        self.add_settled(device, queue, textures);
+        let reloaded = textures.reloaded();
+        for &handle in reloaded.get(self.reloads_seen..).unwrap_or_default() {
+            if let Some(texture) = textures.get(handle) {
+                self.slots[handle.index() as usize] =
+                    GpuSlot::Ready(self.upload(device, queue, handle, texture));
+            }
+        }
+        self.reloads_seen = reloaded.len();
+    }
+
     /// Copies the textures of `textures` that became ready since the previous call to the GPU, and draws those
     /// that failed with the checkerboard.
-    pub(crate) fn update(&mut self, device: &Device, queue: &Queue, textures: &Assets<Texture>) {
+    fn add_settled(&mut self, device: &Device, queue: &Queue, textures: &Assets<Texture>) {
         for handle in textures.handles().skip(self.first_waiting) {
             let index = handle.index() as usize;
             if index == self.slots.len() {
@@ -115,14 +132,7 @@ impl GpuTextures {
                 continue;
             }
             if let Some(texture) = textures.get(handle) {
-                debug!(
-                    "texture {index} copied to the GPU: {}×{} px",
-                    texture.width(),
-                    texture.height()
-                );
-                let bind_group =
-                    upload_texture(device, queue, &self.layout, &self.sampler, texture);
-                self.slots[index] = GpuSlot::Ready(bind_group);
+                self.slots[index] = GpuSlot::Ready(self.upload(device, queue, handle, texture));
             } else if textures.state(handle) == Some(LoadState::Failed) {
                 self.slots[index] = GpuSlot::Missing;
             }
@@ -133,6 +143,23 @@ impl GpuTextures {
         ) {
             self.first_waiting += 1;
         }
+    }
+
+    /// Copies `texture`, of `handle`, to the GPU; returns its bind group.
+    fn upload(
+        &self,
+        device: &Device,
+        queue: &Queue,
+        handle: Handle<Texture>,
+        texture: &Texture,
+    ) -> BindGroup {
+        debug!(
+            "texture {} copied to the GPU: {}×{} px",
+            handle.index(),
+            texture.width(),
+            texture.height()
+        );
+        upload_texture(device, queue, &self.layout, &self.sampler, texture)
     }
 
     /// What the sprite pass binds to draw with the texture of `handle`.

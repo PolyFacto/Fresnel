@@ -5,11 +5,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use fresnel_ecs::{ResMut, Resource};
+use fresnel_ecs::{Res, ResMut, Resource};
 use fresnel_jobs::JobSystem;
 
 use crate::load::{LoadRequest, Loaded, spawn_load};
-use crate::report::{LoadBatch, report_failure};
+use crate::report::{LoadBatch, report_failure, report_reload_failure};
 use crate::{Asset, Handle, LoadState, VirtualFileSystem, VirtualPath};
 
 /// Workers of the job system per asset loading at the same time, for each type of asset: half of them at most
@@ -24,6 +24,12 @@ const WORKERS_PER_LOAD: usize = 2;
 /// same handle, so each file is loaded once. An asset that cannot be loaded is [`Failed`](LoadState::Failed),
 /// with an error logged, naming its path: the game runs on. Each asset's loading time is logged at the debug
 /// level, and each batch of loads (those that ran together) is summed up in one line.
+///
+/// **Hot reload**: when files of the virtual file system change (in development builds, see `ContentWatcher`),
+/// the next [`update`](Self::update) loads their assets again, in the background. Handles stay valid. A ready asset
+/// keeps its previous version until the new one is decoded, and keeps it for good if that fails, with an error
+/// logged; a failed asset becomes ready once its file loads. [`reloaded`](Self::reloaded) lists the assets whose
+/// content was replaced, for what keeps copies of them (textures on the GPU).
 ///
 /// ```no_run
 /// use fresnel_assets::{Asset, Assets, LoadState, VirtualFileSystem, VirtualPath};
@@ -43,7 +49,7 @@ const WORKERS_PER_LOAD: usize = 2;
 /// let mut texts = Assets::<Text>::new();
 /// let intro = texts.load(&content, &VirtualPath::new("texts/intro.txt")?);
 /// while texts.state(intro) == Some(LoadState::Loading) {
-///     texts.update(&jobs); // once per frame, by `update_assets`, in a game
+///     texts.update(&content, &jobs); // once per frame, by `update_assets`, in a game
 /// }
 /// if let Some(Text(intro)) = texts.get(intro) {
 ///     fresnel_core::info!("{intro}");
@@ -63,6 +69,10 @@ pub struct Assets<T: Asset> {
     in_flight: usize,
     /// The loads running together, summed up when none is left.
     batch: LoadBatch,
+    /// How many of the virtual file system's changes were already seen, and their assets reloaded.
+    changes_seen: usize,
+    /// The assets whose content was replaced by a reload, in order, repeated each time.
+    reloaded: Vec<Handle<T>>,
     /// Cloned into each load, which sends its result back through it.
     sender: Sender<Loaded<T>>,
     /// Behind a mutex only because a receiver is not `Sync`, which resources must be. It is only reached
@@ -70,9 +80,17 @@ pub struct Assets<T: Asset> {
     receiver: Mutex<Receiver<Loaded<T>>>,
 }
 
+/// An asset, or where its loading stands, and its latest load.
+#[derive(Debug)]
+struct Slot<T> {
+    state: SlotState<T>,
+    /// The [`LoadRequest::version`] of the latest load asked for: the results of earlier ones are dropped.
+    version: u32,
+}
+
 /// An asset, or where its loading stands.
 #[derive(Debug)]
-enum Slot<T> {
+enum SlotState<T> {
     Loading,
     Ready(T),
     Failed,
@@ -89,6 +107,8 @@ impl<T: Asset> Default for Assets<T> {
             waiting: VecDeque::new(),
             in_flight: 0,
             batch: LoadBatch::default(),
+            changes_seen: 0,
+            reloaded: Vec::new(),
             sender,
             receiver: Mutex::new(receiver),
         }
@@ -114,16 +134,17 @@ impl<T: Asset> Assets<T> {
         }
         let handle = match files.open(path) {
             Ok(file) => {
-                let handle = self.push(Slot::Loading);
+                let handle = self.push(SlotState::Loading);
                 self.waiting.push_back(LoadRequest {
                     index: handle.index(),
+                    version: 0,
                     file,
                 });
                 handle
             }
             Err(error) => {
                 report_failure(path, &error);
-                self.push(Slot::Failed)
+                self.push(SlotState::Failed)
             }
         };
         self.by_path.insert(path.clone(), handle);
@@ -132,7 +153,7 @@ impl<T: Asset> Assets<T> {
 
     /// Adds `asset`, made in code rather than loaded: it is ready at once.
     pub fn add(&mut self, asset: T) -> Handle<T> {
-        self.push(Slot::Ready(asset))
+        self.push(SlotState::Ready(asset))
     }
 
     /// Where the asset of `handle` stands, or `None` if `handle` comes from another `Assets`.
@@ -140,18 +161,22 @@ impl<T: Asset> Assets<T> {
     pub fn state(&self, handle: Handle<T>) -> Option<LoadState> {
         self.slots
             .get(handle.index() as usize)
-            .map(|slot| match slot {
-                Slot::Loading => LoadState::Loading,
-                Slot::Ready(_) => LoadState::Ready,
-                Slot::Failed => LoadState::Failed,
+            .map(|slot| match slot.state {
+                SlotState::Loading => LoadState::Loading,
+                SlotState::Ready(_) => LoadState::Ready,
+                SlotState::Failed => LoadState::Failed,
             })
     }
 
     /// The asset of `handle` once it is [`Ready`](LoadState::Ready).
     #[must_use]
     pub fn get(&self, handle: Handle<T>) -> Option<&T> {
-        match self.slots.get(handle.index() as usize) {
-            Some(Slot::Ready(asset)) => Some(asset),
+        match self
+            .slots
+            .get(handle.index() as usize)
+            .map(|slot| &slot.state)
+        {
+            Some(SlotState::Ready(asset)) => Some(asset),
             _ => None,
         }
     }
@@ -161,13 +186,32 @@ impl<T: Asset> Assets<T> {
         (0..self.slots.len() as u32).map(Handle::from_index)
     }
 
-    /// Collects the loads finished in the background, making their assets ready or failed, and starts waiting
-    /// loads on `jobs`. Called once per frame by [`update_assets`].
+    /// Loads asked for and not collected yet by an [`update`](Self::update), waiting or running, reloads
+    /// included: once it is zero, every asset asked for is ready or failed.
+    #[must_use]
+    pub fn pending(&self) -> usize {
+        self.waiting.len() + self.in_flight
+    }
+
+    /// Every asset whose content a reload replaced, in the order they were replaced, repeated each time: those
+    /// ready with a previous version, and those failed before. Grows only with hot reload.
+    ///
+    /// What keeps copies of assets (textures on the GPU) keeps how many entries it has seen, and copies again
+    /// the assets of those after.
+    #[must_use]
+    pub fn reloaded(&self) -> &[Handle<T>] {
+        &self.reloaded
+    }
+
+    /// Collects the loads finished in the background, making their assets ready or failed; reloads the assets
+    /// whose file changed in `files` since the previous update; and starts waiting loads on `jobs`. Called once
+    /// per frame by [`update_assets`].
     ///
     /// For each type of asset, at most one load per two workers runs at a time; the others wait their turn, so
     /// that loading never takes every worker from the frame's work.
-    pub fn update(&mut self, jobs: &JobSystem) {
+    pub fn update(&mut self, files: &VirtualFileSystem, jobs: &JobSystem) {
         self.collect_finished();
+        self.reload_changed(files);
         let max_in_flight = (jobs.worker_count() / WORKERS_PER_LOAD).max(1);
         while self.in_flight < max_in_flight {
             let Some(request) = self.waiting.pop_front() else {
@@ -196,30 +240,68 @@ impl<T: Asset> Assets<T> {
                 result,
             } = loaded;
             self.in_flight -= 1;
-            let path = request.file.path();
-            self.slots[request.index as usize] = match result {
+            let slot = &mut self.slots[request.index as usize];
+            if request.version != slot.version {
+                // A later load of the asset replaces this one.
+                continue;
+            }
+            match result {
                 Ok(asset) => {
-                    self.batch.loaded(path, started_at);
-                    Slot::Ready(asset)
+                    self.batch.loaded(&request, started_at);
+                    if !matches!(slot.state, SlotState::Loading) {
+                        self.reloaded.push(Handle::from_index(request.index));
+                    }
+                    slot.state = SlotState::Ready(asset);
                 }
                 Err(failure) => {
-                    self.batch.failed(path, &failure);
-                    Slot::Failed
+                    self.batch.failed(&request, &failure);
+                    if !matches!(slot.state, SlotState::Ready(_)) {
+                        slot.state = SlotState::Failed;
+                    }
                 }
-            };
+            }
         }
     }
 
-    /// Adds `slot` and returns its handle.
-    fn push(&mut self, slot: Slot<T>) -> Handle<T> {
+    /// Asks to load again the assets whose file changed in `files` since the previous call.
+    fn reload_changed(&mut self, files: &VirtualFileSystem) {
+        let changes = files.changes();
+        let unseen = changes.get(self.changes_seen..).unwrap_or_default();
+        self.changes_seen = changes.len();
+        for path in unseen {
+            let Some(&handle) = self.by_path.get(path) else {
+                continue;
+            };
+            match files.open(path) {
+                Ok(file) => {
+                    let slot = &mut self.slots[handle.index() as usize];
+                    slot.version += 1;
+                    self.waiting.push_back(LoadRequest {
+                        index: handle.index(),
+                        version: slot.version,
+                        file,
+                    });
+                }
+                Err(error) => report_reload_failure(path, &error),
+            }
+        }
+    }
+
+    /// Adds an asset in `state` and returns its handle.
+    fn push(&mut self, state: SlotState<T>) -> Handle<T> {
         let index = u32::try_from(self.slots.len()).expect("fewer than 2^32 assets of a type");
-        self.slots.push(slot);
+        self.slots.push(Slot { state, version: 0 });
         Handle::from_index(index)
     }
 }
 
 /// System updating the [`Assets<T>`] resource once per frame: collects the loads finished in the background,
-/// and starts waiting ones (see [`Assets::update`]).
-pub fn update_assets<T: Asset>(mut assets: ResMut<Assets<T>>, jobs: &JobSystem) {
-    assets.update(jobs);
+/// reloads the assets whose file changed in the [`VirtualFileSystem`] resource, and starts waiting loads (see
+/// [`Assets::update`]).
+pub fn update_assets<T: Asset>(
+    mut assets: ResMut<Assets<T>>,
+    files: Res<VirtualFileSystem>,
+    jobs: &JobSystem,
+) {
+    assets.update(&files, jobs);
 }

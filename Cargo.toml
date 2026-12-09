@@ -45,6 +45,9 @@ wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulka
 
 # PNG decoding (ADR 0032): the images textures are loaded from, 8 and 16 bits per channel. Pure Rust.
 png = "0.18.1"
+# File watching for hot reload, in development builds only (ADR 0032): fresnel_assets' `dev` feature. Uses each
+# system's own notifications (ReadDirectoryChangesW, inotify). Default features off: they only add macOS' FSEvents.
+notify = { version = "9.0.0", default-features = false }
 
 # Benchmarks only (dev-dependency, ADR 0016). Default features off: no plotting, no rayon.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }

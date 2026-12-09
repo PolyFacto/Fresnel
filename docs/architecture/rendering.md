@@ -190,6 +190,7 @@ Implemented ([issue #35](https://github.com/PolyFacto/Fresnel/issues/35),
 ```rust
 let mut textures = Assets::<Texture>::new();
 let creatures = textures.load(&content, &VirtualPath::new("sprites/creatures.png")?);
+app.world_mut().insert_resource(content);
 app.world_mut().insert_resource(textures);
 app.world_mut().spawn((
     Position::new(Vec3::new(2.0, 3.0, 0.0)),
@@ -222,6 +223,11 @@ texture loads, its sprites are not drawn. Once it failed, they show a magenta an
 8 px squares, sampled without blending so the squares stay sharp): missing art shows at once. Sampling blends the
 four nearest pixels and stretches the edges: the colors of fully transparent pixels show at the edges of what
 they surround, so give them the color of the edge.
+
+**Hot reload** (`dev` feature, [assets.md](assets.md#hot-reload)): a texture whose file changes is copied again to
+the GPU, into a new texture under the same handle, once reloaded: its sprites show the new image from the next
+frame, whatever its new size. A failed reload leaves the previous image; a texture that had failed replaces the
+checkerboard.
 
 **Each frame**, the presentation system `render.sprites` (stage `render.prepare`, added by the windowed runner
 after the game's stages) prepares the sprites on every core, then the renderer copies them to the GPU and draws
@@ -316,7 +322,9 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   logs the frames per second, sprites, draw calls, the main thread's CPU zones and the GPU passes every 2 s. Its
   textures are PNG files of `examples/sprites/content`, loaded in the background (the log sums up how long it
   took); the four signposts at the arena's corners name a missing image on purpose and must show the magenta and
-  black checkerboard, with an error logged. Motion must be smooth at any frame rate (try a
+  black checkerboard, with an error logged. With `--features profiling,dev`, images reload while it runs: a saved
+  `pillar.png` changes the pillars, a `signpost.png` copied next to it replaces the checkerboard, and an invalid
+  file logs an error and leaves the previous image. Motion must be smooth at any frame rate (try a
   limit of 30, 144, and above the display's refresh rate), nearer sprites must cover farther ones, and the
   pillars must not shimmer as the camera drifts.
 - `cargo run -p fresnel_platform --example sprite_stress --features profiling --release [-- <enemies>] [--measure]`:

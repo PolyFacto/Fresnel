@@ -15,7 +15,17 @@ use crate::{Asset, Error, VirtualFile};
 pub(crate) struct LoadRequest {
     /// Index of its handle.
     pub(crate) index: u32,
+    /// Which load of the asset this is: 0 for the first, then one more for each reload. Only the result of the
+    /// latest load counts, whatever order loads finish in.
+    pub(crate) version: u32,
     pub(crate) file: VirtualFile,
+}
+
+impl LoadRequest {
+    /// Whether it loads the asset again, after its file changed.
+    pub(crate) fn is_reload(&self) -> bool {
+        self.version > 0
+    }
 }
 
 /// A load that has finished, sent back from the background.

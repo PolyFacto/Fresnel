@@ -33,10 +33,17 @@
 //! job system, and its [`LoadState`] goes from loading to ready (or failed, with an error logged naming its path)
 //! in the [`update_assets`] system of a later frame. A path asked for twice is loaded once.
 //!
+//! # Hot reload
+//!
+//! In development builds (`dev` feature), a `ContentWatcher` resource watches the layers' directories. After each
+//! burst of changes it scans them again (`VirtualFileSystem::refresh`), and the assets of the files that changed,
+//! or appeared, reload in the background: their handles stay valid, and a failed reload keeps the previous version.
+//!
 //! # Features
 //!
-//! - `profiling`: mount, read and load zones, and the bytes read, assets loaded, assets failed and loading time
-//!   counters, through `fresnel_core`'s profiling.
+//! - `dev`: hot reload, through `notify`. Release builds leave it off: shipped games never reload.
+//! - `profiling`: mount, read, refresh and load zones, and the bytes read, assets loaded, assets failed and
+//!   loading time counters, through `fresnel_core`'s profiling.
 //!
 //! Design notes: `docs/architecture/assets.md`.
 
@@ -44,6 +51,8 @@
 
 mod asset;
 mod assets;
+#[cfg(feature = "dev")]
+mod burst;
 mod error;
 mod file;
 mod file_system;
@@ -53,6 +62,8 @@ mod layer;
 mod load;
 mod path;
 mod report;
+#[cfg(feature = "dev")]
+mod watch;
 
 pub use asset::Asset;
 pub use assets::{Assets, update_assets};
@@ -61,3 +72,5 @@ pub use file::VirtualFile;
 pub use file_system::{DirEntry, EntryKind, VirtualFileSystem};
 pub use handle::{Handle, LoadState};
 pub use path::{PathRule, VirtualPath};
+#[cfg(feature = "dev")]
+pub use watch::{ContentWatcher, watch_content};

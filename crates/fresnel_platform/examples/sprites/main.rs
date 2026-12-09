@@ -10,13 +10,17 @@
 //! (try 30, 144, and a limit above the display's refresh rate).
 //!
 //! The textures are PNG files of `examples/sprites/content`, read through the virtual file system and loaded in
-//! the background: the log says how long loading them took. Edit them and run the demo again. The creatures share one
-//! texture, an atlas, and the pillars another: the draw calls are the runs of sprites sharing a texture from the
-//! farthest to the nearest, about two per pillar on screen and one more.
+//! the background: the log says how long loading them took. The creatures share one texture, an atlas, and the
+//! pillars another: the draw calls are the runs of sprites sharing a texture from the farthest to the nearest,
+//! about two per pillar on screen and one more.
 //!
 //! A signpost stands at each corner of the arena, but its image, `sprites/signpost.png`, is missing on purpose:
-//! the log reports it, and the signposts show the engine's magenta and black checkerboard instead. Add a
-//! `signpost.png` next to the other images to see it.
+//! the log reports it, and the signposts show the engine's magenta and black checkerboard instead.
+//!
+//! **Hot reload**: with the `dev` feature as well (`--features profiling,dev`), edit an image while the demo runs
+//! and save it: it changes on screen a moment later. Copy an image to `sprites/signpost.png` and the signposts
+//! show it; save an image that is not a valid PNG and the log reports it, while the previous image stays. Without
+//! `dev`, edit them and run the demo again.
 //!
 //! Each report also gives the main thread's zones of the frame (CPU time; `render.acquire` includes waiting for
 //! the display with VSync on) and the time the GPU spent in each render pass, measured a few frames earlier.
@@ -206,6 +210,7 @@ fn populate(app: &mut App, count: u32) -> Result<(), Box<dyn Error>> {
     let signpost = art::load(&mut textures, &content, SIGNPOST)?;
     let world = app.world_mut();
     world.insert_resource(textures);
+    world.insert_resource(content);
     for _ in 0..count {
         let rng = &mut **world
             .resource_mut::<RngStream<WanderRng>>()

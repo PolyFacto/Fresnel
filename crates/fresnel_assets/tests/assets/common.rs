@@ -1,9 +1,13 @@
-//! Helpers shared by the integration tests: test content in real directories, mounted as layers.
+//! Helpers shared by the integration tests: test content in real directories, mounted as layers, and a test asset.
 
+use std::fmt;
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::thread;
 
-use fresnel_assets::{VirtualFileSystem, VirtualPath};
+use fresnel_assets::{Asset, Assets, Handle, LoadState, VirtualFileSystem, VirtualPath};
+use fresnel_jobs::JobSystem;
 
 /// A directory of test content, emptied when created, under Cargo's temporary directory for integration tests.
 pub(crate) struct Content {
@@ -52,4 +56,55 @@ pub(crate) fn mount(layers: &[&Content]) -> VirtualFileSystem {
             .expect("test content can be mounted");
     }
     file_system
+}
+
+/// Content of a file whose decoder panics.
+pub(crate) const PANIC: &str = "panic";
+
+/// A test asset: a file holding a number, as text.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Number(pub(crate) u32);
+
+#[derive(Debug)]
+pub(crate) struct NotANumber;
+
+impl fmt::Display for NotANumber {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "not a number")
+    }
+}
+
+impl std::error::Error for NotANumber {}
+
+impl Asset for Number {
+    type Error = NotANumber;
+
+    fn decode(bytes: &[u8]) -> Result<Self, Self::Error> {
+        let text = std::str::from_utf8(bytes).map_err(|_| NotANumber)?;
+        assert_ne!(text, PANIC, "the test asks the decoder to panic");
+        text.parse().map(Number).map_err(|_| NotANumber)
+    }
+}
+
+/// A pool of `worker_count` workers.
+pub(crate) fn pool(worker_count: usize) -> JobSystem {
+    let worker_count = NonZeroUsize::new(worker_count).expect("tests ask for at least one worker");
+    JobSystem::with_worker_count(worker_count).expect("the test machine can create threads")
+}
+
+/// Updates `assets` as frames would, until `handle` is no longer loading; returns its state.
+pub(crate) fn settle(
+    assets: &mut Assets<Number>,
+    files: &VirtualFileSystem,
+    jobs: &JobSystem,
+    handle: Handle<Number>,
+) -> LoadState {
+    loop {
+        assets.update(files, jobs);
+        match assets.state(handle) {
+            Some(LoadState::Loading) => thread::yield_now(),
+            Some(state) => return state,
+            None => panic!("{handle:?} comes from these assets"),
+        }
+    }
 }

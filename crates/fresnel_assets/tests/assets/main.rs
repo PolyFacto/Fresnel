@@ -3,5 +3,7 @@
 //! A single test binary with one module per topic, so that the shared helpers of `common` compile once.
 
 mod common;
+#[cfg(feature = "dev")]
+mod hot_reload;
 mod loading;
 mod virtual_file_system;
