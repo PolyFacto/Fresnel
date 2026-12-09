@@ -39,6 +39,12 @@
 //! burst of changes it scans them again (`VirtualFileSystem::refresh`), and the assets of the files that changed,
 //! or appeared, reload in the background: their handles stay valid, and a failed reload keeps the previous version.
 //!
+//! # Project settings
+//!
+//! [`ProjectSettings::load`] reads a game's `project.ron`: the camera angle, the directions each sprite is rendered
+//! from and the sprites' pixels per meter, which the engine and the asset tools must agree on. The file lies next
+//! to the game's content, not in it: mods cannot change it.
+//!
 //! # Features
 //!
 //! - `dev`: hot reload, through `notify`. Release builds leave it off: shipped games never reload.
@@ -61,6 +67,7 @@ mod index;
 mod layer;
 mod load;
 mod path;
+mod project;
 mod report;
 #[cfg(feature = "dev")]
 mod watch;
@@ -72,5 +79,6 @@ pub use file::VirtualFile;
 pub use file_system::{DirEntry, EntryKind, VirtualFileSystem};
 pub use handle::{Handle, LoadState};
 pub use path::{PathRule, VirtualPath};
+pub use project::{ProjectSettings, SettingsProblem};
 #[cfg(feature = "dev")]
 pub use watch::{ContentWatcher, watch_content};

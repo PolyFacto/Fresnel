@@ -3,6 +3,7 @@
 mod angle;
 mod view;
 
+use fresnel_assets::ProjectSettings;
 use fresnel_core::math::camera::rh::proj::directx::orthographic;
 use fresnel_core::math::camera::rh::view::look_to_mat4;
 use fresnel_core::math::{UVec2, Vec2, Vec3};
@@ -30,7 +31,7 @@ const DEFAULT_VIEW_HEIGHT: f32 = 20.0;
 pub struct Camera {
     /// The point of the world at the center of the window, in meters.
     pub target: Vec3,
-    /// The angle the world is seen from: the project's.
+    /// The angle the world is seen from: the project's ([`Camera::for_project`]).
     pub angle: CameraAngle,
     /// The zoom: meters of the world the window's height shows, measured across the view (not along the ground),
     /// for a 16:9 window; smaller zooms in. The same amount of world shows at every resolution, and whatever the
@@ -42,17 +43,27 @@ pub struct Camera {
 impl Resource for Camera {}
 
 impl Default for Camera {
-    /// Looking at the origin, 2:1 dimetric, about ten character heights high.
+    /// Looking at the origin, at the default project's angle (2:1 dimetric), about ten character heights high.
     fn default() -> Self {
-        Self {
-            target: Vec3::ZERO,
-            angle: CameraAngle::DIMETRIC,
-            view_height: DEFAULT_VIEW_HEIGHT,
-        }
+        Self::for_project(&ProjectSettings::default())
     }
 }
 
 impl Camera {
+    /// Looking at the origin, at the angle of the game's `project` settings, about ten character heights high:
+    /// the angle its sprites were rendered at.
+    #[must_use]
+    pub fn for_project(project: &ProjectSettings) -> Self {
+        Self {
+            target: Vec3::ZERO,
+            angle: CameraAngle {
+                elevation: project.camera_elevation,
+                yaw: project.camera_yaw,
+            },
+            view_height: DEFAULT_VIEW_HEIGHT,
+        }
+    }
+
     /// The camera as seen through a viewport (a window, an editor panel) of `viewport` physical pixels: its
     /// matrices, and the conversions between the viewport's pixels and the world. A side of zero pixels (a
     /// minimized window) counts as one.
@@ -87,5 +98,41 @@ impl Camera {
             let width = self.view_height * REFERENCE_ASPECT;
             Vec2::new(width, width / aspect)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::FRAC_PI_2;
+
+    use super::*;
+
+    /// Largest rounding error accepted on angles converted from the project's degrees, in radians.
+    const TOLERANCE: f32 = 1e-6;
+
+    fn assert_angle_near(actual: CameraAngle, expected: CameraAngle) {
+        assert!(
+            (actual.elevation - expected.elevation).abs() < TOLERANCE
+                && (actual.yaw - expected.yaw).abs() < TOLERANCE,
+            "{actual:?} is not {expected:?}"
+        );
+    }
+
+    #[test]
+    fn the_default_camera_is_dimetric_like_the_default_project() {
+        assert_angle_near(Camera::default().angle, CameraAngle::DIMETRIC);
+    }
+
+    #[test]
+    fn a_project_camera_looks_at_the_origin_from_the_project_angle() {
+        let project = ProjectSettings {
+            camera_elevation: FRAC_PI_2,
+            camera_yaw: 0.0,
+            ..ProjectSettings::default()
+        };
+        let camera = Camera::for_project(&project);
+        assert_eq!(camera.angle, CameraAngle::TOP_DOWN);
+        assert_eq!(camera.target, Vec3::ZERO);
+        assert_eq!(camera.view_height, DEFAULT_VIEW_HEIGHT);
     }
 }

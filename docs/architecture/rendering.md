@@ -22,14 +22,18 @@ The camera is **orthographic** with a configurable angle: isometric (main projec
 **The camera angle is a per-project setting** (elevation, and yaw if needed), not an engine constant.
 Each game picks its own: e.g. ≈ 30° elevation (2:1 dimetric, the classic "game isometric"), ≈ 35.26° (true isometric),
 or steeper for more ground readability. Lower angles show more of characters and walls; higher angles show more ground.
-Sprites must be rendered in Blender **at the project's angle**: the render script reads it from the project settings.
+Sprites must be rendered in Blender **at the project's angle**: the render script reads it from the project settings
+(`project.ron`, [asset-pipeline.md](../asset-pipeline.md#project-settings)), and so does the game, through
+`Camera::for_project`.
 Changing the angle mid-project means re-rendering all assets (automated, but costly in time), so each game should
 settle its angle early, ideally by prototyping with greybox primitives.
 
 ### Camera
 
 Implemented ([issue #34](https://github.com/PolyFacto/Fresnel/issues/34)). The `Camera` resource is what the window
-shows; the renderer uses `Camera::default()` when the world lacks it.
+shows; the renderer uses `Camera::default()` when the world lacks it. A game inserts
+`Camera::for_project(&ProjectSettings::load("project.ron")?)`: looking at the origin, at the angle of its project
+settings ([ADR 0036](../decisions/0036-project-settings.md)). `Camera::default()` is the default project's camera.
 
 | `Camera` field | Meaning | Default |
 |---|---|---|
@@ -313,7 +317,8 @@ transparency, images too large, invalid and truncated files), the growing buffer
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
 isometric, axis directions in top-down and side views), the round trips screen →
 ground → screen and ground → screen → ground under every angle and window shape (16:9, 16:10, 21:9, 4:3, a
-narrow strip), the 16:9 area always visible, the same world at every resolution, and zoom. CI runners have no
+narrow strip), the 16:9 area always visible, the same world at every resolution, zoom, and the project's angle
+(the default camera is the default project's, 2:1 dimetric). CI runners have no
 GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux through Vulkan.
 
 - `cargo run -p fresnel_platform --example window`: device, surface, VSync, resizing.
@@ -326,7 +331,9 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   `pillar.png` changes the pillars, a `signpost.png` copied next to it replaces the checkerboard, and an invalid
   file logs an error and leaves the previous image. Motion must be smooth at any frame rate (try a
   limit of 30, 144, and above the display's refresh rate), nearer sprites must cover farther ones, and the
-  pillars must not shimmer as the camera drifts.
+  pillars must not shimmer as the camera drifts. The camera's angle comes from `examples/sprites/project.ron`
+  (shared with `sprite_stress`): a `camera_elevation_deg` of 60 shows the arena steeply from above, a misspelled
+  setting stops the demo with the file and line.
 - `cargo run -p fresnel_platform --example sprite_stress --features profiling --release [-- <enemies>] [--measure]`:
   the horde of the simulation's stress scene (10,000 enemies by default) drawn as sprites, VSync off. Keys 1 to 5
   replace it with 1,000 to 200,000 enemies, V switches VSync, C switches the camera between the whole arena and
@@ -348,7 +355,6 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
 - The camera does not keep what stands still on the same pixels: fine for pre-rendered art, not for pixel art,
   which would need the view snapped to whole pixels and the final image shifted by the remaining fraction
   ([ADR 0030](../decisions/0030-smooth-camera-motion.md)).
-- The camera angle is set by the game's code until project settings exist (editor, M6).
 - Debug lines are not hidden by what stands in front of them, and have no thickness.
 
 ## Quality scaling

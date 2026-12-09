@@ -6,4 +6,5 @@ mod common;
 #[cfg(feature = "dev")]
 mod hot_reload;
 mod loading;
+mod project_settings;
 mod virtual_file_system;

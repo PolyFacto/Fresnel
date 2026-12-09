@@ -30,7 +30,8 @@ In isometric, one screen point maps to a whole line in depth. Hence:
 ## Project settings
 
 Per-project settings include the **camera angle** (see [rendering.md](architecture/rendering.md#projections)).
-The editor lets the founder try angles live on greybox primitives before committing to one.
+They live in the game's `project.ron` ([asset-pipeline.md](asset-pipeline.md#project-settings)), which the editor
+will edit. The editor lets the founder try angles live on greybox primitives before committing to one.
 
 ## Greybox primitives
 
