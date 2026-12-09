@@ -10,7 +10,7 @@ use wgpu::{
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_lights::{GpuLights, lights_entries, lights_layout_entries};
 use crate::render_target::RenderTarget;
-use crate::screen_pass::{ScreenPipeline, draw_screen_triangle};
+use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::view_uniform::{ViewUniform, with_view};
 
 /// The lighting shader: a triangle covering the screen, reading the G-buffer and the tiles' lights.
@@ -57,8 +57,10 @@ impl LightingPass {
         let pipeline = ScreenPipeline {
             label: "render.lighting",
             shader: SHADER,
+            fragment: FRAGMENT_MAIN,
             bind_groups: &[view.layout(), gbuffer.layout(), &layout],
             format: LIGHT_BUFFER.format,
+            blend: None,
         }
         .create(device);
         Self {

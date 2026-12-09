@@ -1,31 +1,59 @@
 //! The measurement series: for each step of [`STEPS`], the sparks are replaced, with the limits of the light
-//! culling raised to take them all, the frames settle for [`WARMUP_FRAMES`], then [`MEASURED_FRAMES`] are
-//! measured. Each step logs its figures; the series ends with a table to paste into `docs/performance.md`.
+//! culling raised to take them all and the bloom at the step's resolution, the frames settle for
+//! [`WARMUP_FRAMES`], then [`MEASURED_FRAMES`] are measured. Each step logs its figures; the series ends with a
+//! table to paste into `docs/performance.md`.
 //!
 //! The figures come from the profile of each frame (`LastFrameProfile`): the frame's real duration, the GPU's
-//! time for the culling and the lighting passes and for the whole frame (measured a few frames late), the CPU's
-//! time gathering the lights (the system `render.lights`), the lights lighting the frame and what the culling
-//! found.
+//! time for the culling, the lighting, the bloom and the output passes and for the whole frame (measured a few
+//! frames late), the CPU's time gathering the lights (the system `render.lights`), the lights lighting the frame
+//! and what the culling found.
 
 use fresnel_core::info;
 use fresnel_core::profile::FrameProfile;
 use fresnel_ecs::{Res, ResMut, Resource};
 use fresnel_platform::{LastFrameProfile, WindowState};
-use fresnel_render::LightCulling;
+use fresnel_render::{Bloom, BloomResolution, LightCulling};
 
 use crate::controls::SparkOrder;
 
-/// The steps measured, in turn: sparks, and whether the culling is on. Every light at every pixel costs too much
-/// beyond a few thousand to be worth measuring.
-const STEPS: [(u32, bool); 8] = [
-    (256, true),
-    (256, false),
-    (1_024, true),
-    (1_024, false),
-    (4_096, true),
-    (4_096, false),
-    (16_384, true),
-    (65_536, true),
+/// A step of the series.
+#[derive(Clone, Copy)]
+struct Step {
+    sparks: u32,
+    is_culled: bool,
+    /// The bloom's resolution, `None` when it is off. The bloom costs the same whatever the lights.
+    bloom: Option<BloomResolution>,
+}
+
+impl Step {
+    const fn new(sparks: u32, is_culled: bool) -> Self {
+        Self {
+            sparks,
+            is_culled,
+            bloom: Some(BloomResolution::Half),
+        }
+    }
+}
+
+/// The steps measured, in turn. Every light at every pixel costs too much beyond a few thousand to be worth
+/// measuring; the bloom at a quarter resolution and off are measured once.
+const STEPS: [Step; 10] = [
+    Step::new(256, true),
+    Step::new(256, false),
+    Step::new(1_024, true),
+    Step::new(1_024, false),
+    Step::new(4_096, true),
+    Step::new(4_096, false),
+    Step::new(16_384, true),
+    Step::new(65_536, true),
+    Step {
+        bloom: Some(BloomResolution::Quarter),
+        ..Step::new(1_024, true)
+    },
+    Step {
+        bloom: None,
+        ..Step::new(1_024, true)
+    },
 ];
 /// Frames each step waits before measuring: the sparks spawn at the next tick, the GPU's timings arrive a few
 /// frames late.
@@ -37,6 +65,8 @@ const MEASURED_LIGHTS_PER_TILE: u32 = 1_024;
 /// Zones and counters read in the frames' profiles.
 const CULLING_PASS: &str = "render.light_culling";
 const LIGHTING_PASS: &str = "render.lighting";
+const BLOOM_PASS: &str = "render.bloom";
+const OUTPUT_PASS: &str = "render.output";
 const GATHER_ZONE: &str = "render.lights";
 const GPU_FRAME_COUNTER: &str = "render.gpu_frame_ns";
 const LIGHTS_COUNTER: &str = "render.lights";
@@ -91,27 +121,36 @@ impl Series {
         );
     }
 
-    /// Stops the series under way, if any, and gives `culling` back its default limits.
-    pub fn stop(&mut self, culling: &mut LightCulling) {
+    /// Stops the series under way, if any, and gives the `settings` back their defaults.
+    pub fn stop(&mut self, settings: &mut Settings<'_>) {
         if !matches!(self.stage, Stage::Idle) {
             info!("measurement stopped");
             self.stage = Stage::Idle;
-            *culling = LightCulling::default();
+            settings.reset();
         }
     }
 
-    /// Moves the series on by the frame `profile` measured, which lasted `frame_secs`, at `size` pixels.
-    fn advance(&mut self, frame: &Frame<'_>, order: &mut SparkOrder, culling: &mut LightCulling) {
+    /// Moves the series on by `frame`, ordering sparks through `order` and setting `settings` for each step.
+    fn advance(&mut self, frame: &Frame<'_>, order: &mut SparkOrder, settings: &mut Settings<'_>) {
         match &mut self.stage {
             Stage::Idle => {}
             Stage::Order { step } => {
-                let (count, is_culled) = STEPS[*step];
-                *culling = LightCulling {
-                    max_point_lights: count,
+                let Step {
+                    sparks,
+                    is_culled,
+                    bloom,
+                } = STEPS[*step];
+                *settings.culling = LightCulling {
+                    max_point_lights: sparks,
                     max_lights_per_tile: MEASURED_LIGHTS_PER_TILE,
                     is_enabled: is_culled,
                 };
-                order.order(count);
+                *settings.bloom = Bloom {
+                    resolution: bloom.unwrap_or_default(),
+                    is_enabled: bloom.is_some(),
+                    ..Bloom::default()
+                };
+                order.order(sparks);
                 self.stage = Stage::WarmUp {
                     step: *step,
                     frames_left: WARMUP_FRAMES,
@@ -142,7 +181,7 @@ impl Series {
                         next if next < STEPS.len() => Stage::Order { step: next },
                         _ => {
                             self.log_table();
-                            *culling = LightCulling::default();
+                            settings.reset();
                             Stage::Idle
                         }
                     };
@@ -155,12 +194,26 @@ impl Series {
     fn log_table(&self) {
         info!("measurement done:");
         info!(
-            "| Resolution | Lights | Culling | Frame (ms) | `render.light_culling` (ms) | `render.lighting` (ms) | GPU frame (ms) | Most lights in a tile | Gathering, CPU (ms) |"
+            "| Resolution | Lights | Culling | Bloom | Frame (ms) | `render.light_culling` (ms) | `render.lighting` (ms) | `render.bloom` (ms) | `render.output` (ms) | GPU frame (ms) | Most lights in a tile | Gathering, CPU (ms) |"
         );
-        info!("|---|---|---|---|---|---|---|---|---|");
+        info!("|---|---|---|---|---|---|---|---|---|---|---|---|");
         for figures in &self.figures {
             info!("{}", figures.table_row());
         }
+    }
+}
+
+/// What the series sets for each step: the light culling's limits and the bloom.
+pub struct Settings<'a> {
+    pub culling: &'a mut LightCulling,
+    pub bloom: &'a mut Bloom,
+}
+
+impl Settings<'_> {
+    /// Back to the defaults.
+    fn reset(&mut self) {
+        *self.culling = LightCulling::default();
+        *self.bloom = Bloom::default();
     }
 }
 
@@ -180,6 +233,8 @@ struct Samples {
     frame_secs: f64,
     culling: u64,
     lighting: u64,
+    bloom: u64,
+    output: u64,
     gathering: u64,
     gpu_frames: u64,
     gpu_frame: u64,
@@ -201,6 +256,8 @@ impl Samples {
         };
         self.culling += pass(CULLING_PASS);
         self.lighting += pass(LIGHTING_PASS);
+        self.bloom += pass(BLOOM_PASS);
+        self.output += pass(OUTPUT_PASS);
         self.gathering += profile.zone_nanos(GATHER_ZONE);
         if let Some(nanos) = profile.counter(GPU_FRAME_COUNTER) {
             self.gpu_frame += nanos;
@@ -212,18 +269,19 @@ impl Samples {
             .max(profile.counter(MOST_PER_TILE_COUNTER).unwrap_or_default());
     }
 
-    /// The figures of `(lights, is_culled)` at `size` pixels.
-    fn figures(&self, (lights, is_culled): (u32, bool), size: (u32, u32)) -> Figures {
+    /// The figures of `step` at `size` pixels.
+    fn figures(&self, step: Step, size: (u32, u32)) -> Figures {
         let frames = f64::from(self.frames.max(1));
         let millis = |nanos: u64, count: f64| nanos as f64 / count / NANOS_PER_MILLI;
         Figures {
             size,
-            lights,
-            is_culled,
+            step,
             lights_shown: self.lights as f64 / frames,
             frame_millis: self.frame_secs * 1e3 / frames,
             culling_millis: millis(self.culling, frames),
             lighting_millis: millis(self.lighting, frames),
+            bloom_millis: millis(self.bloom, frames),
+            output_millis: millis(self.output, frames),
             gpu_frame_millis: millis(self.gpu_frame, self.gpu_frames.max(1) as f64),
             most_per_tile: self.most_per_tile,
             gathering_millis: millis(self.gathering, frames),
@@ -234,13 +292,14 @@ impl Samples {
 /// The figures of one step, per frame.
 struct Figures {
     size: (u32, u32),
-    lights: u32,
-    is_culled: bool,
+    step: Step,
     /// Lights lighting the frame, on average: those in view.
     lights_shown: f64,
     frame_millis: f64,
     culling_millis: f64,
     lighting_millis: f64,
+    bloom_millis: f64,
+    output_millis: f64,
     gpu_frame_millis: f64,
     most_per_tile: u64,
     gathering_millis: f64,
@@ -249,15 +308,20 @@ struct Figures {
 impl Figures {
     fn table_row(&self) -> String {
         format!(
-            "| {}×{} | {} ({:.0} in view) | {} | {:.2} | {:.3} | {:.3} | {:.3} | {} | {:.3} |",
+            "| {}×{} | {} ({:.0} in view) | {} | {} | {:.2} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {} | {:.3} |",
             self.size.0,
             self.size.1,
-            self.lights,
+            self.step.sparks,
             self.lights_shown,
-            if self.is_culled { "on" } else { "off" },
+            if self.step.is_culled { "on" } else { "off" },
+            self.step
+                .bloom
+                .map_or_else(|| "off".to_owned(), |bloom| format!("{bloom:?}")),
             self.frame_millis,
             self.culling_millis,
             self.lighting_millis,
+            self.bloom_millis,
+            self.output_millis,
             self.gpu_frame_millis,
             self.most_per_tile,
             self.gathering_millis,
@@ -273,11 +337,16 @@ pub fn measure(
     mut series: ResMut<Series>,
     mut order: ResMut<SparkOrder>,
     mut culling: ResMut<LightCulling>,
+    mut bloom: ResMut<Bloom>,
 ) {
     let frame = Frame {
         profile: profile.profile(),
         secs: time.frame_secs(),
         size: (window.width(), window.height()),
     };
-    series.advance(&frame, &mut order, &mut culling);
+    let mut settings = Settings {
+        culling: &mut culling,
+        bloom: &mut bloom,
+    };
+    series.advance(&frame, &mut order, &mut settings);
 }

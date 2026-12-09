@@ -74,11 +74,29 @@ impl GpuTimer {
     /// The timestamps to write around the next render pass of the frame, named `name`; `None` if the frame is not
     /// timed (no timestamps, every readback buffer on its way, or more than [`MAX_TIMED_PASSES`] passes).
     pub(crate) fn pass(&mut self, name: &'static str) -> Option<RenderPassTimestampWrites<'_>> {
-        let (query_set, start) = self.timestamps.as_mut()?.next_pass(name)?;
-        Some(RenderPassTimestampWrites {
-            query_set,
-            beginning_of_pass_write_index: Some(start),
-            end_of_pass_write_index: Some(start + 1),
+        self.span_pass(name, 0, 1)
+    }
+
+    /// The timestamps to write around render pass `index` of `count` consecutive passes of the frame timed
+    /// together as one GPU zone named `name`: the first's start, the last's end, nothing around the others. Asked
+    /// for each pass in turn, from index 0; the zone is not timed if the frame is not (see [`pass`](Self::pass)).
+    pub(crate) fn span_pass(
+        &mut self,
+        name: &'static str,
+        index: usize,
+        count: usize,
+    ) -> Option<RenderPassTimestampWrites<'_>> {
+        let timestamps = self.timestamps.as_mut()?;
+        let is_first = index == 0;
+        if is_first {
+            timestamps.span_start = timestamps.next_pass(name).map(|(_, start)| start);
+        }
+        let start = timestamps.span_start?;
+        let is_last = index + 1 == count;
+        (is_first || is_last).then_some(RenderPassTimestampWrites {
+            query_set: &timestamps.queries,
+            beginning_of_pass_write_index: is_first.then_some(start),
+            end_of_pass_write_index: is_last.then_some(start + 1),
         })
     }
 
@@ -117,6 +135,9 @@ struct Timestamps {
     /// The passes of the latest measured frame, and its time from the first start to the last end.
     latest: Vec<GpuZone>,
     latest_frame_nanos: u64,
+    /// The first of the two timestamps of the passes timed together under way ([`GpuTimer::span_pass`]); `None`
+    /// if they are not timed.
+    span_start: Option<u32>,
 }
 
 impl Timestamps {
@@ -138,6 +159,7 @@ impl Timestamps {
             nanos_per_tick,
             latest: Vec::with_capacity(MAX_TIMED_PASSES),
             latest_frame_nanos: 0,
+            span_start: None,
         }
     }
 

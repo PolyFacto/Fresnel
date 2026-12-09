@@ -28,6 +28,16 @@ impl GpuTimer {
     }
 
     #[inline]
+    pub(crate) fn span_pass(
+        &mut self,
+        _name: &'static str,
+        _index: usize,
+        _count: usize,
+    ) -> Option<RenderPassTimestampWrites<'_>> {
+        None
+    }
+
+    #[inline]
     pub(crate) fn compute_pass(
         &mut self,
         _name: &'static str,

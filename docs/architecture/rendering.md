@@ -6,7 +6,9 @@
 > [ADR 0029 (GPU pass timings)](../decisions/0029-gpu-pass-timings.md), [ADR 0031 (profiling overlay)](../decisions/0031-profiling-overlay.md),
 > [ADR 0039 (animated sprites)](../decisions/0039-animated-sprites.md), [ADR 0042 (G-buffer pass)](../decisions/0042-gbuffer-pass.md),
 > [ADR 0043 (deferred lighting)](../decisions/0043-deferred-lighting-and-light-units.md),
-> [ADR 0044 (tiled light culling)](../decisions/0044-tiled-light-culling.md).
+> [ADR 0044 (tiled light culling)](../decisions/0044-tiled-light-culling.md),
+> [ADR 0045 (tonemapping)](../decisions/0045-tonemapping-and-dithering.md),
+> [ADR 0046 (bloom)](../decisions/0046-physically-based-bloom.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -139,6 +141,7 @@ world.insert_resource(Exposure { ev100: 1.5 });
 |---|---|---|
 | `Exposure` | `ev100`, the exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night | 0: 1.2 cd/m² gives 1, the light buffer's white, which the tonemapper shows light grey (0.18 cd/m² gives middle grey, shown as it is) |
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)): `AgX` or `AcesFilmic` | `AgX` |
+| `Bloom` | How bright light glows around itself ([Bloom](#bloom)): `intensity`, `levels`, `resolution`, `is_enabled` | 0.04, 6 levels, `Half`, enabled |
 | `LightCulling` | `max_point_lights`: point lights in view lighting the frame, at most; `max_lights_per_tile`: lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`: off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)) | 4,096 lights, 256 per tile, enabled |
 
 - **One directional light and one ambient light** are used: those of the entity of the smallest index, with a
@@ -211,9 +214,50 @@ tonemaps it with the rest).
 |---|---|---|
 | Light buffer | `Rg11b10Ufloat` | The lit image, linear, times the exposure: 1 is white, above is brighter (HDR). 2 to 3 % of each value; 4 bytes per pixel, made again with the G-buffer at each window size |
 
+### Bloom
+
+Implemented ([issue #80](https://github.com/PolyFacto/Fresnel/issues/80),
+[ADR 0046](../decisions/0046-physically-based-bloom.md)). Bright parts of the image glow softly around them, as
+through a real lens: a fire, emission, a highlight on polished metal. Each pixel spreads a share of its light,
+`intensity`, over blurred copies of the image and keeps the rest: **no threshold**, light is moved, never added, so
+only what is much brighter than white leaves a visible glow.
+
+```rust
+// A lower quality preset: the bloom from a quarter of the screen's resolution.
+world.insert_resource(Bloom { resolution: BloomResolution::Quarter, ..Bloom::default() });
+```
+
+| `Bloom` field | Meaning | Default |
+|---|---|---|
+| `intensity` | The share of each pixel's light spread around it, from 0 to 1; more than a few hundredths reads as fog | 0.04 |
+| `levels` | How far the glow reaches: the coarsest copy is `2^levels` times smaller than the screen, each level doubling the reach; at least the first of the resolution, at most what the screen's size allows | 6 |
+| `resolution` | The finest copy: `Half` the screen's width and height, or `Quarter` (half to a third of the cost, without the glow's tightest edge: a highlight of a few pixels blooms less) | `Half` |
+| `is_enabled` | Off (or at an intensity of 0), no pass runs: the bloom costs nothing | `true` |
+
+After the lighting, `render.bloom` (`bloom_pass.rs`, `shaders/bloom.wgsl`), after Jimenez ("Next Generation Post
+Processing in Call of Duty: Advanced Warfare", 2014):
+
+1. **Down**: the light buffer brought to the first level, then each level to the next, half its size, by 13 samples
+   covering 6×6 texels: every texel around counts, nothing between samples is skipped. The first step reads the
+   light buffer's 36 texels one by one, with the same weights, and weights each by `1 / (1 + luminance)` (Karis's
+   average): a texel far brighter than all around it, a highlight thinner than a pixel, spreads no more light than
+   one about as bright as white, so it does not flicker as it moves. At `Quarter`, the first step averages the 4×4
+   texels of a pixel instead, each weighted the same way.
+2. **Up**: from the coarsest, each level blurred by a tent filter over 3×3 of its texels (four samples, each
+   blending four texels) and added to the finer one by the GPU's blending: the finest level holds the sum of every
+   level.
+3. **Blend**, in the output: `light × (1 − intensity) + average of the levels × intensity`, the finest level read
+   through the same tent filter at the screen's resolution, before tonemapping.
+
+Levels are counted from the screen: at 1080p the finest is 960×540, the coarsest 30×16; at 4K, 1920×1080 and
+60×33. The glow keeps its size on the screen at every resolution. The levels are one texture of the light
+buffer's format, a mip per level (2.8 MB at 1080p at `Half`), made again with the window's size and when the
+levels or the resolution change. Cost: [performance.md](../performance.md#bloom-80-december-2026).
+
 ### Output
 
-The frame's image is the light buffer through the **tonemapper** the `Tonemapping` resource chooses
+The frame's image is the light buffer, blended with its [bloom](#bloom), through the **tonemapper** the
+`Tonemapping` resource chooses
 (`render.output`, `output_pass.rs`, `shaders/tonemapping.wgsl`,
 [ADR 0045](../decisions/0045-tonemapping-and-dithering.md)): light far above white rolls off toward it instead of
 clipping, and middle grey (0.18) shows as it is with either curve.
@@ -224,7 +268,8 @@ clipping, and middle grey (0.18) shows as it is with either curve.
 | `AcesFilmic` | ACES 1.0's rendering and sRGB output, in Stephen Hill's fit, its input scaled to keep middle grey: more contrast and saturation; very bright colors drift toward yellow, cyan or magenta on their way to white |
 
 Everything the frame shows goes through it, the `ClearColor` included (black stays black); in the debug view, the
-light alone, the emission and the picture under the lights per tile too, the G-buffer's layers not.
+light alone, the emission, the bloom alone and the picture under the lights per tile too, the G-buffer's layers
+not. The bloom too spreads over everything shown, the `ClearColor` included.
 
 The image is then **dithered** for the 8-bit surface: triangular noise of at most one step of 255 added to each
 pixel's sRGB encoding, from a hash of the pixel, so that it never flickers. Gradients that would show bands (a
@@ -235,7 +280,8 @@ The debug lines are drawn over the image, then the profiling overlay: neither is
 ### Debug view
 
 With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
-picture, the light alone, the lights per tile, then each layer of the G-buffer in turn, then the picture again; the view shown is logged
+picture, the light alone, the lights per tile, then each layer of the G-buffer in turn, the bloom alone, then the
+picture again; the view shown is logged
 (`debug view: Normal`). Where nothing was drawn, the layers show black.
 
 | View | Shows |
@@ -250,6 +296,7 @@ picture, the light alone, the lights per tile, then each layer of the G-buffer i
 | `Metallic` | White metal |
 | `AmbientOcclusion` | Black fully occluded, white open |
 | `Emission` | Emitted light, under the exposure, tonemapped |
+| `Bloom` | The bloom alone: the average of its levels, tonemapped; black when it is off |
 
 ## Pipeline stages
 
@@ -265,7 +312,8 @@ picture, the light alone, the lights per tile, then each layer of the G-buffer i
    Roughness controls reflection sharpness.
 6. **Transparent pass (forward)**: GPU particles, effects, smoke.
 7. **HDR post-processing**, driven by [volumes](volumes.md): physically based bloom, exposure, tonemapping,
-   color grading (LUT), vignette, film grain, chromatic aberration, distortion.
+   color grading (LUT), vignette, film grain, chromatic aberration, distortion. Bloom, exposure and tonemapping are
+   implemented ([Bloom](#bloom), [Output](#output)), as resources; volumes will drive them.
 8. Game **UI**.
 
 ## GPU device and surface
@@ -277,6 +325,7 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 |---|---|---|
 | `ClearColor` | The `Color` shown where nothing was drawn: not lit, not exposed, but tonemapped like the rest | Black (also without the resource) |
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)) | `AgX` |
+| `Bloom` | How bright light glows around itself ([Bloom](#bloom)) | 0.04, 6 levels, `Half` |
 | `Exposure` | How bright the world shows ([Lighting](#lighting)) | EV100 0 |
 | `LightCulling` | How many point lights the frame and each tile of the screen take ([Lighting](#lighting)) | 4,096, 256 per tile |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
@@ -333,9 +382,11 @@ with the depth buffer's units per meter) to a uniform buffer (group 0, binding 0
 or reads it back), copies the textures that became ready, binds the pages of packed sprites whose layers are all
 there, copies the frame's sprites, lights and debug lines to the GPU, records the G-buffer's pass
 (`render.gbuffer`: clears it, draws the sprites), the light culling's (`render.light_culling`: each tile's lights
-from the depth), the lighting's (`render.lighting`: the light buffer from the G-buffer), the output's (`render.output`: the image from the light buffer, then the lines over it), then, in
+from the depth), the lighting's (`render.lighting`: the light buffer from the G-buffer), the bloom's (`render.bloom`: its levels
+down then up, unless it is off), the output's (`render.output`: the image from the light buffer and its bloom,
+then the lines over it), then, in
 profiled builds while it shows, the profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
-submits, presents. The G-buffer and the light buffer are made again when the window's size changes. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
+submits, presents. The G-buffer, the light buffer and the bloom's levels are made again when the window's size changes. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
 that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
 
 ### Profiling
@@ -349,7 +400,7 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.sprites.fill` | Zone, in `render.sprites` | Copying them, in draw order, into the list the GPU reads |
 | `render.skipped_frames` | Counter | Frames skipped for want of an image |
 | `render.sprites` | Counter | Sprites drawn in the frame |
-| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the lighting, one for the output, one for the debug lines, one for the profiling overlay |
+| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the lighting, one per step of the bloom (2 × levels − 1), one for the output, one for the debug lines, one for the profiling overlay |
 | `render.lights` | Counter | Point lights lighting the frame: those in view, `max_point_lights` at most |
 | `render.light_tiles_full` | Counter | Tiles touched by more lights than they list, in the latest frame the GPU finished |
 | `render.lights_per_tile_max` | Counter | The most lights touching a tile, in the latest frame the GPU finished |
@@ -357,7 +408,8 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.gbuffer` | GPU zone | Time the GPU spent filling the G-buffer with the sprites, measured a few frames late |
 | `render.light_culling` | GPU zone | Time the GPU spent listing each tile's lights (a compute pass) |
 | `render.lighting` | GPU zone | Time the GPU spent lighting the G-buffer into the light buffer |
-| `render.output` | GPU zone | Time the GPU spent making the image from the light buffer and drawing the debug lines |
+| `render.bloom` | GPU zone | Time the GPU spent on the bloom's levels, down then up: one zone from the start of the first step to the end of the last (`GpuTimer::span_pass`) |
+| `render.output` | GPU zone | Time the GPU spent making the image from the light buffer and its bloom, and drawing the debug lines |
 | `render.overlay` | Zone, GPU zone | The profiling overlay, while it shows: recording a frame's profile and laying the overlay out (CPU), drawing it (GPU) |
 | `render.gpu_frame_ns` | Counter | GPU time of the latest measured frame, from the start of its first pass to the end of its last |
 
@@ -549,14 +601,16 @@ they use, joined at compile time (`with_view!`).
 |---|---|
 | `view.wgsl` | Nothing: the camera's uniform (`View`), and where a pixel of given depth stands in the world, shared |
 | `octahedral.wgsl` | Nothing: the octahedral mapping of normals, shared by the sprites and the passes reading the G-buffer |
-| `screen_triangle.wgsl` | The triangle covering the screen: the vertex shader of the lighting and the output (`screen_pass.rs`) |
+| `screen_triangle.wgsl` | The triangle covering the screen: the vertex shader of the lighting, the bloom and the output (`screen_pass.rs`) |
 | `gbuffer.wgsl` | Nothing: the G-buffer's textures (group 1) and how a pixel's surface is read from them, shared by the lighting and the output |
 | `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, into the G-buffer (`fragment_plain`, `fragment_packed`); the profiling overlay's quads, alpha blended (`fragment_blended`) |
 | `light_tiles.wgsl` | Nothing: the point lights, the lighting's settings and the tiles' lists, shared by the culling, the lighting and the output |
 | `light_culling.wgsl` | Nothing: a compute shader listing each tile's lights ([Light culling](#light-culling)) |
 | `lighting.wgsl` | The light buffer: each pixel of the G-buffer lit ([Lighting pass](#lighting-pass)) |
 | `tonemapping.wgsl` | Nothing: the tonemappers, AgX and ACES filmic, used by the output |
-| `output.wgsl` | The frame's image: the light buffer tonemapped, or for the debug view the lights per tile or a layer of the G-buffer; dithered |
+| `filters.wgsl` | Nothing: the luminance of a linear color and the tent filter, shared by the bloom and the output |
+| `bloom.wgsl` | The bloom's levels: each step down (`downsample_first`, `downsample_first_quarter`, `downsample_next`) and up (`upsample`) ([Bloom](#bloom)) |
+| `output.wgsl` | The frame's image: the light buffer blended with its bloom, tonemapped, or for the debug view the lights per tile, a layer of the G-buffer or the bloom alone; dithered |
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
 
 ### Verification
@@ -584,7 +638,10 @@ whatever their number, lights in lux on the GPU, the light buffer's 4 bytes per 
 its buffers' layouts), light culling (spheres reaching into the view kept, the tiles covering the screen, a
 workgroup per tile within WebGPU's limits, the default lists fitting a storage binding up to 8K and oversized ones
 shortened, the culling shader valid), tonemapping (the tonemappers numbered as the shader reads them, the output
-shader valid with its settings' layout), the lights and the emission's
+shader valid with its settings' layout), the bloom (its shader valid; the levels halving from half the screen,
+the coarsest the same share of the screen at every resolution, a quarter resolution starting one level further and
+reaching as far, at least one level and at most what the size allows; the debug views numbered as the shader reads
+them), the lights and the emission's
 brightness in scene files, the depth buffer's units per meter along the view under every angle, textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
 transparency, images too large, invalid and truncated files), the growing buffer's limits, and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
@@ -631,10 +688,13 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   the test model walking back and forth through a pillar; a sun turning around the hall once every 40 s, the sky's
   and ground's ambient light, a fire's light over each brazier, and a 100 W bulb 1.2 m above the ground under the
   cursor. L changes the time of day (dusk, night, day; logged with the exposure), the up and down arrows the
-  exposure by half a step, T the tonemapper (AgX or ACES filmic, logged). Build, render and pack the props first (commands at the top of
+  exposure by half a step, T the tonemapper (AgX or ACES filmic, logged), B the bloom's intensity (0.02, 0.04,
+  0.08, 0.16, then off; logged), R its resolution (half or a quarter of the screen's). Build, render and pack the props first (commands at the top of
   `examples/test_scene/main.rs`): they are read from `target/test_scene/content`. Polished metal must shine (the
   ball reflecting the sky above, the ground below, and a highlight for each light), rough stone not; the fires must
-  glow, their cores rolling off to white while their edges keep their color; the darks must show no bands; the cursor's light must light what it passes over and fade out at its range; nothing must go black where
+  glow, their cores rolling off to white while their edges keep their color, a soft glow around them and around the
+  model's eyes, which must not flicker as it walks (nor the ball's highlights as the cursor's light moves); the
+  darks must show no bands; the cursor's light must light what it passes over and fade out at its range; nothing must go black where
   only the ambient light falls; by day, the fires' light must vanish. The floor must show no seam between its
   tiles, every prop must stand on it whole, and the model must be cut by the pillar it crosses pixel by pixel;
   rendering and packing a prop again while the demo runs must change it on screen. F4 must show the light alone,
@@ -642,13 +702,15 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   turn ([Debug view](#debug-view)): smooth normals (the pillars' flutes, the
   ball), the depth growing darker away from the camera with straight contour lines across the floor, the ball
   polished and metallic, the hoops of the barrels metallic, ambient occlusion in the flutes and under the props,
-  the braziers' flames alone glowing.
+  the braziers' flames alone glowing, then the bloom alone, centered on what glows.
 - `cargo run -p fresnel_platform --example light_stress --release --features profiling,dev [-- <content directory>]
   [--sparks=N] [--size=WxH] [--measure]`: the test scene's hall at night ([Light culling](#light-culling)), filled
   with colored sparks of 1 m range flying and bouncing between its walls (1,024 at first). Keys 1 to 5 set 256,
   1,024, 4,096, 16,384 or 65,536 sparks; U turns the culling off and on; V switches VSync; M runs the measurement
   series (each step 60 frames of warm-up then 300 measured, logged as a Markdown table, as in
-  [performance.md](../performance.md#tiled-light-culling-78-december-2026)); `--measure` runs it at start. Same
+  [performance.md](../performance.md#tiled-light-culling-78-december-2026); the bloom at `Half`, then once at
+  `Quarter` and once off, [performance.md](../performance.md#bloom-80-december-2026)); `--measure` runs it at
+  start. Same
   content as `test_scene`. The floor must show pools of colored light moving with the sparks; turning the culling
   off must change nothing on screen but the frame time; F3's overlay counts the lights and the overflowing tiles;
   F4 shows the heat map, red along the silhouettes, with magenta tiles and a warning from about 4,096 sparks.
@@ -673,6 +735,9 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   light between the prop and what lies behind it: splitting their depth (2.5D culling) would help if games show
   it matters.
   Emission lights nothing around it. No spot or area lights: to add when a game needs them.
+- Bloom: a highlight of a pixel or two on polished metal glows about as much as a white pixel however bright it is,
+  so that it never flickers ([ADR 0046](../decisions/0046-physically-based-bloom.md)); specular anti-aliasing would
+  let it bloom. The glow spreads in screen space: what is out of view spreads nothing into it.
 - Animated sprites: animations always loop, without events or blending; names are `&'static str`, known when the
   game is built; a camera turning around the scene would need the yaw the sprites were rendered at. Re-exporting a
   sprite may show a frame or two of its new description over its previous atlas, while the atlas decodes

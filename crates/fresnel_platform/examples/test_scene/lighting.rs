@@ -1,6 +1,6 @@
 //! The test scene's lights, besides the braziers' (`hall.rs`): a sun or moon turning around the hall, the sky's
-//! and ground's ambient light, and a light following the cursor; keys to change the time of day, the exposure and
-//! the tonemapper.
+//! and ground's ambient light, and a light following the cursor; keys to change the time of day, the exposure, the
+//! tonemapper and the bloom.
 
 use std::f32::consts::TAU;
 
@@ -11,13 +11,16 @@ use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::WindowState;
 use fresnel_render::{
-    AmbientLight, Camera, Color, DirectionalLight, Exposure, PointLight, Tonemapping,
+    AmbientLight, Bloom, BloomResolution, Camera, Color, DirectionalLight, Exposure, PointLight,
+    Tonemapping,
 };
 
 /// Seconds the sun takes to go once around the hall.
 const SUN_TURN_SECS: f32 = 40.0;
 /// Steps of the exposure keys, in exposure values.
 const EXPOSURE_STEP_EV: f32 = 0.5;
+/// The bloom's intensities the bloom key goes through, then off.
+const BLOOM_INTENSITIES: [f32; 4] = [0.02, 0.04, 0.08, 0.16];
 
 /// The light following the cursor: a bare bulb of 100 W, warm white, held above the ground.
 const CURSOR_LIGHT: PointLight = PointLight::new(Color::new(1.0, 0.85, 0.7), 1_500.0, 8.0);
@@ -28,6 +31,8 @@ const NEXT_MOOD: ButtonAction = ButtonAction::new("demo.next_mood");
 const BRIGHTER: ButtonAction = ButtonAction::new("demo.brighter");
 const DARKER: ButtonAction = ButtonAction::new("demo.darker");
 const NEXT_TONEMAPPING: ButtonAction = ButtonAction::new("demo.next_tonemapping");
+const NEXT_BLOOM: ButtonAction = ButtonAction::new("demo.next_bloom");
+const NEXT_BLOOM_RESOLUTION: ButtonAction = ButtonAction::new("demo.next_bloom_resolution");
 
 /// The time of day the hall is lit at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,18 +118,20 @@ pub struct CursorLight;
 impl Component for CursorLight {}
 
 /// The demo's keys, besides the runner's: L for the next time of day, the up and down arrows for the exposure, T for
-/// the other tonemapper.
+/// the other tonemapper, B for the next bloom intensity, R for the other bloom resolution.
 pub fn bindings() -> Bindings {
     let mut bindings = Bindings::new();
     bindings.bind_button(NEXT_MOOD, ButtonInput::Key(KeyCode::KeyL));
     bindings.bind_button(BRIGHTER, ButtonInput::Key(KeyCode::ArrowUp));
     bindings.bind_button(DARKER, ButtonInput::Key(KeyCode::ArrowDown));
     bindings.bind_button(NEXT_TONEMAPPING, ButtonInput::Key(KeyCode::KeyT));
+    bindings.bind_button(NEXT_BLOOM, ButtonInput::Key(KeyCode::KeyB));
+    bindings.bind_button(NEXT_BLOOM_RESOLUTION, ButtonInput::Key(KeyCode::KeyR));
     bindings
 }
 
-/// Spawns the sky and the cursor's light, and sets the exposure of the first time of day and the default
-/// tonemapper.
+/// Spawns the sky and the cursor's light, and sets the exposure of the first time of day, the default tonemapper
+/// and the default bloom.
 pub fn spawn(world: &mut World) {
     let mood = Mood::default();
     let lights = mood.lights();
@@ -138,12 +145,14 @@ pub fn spawn(world: &mut World) {
         ev100: lights.ev100,
     });
     world.insert_resource(Tonemapping::default());
+    world.insert_resource(Bloom::default());
     world.insert_resource(Lighting { mood });
     info!(
-        "lighting: {mood:?} at {} EV, {:?}; L for the next time of day, up and down arrows for the exposure, T \
-         for the other tonemapper",
+        "lighting: {mood:?} at {} EV, {:?}, bloom {}; L for the next time of day, up and down arrows for the \
+         exposure, T for the other tonemapper, B for the next bloom intensity, R for the other bloom resolution",
         lights.ev100,
-        Tonemapping::default()
+        Tonemapping::default(),
+        describe_bloom(&Bloom::default())
     );
 }
 
@@ -186,6 +195,40 @@ pub fn switch_tonemapping(actions: Res<Actions>, mut tonemapping: ResMut<Tonemap
         Tonemapping::AcesFilmic => Tonemapping::AgX,
     };
     info!("tonemapping: {:?}", *tonemapping);
+}
+
+/// Goes to the next bloom intensity when B is pressed, off after the strongest, and to the other bloom resolution
+/// when R is (presentation).
+pub fn switch_bloom(actions: Res<Actions>, mut bloom: ResMut<Bloom>) {
+    if actions.just_pressed(NEXT_BLOOM) {
+        let stronger = BLOOM_INTENSITIES
+            .into_iter()
+            .find(|intensity| !bloom.is_enabled || *intensity > bloom.intensity);
+        match stronger {
+            Some(intensity) => {
+                bloom.intensity = intensity;
+                bloom.is_enabled = true;
+            }
+            None => bloom.is_enabled = false,
+        }
+    } else if actions.just_pressed(NEXT_BLOOM_RESOLUTION) {
+        bloom.resolution = match bloom.resolution {
+            BloomResolution::Half => BloomResolution::Quarter,
+            BloomResolution::Quarter => BloomResolution::Half,
+        };
+    } else {
+        return;
+    }
+    info!("bloom: {}", describe_bloom(&bloom));
+}
+
+/// How `bloom` shows in the log.
+fn describe_bloom(bloom: &Bloom) -> String {
+    if bloom.is_enabled {
+        format!("{} at {:?} resolution", bloom.intensity, bloom.resolution)
+    } else {
+        "off".to_owned()
+    }
 }
 
 /// Turns the sun around the hall (presentation).

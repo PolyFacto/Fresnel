@@ -415,3 +415,34 @@ What it means for the games:
   at 3440×1440, a fixed price whatever the scene. The GPUs of [ADR 0011](decisions/0011-hardware-targets.md),
   about a twentieth of this one, would pay under 0.1 ms at 1080p, to confirm on the hardware.
 - Only AgX was measured; ACES filmic runs a few instructions of the same kind.
+
+### Bloom ([#80](https://github.com/PolyFacto/Fresnel/issues/80), December 2026)
+
+Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, driver 616.92, Windows 11, rustc
+1.100.1, release profile with `profiling` and `dev`). The light buffer brought down to six levels and back up, then
+blended in the output before tonemapping ([ADR 0046](decisions/0046-physically-based-bloom.md)). Measured with the
+light stress demo's series (`cargo run -p fresnel_platform --example light_stress --release --features
+profiling,dev -- --size=<width>x<height> --measure`, 300 frames per step), which times `render.bloom` and
+`render.output` at every step: the bloom does not depend on the lights, so each `Half` figure is the range over the
+eight steps at that resolution; `Quarter` and off are one step each (1,024 sparks).
+
+| Window | `render.bloom`, `Half` | `render.bloom`, `Quarter` | `render.output`, bloom on | `render.output`, bloom off |
+|---|---|---|---|---|
+| 1280×800 | 0.040 to 0.044 ms (0.069 once) | 0.022 ms | 0.017 to 0.020 ms | 0.013 ms |
+| 1920×1080 | 0.059 to 0.071 ms | 0.027 ms | 0.033 to 0.036 ms | 0.025 ms |
+| 3840×2160 | 0.179 to 0.228 ms | 0.067 ms | 0.132 to 0.160 ms | 0.095 ms |
+
+Along the way: the output's blending first read the bloom with a nine-sample tent filter, 0.034 to 0.036 ms at
+1280×800 against 0.017 to 0.019 ms with the four samples kept; the first step weighting boxes of four samples
+against fireflies (Jimenez's way) instead of each texel cost 0.044 to 0.064 ms at 1080p and 0.131 to 0.154 ms at
+4K, but let a highlight thinner than a pixel flicker
+([ADR 0046](decisions/0046-physically-based-bloom.md#rejected-alternatives)).
+
+What it means for the games:
+
+- **The bloom costs about 0.065 ms at 1080p and 0.2 ms at 4K at `Half`**, plus 0.01 and 0.05 ms of blending in the
+  output: a fixed price whatever the scene. The GPUs of [ADR 0011](decisions/0011-hardware-targets.md), about a
+  twentieth of this one, would pay around 1.5 ms at 1080p, to confirm on the hardware.
+- **`Quarter` costs less than half at 1080p and a third at 4K**, for a glow without its tightest edge: the Low
+  preset's choice (#81), around 0.7 ms at 1080p on those GPUs with the blending.
+- Off, the bloom costs nothing: no pass runs, the output reads no level.

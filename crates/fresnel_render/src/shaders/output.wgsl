@@ -1,6 +1,7 @@
-// The frame's image (`output_pass.rs`): the light buffer through the tonemapper, or for the debug view, the lights
-// per tile or a layer of the G-buffer; dithered for the 8-bit surface. Follows `octahedral.wgsl`,
-// `screen_triangle.wgsl`, `gbuffer.wgsl`, `light_tiles.wgsl` and `tonemapping.wgsl`.
+// The frame's image (`output_pass.rs`): the light buffer blended with its bloom, through the tonemapper, or for the
+// debug view, the lights per tile, a layer of the G-buffer or the bloom alone; dithered for the 8-bit surface.
+// Follows `octahedral.wgsl`, `screen_triangle.wgsl`, `gbuffer.wgsl`, `light_tiles.wgsl`, `tonemapping.wgsl` and
+// `filters.wgsl`.
 
 // The lit image, multiplied by the exposure (`lighting_pass.rs`).
 @group(0) @binding(0)
@@ -18,6 +19,10 @@ struct Settings {
     exposure: f32,
     // The tonemapper: a `TONEMAP_*` of `tonemapping.wgsl`.
     tonemapping: u32,
+    // The share of the light the bloom replaces: 0 when it is off.
+    bloom_intensity: f32,
+    // What turns the bloom's finest level, the sum of its levels, into their average.
+    bloom_level_scale: f32,
 }
 
 @group(0) @binding(1)
@@ -28,9 +33,14 @@ var<uniform> settings: Settings;
 var<uniform> lighting: Lighting;
 @group(0) @binding(4)
 var<storage, read> tile_lights: array<u32>;
+// The bloom's finest level, holding the sum of every level (`bloom_pass.rs`), and the sampler blending its texels.
+@group(0) @binding(5)
+var bloom: texture_2d<f32>;
+@group(0) @binding(6)
+var bloom_sampler: sampler;
 
 // `OutputView` in `output_pass.rs`: the picture, the light alone and the lights per tile come from the light
-// buffer.
+// buffer and its bloom; 9, the emission, is the layer shown when no other is.
 const SHOW_PICTURE: u32 = 0u;
 const SHOW_LIGHT_ALONE: u32 = 1u;
 const SHOW_LIGHTS_PER_TILE: u32 = 2u;
@@ -40,6 +50,7 @@ const SHOW_DEPTH: u32 = 5u;
 const SHOW_ROUGHNESS: u32 = 6u;
 const SHOW_METALLIC: u32 = 7u;
 const SHOW_AMBIENT_OCCLUSION: u32 = 8u;
+const SHOW_BLOOM: u32 = 10u;
 
 // The heat map's colors, from a tile listing one light to one listing the most a tile takes, on a logarithmic
 // scale: blue, green, yellow, red.
@@ -57,8 +68,6 @@ const OVERFLOW_COLOR: vec3<f32> = vec3<f32>(1.0, 0.0, 1.0);
 const HEAT_OPACITY: f32 = 0.6;
 // How dark the edges of the tiles are drawn, a fraction of what they cross.
 const TILE_EDGE_SHADE: f32 = 0.5;
-// Weights of red, green and blue in the brightness of a linear color (Rec. 709).
-const LUMINANCE_WEIGHTS: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 // The sRGB transfer function's linear segment near black, its power above, and how it joins the two.
 const SRGB_LINEAR_LIMIT: f32 = 0.0031308;
@@ -147,15 +156,31 @@ fn dither(color: vec3<f32>, pixel: vec2<i32>) -> vec3<f32> {
     return srgb_decode(saturate(encoded + noise * min(room, vec3<f32>(1.0))));
 }
 
-// The light buffer at `pixel`, as the screen shows it.
+// The bloom at `pixel`: the average of its levels, brought up to the screen by the tent filter.
+fn bloom_at(pixel: vec2<i32>) -> vec3<f32> {
+    let uv = (vec2<f32>(pixel) + 0.5) / vec2<f32>(textureDimensions(light_buffer));
+    return tent(bloom, bloom_sampler, uv) * settings.bloom_level_scale;
+}
+
+// The light buffer at `pixel`, blended with its bloom: the light spread around kept, not added.
+fn bloomed(pixel: vec2<i32>) -> vec3<f32> {
+    let light = textureLoad(light_buffer, pixel, 0).rgb;
+    if settings.bloom_intensity <= 0.0 {
+        // The levels hold an earlier frame's bloom, or nothing.
+        return light;
+    }
+    return mix(light, bloom_at(pixel), settings.bloom_intensity);
+}
+
+// The light buffer at `pixel`, with its bloom, as the screen shows it.
 fn tonemapped(pixel: vec2<i32>) -> vec3<f32> {
-    return tonemap(textureLoad(light_buffer, pixel, 0).rgb, settings.tonemapping);
+    return tonemap(bloomed(pixel), settings.tonemapping);
 }
 
 // The heat map at `pixel`: the picture in grey, under the color of how many lights its tile lists; the tiles'
 // edges darker.
 fn lights_per_tile(pixel: vec2<i32>) -> vec3<f32> {
-    let grey = vec3<f32>(dot(tonemapped(pixel), LUMINANCE_WEIGHTS));
+    let grey = vec3<f32>(luminance(tonemapped(pixel)));
     let count = tile_light_count(tile_list(vec2<u32>(pixel)));
     var shown = grey;
     if count > 0u {
@@ -164,6 +189,14 @@ fn lights_per_tile(pixel: vec2<i32>) -> vec3<f32> {
     let in_tile = vec2<u32>(pixel) % lighting.tile_size;
     let is_edge = any(in_tile == vec2<u32>(0u));
     return select(shown, shown * TILE_EDGE_SHADE, is_edge);
+}
+
+// The bloom alone at `pixel`, as the screen shows it: black when it is off.
+fn bloom_alone(pixel: vec2<i32>) -> vec3<f32> {
+    if settings.bloom_intensity <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    return tonemap(bloom_at(pixel), settings.tonemapping);
 }
 
 // The layer of the G-buffer the debug view shows at `pixel`: black where nothing was drawn.
@@ -206,6 +239,8 @@ fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
         color = tonemapped(pixel);
     } else if settings.shown == SHOW_LIGHTS_PER_TILE {
         color = lights_per_tile(pixel);
+    } else if settings.shown == SHOW_BLOOM {
+        color = bloom_alone(pixel);
     } else {
         color = layer(pixel);
     }

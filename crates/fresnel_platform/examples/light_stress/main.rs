@@ -12,7 +12,7 @@
 //! | 1 to 5 | Replaces the sparks with 256, 1,024, 4,096, 16,384 or 65,536 |
 //! | U | Switches light culling off (every pixel pays for every spark) and on: the picture must not change |
 //! | F4 | Shows the lights per tile (the debug view after the light alone), then the G-buffer's layers |
-//! | M | Measures 256 to 65,536 sparks, culled and not, and logs the figures (about a minute and a half) |
+//! | M | Measures 256 to 65,536 sparks, culled and not, then the bloom at a quarter resolution and off, and logs the figures (about a minute and a half) |
 //! | V | Switches VSync: off at startup, to measure how fast frames can go |
 //! | F3 | Shows the profiling overlay |
 //!
@@ -36,7 +36,7 @@ use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{FramePacing, WindowSettings};
-use fresnel_render::{AmbientLight, Camera, ClearColor, Color, Exposure, LightCulling};
+use fresnel_render::{AmbientLight, Bloom, Camera, ClearColor, Color, Exposure, LightCulling};
 
 use controls::SparkOrder;
 use measure::Series;
@@ -135,6 +135,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     world.insert_resource(ClearColor(hall::BACKGROUND));
     world.insert_resource(LightCulling::default());
+    world.insert_resource(Bloom::default());
     world.insert_resource(SparkOrder::default());
     let mut series = Series::default();
     if options.is_measuring {
