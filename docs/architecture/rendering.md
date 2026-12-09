@@ -722,7 +722,7 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
 
 - Sprites have no mipmaps: zoomed far out, their textures alias. They come with the asset pipeline (M3).
 - Sprites are opaque with hard edges: translucent sprites wait for the forward pass, smooth edges for
-  anti-aliasing after lighting.
+  anti-aliasing after lighting ([issue #91](https://github.com/PolyFacto/Fresnel/issues/91)).
 - Packed sprites write their own depth, so the GPU shades their hidden pixels before discarding them: overdraw of
   packed sprites costs their whole fragment shader.
 - Plain sprites are flat billboards: a plain sprite crossing another sprite is cut along a straight line, at its
@@ -737,7 +737,7 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   Emission lights nothing around it. No spot or area lights: to add when a game needs them.
 - Bloom: a highlight of a pixel or two on polished metal glows about as much as a white pixel however bright it is,
   so that it never flickers ([ADR 0046](../decisions/0046-physically-based-bloom.md)); specular anti-aliasing would
-  let it bloom. The glow spreads in screen space: what is out of view spreads nothing into it.
+  let it bloom ([issue #91](https://github.com/PolyFacto/Fresnel/issues/91)). The glow spreads in screen space: what is out of view spreads nothing into it.
 - Animated sprites: animations always loop, without events or blending; names are `&'static str`, known when the
   game is built; a camera turning around the scene would need the yaw the sprites were rendered at. Re-exporting a
   sprite may show a frame or two of its new description over its previous atlas, while the atlas decodes
