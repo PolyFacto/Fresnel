@@ -163,7 +163,7 @@ nearest, puts them in that order and cuts the batches. The GPU is not involved.
 
 | Command | Gives |
 |---|---|
-| `cargo bench -p fresnel_render --bench sprite_prepare` | Time of one preparation at 10,000 and 100,000 sprites scattered over the ground in 2:1 dimetric, two textures, on 1 worker and on every worker |
+| `cargo bench -p fresnel_render --bench sprite_prepare` | Time of one preparation at 10,000 and 100,000 sprites scattered over the ground in 2:1 dimetric, two textures, on 1 worker and on every worker; the same as animated sprites (group `animated sprite prepare`) |
 | `cargo run -p fresnel_platform --example sprites --features profiling --release [-- <creatures>]` | The whole frame in a window: frames per second, sprites and draw calls |
 
 ### First measure ([#35](https://github.com/PolyFacto/Fresnel/issues/35), December 2026)
@@ -189,6 +189,23 @@ What it means for the games:
   much as the work.
 - The sprite demo draws 5,000 sprites in 16 draw calls at the display's refresh rate (360 Hz with VSync on an
   RTX 4070 Ti, 1280×720).
+
+### Animated sprites ([#60](https://github.com/PolyFacto/Fresnel/issues/60), December 2026)
+
+Same command (group `animated sprite prepare`): animated sprites of a packed sprite of 8 directions and 2
+animations of 16 frames, each frame also advancing their animation (`render.animate`) and picking the image of
+each. Same machine as M1, Windows 11, rustc 1.100.1, release profile, 2026-12-09.
+
+| Sprites | 1 worker | 16 workers | Still sprites, 16 workers |
+|---|---|---|---|
+| 10,000 | 0.78 ms | 0.46 ms | 0.33 ms |
+| 100,000 | 9.9 ms | 5.1 ms | 3.3 ms |
+
+- **10,000 animated sprites cost 3 % of a 60 Hz frame**: animating a horde is affordable.
+- The extra cost over still sprites (+0.13 ms at 10,000) is advancing the time and finding each sprite's frame
+  (an animation looked up by name, then two indices); the sort stays the main cost.
+- Still sprites did not slow down: against `main` (`--baseline main`), every case of `sprite prepare` changed by
+  −2.5 % to +2.3 %, within the noise.
 
 ## Sprite stress demo
 

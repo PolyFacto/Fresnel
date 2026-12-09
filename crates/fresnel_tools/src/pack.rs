@@ -188,7 +188,7 @@ fn percent(part: u64, whole: u64) -> f64 {
 mod tests {
     use std::path::PathBuf;
 
-    use fresnel_assets::{PackedFrame, PackedSprite};
+    use fresnel_assets::{Asset, PackedFrame, PackedSprite};
 
     use super::*;
     use crate::test_support::TemporaryDirectory;
@@ -281,9 +281,9 @@ mod tests {
         let packed = TemporaryDirectory::new("pack_packed");
         pack(&rendered, packed.path()).expect("the sprite packs");
 
-        let text = fs::read_to_string(packed.path().join(DESCRIPTION_FILE))
-            .expect("the description exists");
-        let sprite: PackedSprite = ron::from_str(&text).expect("the description is valid");
+        let bytes = fs::read(packed.path().join(DESCRIPTION_FILE)).expect("the description exists");
+        // As the engine loads it: read and checked.
+        let sprite = PackedSprite::decode(&bytes).expect("the description is valid");
         assert_eq!((sprite.directions, sprite.depth_range_m), (2, (-1.0, 1.0)));
         let frames: Vec<PackedFrame> = sprite
             .animations

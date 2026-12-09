@@ -1,7 +1,11 @@
 //! Enriched sprites: the layers each frame is made of, and the description of a sprite packed into atlases by
 //! `fresnel_tools pack` (docs/asset-pipeline.md, ADR 0038).
 
+mod decode;
+
 use serde::{Deserialize, Serialize};
+
+pub use decode::{FrameLocation, SpriteProblem};
 
 /// The layers of every frame of an enriched sprite (ADR 0004): the G-buffer the engine lights.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,6 +57,9 @@ impl SpriteLayer {
 ///
 /// Each page holds every [`SpriteLayer`], one PNG file per layer ([`SpriteLayer::page_file`]), all laid out
 /// alike: a frame lies at the same place in every layer of its page.
+///
+/// It is an [`Asset`](crate::Asset): loading one reads and checks its description, and refuses it with a
+/// [`SpriteProblem`] if it is not whole and consistent. Its pages are loaded by what draws it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackedSprite {

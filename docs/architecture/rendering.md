@@ -3,7 +3,8 @@
 > Crate `fresnel_render`. See also: [ADR 0002 (wgpu)](../decisions/0002-wgpu.md), [ADR 0004 (pre-rendered 2.5D)](../decisions/0004-pre-rendered-2-5d-sprites.md),
 > [ADR 0005 (deferred + PBR)](../decisions/0005-deferred-pbr.md), [ADR 0024 (GPU device and surface)](../decisions/0024-gpu-device-surface-and-frame-pacing.md),
 > [ADR 0025 (WGSL shaders)](../decisions/0025-wgsl-shaders.md), [ADR 0026 (sprite renderer)](../decisions/0026-sprite-renderer.md),
-> [ADR 0029 (GPU pass timings)](../decisions/0029-gpu-pass-timings.md), [ADR 0031 (profiling overlay)](../decisions/0031-profiling-overlay.md).
+> [ADR 0029 (GPU pass timings)](../decisions/0029-gpu-pass-timings.md), [ADR 0031 (profiling overlay)](../decisions/0031-profiling-overlay.md),
+> [ADR 0039 (animated sprites)](../decisions/0039-animated-sprites.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -115,6 +116,8 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 | `ClearColor` | The `Color` each frame starts from | Black (also without the resource) |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
 | `Assets<Texture>` | The images sprites are cut from, loaded from PNG files or made in code ([Sprites](#sprites)) | Empty, added by the renderer's systems |
+| `Assets<PackedSprite>` | The packed sprites animated sprites play ([Animated sprites](#animated-sprites)) | Empty, added by the renderer's systems |
+| `ProjectSettings` | The game's project settings: the renderer reads the sprites' pixels per meter | The default settings (64 pixels per meter) |
 | `DebugLines` | Segments drawn over the frame ([Debug lines](#debug-lines)) | None |
 
 `Color` is an opaque linear color (`red`, `green`, `blue`, not sRGB-encoded): the surface encodes it for the
@@ -179,8 +182,9 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.overlay` | Zone, GPU zone | The profiling overlay, while it shows: recording a frame's profile and laying the overlay out (CPU), drawing it (GPU) |
 | `render.gpu_frame_ns` | Counter | GPU time of the latest measured frame, from the start of its first pass to the end of its last |
 
-The presentation system `render.sprites` and its stage `render.prepare` are zones of the presentation schedule
-too ([ecs.md](ecs.md#profiling)).
+The presentation systems (`render.packed_sprites`, `render.sprite_sheets`, `render.textures`, `render.animate`,
+`render.sprites`) and their stage `render.prepare` are zones of the presentation schedule too
+([ecs.md](ecs.md#profiling)).
 
 GPU zones are timed with timestamp queries around each pass, read back a few frames later without waiting, on
 GPUs that support them ([profiling.md](profiling.md#gpu-timings), [ADR 0029](../decisions/0029-gpu-pass-timings.md)).
@@ -262,6 +266,58 @@ opaque sprites with an alpha test and per-pixel depth.
 
 Cost of the preparation: [performance.md](../performance.md#sprite-preparation).
 
+### Animated sprites
+
+Implemented ([issue #60](https://github.com/PolyFacto/Fresnel/issues/60),
+[ADR 0039](../decisions/0039-animated-sprites.md)). An entity with a `Position` and an `AnimatedSprite` is drawn
+from a sprite rendered in Blender and packed into atlases ([asset-pipeline.md](../asset-pipeline.md#packed-sprites)):
+the frame of its animation at its time, from the rendered direction nearest the one it faces.
+
+```rust
+let mut sprites = Assets::<PackedSprite>::new();
+let hero = sprites.load(&content, &VirtualPath::new("sprites/hero/sprite.ron")?);
+world.insert_resource(sprites);
+world.insert_resource(content);
+world.insert_resource(ProjectSettings::load("project.ron")?);   // the sprites' pixels per meter
+world.spawn((Position::new(at), AnimatedSprite::new(hero, "idle")));
+
+// Later, in a presentation system, as the character moves:
+sprite.play("walk");    // from its start, unless it is playing already
+sprite.face(stride);    // a direction of the ground
+```
+
+| `AnimatedSprite` field | Meaning | `AnimatedSprite::new(sprite, animation)` |
+|---|---|---|
+| `sprite` | The `Handle<PackedSprite>`, loaded from its description, `sprite.ron` | (given) |
+| `animation` | The name of the animation played (Blender's action) | (given) |
+| `time_secs` | Seconds since the animation started: the renderer advances it each frame, looping | 0 |
+| `heading` | The direction the entity faces, radians, like the camera's yaw: 0 faces +Y, π/2 faces +X | 0 |
+| `tint` | Multiplies the image's colors | `Color::WHITE` |
+
+- **Loading**: `Assets<PackedSprite>` reads and checks the description in the background
+  ([assets.md](assets.md#loading)); once it is ready, the presentation system `render.sprite_sheets` loads the
+  albedo of its pages (`albedo_<page>.png`, next to the description) as textures, and turns each frame into the
+  sprite it shows, once: its region of the page, its size (pixels ÷ the project's `pixels_per_meter`), its anchor.
+  The other layers (normals, depth, ORM, emission) are loaded with the G-buffer (M4), which chooses their formats.
+- **Time**: the presentation system `render.animate` advances `time_secs` by the frame's duration, on every
+  core, looping over the animation: animations play smoothly at any frame rate. Every animation loops.
+- **Frame and direction**: the frame shown is `⌊time × frames per second⌋`, wrapped over the animation's frames;
+  the direction is the nearest of the `N` rendered, direction `d` facing `d × 360° / N`. Sprites are rendered at the
+  project's camera angle, so the heading is taken in the world: it is the heading relative to the camera, as long
+  as the camera keeps the project's angle (the only one the sprites are right at).
+- **Drawing**: `render.sprites` gathers animated sprites with the others, as the `Sprite` of their frame, tinted:
+  they are sorted, batched and interpolated the same way ([Sprites](#sprites)). The anchor (a character's feet,
+  the model's origin in Blender) stands on the entity's position. Frames where nothing shows are left out.
+- **Mistakes**: a description that fails its checks fails to load, with the problem logged, and its sprites are
+  not drawn; while it or its pages load, nothing is drawn; a page that failed shows the checkerboard; an
+  animation the sprite lacks is reported (at most every 5 s: `` `sprites/hero/sprite.ron` has no animation `fly`:
+  playing `idle` ``) and its first animation plays. A packed sprite added in code has no pages: it is not drawn,
+  with a warning.
+- **Hot reload** (`dev` feature): a re-exported sprite reloads its description and its pages, under the same
+  handles: every entity showing it changes in the next frames. A page added by the new description is loaded.
+
+Cost: [performance.md](../performance.md#animated-sprites).
+
 ### Profiling overlay
 
 With the `profiling` feature, the renderer draws the profiling overlay over the frame while it shows: F3 in the
@@ -313,7 +369,11 @@ graph's steps; the panel holding everything; the window-pixel view), the backend
 shaders' validity, the sprites' preparation (draw order from the farthest to the nearest, batches as runs of a
 texture, grouping by texture at equal depth, the order of equals kept when the world changes, 5,000 sprites on
 four workers sorted and whole, interpolation between ticks, what reaches the GPU, sprites without a position left
-out), textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
+out), animated sprites (the frame following the time and looping, before the start too; the direction nearest
+the heading, whatever the turns; a frame's region, size and anchor; empty frames and frames without a page left
+out; playing, facing and looping; and from files on disk: a packed sprite drawn on its anchor with its page, the
+frame and direction following time and heading, a missing animation playing the first, a failed description
+drawing nothing, a re-exported description showing its new frames), textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
 transparency, images too large, invalid and truncated files), the growing buffer's limits, and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
 isometric, axis directions in top-down and side views), the round trips screen →
@@ -345,6 +405,14 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
 - Profiling overlay: any of these demos with `--features profiling`, then F3. The panel must be sharp and readable
   at 1280×800 and in fullscreen at every resolution (4K included), its graph must move every frame and its figures
   twice per second; F3 again hides it.
+- `cargo run -p fresnel_platform --example animated_sprite --features dev [-- <content directory>]`: the test
+  model of the Blender render script ([asset-pipeline.md](../asset-pipeline.md#rendering-sprites-from-blender))
+  walking under the player's control (W A S D, Z Q S D, the arrows, the left stick), among eight idle copies in a
+  ring, each facing one of the rendered directions. Render and pack the model first, from the workspace's root
+  (commands at the top of `examples/animated_sprite/main.rs`): it is read from `target/animated_sprite/content`.
+  The model must walk while a direction is held and stand idle otherwise, facing where it walks in all eight
+  directions; going round the ring, the copies must turn one step at a time; rendering and packing the model
+  again while the demo runs must change every copy on screen.
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
   one-meter cube under each preset angle in turn (8 s each), with a yellow cross on the point under the cursor,
   which is also logged. The cross must stay exactly under the cursor at every angle and window size.
@@ -357,6 +425,10 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   which would need the view snapped to whole pixels and the final image shifted by the remaining fraction
   ([ADR 0030](../decisions/0030-smooth-camera-motion.md)).
 - Debug lines are not hidden by what stands in front of them, and have no thickness.
+- Animated sprites: animations always loop, without events or blending; names are `&'static str`, known when the
+  game is built; a camera turning around the scene would need the yaw the sprites were rendered at. Re-exporting a
+  sprite may show a frame or two of its new description over its previous atlas, while the atlas decodes
+  (development builds only).
 
 ## Quality scaling
 

@@ -11,13 +11,15 @@ use fresnel_core::profile_scope;
 use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
 use fresnel_jobs::JobSystem;
 
+use crate::animated_sprite::AnimatedSprite;
 use crate::camera::Camera;
 use crate::color::Color;
 use crate::sprite::Sprite;
+use crate::sprite_sheet::SpriteSheets;
 use crate::texture::Texture;
 
 /// Sprites per batch of the parallel loops: a few microseconds of work each.
-const BATCH_LEN: usize = 1_024;
+pub(crate) const BATCH_LEN: usize = 1_024;
 /// Sprites per batch of the parallel sort: sorting one takes some tens of microseconds.
 const SORT_BATCH_LEN: usize = 4_096;
 
@@ -99,6 +101,9 @@ impl DrawOrder {
 #[derive(Debug, Default)]
 pub(crate) struct SpriteList {
     gathered: Vec<GatheredSprite>,
+    /// The animated sprites, gathered apart: those showing nothing are left out of
+    /// [`gathered`](Self::gathered).
+    gathered_animated: Vec<Option<GatheredSprite>>,
     order: Vec<DrawOrder>,
     /// Holds [`order`](Self::order) between the passes of the parallel sort.
     sort_scratch: Vec<DrawOrder>,
@@ -119,38 +124,33 @@ impl SpriteList {
         &self.batches
     }
 
-    /// Sets the list to the sprites of `sprites`, at `interpolation` of the way from the previous tick to the
-    /// current one, seen looking along `forward`; in parallel on `jobs`.
+    /// Sets the list to the sprites of `still` and `animated`, cut from `sheets`, seen through `view`; in
+    /// parallel on `jobs`.
     fn prepare(
         &mut self,
-        sprites: &Query<'_, (Entity, &Sprite, &Position)>,
-        forward: Vec3,
-        interpolation: f32,
+        still: &Query<'_, (Entity, &Sprite, &Position)>,
+        animated: &Query<'_, (Entity, &AnimatedSprite, &Position)>,
+        sheets: &SpriteSheets,
+        view: &FrameView,
         jobs: &JobSystem,
     ) {
-        sprites.par_map_into(
+        still.par_map_into(
             jobs,
             BATCH_LEN,
             &mut self.gathered,
-            |(entity, sprite, position)| {
-                let anchor = position.interpolated(interpolation);
-                GatheredSprite {
-                    order: DrawOrder::new(
-                        far_first(anchor.dot(forward)),
-                        sprite.texture.index(),
-                        entity.index(),
-                    ),
-                    instance: SpriteInstance {
-                        position: anchor,
-                        tint: sprite.tint,
-                        size: sprite.size,
-                        anchor: sprite.anchor,
-                        region_min: sprite.region.min,
-                        region_max: sprite.region.max,
-                    },
-                }
+            |(entity, sprite, position)| view.gather(entity, sprite, position),
+        );
+        animated.par_map_into(
+            jobs,
+            BATCH_LEN,
+            &mut self.gathered_animated,
+            |(entity, animated, position)| {
+                let sprite = sheets.sprite_of(animated)?;
+                Some(view.gather(entity, &sprite, position))
             },
         );
+        self.gathered
+            .extend(self.gathered_animated.iter().flatten().copied());
         self.sort(jobs);
         self.fill_instances(jobs);
         self.cut_batches();
@@ -198,6 +198,35 @@ impl SpriteList {
     }
 }
 
+/// How the frame sees the world: along `forward`, at `interpolation` of the way from the previous tick to the
+/// current one.
+struct FrameView {
+    forward: Vec3,
+    interpolation: f32,
+}
+
+impl FrameView {
+    /// `sprite`, of `entity`, at `position`, as the frame draws it.
+    fn gather(&self, entity: Entity, sprite: &Sprite, position: &Position) -> GatheredSprite {
+        let anchor = position.interpolated(self.interpolation);
+        GatheredSprite {
+            order: DrawOrder::new(
+                far_first(anchor.dot(self.forward)),
+                sprite.texture.index(),
+                entity.index(),
+            ),
+            instance: SpriteInstance {
+                position: anchor,
+                tint: sprite.tint,
+                size: sprite.size,
+                anchor: sprite.anchor,
+                region_min: sprite.region.min,
+                region_max: sprite.region.max,
+            },
+        }
+    }
+}
+
 /// `depth` along the view (meters, larger is farther) as a key that sorts the farthest first.
 fn far_first(depth: f32) -> u32 {
     let bits = depth.to_bits();
@@ -211,61 +240,39 @@ fn far_first(depth: f32) -> u32 {
     !nearest_first
 }
 
-/// The presentation system `render.sprites`: fills the [`SpriteList`] with the world's sprites as the frame
-/// shows them.
+/// The presentation system `render.sprites`: fills the [`SpriteList`] with the world's sprites and animated
+/// sprites as the frame shows them.
 pub(crate) fn prepare_sprites(
-    sprites: Query<(Entity, &Sprite, &Position)>,
+    still: Query<(Entity, &Sprite, &Position)>,
+    animated: Query<(Entity, &AnimatedSprite, &Position)>,
+    sheets: Res<SpriteSheets>,
     camera: Res<Camera>,
     time: Res<FrameTime>,
     mut list: ResMut<SpriteList>,
     jobs: &JobSystem,
 ) {
-    let forward = camera.angle.axes().forward;
-    list.prepare(&sprites, forward, time.interpolation(), jobs);
+    let view = FrameView {
+        forward: camera.angle.axes().forward,
+        interpolation: time.interpolation(),
+    };
+    list.prepare(&still, &animated, &sheets, &view, jobs);
 }
 
 #[cfg(test)]
 mod tests {
-    use std::num::{NonZeroU32, NonZeroUsize};
-    use std::time::Duration;
-
-    use fresnel_app::{App, AppSettings};
+    use fresnel_app::App;
 
     use super::*;
     use crate::camera::CameraAngle;
     use crate::presentation::add_render_systems;
     use crate::sprite::TextureRegion;
+    use crate::test_support::{HALF_TICK, app, frame, jobs};
 
-    /// Tick rate of the tests: a tick lasts 20 ms, a whole number of nanoseconds.
-    const TICK_RATE_HZ: u32 = 50;
-    /// Half a tick at [`TICK_RATE_HZ`]: a frame that runs no tick, drawn halfway between two.
-    const HALF_TICK: Duration = Duration::from_millis(10);
-    /// Workers of the tests' job system: several, so that the parallel loops split.
-    const WORKERS: usize = 4;
     /// Sprites of the large tests: several batches of the parallel loops.
     const MANY_SPRITES: u32 = 5_000;
 
     const STONE: Handle<Texture> = Handle::from_index(0);
     const GRASS: Handle<Texture> = Handle::from_index(1);
-
-    fn jobs() -> JobSystem {
-        JobSystem::with_worker_count(NonZeroUsize::new(WORKERS).expect("not zero"))
-            .expect("the OS creates the worker threads")
-    }
-
-    /// An app with the renderer's systems, seen from `angle`.
-    fn app(angle: CameraAngle) -> App {
-        let mut app = App::new(AppSettings {
-            tick_rate_hz: NonZeroU32::new(TICK_RATE_HZ).expect("not zero"),
-            ..AppSettings::new(0)
-        });
-        app.world_mut().insert_resource(Camera {
-            angle,
-            ..Camera::default()
-        });
-        add_render_systems(&mut app);
-        app
-    }
 
     fn spawn(app: &mut App, at: Vec3, texture: Handle<Texture>) -> Entity {
         app.world_mut()
@@ -274,11 +281,7 @@ mod tests {
 
     /// Runs a frame of `app` drawn halfway between two ticks; returns the sprite list it prepared.
     fn prepare<'a>(app: &'a mut App, jobs: &JobSystem) -> &'a SpriteList {
-        app.frame(HALF_TICK, jobs)
-            .expect("the systems have their resources");
-        app.world()
-            .resource::<SpriteList>()
-            .expect("added with the systems")
+        frame(app, HALF_TICK, jobs)
     }
 
     fn positions(list: &SpriteList) -> Vec<Vec3> {

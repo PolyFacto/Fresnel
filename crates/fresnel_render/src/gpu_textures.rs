@@ -1,6 +1,6 @@
 //! The textures of the [`Assets<Texture>`](fresnel_assets::Assets) resource on the GPU, bound by the sprite pass.
 
-use fresnel_assets::{Assets, Handle, LoadState};
+use fresnel_assets::{Assets, Handle};
 use fresnel_core::debug;
 use wgpu::util::{DeviceExt, TextureDataOrder};
 use wgpu::{
@@ -11,6 +11,7 @@ use wgpu::{
     TextureViewDimension,
 };
 
+use crate::asset_mirror::{AssetMirror, Mirrored};
 use crate::error::Error;
 use crate::texture::Texture;
 
@@ -30,24 +31,10 @@ pub(crate) struct GpuTextures {
     layout: BindGroupLayout,
     /// Blends the four nearest pixels, and stretches the edges beyond the texture.
     sampler: Sampler,
-    /// By handle index.
-    slots: Vec<GpuSlot>,
-    /// The first slot still waiting: every slot before it is settled.
-    first_waiting: usize,
-    /// How many entries of [`Assets::reloaded`] were copied to the GPU already.
-    reloads_seen: usize,
+    /// Each texture's bind group.
+    copies: AssetMirror<Texture, BindGroup>,
     /// The checkerboard drawn in place of textures that failed to load, with sharp squares.
     missing: BindGroup,
-}
-
-/// A texture of the [`Assets<Texture>`] resource, on the GPU or not yet.
-enum GpuSlot {
-    /// Still loading.
-    Waiting,
-    /// Copied to the GPU.
-    Ready(BindGroup),
-    /// Failed to load: drawn with the checkerboard.
-    Missing,
 }
 
 /// What the sprite pass binds to draw with a texture.
@@ -94,9 +81,7 @@ impl GpuTextures {
         Self {
             layout,
             sampler,
-            slots: Vec::new(),
-            first_waiting: 0,
-            reloads_seen: 0,
+            copies: AssetMirror::default(),
             missing,
         }
     }
@@ -109,65 +94,24 @@ impl GpuTextures {
     /// Copies the textures of `textures` that became ready or were reloaded since the previous call to the GPU,
     /// and draws those that failed with the checkerboard.
     pub(crate) fn update(&mut self, device: &Device, queue: &Queue, textures: &Assets<Texture>) {
-        self.add_settled(device, queue, textures);
-        let reloaded = textures.reloaded();
-        for &handle in reloaded.get(self.reloads_seen..).unwrap_or_default() {
-            if let Some(texture) = textures.get(handle) {
-                self.slots[handle.index() as usize] =
-                    GpuSlot::Ready(self.upload(device, queue, handle, texture));
-            }
-        }
-        self.reloads_seen = reloaded.len();
-    }
-
-    /// Copies the textures of `textures` that became ready since the previous call to the GPU, and draws those
-    /// that failed with the checkerboard.
-    fn add_settled(&mut self, device: &Device, queue: &Queue, textures: &Assets<Texture>) {
-        for handle in textures.handles().skip(self.first_waiting) {
-            let index = handle.index() as usize;
-            if index == self.slots.len() {
-                self.slots.push(GpuSlot::Waiting);
-            }
-            if !matches!(self.slots[index], GpuSlot::Waiting) {
-                continue;
-            }
-            if let Some(texture) = textures.get(handle) {
-                self.slots[index] = GpuSlot::Ready(self.upload(device, queue, handle, texture));
-            } else if textures.state(handle) == Some(LoadState::Failed) {
-                self.slots[index] = GpuSlot::Missing;
-            }
-        }
-        while matches!(
-            self.slots.get(self.first_waiting),
-            Some(GpuSlot::Ready(_) | GpuSlot::Missing)
-        ) {
-            self.first_waiting += 1;
-        }
-    }
-
-    /// Copies `texture`, of `handle`, to the GPU; returns its bind group.
-    fn upload(
-        &self,
-        device: &Device,
-        queue: &Queue,
-        handle: Handle<Texture>,
-        texture: &Texture,
-    ) -> BindGroup {
-        debug!(
-            "texture {} copied to the GPU: {}×{} px",
-            handle.index(),
-            texture.width(),
-            texture.height()
-        );
-        upload_texture(device, queue, &self.layout, &self.sampler, texture)
+        let (layout, sampler) = (&self.layout, &self.sampler);
+        self.copies.update(textures, |handle, texture| {
+            debug!(
+                "texture {} copied to the GPU: {}×{} px",
+                handle.index(),
+                texture.width(),
+                texture.height()
+            );
+            upload_texture(device, queue, layout, sampler, texture)
+        });
     }
 
     /// What the sprite pass binds to draw with the texture of `handle`.
     pub(crate) fn binding(&self, handle: Handle<Texture>) -> TextureBinding<'_> {
-        match self.slots.get(handle.index() as usize) {
-            Some(GpuSlot::Ready(bind_group)) => TextureBinding::Ready(bind_group),
-            Some(GpuSlot::Missing) => TextureBinding::Ready(&self.missing),
-            Some(GpuSlot::Waiting) => TextureBinding::Loading,
+        match self.copies.get(handle) {
+            Some(Mirrored::Ready(bind_group)) => TextureBinding::Ready(bind_group),
+            Some(Mirrored::Failed) => TextureBinding::Ready(&self.missing),
+            Some(Mirrored::Waiting) => TextureBinding::Loading,
             None => TextureBinding::Unknown,
         }
     }

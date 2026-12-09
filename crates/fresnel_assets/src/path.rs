@@ -129,6 +129,17 @@ impl VirtualPath {
         self.0.rsplit(SEPARATOR).next().unwrap_or_default()
     }
 
+    /// The directory holding this entry (`sprites/hero` for `sprites/hero/walk.png`): the root for a top-level
+    /// entry, and for the root itself.
+    #[must_use]
+    pub fn parent(&self) -> Self {
+        Self(
+            self.0
+                .rsplit_once(SEPARATOR)
+                .map_or_else(String::new, |(parent, _)| parent.to_owned()),
+        )
+    }
+
     /// The names of the path, from the root down; none for the root.
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         // A valid path never ends with `/`, and the root yields no name.
@@ -352,6 +363,17 @@ mod tests {
             "hero.png"
         );
         assert_eq!(VirtualPath::ROOT.file_name(), "");
+    }
+
+    #[test]
+    fn the_parent_is_the_path_without_its_last_name() {
+        let walk = VirtualPath::new("sprites/hero/walk.png").unwrap();
+        assert_eq!(walk.parent(), VirtualPath::new("sprites/hero").unwrap());
+        assert_eq!(
+            VirtualPath::new("hero.png").unwrap().parent(),
+            VirtualPath::ROOT
+        );
+        assert_eq!(VirtualPath::ROOT.parent(), VirtualPath::ROOT);
     }
 
     #[test]

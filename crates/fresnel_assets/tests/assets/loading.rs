@@ -51,6 +51,7 @@ fn a_path_asked_twice_is_loaded_once() {
     assert_eq!(assets.get(first), Some(&Number(1)));
     let two = assets.load(&files, &path("two.txt"));
     assert_ne!(two, first);
+    assert_eq!(assets.path(two), Some(&path("two.txt")));
     assert_eq!(assets.handles().collect::<Vec<_>>(), [first, two]);
 }
 
@@ -61,6 +62,7 @@ fn a_path_no_layer_holds_as_a_file_fails_at_once() {
     for missing in ["three.txt", "folder"] {
         let handle = assets.load(&files, &path(missing));
         assert_eq!(assets.state(handle), Some(LoadState::Failed), "{missing}");
+        assert_eq!(assets.path(handle), Some(&path(missing)), "{missing}");
     }
 }
 
@@ -134,5 +136,7 @@ fn added_assets_are_ready_at_once() {
     let added = assets.add(Number(7));
     assert_eq!(assets.state(added), Some(LoadState::Ready));
     assert_eq!(assets.get(added), Some(&Number(7)));
+    assert_eq!(assets.path(added), None, "made in code");
     assert_eq!(assets.state(Handle::from_index(1)), None, "never given");
+    assert_eq!(assets.path(Handle::from_index(1)), None, "never given");
 }

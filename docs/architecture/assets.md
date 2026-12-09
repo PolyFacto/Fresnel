@@ -8,8 +8,8 @@
 > [ADR 0035](../decisions/0035-hot-reload.md). The crate also reads a game's project settings
 > ([asset-pipeline.md](../asset-pipeline.md#project-settings), [ADR 0036](../decisions/0036-project-settings.md)).
 > It defines the description of sprites packed into atlases, `PackedSprite`
-> ([asset-pipeline.md](../asset-pipeline.md#packed-sprites), [ADR 0038](../decisions/0038-atlas-packing.md)); loading
-> them comes with [issue #60](https://github.com/PolyFacto/Fresnel/issues/60).
+> ([asset-pipeline.md](../asset-pipeline.md#packed-sprites), [ADR 0038](../decisions/0038-atlas-packing.md)), an asset
+> since [issue #60](https://github.com/PolyFacto/Fresnel/issues/60) ([ADR 0039](../decisions/0039-animated-sprites.md)).
 
 ## Goals
 
@@ -125,7 +125,10 @@ match textures.state(hero) {                            // in a later frame
   32-bit index that cannot name an asset of another type. Handles stay valid for the whole run: assets are never
   unloaded for now ([ADR 0034](../decisions/0034-asset-loading.md)).
 - **Loaders**: a type becomes loadable by implementing `Asset`: `decode(bytes) -> Result<Self, Self::Error>`, run
-  on a worker. Textures are the first ([rendering.md](rendering.md#sprites)).
+  on a worker. Textures ([rendering.md](rendering.md#sprites)) and packed sprites ([below](#packed-sprites)) are
+  loadable.
+- **Paths**: `Assets::path(handle)` gives the path an asset is loaded from (`None` for one made in code): an asset
+  naming other files beside it finds them there, as a packed sprite its pages (`VirtualPath::parent`).
 - **A path is loaded once**: `load` gives back the handle of a path already asked for, whatever its state.
 - **States**: `Loading` from `load` until the update that collects the result, then `Ready` (`get` gives the
   asset) or `Failed`. Assets made in code are `add`ed, ready at once.
@@ -150,6 +153,28 @@ Each asset's loading time, from the start of its load to the update that collect
 (`` loaded `sprites/hero.png` in 2.1 ms ``). Release builds compile debug logs out. The loads that run together are a **batch**, summed up in one info line
 when none is left: `` `Texture` assets: 2 loaded, 0 failed, in 1.6 ms ``. Failures are errors:
 `` cannot load `sprites/signpost.png`: `sprites/signpost.png` not found in any layer ``.
+
+### Packed sprites
+
+`PackedSprite`, the description `fresnel_tools pack` writes (`sprite.ron`,
+[asset-pipeline.md](../asset-pipeline.md#packed-sprites)), is an asset: `Assets<PackedSprite>` reads it as RON and
+**checks** it, so that what draws it can trust every frame it names. A description fails to load, with a
+`SpriteProblem` naming what is wrong, when:
+
+| Problem | Message |
+|---|---|
+| Not RON, a field descriptions do not have, a value of the wrong type | `` line 3, column 5: Unexpected field named `colour`… `` |
+| No direction, no animation, a page without pixels | `` `directions` is 0, expected at least 1 `` |
+| Two animations of one name | `` two animations are named `walk` `` |
+| A frame rate that is not a number above 0 | `` animation `walk` plays at 0 frames per second, expected above 0 `` |
+| An animation without frames for every direction, or with a different number of frames in one | `` animation `walk` has 15 frames in direction 3, and 16 in direction 0 `` |
+| A frame on a page the sprite lacks, or reaching beyond its page | `` frame 2 of direction 1 of animation `walk` reaches beyond its page `` |
+
+Its pages are textures, loaded by the renderer ([rendering.md](rendering.md#animated-sprites)). `fresnel_tools`'
+tests load the descriptions it writes the same way.
+
+The game's `ProjectSettings` are also a resource of the world, inserted by the game once loaded: the renderer reads
+the sprites' pixels per meter from it.
 
 ## Hot reload
 
@@ -218,5 +243,8 @@ Compiled with the crate's `profiling` feature only ([profiling.md](profiling.md)
   misspelled settings, wrong types, duplicates and text that is not RON refused with their line, values out of
   range refused naming the setting (unit tests); a file read from disk, a missing file and an invalid one naming
   the file (integration tests).
+- Packed sprites: a valid description loading as written, text that is no description refused with its line, and
+  each check of the table above (unit tests); the path of a loaded asset, of a failed one, none for one made in
+  code, and the parent of a path (unit and integration tests).
 - Texture decoding is tested in `fresnel_render` ([rendering.md](rendering.md#verification)); the sprite demo loads
-  its textures from PNG files, one of them missing on purpose.
+  its textures from PNG files, one of them missing on purpose, and the animated sprite demo a packed sprite.
