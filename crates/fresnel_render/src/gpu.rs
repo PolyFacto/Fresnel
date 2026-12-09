@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use fresnel_core::error;
-use wgpu::{Adapter, Device, DeviceDescriptor, DeviceLostReason, Features, Queue};
+use fresnel_core::{debug, error};
+use wgpu::{Adapter, Device, DeviceDescriptor, DeviceLostReason, Features, PollType, Queue};
 
 use crate::block_on::block_on;
 use crate::error::Error;
@@ -81,5 +81,13 @@ impl Gpu {
                 message: message.clone(),
             })
         })
+    }
+
+    /// Fires the callbacks of the work the GPU has completed, without waiting: what makes results sent back
+    /// through readback buffers readable.
+    pub(crate) fn poll(&self) {
+        if let Err(error) = self.device.poll(PollType::Poll) {
+            debug!("polling the GPU device failed: {error}");
+        }
     }
 }

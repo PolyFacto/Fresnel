@@ -180,7 +180,8 @@ pub(crate) fn depth_stencil_state() -> DepthStencilState {
 fn create_layout(device: &Device) -> BindGroupLayout {
     let texture = |binding, sample_type| BindGroupLayoutEntry {
         binding,
-        visibility: ShaderStages::FRAGMENT,
+        // The light culling's compute shader reads the depth.
+        visibility: ShaderStages::FRAGMENT | ShaderStages::COMPUTE,
         ty: BindingType::Texture {
             sample_type,
             view_dimension: TextureViewDimension::D2,

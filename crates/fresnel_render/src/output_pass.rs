@@ -1,6 +1,6 @@
 //! Makes the frame's image: the light buffer, clipped to what the screen shows until tonemapping
-//! ([issue #79](https://github.com/PolyFacto/Fresnel/issues/79)); or a layer of the G-buffer, as the debug view
-//! shows.
+//! ([issue #79](https://github.com/PolyFacto/Fresnel/issues/79)); or, as the debug view shows, the lights per tile
+//! of the light culling or a layer of the G-buffer.
 
 use std::mem::size_of;
 use std::num::NonZeroU64;
@@ -17,19 +17,24 @@ use wgpu::{
 use crate::camera::CameraView;
 use crate::exposure::Exposure;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
+use crate::gpu_lights::{GpuLights, lights_entries, lights_layout_entries};
 use crate::screen_pass::{ScreenPipeline, draw_screen_triangle};
 
-/// The output shader: a triangle covering the screen, reading the light buffer or the G-buffer.
+/// The output shader: a triangle covering the screen, reading the light buffer, the tiles' lights or the G-buffer.
 const SHADER: &str = concat!(
     include_str!("shaders/octahedral.wgsl"),
     include_str!("shaders/screen_triangle.wgsl"),
     include_str!("shaders/gbuffer.wgsl"),
+    include_str!("shaders/light_tiles.wgsl"),
     include_str!("shaders/output.wgsl")
 );
 
-/// Where the light buffer and the settings are bound (`shaders/output.wgsl`), in group 0.
+/// Where the light buffer, the settings and the frame's lights are bound (`shaders/output.wgsl`), in group 0:
+/// the lighting, the point lights (which the shader does not read) and the tiles' lists from
+/// [`LIGHTS_BINDING`] on.
 const LIGHT_BUFFER_BINDING: u32 = 0;
 const SETTINGS_BINDING: u32 = 1;
+const LIGHTS_BINDING: u32 = 2;
 
 /// What the frame's image shows: the picture, the light alone, or a layer of the G-buffer, to check what sprites
 /// fill it with.
@@ -40,6 +45,8 @@ pub(crate) enum OutputView {
     Picture,
     /// The light alone: the picture with white base colors and no emission.
     LightAlone,
+    /// The lights each tile of the light culling lists, as a heat map over the picture in grey.
+    LightsPerTile,
     /// The base color, unlit.
     Albedo,
     /// The world-space normals, X, Y and Z as red, green and blue (0.5 for 0).
@@ -58,9 +65,10 @@ pub(crate) enum OutputView {
 
 impl OutputView {
     /// Every view, in the order the debug key cycles through them (`SHOW_*` in `shaders/output.wgsl`).
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Picture,
         Self::LightAlone,
+        Self::LightsPerTile,
         Self::Albedo,
         Self::Normal,
         Self::Depth,
@@ -102,22 +110,24 @@ struct OutputSettings {
 /// Bytes of the settings in their buffer.
 const SETTINGS_SIZE: u64 = size_of::<OutputSettings>() as u64;
 
-/// The output pipeline, its settings, and the bind group reading the light buffer.
+/// The output pipeline, its settings, and the bind group reading the light buffer and the frame's lights.
 pub(crate) struct OutputPass {
     pipeline: RenderPipeline,
     layout: BindGroupLayout,
     settings: Buffer,
-    /// The light buffer and the settings: made again whenever the light buffer is.
+    /// The light buffer, the settings and the frame's lights: made again whenever the light buffer or the
+    /// lights' buffers are.
     bind_group: BindGroup,
     shown: OutputView,
 }
 
 impl OutputPass {
-    /// The pass drawing into images of `format`, from `light_buffer` and `gbuffer`.
+    /// The pass drawing into images of `format`, from `light_buffer`, `lights` and `gbuffer`.
     pub(crate) fn new(
         device: &Device,
         format: TextureFormat,
         light_buffer: &TextureView,
+        lights: &GpuLights,
         gbuffer: &GBuffer,
     ) -> Self {
         let layout = create_layout(device);
@@ -127,7 +137,7 @@ impl OutputPass {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = create_bind_group(device, &layout, light_buffer, &settings);
+        let bind_group = create_bind_group(device, &layout, light_buffer, &settings, lights);
         let pipeline = ScreenPipeline {
             label: "render.output",
             shader: SHADER,
@@ -144,9 +154,10 @@ impl OutputPass {
         }
     }
 
-    /// Reads `light_buffer`, made again at a new size.
-    pub(crate) fn bind(&mut self, device: &Device, light_buffer: &TextureView) {
-        self.bind_group = create_bind_group(device, &self.layout, light_buffer, &self.settings);
+    /// Reads `light_buffer` and `lights`, one of them made again.
+    pub(crate) fn bind(&mut self, device: &Device, light_buffer: &TextureView, lights: &GpuLights) {
+        self.bind_group =
+            create_bind_group(device, &self.layout, light_buffer, &self.settings, lights);
     }
 
     /// Shows the next view of [`OutputView`]; returns it.
@@ -182,8 +193,13 @@ impl OutputPass {
     }
 }
 
-/// How the output shader declares the light buffer and its settings.
+/// How the output shader declares the light buffer, its settings and the frame's lights.
 fn create_layout(device: &Device) -> BindGroupLayout {
+    let [lighting, point_lights, tiles] = lights_layout_entries(
+        LIGHTS_BINDING,
+        ShaderStages::FRAGMENT,
+        BufferBindingType::Storage { read_only: true },
+    );
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("render.output"),
         entries: &[
@@ -207,17 +223,22 @@ fn create_layout(device: &Device) -> BindGroupLayout {
                 },
                 count: None,
             },
+            lighting,
+            point_lights,
+            tiles,
         ],
     })
 }
 
-/// The bind group giving `light_buffer` and `settings` to the output shader.
+/// The bind group giving `light_buffer`, `settings` and `lights` to the output shader.
 fn create_bind_group(
     device: &Device,
     layout: &BindGroupLayout,
     light_buffer: &TextureView,
     settings: &Buffer,
+    lights: &GpuLights,
 ) -> BindGroup {
+    let [lighting, point_lights, tiles] = lights_entries(LIGHTS_BINDING, lights);
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("render.output"),
         layout,
@@ -230,6 +251,9 @@ fn create_bind_group(
                 binding: SETTINGS_BINDING,
                 resource: settings.as_entire_binding(),
             },
+            lighting,
+            point_lights,
+            tiles,
         ],
     })
 }

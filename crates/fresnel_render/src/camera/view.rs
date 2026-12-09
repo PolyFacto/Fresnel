@@ -48,6 +48,21 @@ impl CameraView {
         self.clip_depth(self.axes.forward) - self.clip_depth(Vec3::ZERO)
     }
 
+    /// Whether some of the sphere of `radius` meters around `center` may show: it touches the box the camera
+    /// draws, grown by the radius (corners included, so a sphere just off a corner counts as showing).
+    pub(crate) fn may_show_sphere(&self, center: Vec3, radius: f32) -> bool {
+        let clip = self.view_projection.project_point3(center);
+        // The orthographic projection is affine: a meter along any direction moves clip space by at most the
+        // length of each row.
+        let reach = Vec3::new(
+            self.view_projection.row(0).truncate().length(),
+            self.view_projection.row(1).truncate().length(),
+            self.view_projection.row(2).truncate().length(),
+        ) * radius;
+        let (low, high) = (Vec3::new(-1.0, -1.0, 0.0) - reach, Vec3::ONE + reach);
+        clip.cmpge(low).all() && clip.cmple(high).all()
+    }
+
     /// The matrix taking world positions to the GPU's clip space (depth from 0, nearest, to 1).
     #[must_use]
     pub fn view_projection(&self) -> Mat4 {
@@ -216,6 +231,26 @@ mod tests {
                     let ground = view.ground_point(pixel).expect("the ground is seen");
                     assert_world_near(ground, point);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn spheres_show_when_they_reach_into_the_view() {
+        for angle in GROUND_ANGLES.into_iter().chain([CameraAngle::SIDE]) {
+            for viewport in VIEWPORTS {
+                let view = camera(angle).view(viewport);
+                let axes = angle.axes();
+                // The top-left corner of the view, 10 m beyond the nearest point drawn.
+                let corner = view.screen_ray(Vec2::ZERO).point_at(10.0);
+                assert!(
+                    view.may_show_sphere(corner + axes.right - axes.up, 0.0),
+                    "{angle:?}"
+                );
+                // 2 m off the left edge: shows only if it reaches back in.
+                let left = corner - axes.right * 2.0 - axes.up * 3.0;
+                assert!(view.may_show_sphere(left, 2.1), "{angle:?}");
+                assert!(!view.may_show_sphere(left, 1.9), "{angle:?}");
             }
         }
     }

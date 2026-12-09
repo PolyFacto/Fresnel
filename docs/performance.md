@@ -335,3 +335,62 @@ before: a sprite carries its emission's brightness in the same 64 bytes, its tin
 component. On every worker, what a frame waits for, the change is within the noise (−6 % to +3 %); on one worker,
 the work itself, 10 to 17 % more (the tint's conversion, about 6 ns a sprite). At 68 bytes, before packing the
 tint, instances straddled cache lines: 4 to 15 % slower on every worker.
+
+### Tiled light culling ([#78](https://github.com/PolyFacto/Fresnel/issues/78), December 2026)
+
+Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, driver 616.92, Windows 11, rustc
+1.100.1, release profile with `profiling` and `dev`). Each pixel reads only the lights its tile of 32×32 pixels lists
+([ADR 0044](decisions/0044-tiled-light-culling.md)). Measured with the light stress demo, `cargo run -p
+fresnel_platform --example light_stress --release --features profiling,dev -- --size=<width>x<height> --measure`:
+the test scene's hall at night (36 ground tiles, 11 props, 2 braziers' lights), filled with `N` sparks of 1 m range
+flying between 0.2 and 2.5 m above the floor, all in view: a crowded scene, about 60 lights per tile at 1,024
+sparks. Each step: 60 frames of warm-up then 300 frames, VSync off; limits raised to take every light (1,024 per
+tile). 4K was measured in a window larger than the 3440×1440 screen.
+
+GPU time of the culling plus the lighting, `render.light_culling` + `render.lighting`:
+
+| Lights | 1280×800 | 1920×1080 | 2560×1440 | 3840×2160 |
+|---|---|---|---|---|
+| 256 | 0.006 + 0.027 ms | 0.011 + 0.048 ms | 0.016 + 0.077 ms | 0.033 + 0.169 ms |
+| 1,024 | 0.010 + 0.056 ms | 0.018 + 0.095 ms | 0.028 + 0.143 ms | 0.057 + 0.346 ms |
+| 4,096 | 0.029 + 0.191 ms | 0.050 + 0.316 ms | 0.080 + 0.487 ms | 0.167 + 1.082 ms |
+| 16,384 | 0.105 + 0.732 ms | 0.176 + 1.409 ms | 0.338 + 1.760 ms | 0.908 + 2.993 ms |
+| 65,536 | 0.417 + 1.686 ms | 0.870 + 3.346 ms | 1.631 + 4.908 ms | 3.029 + 9.428 ms |
+
+At 65,536 sparks, tiles are touched by up to 3,600 to 4,900 lights and list 1,024: the lighting is capped. Without
+culling (`LightCulling::is_enabled` off: every light at every pixel), `render.lighting` alone:
+
+| Lights | 1280×800 | 1920×1080 | 2560×1440 | 3840×2160 |
+|---|---|---|---|---|
+| 256 | 0.339 ms | 0.728 ms | 1.268 ms | 3.078 ms |
+| 1,024 | 1.274 ms | 3.018 ms | 5.226 ms | 11.155 ms |
+| 4,096 | 5.090 ms | 11.393 ms | 17.920 ms | 42.961 ms |
+
+Tile size, culling + lighting at 4,096 and 16,384 lights (the shader reads 1, 4 or 16 pixels' depth per
+invocation):
+
+| Tile | 1080p, 4,096 | 1080p, 16,384 | 4K, 4,096 | 4K, 16,384 |
+|---|---|---|---|---|
+| 16 px | 0.161 + 0.248 ms | 0.620 + 1.053 ms | 0.686 + 0.804 ms | 2.856 + 2.279 ms |
+| **32 px** | **0.050 + 0.316 ms** | **0.176 + 1.409 ms** | **0.167 + 1.082 ms** | **0.908 + 2.993 ms** |
+| 64 px | 0.026 + 0.448 ms | 0.088 + 1.784 ms | 0.065 + 1.304 ms | 0.309 + 4.701 ms |
+
+On the CPU, the presentation system `render.lights` (gathering the lights and sorting them, brightest first, on one
+core): 0.007 ms for 256 lights, 0.033 ms for 1,024, 0.13 ms for 4,096, 0.55 ms for 16,384, 2.5 ms for 65,536.
+
+What it means for the games:
+
+- **Culling pays off from the first lights**: at 256 lights the frame's lighting costs a tenth of what it did, at
+  4,096 a thirtieth (1080p). The pass costs 0.01 ms at 1080p with nothing to light.
+- **A light costs what it reaches**: the lighting's time follows the lights per pixel, not the lights on screen.
+  The hall here is crowded on purpose (every spark within a 12 m hall filling the screen); a game spreading its
+  lights over the screen pays less.
+- **The culling costs tiles × lights**: about 5 ns per thousand tiles per light, 0.05 ms at 1080p and 0.17 ms at
+  4K for 4,096 lights. GPUs of [ADR 0011](decisions/0011-hardware-targets.md), a twentieth of this one, would take
+  about 1 ms for the culling and 6 ms for the lighting with 4,096 lights in a hall like this at 1080p, and about a
+  third of that at 1,024: the Low preset (#81) will want around a thousand lights at most, to confirm on the
+  hardware.
+- **Silhouettes list the most lights**: a tile over an edge spans the depth between the prop and what lies behind
+  it (the red edges of the heat map). The default 256 lights per tile overflow there first, from about 4,000
+  sparks in this hall.
+- The defaults (4,096 lights, 256 per tile) cost at most 0.5 ms at 1080p on this GPU in this crowded hall.

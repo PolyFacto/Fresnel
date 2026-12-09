@@ -1,4 +1,4 @@
-//! The camera as the GPU reads it: one uniform buffer, bound by every pass that draws the world. The profiling
+//! The camera as the GPU reads it: one uniform buffer, bound by every pass that draws the world or reads it back. The profiling
 //! overlay binds another, which draws in the window's pixels.
 
 use std::mem::size_of;
@@ -97,7 +97,7 @@ impl ViewUniform {
             label: Some("render.view"),
             entries: &[BindGroupLayoutEntry {
                 binding: 0,
-                visibility: ShaderStages::VERTEX_FRAGMENT,
+                visibility: ShaderStages::VERTEX_FRAGMENT | ShaderStages::COMPUTE,
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,

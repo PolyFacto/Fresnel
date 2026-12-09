@@ -1,5 +1,5 @@
-//! The test scene's lights: a sun or moon turning around the hall, the sky's and ground's ambient light, a light
-//! over each brazier, and a light following the cursor; keys to change the time of day and the exposure.
+//! The test scene's lights, besides the braziers' (`hall.rs`): a sun or moon turning around the hall, the sky's
+//! and ground's ambient light, and a light following the cursor; keys to change the time of day and the exposure.
 
 use std::f32::consts::TAU;
 
@@ -20,11 +20,6 @@ const EXPOSURE_STEP_EV: f32 = 0.5;
 const CURSOR_LIGHT: PointLight = PointLight::new(Color::new(1.0, 0.85, 0.7), 1_500.0, 8.0);
 /// Meters above the ground under the cursor the cursor's light is held.
 const CURSOR_LIGHT_HEIGHT_M: f32 = 1.2;
-
-/// The fire of a brazier: orange, as bright as a 60 W bulb.
-pub const BRAZIER_LIGHT: PointLight = PointLight::new(Color::new(1.0, 0.55, 0.25), 800.0, 6.0);
-/// Meters above a brazier's foot its light stands: amid the flames.
-pub const BRAZIER_LIGHT_HEIGHT_M: f32 = 1.15;
 
 const NEXT_MOOD: ButtonAction = ButtonAction::new("demo.next_mood");
 const BRIGHTER: ButtonAction = ButtonAction::new("demo.brighter");

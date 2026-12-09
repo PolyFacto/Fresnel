@@ -1,0 +1,163 @@
+// Tiled light culling (`light_culling_pass.rs`, ADR 0044): for each tile of the screen, the point lights whose
+// sphere touches what the tile shows, listed in `tile_lights` in their order in `point_lights` (the brightest
+// first), so that the lighting adds the same lights in the same order as without culling. Follows `view.wgsl`,
+// `octahedral.wgsl`, `gbuffer.wgsl` and `light_tiles.wgsl`.
+//
+// The camera is orthographic: what a tile shows, between its nearest and farthest depths, is a box aligned with
+// the view. A light reaches the tile when its sphere touches that box: an exact test.
+
+@group(2) @binding(0)
+var<uniform> lighting: Lighting;
+@group(2) @binding(1)
+var<storage, read> point_lights: array<PointLight>;
+@group(2) @binding(2)
+var<storage, read_write> tile_lights: array<u32>;
+
+// What the frame's culling found, read back by the CPU (`CullingStats` in `light_culling_pass.rs`).
+struct CullingStats {
+    // Tiles touched by more lights than they list.
+    full_tiles: atomic<u32>,
+    // The most lights touching a tile.
+    most_lights: atomic<u32>,
+}
+
+@group(2) @binding(3)
+var<storage, read_write> stats: CullingStats;
+
+// Pixels along each side of a tile (`LIGHT_TILE_SIZE`): a multiple of `WORKGROUP_SIDE`.
+override TILE_SIZE: u32;
+// Invocations along each side of a workgroup: 256 in all, WebGPU's default limit per workgroup. Each reads the
+// depth of `TILE_SIZE / WORKGROUP_SIDE` pixels along each side of the tile, and tests a light of each batch.
+const WORKGROUP_SIDE: u32 = 16u;
+
+// Bits of a word of the visibility masks.
+const BITS_PER_WORD: u32 = 32u;
+// Words of a visibility mask: a bit per invocation, 256 at most.
+const MASK_WORDS: u32 = 8u;
+// Meters added to the lights' range: covers rounding between this pass's boxes and the positions the lighting
+// rebuilds, so that no light reaching a pixel is left out. Its light there is a few billionths of its peak.
+const RANGE_MARGIN_M: f32 = 0.001;
+
+// The tile's nearest depth, its bits flipped so that the largest is the nearest (the bits of a positive float
+// grow with it), and its farthest: both 0, their starting value, when the tile shows nothing.
+var<workgroup> nearest_flipped: atomic<u32>;
+var<workgroup> farthest: atomic<u32>;
+// The tile's nearest and farthest depths, `FAR_DEPTH` when it shows nothing.
+var<workgroup> depth_bounds: vec2<f32>;
+// Which invocations' lights touch the tile, for the batch being listed: two masks, used in turn, so that one is
+// cleared while the other is read.
+var<workgroup> touching: array<array<atomic<u32>, MASK_WORDS>, 2>;
+
+// A box of the view: along the screen's right, its up, and into it, meters.
+struct ViewBox {
+    low: vec3<f32>,
+    high: vec3<f32>,
+}
+
+// Where `point` stands along the screen's right, its up, and into it, meters.
+fn in_view(point: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(point, view.right.xyz), dot(point, view.up.xyz), dot(point, view.forward.xyz));
+}
+
+// What the pixels from `low` to `high` (their edges) show between the depths `bounds`.
+fn view_box(low: vec2<u32>, high: vec2<u32>, bounds: vec2<f32>) -> ViewBox {
+    let size = vec2<f32>(textureDimensions(depth_target));
+    let a = in_view(world_position(vec2<f32>(low), size, bounds.x));
+    let b = in_view(world_position(vec2<f32>(high), size, bounds.y));
+    return ViewBox(min(a, b), max(a, b));
+}
+
+// Whether `light` reaches into `box`.
+fn touches(light: PointLight, box: ViewBox) -> bool {
+    let center = in_view(light.position);
+    let outside = max(box.low - center, vec3<f32>(0.0)) + max(center - box.high, vec3<f32>(0.0));
+    let reach = light.range_m + RANGE_MARGIN_M;
+    return dot(outside, outside) < reach * reach;
+}
+
+// Lists into the list at `list` the lights touching `box`, by batches of an invocation per light; returns how many
+// touch it. Every invocation of the workgroup calls it, and returns the same count.
+fn list_lights(box: ViewBox, list: u32, invocation: u32) -> u32 {
+    let threads = WORKGROUP_SIDE * WORKGROUP_SIDE;
+    let word = invocation / BITS_PER_WORD;
+    let bit = 1u << (invocation % BITS_PER_WORD);
+    var count = 0u;
+    var mask = 0u;
+    for (var first = 0u; first < lighting.point_light_count; first += threads) {
+        // The other mask was read before the previous batch's last barrier.
+        if invocation < MASK_WORDS {
+            atomicStore(&touching[1u - mask][invocation], 0u);
+        }
+        let index = first + invocation;
+        let is_touching = index < lighting.point_light_count && touches(point_lights[index], box);
+        if is_touching {
+            atomicOr(&touching[mask][word], bit);
+        }
+        workgroupBarrier();
+        // The light's rank among those of the batch touching the tile: lights keep their order.
+        var before = countOneBits(atomicLoad(&touching[mask][word]) & (bit - 1u));
+        var batch = 0u;
+        for (var other = 0u; other < MASK_WORDS; other += 1u) {
+            let bits = countOneBits(atomicLoad(&touching[mask][other]));
+            batch += bits;
+            before += select(0u, bits, other < word);
+        }
+        let rank = count + before;
+        if is_touching && rank < lighting.max_lights_per_tile {
+            tile_lights[list + 1u + rank] = index;
+        }
+        count += batch;
+        mask = 1u - mask;
+        workgroupBarrier();
+    }
+    return count;
+}
+
+// Takes the depth of the pixels of the tile at `low` the invocation `local` reads into the tile's bounds.
+fn bound_depths(low: vec2<u32>, local: vec2<u32>) {
+    let size = textureDimensions(depth_target);
+    let steps = TILE_SIZE / WORKGROUP_SIDE;
+    for (var row = 0u; row < steps; row += 1u) {
+        for (var column = 0u; column < steps; column += 1u) {
+            let pixel = low + local + vec2<u32>(column, row) * WORKGROUP_SIDE;
+            if all(pixel < size) {
+                let depth = load_depth(vec2<i32>(pixel));
+                if depth < FAR_DEPTH {
+                    atomicMax(&nearest_flipped, ~bitcast<u32>(depth));
+                    atomicMax(&farthest, bitcast<u32>(depth));
+                }
+            }
+        }
+    }
+}
+
+@compute @workgroup_size(WORKGROUP_SIDE, WORKGROUP_SIDE)
+fn cull_lights(
+    @builtin(workgroup_id) tile: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+    @builtin(local_invocation_index) invocation: u32,
+) {
+    let size = textureDimensions(depth_target);
+    let low = tile.xy * TILE_SIZE;
+    bound_depths(low, local.xy);
+    workgroupBarrier();
+    if invocation == 0u {
+        let flipped = atomicLoad(&nearest_flipped);
+        let shown = vec2<f32>(bitcast<f32>(~flipped), bitcast<f32>(atomicLoad(&farthest)));
+        depth_bounds = select(vec2<f32>(FAR_DEPTH), shown, flipped != 0u);
+    }
+    let bounds = workgroupUniformLoad(&depth_bounds);
+    let list = tile_list(low);
+    var count = 0u;
+    if bounds.x < FAR_DEPTH {
+        let box = view_box(low, min(low + TILE_SIZE, size), bounds);
+        count = list_lights(box, list, invocation);
+    }
+    if invocation == 0u {
+        tile_lights[list] = count;
+        if count > lighting.max_lights_per_tile {
+            atomicAdd(&stats.full_tiles, 1u);
+        }
+        atomicMax(&stats.most_lights, count);
+    }
+}

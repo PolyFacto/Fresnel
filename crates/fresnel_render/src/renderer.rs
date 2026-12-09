@@ -27,9 +27,12 @@ use crate::error::Error;
 use crate::exposure::Exposure;
 use crate::gbuffer::GBuffer;
 use crate::gpu::Gpu;
+use crate::gpu_lights::{GpuLights, LightFrame};
 use crate::gpu_pages::GpuPages;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
+use crate::light_culling::LightCulling;
+use crate::light_culling_pass::LightCullingPass;
 use crate::light_list::LightList;
 use crate::lighting_pass::LightingPass;
 use crate::line_pass::LinePass;
@@ -70,6 +73,8 @@ pub struct Renderer {
     pages: GpuPages,
     gbuffer: GBuffer,
     sprites: SpritePass,
+    lights: GpuLights,
+    culling: LightCullingPass,
     lighting: LightingPass,
     output: OutputPass,
     lines: LinePass,
@@ -105,8 +110,16 @@ impl Renderer {
         let pages = GpuPages::new(&gpu.device);
         let gbuffer = GBuffer::new(&gpu.device, surface.size());
         let sprites = SpritePass::new(&gpu.device, &view, &textures, &pages);
-        let lighting = LightingPass::new(&gpu.device, &view, &gbuffer);
-        let output = OutputPass::new(&gpu.device, surface.format(), lighting.target(), &gbuffer);
+        let lights = GpuLights::new(&gpu.device, gbuffer.size());
+        let culling = LightCullingPass::new(&gpu.device, &view, &gbuffer, &lights);
+        let lighting = LightingPass::new(&gpu.device, &view, &gbuffer, &lights);
+        let output = OutputPass::new(
+            &gpu.device,
+            surface.format(),
+            lighting.target(),
+            &lights,
+            &gbuffer,
+        );
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
         let timer = GpuTimer::new(&gpu.device, &gpu.queue);
         let overlay = ProfilingOverlay::new(&gpu.device, &gpu.queue, surface.format(), &textures);
@@ -119,6 +132,8 @@ impl Renderer {
             pages,
             gbuffer,
             sprites,
+            lights,
+            culling,
             lighting,
             output,
             lines,
@@ -139,14 +154,14 @@ impl Renderer {
         self.surface.set_vsync(&self.gpu.device, is_vsync_enabled);
     }
 
-    /// Shows the next view of the frame: its picture, the light alone (white base colors, no emission), then
-    /// each layer of the G-buffer in turn (albedo, normals, depth, roughness, metallic, ambient occlusion,
+    /// Shows the next view of the frame: its picture, the light alone (white base colors, no emission), the lights
+    /// each tile of the screen pays for, then each layer of the G-buffer in turn (albedo, normals, depth, roughness, metallic, ambient occlusion,
     /// emission), then the picture again; logs it. With the `dev` feature: the windowed runner calls it when the
     /// developer presses its key.
     #[cfg(feature = "dev")]
     pub fn show_next_debug_view(&mut self) {
         let shown = self.output.show_next();
-        self.lighting
+        self.lights
             .show_light_alone(shown == OutputView::LightAlone);
         info!("debug view: {shown:?}");
     }
@@ -166,8 +181,9 @@ impl Renderer {
     }
 
     /// Draws a frame of `world` and presents it: fills the G-buffer with the sprites the presentation prepared
-    /// (see [`add_render_systems`](crate::add_render_systems)), lights it with the lights it gathered under the
-    /// [`Exposure`], the [`ClearColor`] where nothing was drawn, makes the image from it, then draws the
+    /// (see [`add_render_systems`](crate::add_render_systems)), lists the lights reaching each tile of the screen
+    /// within the limits of [`LightCulling`], lights it with them under the [`Exposure`], the [`ClearColor`] where
+    /// nothing was drawn, makes the image from it, then draws the
     /// [`DebugLines`] over it, through the [`Camera`] (each resource's default when the world lacks it). With
     /// VSync on, waits for the display when frames come faster than it shows them.
     ///
@@ -188,7 +204,9 @@ impl Renderer {
             profile_count!("render.skipped_frames", 1);
             return Ok(());
         };
-        self.timer.read_back(&self.gpu.device);
+        self.gpu.poll();
+        self.timer.read_back();
+        self.culling.read_back(self.lights.max_lights_per_tile());
         self.prepare(world);
         self.submit(&frame);
         {
@@ -201,9 +219,9 @@ impl Renderer {
 
     /// Copies what the frame draws from `world` to the GPU: the camera, the new textures and pages, the sprites,
     /// the lights, the output's settings, the debug lines, and the profiling overlay if it shows. Follows the
-    /// window's size with the G-buffer and the light buffer.
+    /// window's size with the G-buffer, the light buffer and the tiles of the light culling.
     fn prepare(&mut self, world: &World) {
-        self.follow_window_size();
+        let is_resized = self.follow_window_size();
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         let camera = world.resource::<Camera>().copied().unwrap_or_default();
         let camera_view = camera.view(self.surface.size());
@@ -211,8 +229,29 @@ impl Renderer {
         let exposure = world.resource::<Exposure>().copied().unwrap_or_default();
         let clear_color = world.resource::<ClearColor>().copied().unwrap_or_default();
         let no_lights = LightList::default();
-        let lights = world.resource::<LightList>().unwrap_or(&no_lights);
-        self.lighting.prepare(queue, lights, exposure, clear_color);
+        let are_lights_remade = self.lights.prepare(
+            device,
+            queue,
+            &LightFrame {
+                lights: world.resource::<LightList>().unwrap_or(&no_lights),
+                culling: world
+                    .resource::<LightCulling>()
+                    .copied()
+                    .unwrap_or_default(),
+                camera: &camera_view,
+                size: self.gbuffer.size(),
+                exposure,
+                clear_color,
+            },
+        );
+        if are_lights_remade {
+            self.culling.bind(device, &self.lights);
+            self.lighting.bind(device, &self.lights);
+        }
+        if is_resized || are_lights_remade {
+            self.output
+                .bind(device, self.lighting.target(), &self.lights);
+        }
         self.output
             .prepare(queue, &camera_view, camera.target, exposure);
         if let Some(textures) = world.resource::<Assets<Texture>>() {
@@ -231,20 +270,20 @@ impl Renderer {
         self.overlay.prepare(device, queue, self.surface.size());
     }
 
-    /// Makes the G-buffer and the light buffer again when the window's size changed, and binds them again.
-    fn follow_window_size(&mut self) {
+    /// Makes the G-buffer and the light buffer again when the window's size changed; returns whether it did.
+    fn follow_window_size(&mut self) -> bool {
         let device = &self.gpu.device;
         let size = self.surface.size().max(UVec2::ONE);
         if size == self.gbuffer.size() {
-            return;
+            return false;
         }
         self.gbuffer.resize(device, size);
         self.lighting.resize(device, size);
-        self.output.bind(device, self.lighting.target());
+        true
     }
 
-    /// Records the frame's GPU work into `frame` and submits it: the G-buffer's pass, the lighting's, the
-    /// output's, then the profiling overlay's if it shows.
+    /// Records the frame's GPU work into `frame` and submits it: the G-buffer's pass, the light culling's, the
+    /// lighting's, the output's, then the profiling overlay's if it shows.
     fn submit(&mut self, frame: &SurfaceTexture) {
         profile_scope!("render.submit");
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
@@ -255,6 +294,13 @@ impl Renderer {
                 label: Some("render.frame"),
             });
         let sprite_draws = self.fill_gbuffer(&mut encoder);
+        self.culling.record(
+            &mut encoder,
+            &mut self.timer,
+            &self.view,
+            &self.gbuffer,
+            &self.lights,
+        );
         let lighting_draws = self.light(&mut encoder);
         let output_draws = self.draw_output(&mut encoder, &view);
         let overlay_draws = self.overlay.draw(&mut encoder, &view, &mut self.timer);

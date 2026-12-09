@@ -3,10 +3,11 @@
 
 use wgpu::{
     BindGroupLayout, ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
-    PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, RenderPass,
-    RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource, TextureFormat,
-    VertexState,
+    PipelineCompilationOptions, PrimitiveState, RenderPass, RenderPipeline,
+    RenderPipelineDescriptor, TextureFormat, VertexState,
 };
+
+use crate::pipeline::shader_and_layout;
 
 /// Corners of the triangle covering the screen.
 const SCREEN_TRIANGLE_CORNERS: u32 = 3;
@@ -27,17 +28,7 @@ pub(crate) struct ScreenPipeline<'a> {
 impl ScreenPipeline<'_> {
     /// The pipeline, on `device`.
     pub(crate) fn create(&self, device: &Device) -> RenderPipeline {
-        let shader = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some(self.label),
-            source: ShaderSource::Wgsl(self.shader.into()),
-        });
-        let bind_group_layouts: Vec<Option<&BindGroupLayout>> =
-            self.bind_groups.iter().copied().map(Some).collect();
-        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some(self.label),
-            bind_group_layouts: &bind_group_layouts,
-            immediate_size: 0,
-        });
+        let (shader, layout) = shader_and_layout(device, self.label, self.shader, self.bind_groups);
         device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some(self.label),
             layout: Some(&layout),

@@ -31,6 +31,10 @@
 //! scatters and reflects the light, its ambient occlusion how much of the surroundings it sees. Without any
 //! ambient light, a default one shows base colors as they are.
 //!
+//! Thousands of point lights can light a frame: each pixel pays only for those reaching what its tile of the screen
+//! shows (ADR 0044). The [`LightCulling`] resource bounds how many the frame and each tile take; beyond, the
+//! brightest are kept, with a warning.
+//!
 //! The [`Camera`] is orthographic, at the project's [`CameraAngle`]. Its [`CameraView`] converts between the
 //! window's pixels and the world, for instance to find the point of the ground under the cursor:
 //!
@@ -50,13 +54,16 @@
 //! # Features
 //!
 //! - `dev`: hot reload of textures and packed sprites, through `fresnel_assets`' own; the debug view, showing
-//!   each layer of the G-buffer in turn instead of the picture (`Renderer::show_next_debug_view`).
+//!   the light alone, the lights per tile or each layer of the G-buffer in turn instead of the picture
+//!   (`Renderer::show_next_debug_view`).
 //! - `profiling`: records zones for acquiring the frame's image (`render.acquire`, which includes waiting for
 //!   the display with VSync on), sorting the sprites and putting them in order (`render.sprites.sort`,
 //!   `render.sprites.fill`), recording and submitting the GPU work (`render.submit`) and presenting
 //!   (`render.present`), counts frames skipped for want of an image (`render.skipped_frames`) and sets the
 //!   sprites (`render.sprites`), draw calls (`render.draw_calls`) and debug line segments
-//!   (`render.debug_lines`) drawn, through `fresnel_core`'s profiling. Times each render pass on the GPU
+//!   (`render.debug_lines`) drawn, the point lights lighting the frame (`render.lights`), the tiles touched by
+//!   more lights than they list (`render.light_tiles_full`) and the most lights touching a tile
+//!   (`render.lights_per_tile_max`), through `fresnel_core`'s profiling. Times each render and compute pass on the GPU
 //!   (GPU zones, measured a few frames late) and sets the GPU time of the frame (`render.gpu_frame_ns`), when
 //!   the GPU supports timestamp queries. Draws the profiling overlay over the frame while it shows
 //!   (`Renderer::toggle_profiling_overlay`, fed by `Renderer::record_frame_profile`): the frame's times and
@@ -84,18 +91,23 @@ mod gpu;
 mod gpu_pages;
 mod gpu_textures;
 // The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.
+mod gpu_lights;
 #[cfg(feature = "profiling")]
 mod gpu_timer;
 #[cfg(not(feature = "profiling"))]
 #[path = "gpu_timer_disabled.rs"]
 mod gpu_timer;
 mod light;
+mod light_culling;
+mod light_culling_pass;
 mod light_list;
 mod lighting_pass;
 mod line_pass;
 mod output_pass;
+mod pipeline;
 mod present;
 mod presentation;
+mod readback;
 // The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.
 #[cfg(feature = "profiling")]
 mod profiling_overlay;
@@ -124,6 +136,7 @@ pub use debug_lines::DebugLines;
 pub use error::Error;
 pub use exposure::Exposure;
 pub use light::{AmbientLight, DirectionalLight, PointLight};
+pub use light_culling::LightCulling;
 pub use presentation::add_render_systems;
 pub use renderer::Renderer;
 pub use sprite::{Sprite, TextureRegion};
