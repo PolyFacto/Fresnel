@@ -1,13 +1,13 @@
 //! Colors as the renderer takes them.
 
 use bytemuck::{Pod, Zeroable};
-use fresnel_core::math::Vec4;
+use fresnel_core::math::{Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 
 /// An opaque color, linear (not sRGB-encoded): the surface encodes it for the display.
 ///
-/// Components go from 0 to 1 for what a screen shows; lighting will later accept more (HDR). The default is
-/// black. Scene files write it `(red: 1.0, green: 0.5, blue: 0.5)`.
+/// Components go from 0 to 1 for what a screen shows, or for the color of a light (its brightness given apart).
+/// The default is black. Scene files write it `(red: 1.0, green: 0.5, blue: 0.5)`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +28,11 @@ impl Color {
     #[must_use]
     pub const fn new(red: f32, green: f32, blue: f32) -> Self {
         Self { red, green, blue }
+    }
+
+    /// Red, green and blue.
+    pub(crate) fn to_vec3(self) -> Vec3 {
+        Vec3::new(self.red, self.green, self.blue)
     }
 
     /// The color as shaders read it: red, green, blue, and an opaque alpha.

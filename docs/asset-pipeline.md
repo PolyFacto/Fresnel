@@ -101,7 +101,7 @@ fresnel_tools test-scene <directory> [--blender <executable>]
 | **Each action is one animation**, over its frame range | Set the action's *Manual Frame Range* to the frames of the loop, without the repeated last key |
 | Animation names: **lowercase letters, digits, `_`, `-`** | They become directory names, and the names games play them by; others are refused |
 | Materials use the **Principled BSDF** | Base color, roughness and metallic are read from it; other materials take defaults, with a warning |
-| Emission strength **up to 1** | The emission layer is clamped to 1 |
+| Emission strength **up to 1** | The emission layer is clamped to 1: it gives the color, the game sets the brightness (`emission_nits`, [rendering.md](architecture/rendering.md#lighting)) |
 
 A model without armature or action (a crate, a tree) gives one animation, `static`, of one frame, seen from every
 direction: games play it as `PackedSprite::STATIC_ANIMATION`. Cameras and lights of the file are ignored. The frame rate is the file's (*Output Properties › Frame Rate*).

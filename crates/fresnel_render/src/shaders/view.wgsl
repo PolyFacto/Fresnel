@@ -3,6 +3,8 @@
 struct View {
     // World to clip space.
     view_projection: mat4x4<f32>,
+    // Clip space to world.
+    inverse_view_projection: mat4x4<f32>,
     // Right on the screen, a unit direction of the world (`w` unused).
     right: vec4<f32>,
     // Up the screen, a unit direction of the world (`w` unused).

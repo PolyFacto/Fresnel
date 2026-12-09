@@ -1,6 +1,8 @@
 //! The engine's components in scene files (ADR 0040): what describes each, assets named by their path, angles in
 //! degrees, fields at their default value left out.
 
+mod lights;
+
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
@@ -13,22 +15,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::animated_sprite::AnimatedSprite;
 use crate::color::Color;
+use crate::light::{AmbientLight, DirectionalLight, PointLight};
 use crate::sprite::{Sprite, TextureRegion};
 
-/// Steps per degree that headings are rounded to when written: thousandths of a degree. A heading read from a
-/// file goes through radians, which would otherwise come back as `90.00001`; the file stays as written.
-const HEADING_STEPS_PER_DEG: f32 = 1_000.0;
+/// Steps per degree that angles are rounded to when written: thousandths of a degree. An angle read from a file
+/// goes through radians, which would otherwise come back as `90.00001`; the file stays as written.
+const ANGLE_STEPS_PER_DEG: f32 = 1_000.0;
 
 /// Animation names read from scene files, each kept once for the whole run: [`AnimatedSprite`] names its
 /// animation with a `&'static str`. As many as the content has distinct names.
 static ANIMATION_NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
-/// Makes the engine's components known to scene files: `Position`, `Sprite` and `AnimatedSprite`.
+/// Makes the engine's components known to scene files: `Position`, `Sprite`, `AnimatedSprite`, `PointLight`,
+/// `DirectionalLight` and `AmbientLight`.
 pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
     registry
         .register::<Position>()
         .register::<Sprite>()
-        .register::<AnimatedSprite>();
+        .register::<AnimatedSprite>()
+        .register::<PointLight>()
+        .register::<DirectionalLight>()
+        .register::<AmbientLight>();
 }
 
 /// A [`Sprite`] as scene files write it: `Sprite: (texture: "sprites/pillar.png", size: (1.0, 3.0))`, with
@@ -72,8 +79,8 @@ impl SceneComponent for Sprite {
 }
 
 /// An [`AnimatedSprite`] as scene files write it: `AnimatedSprite: (sprite: "sprites/hero/sprite.ron",
-/// animation: "walk")`, with `heading_deg`, in degrees, and `tint` when they are not 0 and white. It starts its
-/// animation when spawned: its time is not written.
+/// animation: "walk")`, with `heading_deg`, in degrees, `tint` and `emission_nits` when they are not 0, white and
+/// the default emission. It starts its animation when spawned: its time is not written.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedAnimatedSprite {
@@ -83,6 +90,11 @@ pub struct SavedAnimatedSprite {
     heading_deg: f32,
     #[serde(default = "white", skip_serializing_if = "is_white")]
     tint: Color,
+    #[serde(
+        default = "default_emission_nits",
+        skip_serializing_if = "is_default_emission_nits"
+    )]
+    emission_nits: f32,
 }
 
 impl SceneComponent for AnimatedSprite {
@@ -93,6 +105,7 @@ impl SceneComponent for AnimatedSprite {
         Self {
             heading: saved.heading_deg.to_radians(),
             tint: saved.tint,
+            emission_nits: saved.emission_nits,
             ..Self::new(context.load(&saved.sprite), animation_name(saved.animation))
         }
     }
@@ -101,11 +114,16 @@ impl SceneComponent for AnimatedSprite {
         Ok(SavedAnimatedSprite {
             sprite: context.path(self.sprite)?,
             animation: self.animation.to_owned(),
-            heading_deg: (self.heading.to_degrees() * HEADING_STEPS_PER_DEG).round()
-                / HEADING_STEPS_PER_DEG,
+            heading_deg: saved_degrees(self.heading),
             tint: self.tint,
+            emission_nits: self.emission_nits,
         })
     }
+}
+
+/// `radians` in degrees, as files write angles: rounded to [`ANGLE_STEPS_PER_DEG`].
+fn saved_degrees(radians: f32) -> f32 {
+    (radians.to_degrees() * ANGLE_STEPS_PER_DEG).round() / ANGLE_STEPS_PER_DEG
 }
 
 /// `name`, kept for the whole run, once whatever the number of sprites playing it.
@@ -149,6 +167,14 @@ fn is_zero(value: &f32) -> bool {
     *value == 0.0
 }
 
+fn default_emission_nits() -> f32 {
+    AnimatedSprite::DEFAULT_EMISSION_NITS
+}
+
+fn is_default_emission_nits(value: &f32) -> bool {
+    *value == AnimatedSprite::DEFAULT_EMISSION_NITS
+}
+
 #[cfg(test)]
 mod tests {
     use std::f32::consts::FRAC_PI_2;
@@ -167,7 +193,7 @@ mod tests {
     const SCENE: &str = "scenes/test.scene.ron";
 
     /// A scene of the engine's components, as the engine writes it. Its assets are missing: they fail to load,
-    /// but keep their paths. A heading of 7.5° comes back as 7.5000005° through radians, unless rounded.
+    /// but keep their paths. An angle of 7.5° comes back as 7.5000005° through radians, unless rounded.
     const SCENE_FILE: &str = r#"(
     entities: {
         1: (
@@ -192,6 +218,7 @@ mod tests {
                 sprite: "sprites/hero/sprite.ron",
                 animation: "walk",
                 heading_deg: 7.5,
+                emission_nits: 40.0,
             ),
             Position: (-4.0, 0.5, 0.0),
         ),
@@ -206,6 +233,49 @@ mod tests {
             Sprite: (
                 texture: "sprites/pillar.png",
                 size: (1.0, 3.0),
+            ),
+        ),
+        5: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.3,
+                ),
+                intensity_lm: 800.0,
+                range_m: 8.0,
+            ),
+            Position: (1.0, 1.0, 1.5),
+        ),
+        6: (
+            PointLight: (
+                intensity_lm: 12.0,
+                range_m: 2.0,
+            ),
+        ),
+        7: (
+            AmbientLight: (
+                sky: (
+                    red: 0.3,
+                    green: 0.4,
+                    blue: 0.6,
+                ),
+                ground: (
+                    red: 0.2,
+                    green: 0.15,
+                    blue: 0.1,
+                ),
+                illuminance_lux: 2.0,
+            ),
+            DirectionalLight: (
+                color: (
+                    red: 0.6,
+                    green: 0.7,
+                    blue: 1.0,
+                ),
+                illuminance_lux: 0.3,
+                heading_deg: 7.5,
+                elevation_deg: 35.0,
             ),
         ),
     },

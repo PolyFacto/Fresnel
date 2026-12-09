@@ -1,0 +1,198 @@
+// Deferred lighting (`lighting_pass.rs`, ADR 0043): each pixel of the G-buffer lit by the ambient light, the
+// directional light and every point light, physically based (metallic and roughness: GGX, Smith, Schlick's
+// Fresnel, Lambert), plus its emission, into the light buffer, multiplied by the exposure. Follows `view.wgsl`,
+// `octahedral.wgsl`, `screen_triangle.wgsl` and `gbuffer.wgsl`.
+//
+// Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
+
+// A point light (`GpuPointLight` in `light_list.rs`).
+struct PointLight {
+    // Meters.
+    position: vec3<f32>,
+    // Meters beyond which it lights nothing.
+    range_m: f32,
+    // Luminous intensity, candelas, per color component.
+    intensity_cd: vec3<f32>,
+}
+
+// The frame's lighting (`GpuLighting` in `lighting_pass.rs`).
+struct Lighting {
+    // Towards the directional light, a unit direction of the world; `w` unused.
+    sun_direction: vec4<f32>,
+    // Illuminance of a surface facing the directional light, lux, per color component: zero without one.
+    sun_illuminance: vec4<f32>,
+    // Illuminance of a surface facing up from the sky, and of one facing down from the ground, lux.
+    sky_illuminance: vec4<f32>,
+    ground_illuminance: vec4<f32>,
+    // What shows where nothing was drawn, linear, as shown: not lit, not exposed.
+    clear_color: vec4<f32>,
+    // Multiplies luminance into the value shown (`Exposure::scale`).
+    exposure: f32,
+    point_light_count: u32,
+    // Not 0: base colors are taken as white and emission left out, to show the light alone.
+    shows_light_alone: u32,
+}
+
+@group(2) @binding(0)
+var<uniform> lighting: Lighting;
+@group(2) @binding(1)
+var<storage, read> point_lights: array<PointLight>;
+
+const PI: f32 = 3.14159265358979;
+
+// Roughness below which GGX's highlight becomes a speck too small to stay steady: polished, not mirror-like.
+const MIN_ROUGHNESS: f32 = 0.045;
+// Reflectance of non-metals facing the viewer: 4 %, that of most of them (stone, wood, skin, plastic).
+const DIELECTRIC_REFLECTANCE: f32 = 0.04;
+// Squared meters below which a surface is taken as this near a point light: 1 cm, so that no light is infinite
+// at its center.
+const MIN_LIGHT_DISTANCE_SQUARED_M2: f32 = 0.0001;
+// Smallest cosine between the normal and the view: surfaces seen edge-on keep a finite highlight.
+const MIN_NORMAL_DOT_VIEW: f32 = 0.0001;
+// How sharp the horizon between sky and ground shows in the reflections of the most polished surfaces: the
+// reflected direction's height over which it blends.
+const SHARPEST_HORIZON: f32 = 0.05;
+
+// Karis's fit of the environment's reflection integrated over GGX ("Physically Based Shading on Mobile", 2014):
+// the scale and bias of the reflectance, from the roughness and the angle of view.
+const ENVIRONMENT_FIT_C0: vec4<f32> = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
+const ENVIRONMENT_FIT_C1: vec4<f32> = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+const ENVIRONMENT_FIT_FRESNEL: f32 = -9.28;
+const ENVIRONMENT_FIT_SCALE: vec2<f32> = vec2<f32>(-1.04, 1.04);
+
+// A surface as lighting sees it.
+struct Shading {
+    // World-space unit normal.
+    normal: vec3<f32>,
+    // Towards the camera, a unit direction.
+    to_view: vec3<f32>,
+    normal_dot_view: f32,
+    // What the surface scatters: the base color of non-metals, nothing for metals.
+    diffuse_color: vec3<f32>,
+    // Reflectance facing the viewer: 4 % for non-metals, the base color for metals.
+    reflectance: vec3<f32>,
+    roughness: f32,
+    // GGX's alpha: the roughness squared.
+    alpha: f32,
+}
+
+fn shading(surface: Surface) -> Shading {
+    let to_view = -view.forward.xyz;
+    let roughness = max(surface.roughness, MIN_ROUGHNESS);
+    return Shading(
+        surface.normal,
+        to_view,
+        max(dot(surface.normal, to_view), MIN_NORMAL_DOT_VIEW),
+        surface.albedo * (1.0 - surface.metallic),
+        mix(vec3<f32>(DIELECTRIC_REFLECTANCE), surface.albedo, surface.metallic),
+        roughness,
+        roughness * roughness,
+    );
+}
+
+// GGX's distribution of microfacet normals: how many face `normal_dot_half`.
+fn ggx_distribution(normal_dot_half: f32, alpha: f32) -> f32 {
+    let alpha_squared = alpha * alpha;
+    let f = (normal_dot_half * alpha_squared - normal_dot_half) * normal_dot_half + 1.0;
+    return alpha_squared / (PI * f * f);
+}
+
+// Smith's visibility, height-correlated, for GGX: how many microfacets neither the light nor the viewer sees
+// hidden, divided by the cosines of the microfacet model's denominator.
+fn smith_visibility(normal_dot_view: f32, normal_dot_light: f32, alpha: f32) -> f32 {
+    let alpha_squared = alpha * alpha;
+    let view_term = normal_dot_light
+        * sqrt(normal_dot_view * normal_dot_view * (1.0 - alpha_squared) + alpha_squared);
+    let light_term = normal_dot_view
+        * sqrt(normal_dot_light * normal_dot_light * (1.0 - alpha_squared) + alpha_squared);
+    return 0.5 / (view_term + light_term);
+}
+
+// Schlick's Fresnel: reflectance rising to 1 at grazing angles.
+fn schlick_fresnel(reflectance: vec3<f32>, view_dot_half: f32) -> vec3<f32> {
+    let grazing = pow(1.0 - view_dot_half, 5.0);
+    return reflectance + (1.0 - reflectance) * grazing;
+}
+
+// Luminance sent to the camera by `surface` under light from `to_light` (a unit direction) of `illuminance` on a
+// surface facing it.
+fn direct_light(surface: Shading, to_light: vec3<f32>, illuminance: vec3<f32>) -> vec3<f32> {
+    let normal_dot_light = dot(surface.normal, to_light);
+    if normal_dot_light <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let half_way = normalize(surface.to_view + to_light);
+    let normal_dot_half = max(dot(surface.normal, half_way), 0.0);
+    let view_dot_half = max(dot(surface.to_view, half_way), 0.0);
+    let specular = ggx_distribution(normal_dot_half, surface.alpha)
+        * smith_visibility(surface.normal_dot_view, normal_dot_light, surface.alpha)
+        * schlick_fresnel(surface.reflectance, view_dot_half);
+    let diffuse = surface.diffuse_color / PI;
+    return (diffuse + specular) * illuminance * normal_dot_light;
+}
+
+// Luminance sent to the camera by `surface`, at `position`, under `light`.
+fn point_light(surface: Shading, position: vec3<f32>, light: PointLight) -> vec3<f32> {
+    let to_light = light.position - position;
+    let distance_squared = dot(to_light, to_light);
+    let range_squared = light.range_m * light.range_m;
+    if distance_squared >= range_squared {
+        return vec3<f32>(0.0);
+    }
+    // Inverse square, faded smoothly to nothing at the range (Karis, "Real Shading in Unreal Engine 4", 2013).
+    let reach = distance_squared / range_squared;
+    let fade = saturate(1.0 - reach * reach);
+    let near_squared = max(distance_squared, MIN_LIGHT_DISTANCE_SQUARED_M2);
+    let illuminance = light.intensity_cd * (fade * fade) / near_squared;
+    return direct_light(surface, to_light * inverseSqrt(near_squared), illuminance);
+}
+
+// The illuminance from the sky and the ground of a surface facing `direction`, blended over directions within
+// `blur` of the horizon: all of them (1) for a matte surface, a narrow band for a polished reflection.
+fn hemisphere(direction: vec3<f32>, blur: f32) -> vec3<f32> {
+    let sky_share = saturate(0.5 + 0.5 * direction.z / blur);
+    return mix(lighting.ground_illuminance.rgb, lighting.sky_illuminance.rgb, sky_share);
+}
+
+// Luminance sent to the camera by `surface` under the ambient light, `occlusion` of it reaching the surface.
+fn ambient_light(surface: Shading, occlusion: f32) -> vec3<f32> {
+    let diffuse = surface.diffuse_color / PI * hemisphere(surface.normal, 1.0);
+    let reflected = reflect(-surface.to_view, surface.normal);
+    // Uniform sky and ground: their luminance is their illuminance over π.
+    let environment = hemisphere(reflected, max(surface.alpha, SHARPEST_HORIZON)) / PI;
+    let fit = surface.roughness * ENVIRONMENT_FIT_C0 + ENVIRONMENT_FIT_C1;
+    let fresnel = min(fit.x * fit.x, exp2(ENVIRONMENT_FIT_FRESNEL * surface.normal_dot_view)) * fit.x + fit.y;
+    let scale_bias = ENVIRONMENT_FIT_SCALE * fresnel + fit.zw;
+    let specular = environment * (surface.reflectance * scale_bias.x + scale_bias.y);
+    return (diffuse + specular) * occlusion;
+}
+
+// Where the pixel at `position` (its center, in pixels) of depth `depth` stands in the world.
+fn world_position(position: vec2<f32>, depth: f32) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(depth_target));
+    let clip = vec2<f32>(position.x / size.x * 2.0 - 1.0, 1.0 - position.y / size.y * 2.0);
+    let world = view.inverse_view_projection * vec4<f32>(clip, depth, 1.0);
+    return world.xyz / world.w;
+}
+
+@fragment
+fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let pixel = vec2<i32>(position.xy);
+    let depth = load_depth(pixel);
+    if depth >= FAR_DEPTH {
+        return vec4<f32>(lighting.clear_color.rgb, 1.0);
+    }
+    var surface = load_surface(pixel);
+    if lighting.shows_light_alone != 0u {
+        surface.albedo = vec3<f32>(1.0);
+        surface.emission = vec3<f32>(0.0);
+    }
+    let shaded = shading(surface);
+    let at = world_position(position.xy, depth);
+    var luminance = surface.emission + ambient_light(shaded, surface.ambient_occlusion);
+    luminance += direct_light(shaded, lighting.sun_direction.xyz, lighting.sun_illuminance.rgb);
+    for (var index = 0u; index < lighting.point_light_count; index += 1u) {
+        luminance += point_light(shaded, at, point_lights[index]);
+    }
+    return vec4<f32>(luminance * lighting.exposure, 1.0);
+}

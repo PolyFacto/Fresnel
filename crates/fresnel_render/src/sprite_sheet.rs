@@ -161,6 +161,8 @@ fn frame_sprite(
         anchor: Vec2::new(anchor_px.x / size_px.x, 1.0 - anchor_px.y / size_px.y),
         tint: Color::WHITE,
         depth_range_m: Vec2::ZERO,
+        // The animated sprite's, when it is drawn.
+        emission_nits: 0.0,
     })
 }
 
@@ -247,6 +249,7 @@ impl SpriteSheets {
             .sprite(sprite.time_secs, sprite.heading)?;
         Some(DrawnSprite {
             tint: sprite.tint,
+            emission_nits: sprite.emission_nits,
             ..*frame
         })
     }

@@ -2,10 +2,14 @@
 //! hall to develop lighting in. A floor of ground tiles, four stone pillars, two braziers, the polished metal ball
 //! and barrels turned to several directions; the test model walks back and forth through a pillar.
 //!
-//! The props fill the G-buffer and show unlit, until lighting ([issue #77](https://github.com/PolyFacto/Fresnel/issues/77)).
+//! The hall is lit (docs/architecture/rendering.md#lighting): a sun turning around it, the sky's and ground's
+//! ambient light, a fire over each brazier, and a light following the cursor. L changes the time of day (dusk,
+//! night, day), the up and down arrows the exposure. Polished metal must shine, rough stone not; the fires must
+//! glow; nothing must go black where only the ambient light falls.
+//!
 //! The floor must show no seam between its tiles, every prop must stand on it whole, and the walking model must
-//! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows each layer of the G-buffer in
-//! turn (docs/architecture/rendering.md#debug-view).
+//! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, then each
+//! layer of the G-buffer in turn (docs/architecture/rendering.md#debug-view).
 //!
 //! The props and the model are not in the repository: build, render and pack them first, from the workspace's
 //! root, with Blender 4.5 (docs/asset-pipeline.md):
@@ -35,6 +39,7 @@
 
 #[path = "../test_content/content.rs"]
 mod content;
+mod lighting;
 
 use std::error::Error;
 
@@ -44,11 +49,13 @@ use fresnel_assets::{
 };
 use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
-use fresnel_core::math::Vec2;
+use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
 use fresnel_render::{AnimatedSprite, Camera, ClearColor, Color};
+
+use crate::lighting::{BRAZIER_LIGHT, BRAZIER_LIGHT_HEIGHT_M};
 
 /// Seed of the app; nothing in the demo is random.
 const SEED: u64 = 0;
@@ -164,6 +171,9 @@ fn add_systems(app: &mut App) {
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage("demo.presentation");
     schedule.add_system(world, stage, "demo.face_patrol", face_patrol);
+    schedule.add_system(world, stage, "demo.lighting", lighting::control);
+    schedule.add_system(world, stage, "demo.turn_sun", lighting::turn_sun);
+    schedule.add_system(world, stage, "demo.follow_cursor", lighting::follow_cursor);
 }
 
 /// A static sprite: the one frame of `sprite`, seen facing `heading_deg`.
@@ -193,11 +203,17 @@ fn populate(
         }
     }
     for (prop, tile, heading_deg) in LAYOUT {
+        let foot = tile_center(tile).extend(0.0);
         world.spawn((
-            Position::new(tile_center(tile).extend(0.0)),
+            Position::new(foot),
             still(props[prop as usize], heading_deg),
         ));
+        if matches!(prop, Prop::Brazier) {
+            let fire = foot + Vec3::Z * BRAZIER_LIGHT_HEIGHT_M;
+            world.spawn((Position::new(fire), BRAZIER_LIGHT));
+        }
     }
+    lighting::spawn(world);
     let center = tile_center(PATROL_TILE);
     world.spawn((
         Position::new(center.extend(0.0)),
@@ -226,6 +242,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let jobs = JobSystem::new()?;
     let mut app = App::new(AppSettings::new(SEED));
     populate(&mut app, &mut sprites, &content)?;
+    fresnel_input::add_actions(&mut app, lighting::bindings());
     add_systems(&mut app);
     let world = app.world_mut();
     world.insert_resource(content);
@@ -235,7 +252,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(ClearColor(BACKGROUND));
 
     info!(
-        "the test scene: {} ground tiles and {} props, the test model walking through a pillar",
+        "the test scene: {} ground tiles and {} props, the test model walking through a pillar, lit",
         FLOOR_TILES * FLOOR_TILES,
         LAYOUT.len()
     );

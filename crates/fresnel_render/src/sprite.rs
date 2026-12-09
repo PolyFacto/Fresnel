@@ -46,7 +46,8 @@ pub struct Sprite {
     /// its bottom-left corner: (0.5, 0) is the middle of its bottom edge (a character's feet), (0.5, 0.5) its
     /// center.
     pub anchor: Vec2,
-    /// Multiplies the image's colors; [`Color::WHITE`] leaves them as they are.
+    /// Multiplies the image's colors, each component from 0 to 1 (beyond, clamped); [`Color::WHITE`] leaves them
+    /// as they are.
     pub tint: Color,
 }
 

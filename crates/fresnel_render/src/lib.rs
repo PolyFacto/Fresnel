@@ -2,9 +2,9 @@
 //! see wgpu.
 //!
 //! A [`Renderer`] chooses the GPU (a discrete one first, Vulkan before DX12: ADR 0024), opens it, and draws each
-//! frame into the window's surface: the [`Sprite`]s of the world fill a G-buffer (ADR 0042), from which it makes
-//! the image, the [`ClearColor`] resource where nothing was drawn, then draws the [`DebugLines`] resource over
-//! it, through the [`Camera`] resource. It follows the window's
+//! frame into the window's surface: the [`Sprite`]s of the world fill a G-buffer (ADR 0042), which the world's
+//! lights light (ADR 0043), under the [`Exposure`] resource, with the [`ClearColor`] resource where nothing was
+//! drawn; then it draws the [`DebugLines`] resource over it, through the [`Camera`] resource. It follows the window's
 //! size, presents with VSync on or off, and recovers on its own when the surface goes out of date or is lost; a
 //! lost GPU is reported as [`Error::DeviceLost`].
 //!
@@ -24,6 +24,12 @@
 //! the direction nearest the one it faces, its anchor on the entity's position, at the project's pixels per
 //! meter, with every layer of its page: normals, a depth for each pixel, its material and its emission. Sprites
 //! sharing a page are drawn together.
+//!
+//! Lights are components too, in physical units: a [`PointLight`] at an entity's `Position` (lumens), one
+//! [`DirectionalLight`] for the sun or the moon (lux), one [`AmbientLight`] for the sky and the ground (lux). Every
+//! sprite is lit by them, physically based: its base color, normals, roughness and metallic decide how it
+//! scatters and reflects the light, its ambient occlusion how much of the surroundings it sees. Without any
+//! ambient light, a default one shows base colors as they are.
 //!
 //! The [`Camera`] is orthographic, at the project's [`CameraAngle`]. Its [`CameraView`] converts between the
 //! window's pixels and the world, for instance to find the point of the ground under the cursor:
@@ -71,6 +77,7 @@ mod color;
 mod debug_lines;
 mod drawn_sprite;
 mod error;
+mod exposure;
 mod frame_buffer;
 mod gbuffer;
 mod gpu;
@@ -82,6 +89,9 @@ mod gpu_timer;
 #[cfg(not(feature = "profiling"))]
 #[path = "gpu_timer_disabled.rs"]
 mod gpu_timer;
+mod light;
+mod light_list;
+mod lighting_pass;
 mod line_pass;
 mod output_pass;
 mod present;
@@ -92,8 +102,10 @@ mod profiling_overlay;
 #[cfg(not(feature = "profiling"))]
 #[path = "profiling_overlay_disabled.rs"]
 mod profiling_overlay;
+mod render_target;
 mod renderer;
 mod scene;
+mod screen_pass;
 mod sprite;
 mod sprite_list;
 mod sprite_pass;
@@ -110,6 +122,8 @@ pub use clear_color::ClearColor;
 pub use color::Color;
 pub use debug_lines::DebugLines;
 pub use error::Error;
+pub use exposure::Exposure;
+pub use light::{AmbientLight, DirectionalLight, PointLight};
 pub use presentation::add_render_systems;
 pub use renderer::Renderer;
 pub use sprite::{Sprite, TextureRegion};

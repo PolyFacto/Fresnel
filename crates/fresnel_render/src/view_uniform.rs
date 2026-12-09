@@ -34,6 +34,8 @@ pub(crate) use with_view;
 pub(crate) struct GpuView {
     /// World to clip space.
     view_projection: Mat4,
+    /// Clip space to world: what rebuilds a pixel's position from its depth.
+    inverse_view_projection: Mat4,
     /// Right on the screen, in the world; `w` is unused.
     right: Vec4,
     /// Up the screen, in the world; `w` is unused.
@@ -48,6 +50,7 @@ impl GpuView {
         let axes = camera.axes();
         Self {
             view_projection: camera.view_projection(),
+            inverse_view_projection: camera.inverse_view_projection(),
             right: axes.right.extend(0.0),
             up: axes.up.extend(0.0),
             forward: axes.forward.extend(camera.clip_depth_per_meter()),
@@ -63,6 +66,7 @@ impl GpuView {
         let view_projection = orthographic(0.0, size.x, size.y, 0.0, -1.0, 1.0);
         Self {
             view_projection,
+            inverse_view_projection: view_projection.inverse(),
             right: Vec4::X,
             up: Vec4::NEG_Y,
             // Nothing drawn through it has depth.
@@ -157,8 +161,8 @@ mod tests {
 
     #[test]
     fn view_layout_matches_the_shader() {
-        // A 4×4 matrix, then three `vec4<f32>`, tightly packed.
-        assert_eq!(VIEW_SIZE, 112);
+        // Two 4×4 matrices, then three `vec4<f32>`, tightly packed.
+        assert_eq!(VIEW_SIZE, 176);
     }
 
     #[cfg(feature = "profiling")]

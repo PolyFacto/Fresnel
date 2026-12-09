@@ -27,7 +27,7 @@ const SORT_BATCH_LEN: usize = 4_096;
 pub(crate) struct SpriteInstance {
     /// Where the anchor stands in the world this frame, in meters.
     pub(crate) position: Vec3,
-    pub(crate) tint: Color,
+    pub(crate) tint: GpuTint,
     /// In the world, meters.
     pub(crate) size: Vec2,
     /// Fractions of the size, from the bottom-left corner.
@@ -38,6 +38,29 @@ pub(crate) struct SpriteInstance {
     pub(crate) region_max: Vec2,
     /// Meters along the view from the anchor's depth that the depth layer's 0 and 1 stand for.
     pub(crate) depth_range_m: Vec2,
+    /// Luminance of the emission layer's white, candelas per square meter.
+    pub(crate) emission_nits: f32,
+}
+
+/// A sprite's tint as the GPU reads it: red, green and blue from 0 to 1 in 65,535 steps, linear, and a fourth
+/// value unused. 8 bytes instead of 12 keep a sprite in 64 bytes, a cache line.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub(crate) struct GpuTint([u16; 4]);
+
+impl From<Color> for GpuTint {
+    /// `color`, each component clamped to 0 to 1, to the nearest step.
+    fn from(color: Color) -> Self {
+        // A half step, then the cast's truncation: rounding without `f32::round`, a library call on x86-64's
+        // baseline. The cast saturates, clamping too.
+        let step = |component: f32| (component * f32::from(u16::MAX) + 0.5) as u16;
+        Self([
+            step(color.red),
+            step(color.green),
+            step(color.blue),
+            u16::MAX,
+        ])
+    }
 }
 
 /// Consecutive sprites of the frame's list drawn with one material: one draw call.
@@ -214,12 +237,13 @@ fn gather(
         order: DrawOrder::new(sprite.material, entity.index()),
         instance: SpriteInstance {
             position: position.interpolated(interpolation),
-            tint: sprite.tint,
+            tint: sprite.tint.into(),
             size: sprite.size,
             anchor: sprite.anchor,
             region_min: sprite.region.min,
             region_max: sprite.region.max,
             depth_range_m: sprite.depth_range_m,
+            emission_nits: sprite.emission_nits,
         },
     }
 }
@@ -278,6 +302,15 @@ mod tests {
             .iter()
             .map(|batch| (batch.material, batch.instances.clone()))
             .collect()
+    }
+
+    #[test]
+    fn tints_reach_the_gpu_in_sixteen_bits_from_zero_to_one() {
+        assert_eq!(GpuTint::from(Color::WHITE), GpuTint([u16::MAX; 4]));
+        assert_eq!(
+            GpuTint::from(Color::new(-1.0, 0.5, 2.0)),
+            GpuTint([0, 32_768, u16::MAX, u16::MAX])
+        );
     }
 
     #[test]
@@ -382,12 +415,13 @@ mod tests {
             list.instances(),
             [SpriteInstance {
                 position: Vec3::X,
-                tint: sprite.tint,
+                tint: sprite.tint.into(),
                 size: sprite.size,
                 anchor: sprite.anchor,
                 region_min: sprite.region.min,
                 region_max: sprite.region.max,
                 depth_range_m: Vec2::ZERO,
+                emission_nits: 0.0,
             }]
         );
         assert_eq!(batches(list), [(SpriteMaterial::Plain(GRASS), 0..1)]);
