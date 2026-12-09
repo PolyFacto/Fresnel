@@ -25,6 +25,9 @@ audio mixing and spatialization, asset formats.
 | `bytemuck` | Typed data viewed as bytes for GPU uploads ([ADR 0022](0022-math-gpu-uploads-async-helper.md)) | Engine |
 | `cpal` | Audio device output (mixing stays in-house) | Engine |
 | `lewton` | Ogg Vorbis decoding | Engine |
+| `png` | PNG decoding, 8 and 16 bits per channel ([ADR 0032](0032-image-decoding-file-watching-texture-compression.md)) | Engine, tools |
+| `notify` | File watching for hot reload ([ADR 0032](0032-image-decoding-file-watching-texture-compression.md)) | **Development builds only** |
+| `intel_tex_2` | GPU texture compression: BC7, BC5, BC4 ([ADR 0032](0032-image-decoding-file-watching-texture-compression.md)) | Packing tool only, never in games |
 | `criterion` | Benchmark harness ([ADR 0016](0016-benchmark-tooling.md)) | Benchmarks only (dev-dependency) |
 | `loom` | Model checking of lock-free code ([ADR 0017](0017-job-system.md)) | Tests only (compiled under `--cfg loom`) |
 

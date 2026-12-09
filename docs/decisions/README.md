@@ -36,6 +36,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0029](0029-gpu-pass-timings.md) | GPU pass timings: timestamp queries around each pass, read back a few frames late without waiting, in their own list of the frame profile | Accepted |
 | [0030](0030-smooth-camera-motion.md) | Smooth camera motion: no whole-pixel snapping, the target exactly at the center | Accepted |
 | [0031](0031-profiling-overlay.md) | Profiling overlay: embedded ASCII bitmap font, drawn by the sprite pipeline in its own pass, toggled by F3 in profiled builds | Accepted |
+| [0032](0032-image-decoding-file-watching-texture-compression.md) | Image decoding through `png`, file watching through `notify` in development builds, texture compression through `intel_tex_2` in the packing tool | Accepted |
 
 ## Template
 
