@@ -1,6 +1,6 @@
 # 0046 — Physically based bloom: a chain of half-size levels without a threshold, blended before tonemapping
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-09
 
 ## Context
@@ -32,10 +32,11 @@ path for the Low tier ([ADR 0011](0011-hardware-targets.md)).
 - **The tent filter in four samples**, half a texel off its center, each blending four texels: exactly the tent's
   1-2-1 weights on a texel's center, as smooth between them. At full resolution in the output, nine samples cost
   0.021 ms at 1280×800 on the reference GPU, four 0.005 ms.
-- **A `Bloom` resource**, like `LightCulling`: `intensity` (default 0.04), `levels` (6: the coarsest is 64 times
-  smaller than the screen), `resolution` (`Half` or `Quarter`), `is_enabled`. Levels are counted from the screen:
-  the glow keeps its size at every resolution, and a quarter resolution starts one level further and reaches as
-  far. Off, or at an intensity of 0, no pass runs.
+- **A `Bloom` resource**, like `LightCulling`: `intensity` (default 0.08, chosen by the founder in the test scene
+  demo: 0.04 barely shows, 0.16 starts to veil the whole image), `levels` (6: the coarsest is 64 times smaller
+  than the screen), `resolution` (`Half` or `Quarter`, which the founder finds good enough for the Low preset),
+  `is_enabled`. Levels are counted from the screen: the glow keeps its size at every resolution, and a quarter
+  resolution starts one level further and reaches as far. Off, or at an intensity of 0, no pass runs.
 - **`Quarter`'s first step**: the 4×4 texels of a pixel, alike, each weighted by Karis's average. The 13 samples
   spaced for a halving would skip texels at a quarter and flicker.
 - **Levels in the light buffer's format** (`Rg11b10Ufloat`, blendable): one texture with a mip per level, 2.8 MB
@@ -46,8 +47,8 @@ path for the Low tier ([ADR 0011](0011-hardware-targets.md)).
 - **A debug view, `Bloom`**: the average of the levels alone, tonemapped.
 
 ## Consequences
-- Fires, emission and bright highlights glow softly. At the default intensity the glow is discreet; the founder
-  chooses the default in the test scene demo (B goes through the intensities).
+- Fires, emission and bright highlights glow softly. Each game sets its own intensity; post-processing volumes will
+  set it per place.
 - Everything shown blooms a little, the `ClearColor` included: a bright background spreads over the sprites before
   it, as through a lens.
 - Cost on the reference GPU ([performance.md](../performance.md#bloom-80-december-2026)): about 0.065 ms at 1080p

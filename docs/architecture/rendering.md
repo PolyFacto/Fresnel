@@ -141,7 +141,7 @@ world.insert_resource(Exposure { ev100: 1.5 });
 |---|---|---|
 | `Exposure` | `ev100`, the exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night | 0: 1.2 cd/m² gives 1, the light buffer's white, which the tonemapper shows light grey (0.18 cd/m² gives middle grey, shown as it is) |
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)): `AgX` or `AcesFilmic` | `AgX` |
-| `Bloom` | How bright light glows around itself ([Bloom](#bloom)): `intensity`, `levels`, `resolution`, `is_enabled` | 0.04, 6 levels, `Half`, enabled |
+| `Bloom` | How bright light glows around itself ([Bloom](#bloom)): `intensity`, `levels`, `resolution`, `is_enabled` | 0.08, 6 levels, `Half`, enabled |
 | `LightCulling` | `max_point_lights`: point lights in view lighting the frame, at most; `max_lights_per_tile`: lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`: off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)) | 4,096 lights, 256 per tile, enabled |
 
 - **One directional light and one ambient light** are used: those of the entity of the smallest index, with a
@@ -229,7 +229,7 @@ world.insert_resource(Bloom { resolution: BloomResolution::Quarter, ..Bloom::def
 
 | `Bloom` field | Meaning | Default |
 |---|---|---|
-| `intensity` | The share of each pixel's light spread around it, from 0 to 1; more than a few hundredths reads as fog | 0.04 |
+| `intensity` | The share of each pixel's light spread around it, from 0 to 1; more than a few hundredths reads as fog | 0.08 |
 | `levels` | How far the glow reaches: the coarsest copy is `2^levels` times smaller than the screen, each level doubling the reach; at least the first of the resolution, at most what the screen's size allows | 6 |
 | `resolution` | The finest copy: `Half` the screen's width and height, or `Quarter` (half to a third of the cost, without the glow's tightest edge: a highlight of a few pixels blooms less) | `Half` |
 | `is_enabled` | Off (or at an intensity of 0), no pass runs: the bloom costs nothing | `true` |
@@ -325,7 +325,7 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 |---|---|---|
 | `ClearColor` | The `Color` shown where nothing was drawn: not lit, not exposed, but tonemapped like the rest | Black (also without the resource) |
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)) | `AgX` |
-| `Bloom` | How bright light glows around itself ([Bloom](#bloom)) | 0.04, 6 levels, `Half` |
+| `Bloom` | How bright light glows around itself ([Bloom](#bloom)) | 0.08, 6 levels, `Half` |
 | `Exposure` | How bright the world shows ([Lighting](#lighting)) | EV100 0 |
 | `LightCulling` | How many point lights the frame and each tile of the screen take ([Lighting](#lighting)) | 4,096, 256 per tile |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |

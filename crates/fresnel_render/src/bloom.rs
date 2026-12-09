@@ -63,8 +63,9 @@ impl BloomResolution {
 }
 
 impl Bloom {
-    /// Default [`intensity`](Self::intensity).
-    pub const DEFAULT_INTENSITY: f32 = 0.04;
+    /// Default [`intensity`](Self::intensity): fires and emission glow clearly, the image stays sharp. Chosen by
+    /// the founder in the test scene demo against 0.02, 0.04 and 0.16, which starts to veil the whole image.
+    pub const DEFAULT_INTENSITY: f32 = 0.08;
     /// Default [`levels`](Self::levels): the coarsest copy is 64 times smaller than the screen.
     pub const DEFAULT_LEVELS: u32 = 6;
 }
