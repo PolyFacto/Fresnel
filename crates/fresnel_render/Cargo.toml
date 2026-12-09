@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_render"
-description = "Rendering layer of the Fresnel engine, on top of wgpu: GPU selection, the window's surface and its frames, the orthographic camera, batched sprites."
+description = "Rendering layer of the Fresnel engine, on top of wgpu: GPU selection, the window's surface and its frames, the orthographic camera, batched sprites, deferred PBR lighting."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

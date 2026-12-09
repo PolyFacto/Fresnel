@@ -10,6 +10,7 @@ use fresnel_assets::{ContentWatcher, watch_content};
 
 use crate::animated_sprite::animate_sprites;
 use crate::camera::Camera;
+use crate::light_list::{LightList, prepare_lights};
 use crate::scene::register_scene_components;
 use crate::sprite_list::{SpriteList, prepare_sprites};
 use crate::sprite_sheet::{SpriteSheets, build_sprite_sheets};
@@ -37,13 +38,16 @@ const PREPARE_STAGE: &str = "render.prepare";
 /// - `render.animate` advances the time of the [`AnimatedSprite`](crate::AnimatedSprite)s.
 /// - `render.sprites` gathers the [`Sprite`](crate::Sprite)s and animated sprites of the world, in parallel, at
 ///   their interpolated position, and sorts them for the renderer.
+/// - `render.lights` gathers the lights of the world: the [`PointLight`](crate::PointLight)s at their
+///   interpolated position, the [`DirectionalLight`](crate::DirectionalLight) and the
+///   [`AmbientLight`](crate::AmbientLight).
 ///
 /// Without a [`Camera`], it adds the default one; without the [`ProjectSettings`] resource, the default
 /// settings; without an [`Assets<Texture>`], [`Assets<PackedSprite>`], [`Assets<Scene>`] or [`SceneSpawner`]
 /// resource, an empty one; and without a [`VirtualFileSystem`] resource, the game's content, an empty one too.
-/// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, [`Sprite`](crate::Sprite)
-/// and [`AnimatedSprite`](crate::AnimatedSprite)), adding the registry if the game gave none: a game registers
-/// its own components in it.
+/// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, [`Sprite`](crate::Sprite),
+/// [`AnimatedSprite`](crate::AnimatedSprite) and the lights), adding the registry if the game gave none: a game
+/// registers its own components in it.
 ///
 /// The windowed runner of `fresnel_platform` calls it before the first frame, once the game has added its own
 /// systems: games need not call it.
@@ -53,6 +57,7 @@ pub fn add_render_systems(app: &mut App) {
     }
     let world = app.world_mut();
     world.insert_resource(SpriteList::default());
+    world.insert_resource(LightList::default());
     if world.resource::<Camera>().is_none() {
         world.insert_resource(Camera::default());
     }
@@ -99,4 +104,5 @@ pub fn add_render_systems(app: &mut App) {
     schedule.add_system(world, stage, "render.textures", update_assets::<Texture>);
     schedule.add_system(world, stage, "render.animate", animate_sprites);
     schedule.add_system(world, stage, "render.sprites", prepare_sprites);
+    schedule.add_system(world, stage, "render.lights", prepare_lights);
 }

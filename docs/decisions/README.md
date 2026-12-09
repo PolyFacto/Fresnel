@@ -46,7 +46,8 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0039](0039-animated-sprites.md) | Animated sprites: a component naming the animation, sheets derived from packed sprites, drawn through the sprite renderer, albedo only until the G-buffer | Accepted; albedo only superseded by [0042](0042-gbuffer-pass.md) |
 | [0040](0040-scene-files.md) | Scene files: `.scene.ron`, entities by stable number, components by registered name, updated in place on reload | Accepted |
 | [0041](0041-gpu-texture-compression.md) | GPU texture compression: BC7 colors, BC4 depth, octahedral RG8 normals, in `.ftex` files, no mipmaps | Accepted |
-| [0042](0042-gbuffer-pass.md) | G-buffer pass: four 32-bit color targets and a 32-bit float depth, per-pixel depth from the depth layer, opaque sprites batched by material | Accepted |
+| [0042](0042-gbuffer-pass.md) | G-buffer pass: four 32-bit color targets and a 32-bit float depth, per-pixel depth from the depth layer, opaque sprites batched by material | Accepted; unlit output superseded by [0043](0043-deferred-lighting-and-light-units.md) |
+| [0043](0043-deferred-lighting-and-light-units.md) | Deferred lighting: physical light units, lights as components, a pre-exposed 32-bit light buffer | Accepted |
 
 ## Template
 

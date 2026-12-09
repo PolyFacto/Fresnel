@@ -60,14 +60,23 @@ pub struct AnimatedSprite {
     /// The direction the entity faces, in radians, like a compass heading seen from above: 0 faces +Y, π/2
     /// faces +X, as the camera's yaw. The sprite is drawn from the rendered direction nearest it.
     pub heading: f32,
-    /// Multiplies the image's colors; [`Color::WHITE`] leaves them as they are.
+    /// Multiplies the image's colors, each component from 0 to 1 (beyond, clamped); [`Color::WHITE`] leaves them
+    /// as they are.
     pub tint: Color,
+    /// How bright its emission shows: the luminance of the emission layer's white, in candelas per square meter
+    /// (ADR 0043). Blender's renders give the emission's color, up to 1; this gives its brightness.
+    pub emission_nits: f32,
 }
 
 impl Component for AnimatedSprite {}
 
 impl AnimatedSprite {
-    /// `sprite` playing `animation` from its start, facing +Y, untinted.
+    /// The default [`emission_nits`](Self::emission_nits): the glow of embers and flames, far brighter than what
+    /// they light at night.
+    pub const DEFAULT_EMISSION_NITS: f32 = 100.0;
+
+    /// `sprite` playing `animation` from its start, facing +Y, untinted, its emission at
+    /// [`DEFAULT_EMISSION_NITS`](Self::DEFAULT_EMISSION_NITS).
     #[must_use]
     pub fn new(sprite: Handle<PackedSprite>, animation: &'static str) -> Self {
         Self {
@@ -76,6 +85,7 @@ impl AnimatedSprite {
             time_secs: 0.0,
             heading: 0.0,
             tint: Color::WHITE,
+            emission_nits: Self::DEFAULT_EMISSION_NITS,
         }
     }
 
@@ -330,7 +340,7 @@ mod tests {
         let first = settle(&mut app, &jobs)[0];
         // Facing -Y: direction 1 of 2.
         assert_eq!(corner_px(&first), Vec2::new(0.0, 16.0));
-        assert_eq!(first.tint, Color::new(1.0, 0.5, 0.25));
+        assert_eq!(first.tint, Color::new(1.0, 0.5, 0.25).into());
         let later = frame(&mut app, Duration::from_millis(150), &jobs).instances()[0];
         assert_eq!(corner_px(&later), Vec2::new(8.0, 16.0), "frame 1");
         let looped = frame(&mut app, Duration::from_millis(100), &jobs).instances()[0];

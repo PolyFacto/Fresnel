@@ -4,7 +4,8 @@
 > [ADR 0005 (deferred + PBR)](../decisions/0005-deferred-pbr.md), [ADR 0024 (GPU device and surface)](../decisions/0024-gpu-device-surface-and-frame-pacing.md),
 > [ADR 0025 (WGSL shaders)](../decisions/0025-wgsl-shaders.md), [ADR 0026 (sprite renderer)](../decisions/0026-sprite-renderer.md),
 > [ADR 0029 (GPU pass timings)](../decisions/0029-gpu-pass-timings.md), [ADR 0031 (profiling overlay)](../decisions/0031-profiling-overlay.md),
-> [ADR 0039 (animated sprites)](../decisions/0039-animated-sprites.md), [ADR 0042 (G-buffer pass)](../decisions/0042-gbuffer-pass.md).
+> [ADR 0039 (animated sprites)](../decisions/0039-animated-sprites.md), [ADR 0042 (G-buffer pass)](../decisions/0042-gbuffer-pass.md),
+> [ADR 0043 (deferred lighting)](../decisions/0043-deferred-lighting-and-light-units.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -90,7 +91,7 @@ size: 20 bytes per pixel, 41 MB at 1080p.
 | Albedo | `Rgba8UnormSrgb` | Base color; alpha unused | As packed sprites hold it (BC7 sRGB) |
 | Normal | `Rgb10a2Unorm` | World-space normal (Z up), octahedral mapping in red and green ([asset-pipeline.md](../asset-pipeline.md#gpu-compression)); blue and alpha unused | Mean 0.08°, max 0.24° |
 | ORM | `Rgba8Unorm` | Ambient occlusion (1 = open), roughness, metallic; alpha unused | As packed (BC7) |
-| Emission | `Rg11b10Ufloat` | Emitted light, linear, above 1 if need be (HDR) | 2 to 3 % of the value |
+| Emission | `Rg11b10Ufloat` | Emitted light, linear, in candelas per square meter: the layer × the sprite's `emission_nits` | 2 to 3 % of the value |
 | Depth | `Depth32Float` | Depth along the view, 0 nearest, 1 where nothing was drawn | 0.12 mm or better |
 
 Drawing into `Rg11b10Ufloat` needs the GPU feature `RG11B10UFLOAT_RENDERABLE`, which every hardware target has:
@@ -107,34 +108,103 @@ the device requires it, like block-compressed textures ([GPU choice](#gpu-choice
   metallic 0, no emission. They look as before, edges aside.
 - **Packed sprites** bring every layer of their page: normals, depth, ORM and emission, sampled at the same place.
 
+## Lighting
+
+Implemented ([issue #77](https://github.com/PolyFacto/Fresnel/issues/77),
+[ADR 0043](../decisions/0043-deferred-lighting-and-light-units.md)). The world's lights light the G-buffer,
+physically based: each sprite's base color, normals, roughness and metallic decide how it scatters and reflects
+them, its ambient occlusion how much of the surroundings it sees. Lights are in **physical units**, and the
+**exposure** sets how bright the world shows.
+
+```rust
+// A night in the hall: a pale moon, a dark blue sky, a torch.
+world.spawn((
+    DirectionalLight { color: Color::new(0.6, 0.7, 1.0), illuminance_lux: 1.0, ..DirectionalLight::default() },
+    AmbientLight { sky: Color::new(0.3, 0.4, 0.7), ground: Color::new(0.2, 0.2, 0.2), illuminance_lux: 1.5 },
+));
+world.spawn((Position::new(Vec3::new(2.0, 1.0, 1.5)), PointLight::new(Color::new(1.0, 0.6, 0.3), 800.0, 8.0)));
+world.insert_resource(Exposure { ev100: 1.5 });
+```
+
+| Component | Fields | Meaning |
+|---|---|---|
+| `PointLight` | `color`, `intensity_lm`, `range_m` | A light at its entity's `Position`, moving smoothly between ticks; luminous power in lumens (a candle 12, a 60 W bulb 800, a 100 W one 1,500); lights nothing beyond its range, fading out smoothly before |
+| `DirectionalLight` | `color`, `illuminance_lux`, `heading`, `elevation` | The sun or the moon: illuminance of a surface facing it, in lux (noon sun 100,000, sunset 400, full moon 0.3); where it stands, in radians, heading like the camera's yaw (0 towards +Y, π/2 towards +X), elevation above the horizon. `direction()` gives the unit vector towards it |
+| `AmbientLight` | `sky`, `ground`, `illuminance_lux` | Light from all around: a surface facing up receives `illuminance_lux` of the sky's color, one facing down of the ground's, one facing sideways half of each; darkened by the sprites' ambient occlusion |
+
+| Resource | Meaning | Default |
+|---|---|---|
+| `Exposure` | `ev100`, the exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night | 0: 1.2 cd/m² shows as white |
+
+- **One directional light and one ambient light** are used: those of the entity of the smallest index, with a
+  warning (every 5 s) if there are several. Without a directional light, there is none (a night inside). Without
+  an ambient light, `AmbientLight::default()`: white all around, as bright as shows matte base colors as they are
+  at the default exposure. A world without lights therefore looks as the sprites were drawn.
+- **Point lights**: at most 64 light the frame; beyond, the first found are kept, with a warning (every 5 s). Every
+  pixel pays for each, until tiled light culling ([issue #78](https://github.com/PolyFacto/Fresnel/issues/78)).
+- **Emission**: an animated sprite's emission layer gives the color; `AnimatedSprite::emission_nits` its
+  brightness, the luminance of the layer's white (100 cd/m² by default, a glow for torch-lit scenes; thousands to
+  show in daylight). Emission lights nothing around it: give a fire a `PointLight`.
+- **Scene files** write the lights ([scenes.md](scenes.md#the-engines-components)).
+
+The presentation system `render.lights` (stage `render.prepare`, after `render.sprites`) gathers them each frame:
+point lights at their interpolated position, the directional and ambient lights in use.
+
+### Lighting pass
+
+One triangle covering the screen (`lighting_pass.rs`, `shaders/lighting.wgsl`), for each pixel where a sprite was
+drawn:
+
+1. The **position** in the world is rebuilt from the depth, through the inverse view-projection; the **normal**
+   unfolded from the octahedral mapping.
+2. **Material**: metallic and roughness. Non-metals scatter their base color (Lambert) and reflect 4 % facing the
+   viewer; metals reflect their base color and scatter nothing. Specular reflection: GGX, height-correlated Smith
+   visibility, Schlick's Fresnel; roughness at least 0.045.
+3. **Ambient light**: the hemisphere of sky and ground, scattered according to the normal, and reflected along the
+   reflected direction (a sharp horizon on polished surfaces, blurred on rough ones, weighted by Karis's fit of
+   the environment's reflection), so that metal never goes black; both times the ambient occlusion.
+4. The **directional light**, then **every point light**: inverse square of the distance, faded to nothing at the
+   range (`(1 − (d/r)⁴)²`), never closer than 1 cm.
+5. Plus the **emission**, times the **exposure** (`1 / (1.2 × 2^ev100)`), into the light buffer.
+
+Where nothing was drawn, the light buffer holds the `ClearColor`, as it is: not lit, not exposed.
+
+| Target | Format | Content |
+|---|---|---|
+| Light buffer | `Rg11b10Ufloat` | The lit image, linear, times the exposure: 1 is white, above is brighter (HDR). 2 to 3 % of each value; 4 bytes per pixel, made again with the G-buffer at each window size |
+
 ### Output
 
-Until lighting ([issue #77](https://github.com/PolyFacto/Fresnel/issues/77)), the frame's image is the
-G-buffer's albedo, unlit, and `ClearColor` where nothing was drawn (`render.output`, `output_pass.rs`): one
-triangle covering the screen, reading the G-buffer's texels. The debug lines are drawn over it, then the profiling
-overlay.
+Until tonemapping ([issue #79](https://github.com/PolyFacto/Fresnel/issues/79)), the frame's image is the light
+buffer clipped to what the screen shows (`render.output`, `output_pass.rs`): what lies above white is white, and
+saturated colors turn paler before they do (a bright orange fire shows yellow, then white). The debug lines are
+drawn over it, then the profiling overlay.
 
 ### Debug view
 
 With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
-picture, each layer of the G-buffer in turn, then the picture again; the view shown is logged (`debug view:
-Normal`). Where nothing was drawn, the layers show black.
+picture, the light alone, then each layer of the G-buffer in turn, then the picture again; the view shown is logged
+(`debug view: Normal`). Where nothing was drawn, the layers show black.
 
 | View | Shows |
 |---|---|
-| `Albedo` | The picture: the base color, unlit |
+| `Picture` | The lit picture |
+| `LightAlone` | The light: the picture with white base colors and no emission |
+| `Albedo` | The base color, unlit |
 | `Normal` | World-space normals: X, Y and Z as red, green and blue, 0.5 for 0 (a floor is lavender) |
 | `Depth` | Depth along the view: white 10 m before the camera's target, black 10 m behind it, a darker contour line every meter |
 | `Roughness` | Black polished, white matte |
 | `Metallic` | White metal |
 | `AmbientOcclusion` | Black fully occluded, white open |
-| `Emission` | Emitted light |
+| `Emission` | Emitted light, under the exposure |
 
 ## Pipeline stages
 
 1. **G-buffer pass**: opaque sprites (alpha test) and static meshes.
 2. **Shadows**: reconstruct world positions from depth, then compute shadows against that geometry. Exact technique to be prototyped.
 3. **Direct lighting** in deferred, PBR (GGX / Cook-Torrance), with **tiled light culling** to support hundreds of lights.
+   Implemented without culling ([Lighting](#lighting)); culling comes with
+   [issue #78](https://github.com/PolyFacto/Fresnel/issues/78).
 4. **Global illumination** with **radiance cascades** (dedicated milestone, after direct lighting).
 5. **Reflections**:
    - **environment probes** per area, for metallic surfaces;
@@ -153,12 +223,15 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 
 | Resource | Meaning | Default |
 |---|---|---|
-| `ClearColor` | The `Color` each frame starts from | Black (also without the resource) |
+| `ClearColor` | The `Color` shown where nothing was drawn, as it is: not lit, not exposed | Black (also without the resource) |
+| `Exposure` | How bright the world shows ([Lighting](#lighting)) | EV100 0 |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
 | `Assets<Texture>` | The images sprites are cut from, loaded from PNG or `.ftex` files or made in code ([Sprites](#sprites)) | Empty, added by the renderer's systems |
 | `Assets<PackedSprite>` | The packed sprites animated sprites play ([Animated sprites](#animated-sprites)) | Empty, added by the renderer's systems |
 | `ProjectSettings` | The game's project settings: the renderer reads the sprites' pixels per meter | The default settings (64 pixels per meter) |
 | `DebugLines` | Segments drawn over the frame ([Debug lines](#debug-lines)) | None |
+
+Lights are components: `PointLight`, `DirectionalLight`, `AmbientLight` ([Lighting](#lighting)).
 
 `Color` is an opaque linear color (`red`, `green`, `blue`, not sRGB-encoded): the surface encodes it for the
 display.
@@ -201,13 +274,14 @@ ask for timestamp queries when the GPU offers them, to time the render passes ([
 ### Frame
 
 `Renderer::render(&world)`: checks the device, acquires the surface's image, writes the camera (its
-view-projection matrix, the screen's right and up directions in the world, and the view's direction with the
-depth buffer's units per meter) to a uniform buffer (group 0, binding 0 of every pass that draws the world),
-copies the textures that became ready, binds the pages of packed sprites whose layers are all there, copies the
-frame's sprites and the debug lines to the GPU, records the G-buffer's pass (`render.gbuffer`: clears it, draws
-the sprites), the output's (`render.output`: the image from the G-buffer, then the lines over it), then, in
+view-projection matrix and its inverse, the screen's right and up directions in the world, and the view's direction
+with the depth buffer's units per meter) to a uniform buffer (group 0, binding 0 of every pass that draws the world
+or reads it back), copies the textures that became ready, binds the pages of packed sprites whose layers are all
+there, copies the frame's sprites, lights and debug lines to the GPU, records the G-buffer's pass
+(`render.gbuffer`: clears it, draws the sprites), the lighting's (`render.lighting`: the light buffer from the
+G-buffer), the output's (`render.output`: the image from the light buffer, then the lines over it), then, in
 profiled builds while it shows, the profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
-submits, presents. The G-buffer is made again when the window's size changes. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
+submits, presents. The G-buffer and the light buffer are made again when the window's size changes. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
 that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
 
 ### Profiling
@@ -221,15 +295,17 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.sprites.fill` | Zone, in `render.sprites` | Copying them, in draw order, into the list the GPU reads |
 | `render.skipped_frames` | Counter | Frames skipped for want of an image |
 | `render.sprites` | Counter | Sprites drawn in the frame |
-| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the output, one for the debug lines, one for the profiling overlay |
+| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the lighting, one for the output, one for the debug lines, one for the profiling overlay |
+| `render.lights` | Counter | Point lights lighting the frame |
 | `render.debug_lines` | Counter | Debug line segments drawn in the frame |
 | `render.gbuffer` | GPU zone | Time the GPU spent filling the G-buffer with the sprites, measured a few frames late |
-| `render.output` | GPU zone | Time the GPU spent making the image from the G-buffer and drawing the debug lines |
+| `render.lighting` | GPU zone | Time the GPU spent lighting the G-buffer into the light buffer |
+| `render.output` | GPU zone | Time the GPU spent making the image from the light buffer and drawing the debug lines |
 | `render.overlay` | Zone, GPU zone | The profiling overlay, while it shows: recording a frame's profile and laying the overlay out (CPU), drawing it (GPU) |
 | `render.gpu_frame_ns` | Counter | GPU time of the latest measured frame, from the start of its first pass to the end of its last |
 
 The presentation systems (`assets.scenes`, `assets.spawn_scenes`, `render.packed_sprites`, `render.sprite_sheets`,
-`render.textures`, `render.animate`, `render.sprites`) and their stage `render.prepare` are zones of the
+`render.textures`, `render.animate`, `render.sprites`, `render.lights`) and their stage `render.prepare` are zones of the
 presentation schedule too ([ecs.md](ecs.md#profiling)).
 
 GPU zones are timed with timestamp queries around each pass, read back a few frames later without waiting, on
@@ -259,7 +335,7 @@ app.world_mut().spawn((
 | `region` | The `TextureRegion` drawn: `min` and `max` corners, fractions of the texture from its top-left corner | `TextureRegion::WHOLE` |
 | `size` | Width (across the screen) and height (up the screen), meters, whatever the camera's angle | (given) |
 | `anchor` | The point of the image at the entity's position, fractions of the size from its bottom-left corner | `Sprite::BOTTOM_CENTER` (0.5, 0): a character's feet |
-| `tint` | Multiplies the image's colors | `Color::WHITE` |
+| `tint` | Multiplies the image's colors, each component from 0 to 1 (clamped beyond) | `Color::WHITE` |
 
 **Textures** are assets ([assets.md](assets.md#loading), [ADR 0034](../decisions/0034-asset-loading.md)): colors
 sRGB-encoded as image files store them, alpha not premultiplied, 1 to 8192 pixels a side (`Error::TextureSize`
@@ -297,7 +373,8 @@ them:
    page; then by entity, so that which of two sprites at the same depth shows never changes between frames (a
    top-down view puts everything on the ground at one depth). The depth buffer decides what shows in front:
    sprites need no order along the view.
-3. **Fill** (`parallel_for_mut`) the list the GPU reads, in that order: one 64-byte instance per sprite.
+3. **Fill** (`parallel_for_mut`) the list the GPU reads, in that order: one 64-byte instance per sprite, a cache
+   line (its tint in 16 bits per component, its emission's brightness).
 4. **Batch**: consecutive sprites sharing a material make one draw call of instanced quads.
 
 Draw calls are therefore one per texture of plain sprites and one per page of packed sprites, however many sprites
@@ -340,7 +417,7 @@ sprite.face(stride);    // a direction of the ground
 | `animation` | The name of the animation played (Blender's action) | (given) |
 | `time_secs` | Seconds since the animation started: the renderer advances it each frame, looping | 0 |
 | `heading` | The direction the entity faces, radians, like the camera's yaw: 0 faces +Y, π/2 faces +X | 0 |
-| `tint` | Multiplies the image's colors | `Color::WHITE` |
+| `tint` | Multiplies the image's colors, each component from 0 to 1 (clamped beyond) | `Color::WHITE` |
 
 Scene files write `Sprite` and `AnimatedSprite` with assets by path and the heading in degrees
 ([scenes.md](scenes.md#the-engines-components)).
@@ -414,9 +491,12 @@ they use, joined at compile time (`with_view!`).
 | Shader | Draws |
 |---|---|
 | `view.wgsl` | Nothing: the camera's uniform (`View`), shared |
-| `octahedral.wgsl` | Nothing: the octahedral mapping of normals, shared by the sprites and the output |
+| `octahedral.wgsl` | Nothing: the octahedral mapping of normals, shared by the sprites and the passes reading the G-buffer |
+| `screen_triangle.wgsl` | The triangle covering the screen: the vertex shader of the lighting and the output (`screen_pass.rs`) |
+| `gbuffer.wgsl` | Nothing: the G-buffer's textures (group 1) and how a pixel's surface is read from them, shared by the lighting and the output |
 | `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, into the G-buffer (`fragment_plain`, `fragment_packed`); the profiling overlay's quads, alpha blended (`fragment_blended`) |
-| `output.wgsl` | The frame's image from the G-buffer: its albedo, or a layer for the debug view |
+| `lighting.wgsl` | The light buffer: each pixel of the G-buffer lit ([Lighting pass](#lighting-pass)) |
+| `output.wgsl` | The frame's image: the light buffer clipped, or a layer of the G-buffer for the debug view |
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
 
 ### Verification
@@ -436,7 +516,12 @@ from files on disk: a packed sprite drawn on its anchor with its page and depth 
 loaded, the frame and direction following time and heading, a missing animation playing the first, a failed
 description drawing nothing, a re-exported description showing its new frames), the G-buffer (its targets
 within what every GPU draws into at once, 20 bytes per pixel), a page ready once its five layers are and failed
-with any, the debug views' cycle, the depth buffer's units per meter along the view under every angle, textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
+with any, the debug views' cycle, lighting (lumens spread over the sphere into candelas, the directional light's
+direction from its heading and elevation, the default ambient light showing base colors as they are at the default
+exposure, each exposure step halving the brightness, point lights interpolated between ticks, left out without a
+position or beyond 64, one directional and one ambient light used whatever their number, lights in lux on the GPU,
+the light buffer's 4 bytes per pixel, the lighting shader's and its buffers' layouts), the lights and the emission's
+brightness in scene files, the depth buffer's units per meter along the view under every angle, textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
 transparency, images too large, invalid and truncated files), the growing buffer's limits, and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
 isometric, axis directions in top-down and side views), the round trips screen →
@@ -477,16 +562,22 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   directions; going round the ring, the copies must turn one step at a time; rendering and packing the model
   again while the demo runs must change every copy on screen.
 - `cargo run -p fresnel_platform --example test_scene --features dev [-- <content directory>]`: the props of the
-  test scene ([asset-pipeline.md](../asset-pipeline.md#the-test-scene)) set out as a small hall, unlit: a 12 m
+  test scene ([asset-pipeline.md](../asset-pipeline.md#the-test-scene)) set out as a small hall, lit: a 12 m
   floor of 36 ground tiles, four pillars, two braziers, the metal ball, barrels turned to several directions, and
-  the test model walking back and forth through a pillar. Build, render and pack them first (commands at the top
-  of `examples/test_scene/main.rs`): they are read from `target/test_scene/content`. The floor must show no seam
-  between its tiles, every prop must stand on it whole, and the model must be cut by the pillar it crosses pixel
-  by pixel; rendering and packing a prop again while the demo runs must change it on screen. F4 must show each
-  layer of the G-buffer in turn ([Debug view](#debug-view)): smooth normals (the pillars' flutes, the ball), the
-  depth growing darker away from the camera with straight contour lines across the floor, the ball polished and
-  metallic, the hoops of the barrels metallic, ambient occlusion in the flutes and under the props, the braziers'
-  flames alone glowing.
+  the test model walking back and forth through a pillar; a sun turning around the hall once every 40 s, the sky's
+  and ground's ambient light, a fire's light over each brazier, and a 100 W bulb 1.2 m above the ground under the
+  cursor. L changes the time of day (dusk, night, day; logged with the exposure), the up and down arrows the
+  exposure by half a step. Build, render and pack the props first (commands at the top of
+  `examples/test_scene/main.rs`): they are read from `target/test_scene/content`. Polished metal must shine (the
+  ball reflecting the sky above, the ground below, and a highlight for each light), rough stone not; the fires must
+  glow; the cursor's light must light what it passes over and fade out at its range; nothing must go black where
+  only the ambient light falls; by day, the fires' light must vanish. The floor must show no seam between its
+  tiles, every prop must stand on it whole, and the model must be cut by the pillar it crosses pixel by pixel;
+  rendering and packing a prop again while the demo runs must change it on screen. F4 must show the light alone,
+  then each layer of the G-buffer in turn ([Debug view](#debug-view)): smooth normals (the pillars' flutes, the
+  ball), the depth growing darker away from the camera with straight contour lines across the floor, the ball
+  polished and metallic, the hoops of the barrels metallic, ambient occlusion in the flutes and under the props,
+  the braziers' flames alone glowing.
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
   one-meter cube under each preset angle in turn (8 s each), with a yellow cross on the point under the cursor,
   which is also logged. The cross must stay exactly under the cursor at every angle and window size.
@@ -504,6 +595,9 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   which would need the view snapped to whole pixels and the final image shifted by the remaining fraction
   ([ADR 0030](../decisions/0030-smooth-camera-motion.md)).
 - Debug lines are not hidden by what stands in front of them, and have no thickness.
+- Lighting: no shadows yet (M5): every light passes through walls and roofs. Every point light is evaluated at
+  every pixel, 64 at most, until tiled culling (#78). The light buffer is clipped to white until tonemapping (#79).
+  Emission lights nothing around it. No spot or area lights: to add when a game needs them.
 - Animated sprites: animations always loop, without events or blending; names are `&'static str`, known when the
   game is built; a camera turning around the scene would need the yaw the sprites were rendered at. Re-exporting a
   sprite may show a frame or two of its new description over its previous atlas, while the atlas decodes

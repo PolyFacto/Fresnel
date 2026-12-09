@@ -2,7 +2,8 @@
 
 > Living document. Implemented in `fresnel_assets` ([issue #61](https://github.com/PolyFacto/Fresnel/issues/61)),
 > following [ADR 0010](../decisions/0010-scene-format.md) and [ADR 0040](../decisions/0040-scene-files.md). The
-> engine's scene components are `Position` (`fresnel_app`), `Sprite` and `AnimatedSprite` (`fresnel_render`).
+> engine's scene components are `Position` (`fresnel_app`), `Sprite`, `AnimatedSprite` and the lights
+> (`fresnel_render`).
 
 ## Goals
 
@@ -77,9 +78,28 @@ Scene files end with **`.scene.ron`**: the type reads in the name, and every too
 |---|---|---|
 | `Position` | The point, in meters: `(x, y, z)` | |
 | `Sprite` | `texture` (path), `region` (`(min: (x, y), max: (x, y))`, fractions of the texture), `size` (meters), `anchor` (fractions of the image), `tint` (`(red: 1.0, green: 1.0, blue: 1.0)`, linear) | Whole texture, bottom center, white |
-| `AnimatedSprite` | `sprite` (path of the packed sprite's description), `animation`, `heading_deg` (compass, 0 faces +Y, 90 faces +X), `tint` | Heading 0, white |
+| `AnimatedSprite` | `sprite` (path of the packed sprite's description), `animation`, `heading_deg` (compass, 0 faces +Y, 90 faces +X), `tint`, `emission_nits` (the emission's brightness, cd/m²) | Heading 0, white, 100 |
+| `PointLight` | `color`, `intensity_lm` (lumens), `range_m` | White |
+| `DirectionalLight` | `color`, `illuminance_lux`, `heading_deg` (where it stands, compass), `elevation_deg` (above the horizon) | White |
+| `AmbientLight` | `sky`, `ground` (colors), `illuminance_lux` (of a surface facing up) | |
 
-An animated sprite starts its animation when spawned: its time is not written.
+An animated sprite starts its animation when spawned: its time is not written. Lights are described in
+[rendering.md](rendering.md#lighting): a scene carries its sun and its ambient light on any entity.
+
+```ron
+        7: (
+            AmbientLight: (
+                sky: (red: 0.3, green: 0.4, blue: 0.7),
+                ground: (red: 0.2, green: 0.2, blue: 0.2),
+                illuminance_lux: 1.5,
+            ),
+            DirectionalLight: (illuminance_lux: 1.0, heading_deg: 135.0, elevation_deg: 50.0),
+        ),
+        8: (
+            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 800.0, range_m: 8.0),
+            Position: (2.0, 1.0, 1.5),
+        ),
+```
 
 ## Components
 

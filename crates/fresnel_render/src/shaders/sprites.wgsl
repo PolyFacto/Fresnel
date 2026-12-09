@@ -30,8 +30,8 @@ const PLAIN_ORM: vec3<f32> = vec3<f32>(1.0, 1.0, 0.0);
 struct Instance {
     // Where the anchor stands in the world, meters.
     @location(0) position: vec3<f32>,
-    // Linear.
-    @location(1) tint: vec3<f32>,
+    // Linear, from 0 to 1; alpha unused.
+    @location(1) tint: vec4<f32>,
     // In the world, meters.
     @location(2) size: vec2<f32>,
     // Fractions of the size, from the bottom-left corner.
@@ -41,6 +41,8 @@ struct Instance {
     @location(5) region_max: vec2<f32>,
     // Meters along the view from the anchor's depth that the depth layer's 0 and 1 stand for.
     @location(6) depth_range: vec2<f32>,
+    // Luminance of the emission layer's white, candelas per square meter.
+    @location(7) emission_nits: f32,
 }
 
 struct Fragment {
@@ -48,6 +50,7 @@ struct Fragment {
     @location(0) uv: vec2<f32>,
     @location(1) tint: vec3<f32>,
     @location(2) @interpolate(flat) depth_range: vec2<f32>,
+    @location(3) @interpolate(flat) emission_nits: f32,
 }
 
 // What a sprite writes to the G-buffer's color targets, in the order of `GBuffer::color_targets`.
@@ -58,7 +61,7 @@ struct GBufferColors {
     @location(1) normal: vec4<f32>,
     // Ambient occlusion, roughness, metallic; alpha unused.
     @location(2) orm: vec4<f32>,
-    // Emitted light, linear; alpha unused.
+    // Emitted light, linear, candelas per square meter; alpha unused.
     @location(3) emission: vec4<f32>,
 }
 
@@ -81,8 +84,9 @@ fn vertex_main(@builtin(vertex_index) corner_index: u32, sprite: Instance) -> Fr
     fragment.clip_position = view.view_projection * vec4<f32>(world, 1.0);
     // Texture rows go down from the top.
     fragment.uv = mix(sprite.region_min, sprite.region_max, vec2<f32>(corner.x, 1.0 - corner.y));
-    fragment.tint = sprite.tint;
+    fragment.tint = sprite.tint.rgb;
     fragment.depth_range = sprite.depth_range;
+    fragment.emission_nits = sprite.emission_nits;
     return fragment;
 }
 
@@ -117,7 +121,12 @@ fn fragment_packed(fragment: Fragment) -> GBufferPixel {
     if albedo.a < COVERAGE_THRESHOLD {
         discard;
     }
-    let colors = gbuffer_colors(albedo.rgb * fragment.tint, octahedral_decode(normal), orm, emission);
+    let colors = gbuffer_colors(
+        albedo.rgb * fragment.tint,
+        octahedral_decode(normal),
+        orm,
+        emission * fragment.emission_nits,
+    );
     // The quad stands at its anchor's depth; the depth layer tells how far behind or before it each pixel lies.
     let offset_m = mix(fragment.depth_range.x, fragment.depth_range.y, depth);
     return GBufferPixel(

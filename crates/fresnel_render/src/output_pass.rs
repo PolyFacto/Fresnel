@@ -1,42 +1,46 @@
-//! Makes the frame's image from the G-buffer: its base color, unlit, until lighting
-//! ([issue #77](https://github.com/PolyFacto/Fresnel/issues/77)); or one of its layers, as the debug view shows.
+//! Makes the frame's image: the light buffer, clipped to what the screen shows until tonemapping
+//! ([issue #79](https://github.com/PolyFacto/Fresnel/issues/79)); or a layer of the G-buffer, as the debug view
+//! shows.
 
 use std::mem::size_of;
 use std::num::NonZeroU64;
 
 use bytemuck::{Pod, Zeroable};
-use fresnel_core::math::{Vec3, Vec4};
+use fresnel_core::math::Vec3;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
-    BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, Device, FragmentState,
-    MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, Queue,
-    RenderPass, RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource,
-    ShaderStages, TextureFormat, TextureSampleType, TextureViewDimension, VertexState,
+    BufferDescriptor, BufferUsages, Device, Queue, RenderPass, RenderPipeline, ShaderStages,
+    TextureFormat, TextureSampleType, TextureView, TextureViewDimension,
 };
 
 use crate::camera::CameraView;
-use crate::clear_color::ClearColor;
-use crate::gbuffer::{COLOR_TARGET_COUNT, GBuffer};
+use crate::exposure::Exposure;
+use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
+use crate::screen_pass::{ScreenPipeline, draw_screen_triangle};
 
-/// The output shader: a triangle covering the screen, reading the G-buffer.
+/// The output shader: a triangle covering the screen, reading the light buffer or the G-buffer.
 const SHADER: &str = concat!(
     include_str!("shaders/octahedral.wgsl"),
+    include_str!("shaders/screen_triangle.wgsl"),
+    include_str!("shaders/gbuffer.wgsl"),
     include_str!("shaders/output.wgsl")
 );
 
-/// Corners of the triangle covering the screen.
-const SCREEN_TRIANGLE_CORNERS: u32 = 3;
+/// Where the light buffer and the settings are bound (`shaders/output.wgsl`), in group 0.
+const LIGHT_BUFFER_BINDING: u32 = 0;
+const SETTINGS_BINDING: u32 = 1;
 
-/// Where the depth buffer and the settings are bound (`shaders/output.wgsl`), after the color targets.
-const DEPTH_BINDING: u32 = COLOR_TARGET_COUNT as u32;
-const SETTINGS_BINDING: u32 = DEPTH_BINDING + 1;
-
-/// What the frame's image shows: the picture, or a layer of the G-buffer, to check what sprites fill it with.
+/// What the frame's image shows: the picture, the light alone, or a layer of the G-buffer, to check what sprites
+/// fill it with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum OutputView {
-    /// The base color, unlit: the picture until lighting comes.
+    /// The lit picture.
     #[default]
+    Picture,
+    /// The light alone: the picture with white base colors and no emission.
+    LightAlone,
+    /// The base color, unlit.
     Albedo,
     /// The world-space normals, X, Y and Z as red, green and blue (0.5 for 0).
     Normal,
@@ -48,13 +52,15 @@ pub(crate) enum OutputView {
     Metallic,
     /// Ambient occlusion: black is fully occluded.
     AmbientOcclusion,
-    /// Emitted light.
+    /// Emitted light, under the exposure.
     Emission,
 }
 
 impl OutputView {
     /// Every view, in the order the debug key cycles through them (`SHOW_*` in `shaders/output.wgsl`).
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
+        Self::Picture,
+        Self::LightAlone,
         Self::Albedo,
         Self::Normal,
         Self::Depth,
@@ -83,34 +89,37 @@ impl OutputView {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct OutputSettings {
-    /// Where nothing was drawn, linear; `w` unused.
-    clear_color: Vec4,
     /// The depth buffer's value at the camera's target.
     target_depth: f32,
     /// How much the depth buffer's value grows per meter along the view.
     depth_per_meter: f32,
     /// An [`OutputView::code`].
     shown: u32,
-    /// Pads the settings to a whole `vec4`.
-    padding: u32,
+    /// [`Exposure::scale`]: what the emission view multiplies emission by.
+    exposure: f32,
 }
 
 /// Bytes of the settings in their buffer.
 const SETTINGS_SIZE: u64 = size_of::<OutputSettings>() as u64;
 
-/// The output pipeline, its settings, and the bind group reading the G-buffer.
+/// The output pipeline, its settings, and the bind group reading the light buffer.
 pub(crate) struct OutputPass {
     pipeline: RenderPipeline,
     layout: BindGroupLayout,
     settings: Buffer,
-    /// The G-buffer's textures and the settings: made again whenever the G-buffer is.
+    /// The light buffer and the settings: made again whenever the light buffer is.
     bind_group: BindGroup,
     shown: OutputView,
 }
 
 impl OutputPass {
-    /// The pass drawing into images of `format`, from `gbuffer`.
-    pub(crate) fn new(device: &Device, format: TextureFormat, gbuffer: &GBuffer) -> Self {
+    /// The pass drawing into images of `format`, from `light_buffer` and `gbuffer`.
+    pub(crate) fn new(
+        device: &Device,
+        format: TextureFormat,
+        light_buffer: &TextureView,
+        gbuffer: &GBuffer,
+    ) -> Self {
         let layout = create_layout(device);
         let settings = device.create_buffer(&BufferDescriptor {
             label: Some("render.output"),
@@ -118,9 +127,16 @@ impl OutputPass {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = create_bind_group(device, &layout, gbuffer, &settings);
+        let bind_group = create_bind_group(device, &layout, light_buffer, &settings);
+        let pipeline = ScreenPipeline {
+            label: "render.output",
+            shader: SHADER,
+            bind_groups: &[&layout, gbuffer.layout()],
+            format,
+        }
+        .create(device);
         Self {
-            pipeline: create_pipeline(device, format, &layout),
+            pipeline,
             layout,
             settings,
             bind_group,
@@ -128,9 +144,9 @@ impl OutputPass {
         }
     }
 
-    /// Reads `gbuffer`, made again at a new size.
-    pub(crate) fn bind(&mut self, device: &Device, gbuffer: &GBuffer) {
-        self.bind_group = create_bind_group(device, &self.layout, gbuffer, &self.settings);
+    /// Reads `light_buffer`, made again at a new size.
+    pub(crate) fn bind(&mut self, device: &Device, light_buffer: &TextureView) {
+        self.bind_group = create_bind_group(device, &self.layout, light_buffer, &self.settings);
     }
 
     /// Shows the next view of [`OutputView`]; returns it.
@@ -140,132 +156,81 @@ impl OutputPass {
         self.shown
     }
 
-    /// Sets the frame's settings: `clear_color` where nothing was drawn, the depth seen through `camera`,
-    /// looking at `target`.
+    /// Sets the frame's settings: the depth seen through `camera`, looking at `target`, and the `exposure`.
     pub(crate) fn prepare(
         &self,
         queue: &Queue,
-        clear_color: ClearColor,
         camera: &CameraView,
         target: Vec3,
+        exposure: Exposure,
     ) {
         let settings = OutputSettings {
-            clear_color: clear_color.0.to_vec4(),
             target_depth: camera.clip_depth(target),
             depth_per_meter: camera.clip_depth_per_meter(),
             shown: self.shown.code(),
-            padding: 0,
+            exposure: exposure.scale(),
         };
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
     }
 
-    /// Draws the frame's image into `pass`: one draw call.
-    pub(crate) fn draw(&self, pass: &mut RenderPass<'_>) {
+    /// Draws the frame's image into `pass`, from the light buffer or `gbuffer`: one draw call.
+    pub(crate) fn draw(&self, pass: &mut RenderPass<'_>, gbuffer: &GBuffer) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.draw(0..SCREEN_TRIANGLE_CORNERS, 0..1);
+        pass.set_bind_group(GBUFFER_GROUP, gbuffer.bind_group(), &[]);
+        draw_screen_triangle(pass);
     }
 }
 
-/// How the output shader declares the G-buffer and its settings.
+/// How the output shader declares the light buffer and its settings.
 fn create_layout(device: &Device) -> BindGroupLayout {
-    let target = |binding, sample_type| BindGroupLayoutEntry {
-        binding,
-        visibility: ShaderStages::FRAGMENT,
-        ty: BindingType::Texture {
-            sample_type,
-            view_dimension: TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
-    };
-    let mut entries: Vec<BindGroupLayoutEntry> = (0..DEPTH_BINDING)
-        .map(|binding| target(binding, TextureSampleType::Float { filterable: false }))
-        .collect();
-    entries.push(target(DEPTH_BINDING, TextureSampleType::Depth));
-    entries.push(BindGroupLayoutEntry {
-        binding: SETTINGS_BINDING,
-        visibility: ShaderStages::FRAGMENT,
-        ty: BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: NonZeroU64::new(SETTINGS_SIZE),
-        },
-        count: None,
-    });
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("render.output"),
-        entries: &entries,
+        entries: &[
+            BindGroupLayoutEntry {
+                binding: LIGHT_BUFFER_BINDING,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: false },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: SETTINGS_BINDING,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: NonZeroU64::new(SETTINGS_SIZE),
+                },
+                count: None,
+            },
+        ],
     })
 }
 
-/// The bind group giving `gbuffer` and `settings` to the output shader.
+/// The bind group giving `light_buffer` and `settings` to the output shader.
 fn create_bind_group(
     device: &Device,
     layout: &BindGroupLayout,
-    gbuffer: &GBuffer,
+    light_buffer: &TextureView,
     settings: &Buffer,
 ) -> BindGroup {
-    let mut entries: Vec<BindGroupEntry> = gbuffer
-        .colors()
-        .iter()
-        .chain([gbuffer.depth()])
-        .zip(0..)
-        .map(|(view, binding)| BindGroupEntry {
-            binding,
-            resource: BindingResource::TextureView(view),
-        })
-        .collect();
-    entries.push(BindGroupEntry {
-        binding: SETTINGS_BINDING,
-        resource: settings.as_entire_binding(),
-    });
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("render.output"),
         layout,
-        entries: &entries,
-    })
-}
-
-/// The output pipeline, drawing into images of `format`.
-fn create_pipeline(
-    device: &Device,
-    format: TextureFormat,
-    layout: &BindGroupLayout,
-) -> RenderPipeline {
-    let shader = device.create_shader_module(ShaderModuleDescriptor {
-        label: Some("render.output"),
-        source: ShaderSource::Wgsl(SHADER.into()),
-    });
-    let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-        label: Some("render.output"),
-        bind_group_layouts: &[Some(layout)],
-        immediate_size: 0,
-    });
-    device.create_render_pipeline(&RenderPipelineDescriptor {
-        label: Some("render.output"),
-        layout: Some(&pipeline_layout),
-        vertex: VertexState {
-            module: &shader,
-            entry_point: Some("vertex_main"),
-            compilation_options: PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        primitive: PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: MultisampleState::default(),
-        fragment: Some(FragmentState {
-            module: &shader,
-            entry_point: Some("fragment_main"),
-            compilation_options: PipelineCompilationOptions::default(),
-            targets: &[Some(ColorTargetState {
-                format,
-                blend: None,
-                write_mask: ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
+        entries: &[
+            BindGroupEntry {
+                binding: LIGHT_BUFFER_BINDING,
+                resource: BindingResource::TextureView(light_buffer),
+            },
+            BindGroupEntry {
+                binding: SETTINGS_BINDING,
+                resource: settings.as_entire_binding(),
+            },
+        ],
     })
 }
 
@@ -281,8 +246,8 @@ mod tests {
 
     #[test]
     fn settings_layout_matches_the_shader() {
-        // A `vec4<f32>`, two `f32` and a `u32`, padded to a whole `vec4`.
-        assert_eq!(SETTINGS_SIZE, 32);
+        // Two `f32`, a `u32` and an `f32`: a whole `vec4`.
+        assert_eq!(SETTINGS_SIZE, 16);
     }
 
     #[test]
@@ -294,6 +259,6 @@ mod tests {
             seen.push(view);
         }
         assert_eq!(seen, OutputView::ALL);
-        assert_eq!(view.next(), OutputView::Albedo, "back to the picture");
+        assert_eq!(view.next(), OutputView::Picture, "back to the picture");
     }
 }

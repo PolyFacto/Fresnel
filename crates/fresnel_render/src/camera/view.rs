@@ -54,6 +54,11 @@ impl CameraView {
         self.view_projection
     }
 
+    /// The matrix taking the GPU's clip space back to world positions.
+    pub(crate) fn inverse_view_projection(&self) -> Mat4 {
+        self.inverse
+    }
+
     /// Where `point` of the world shows in the viewport, in physical pixels. Points outside the view give
     /// positions outside the viewport.
     #[must_use]

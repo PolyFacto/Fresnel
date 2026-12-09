@@ -297,3 +297,41 @@ What it means for the games:
   expected at 1080p, to confirm on the hardware. Lighting (#77) adds its own pass on top.
 - **The CPU's frame did not grow**: the preparation sorts by material instead of depth in the same time, and the
   windowed figures (FPS, preparation) moved within the 10 % that separates two runs of the stress demo.
+
+## Lighting
+
+### Deferred lighting ([#77](https://github.com/PolyFacto/Fresnel/issues/77), December 2026)
+
+Same machine as M2 (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, driver 616.92, Windows 11,
+rustc 1.100.1, release profile with `profiling`). The lighting pass reads the G-buffer and evaluates every point
+light at every pixel ([ADR 0043](decisions/0043-deferred-lighting-and-light-units.md)). Measured with a throwaway
+scene: the test scene's 36 ground tiles filling the view, the default sun and ambient light, `N` white point lights
+spread over the floor 1 m above it, VSync off; GPU zones averaged over 3 s.
+
+| Point lights | Range | `render.lighting`, 1280×720 | `render.lighting`, 3440×1440 |
+|---|---|---|---|
+| 0 | | 0.011 ms | 0.046 ms |
+| 16 | 6 m: each reaches most pixels | 0.043 ms | 0.156 ms |
+| 64 | 6 m | 0.136 ms | 0.506 ms |
+| 256 | 6 m | 0.507 ms | 1.818 ms |
+| 256 | 1 m: each reaches few pixels | 0.322 ms | 1.228 ms |
+
+`render.gbuffer` and `render.output` did not change: 0.020 and 0.007 ms at 1280×720, 0.072 and 0.027 ms at
+3440×1440. The test scene demo (3 point lights) spends about 0.02 ms lighting at 1280×720.
+
+What it means for the games:
+
+- **A point light costs about 1.4 µs per megapixel it reaches** on this GPU, and two thirds of that for the pixels
+  it does not reach: every pixel still reads every light. That is what tiled culling (#78) removes.
+- **The limit of 64 lights bounds the worst case**: 0.5 ms at 3440×1440 here. The GPUs of
+  [ADR 0011](decisions/0011-hardware-targets.md) have about a twentieth of this one's compute power: around 4 ms
+  for 64 lights reaching a whole 1080p screen, too much for the Low tier. Until culling, a scene for them keeps to
+  a few dozen lights; the estimate is to confirm on the hardware.
+- **The light buffer adds 4 bytes per pixel** written once and read once: the pass without lights costs about as
+  much as the output.
+
+Sprite preparation, `cargo bench -p fresnel_render --bench sprite_prepare -- --baseline main`, `main` measured just
+before: a sprite carries its emission's brightness in the same 64 bytes, its tint packed into 16 bits per
+component. On every worker, what a frame waits for, the change is within the noise (−6 % to +3 %); on one worker,
+the work itself, 10 to 17 % more (the tint's conversion, about 6 ns a sprite). At 68 bytes, before packing the
+tint, instances straddled cache lines: 4 to 15 % slower on every worker.

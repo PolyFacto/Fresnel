@@ -80,13 +80,14 @@ impl Hud {
         self.instances.push(SpriteInstance {
             // Quads grow up the screen from their anchor: the bottom-left corner, y going down.
             position: Vec3::new(top_left.x, top_left.y + size.y, 0.0),
-            tint: color,
+            tint: color.into(),
             size,
             anchor: Vec2::ZERO,
             region_min: region.min,
             region_max: region.max,
             // Flat on the screen.
             depth_range_m: Vec2::ZERO,
+            emission_nits: 0.0,
         });
     }
 }

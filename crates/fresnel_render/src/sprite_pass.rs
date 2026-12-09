@@ -206,12 +206,13 @@ pub(crate) fn create_sprite_pipeline(
                 step_mode: VertexStepMode::Instance,
                 attributes: &vertex_attr_array![
                     0 => Float32x3,
-                    1 => Float32x3,
+                    1 => Unorm16x4,
                     2 => Float32x2,
                     3 => Float32x2,
                     4 => Float32x2,
                     5 => Float32x2,
                     6 => Float32x2,
+                    7 => Float32,
                 ],
             })],
         },
@@ -244,7 +245,7 @@ mod tests {
 
     #[test]
     fn instance_layout_matches_the_shader() {
-        // Two `vec3<f32>` and five `vec2<f32>`, tightly packed.
+        // A `vec3<f32>`, four 16-bit values, five `vec2<f32>` and an `f32`, tightly packed: a cache line.
         assert_eq!(INSTANCE_SIZE, 64);
     }
 }
