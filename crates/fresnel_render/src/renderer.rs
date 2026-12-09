@@ -311,7 +311,8 @@ impl Renderer {
             .resource::<DebugLines>()
             .map_or(&[][..], DebugLines::vertices);
         self.lines.prepare(device, queue, vertices);
-        self.overlay.prepare(device, queue, self.surface.size());
+        self.overlay
+            .prepare(device, queue, self.surface.size(), anti_aliasing);
     }
 
     /// Makes the G-buffer and the light buffer again when the window's size changed; returns whether it did.

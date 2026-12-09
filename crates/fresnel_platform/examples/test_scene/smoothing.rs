@@ -50,7 +50,7 @@ pub fn insert(world: &mut World, camera: &Camera) {
     info!(
         "anti-aliasing: {}; A for the next edge anti-aliasing, S to switch specular anti-aliasing, C to drift the \
          camera",
-        describe(&anti_aliasing)
+        anti_aliasing
     );
 }
 
@@ -67,11 +67,11 @@ pub fn control(
             EdgeAntiAliasing::Smaa => EdgeAntiAliasing::Coverage,
             EdgeAntiAliasing::Coverage => EdgeAntiAliasing::Off,
         };
-        info!("anti-aliasing: {}", describe(&anti_aliasing));
+        info!("anti-aliasing: {}", *anti_aliasing);
     }
     if actions.just_pressed(SWITCH_SPECULAR) {
         anti_aliasing.is_specular_enabled = !anti_aliasing.is_specular_enabled;
-        info!("anti-aliasing: {}", describe(&anti_aliasing));
+        info!("anti-aliasing: {}", *anti_aliasing);
     }
     if actions.just_pressed(SWITCH_DRIFT) {
         drift.is_drifting = !drift.is_drifting;
@@ -98,17 +98,4 @@ pub fn drift_camera(
     drift.angle = (drift.angle + TAU * time.frame_secs() / DRIFT_TURN_SECS).rem_euclid(TAU);
     let offset = Vec2::from_angle(drift.angle) * DRIFT_RADIUS_M;
     camera.target = drift.center + offset.extend(0.0);
-}
-
-/// How `anti_aliasing` shows in the log.
-fn describe(anti_aliasing: &AntiAliasing) -> String {
-    format!(
-        "edges {:?}, specular {}",
-        anti_aliasing.edges,
-        if anti_aliasing.is_specular_enabled {
-            "on"
-        } else {
-            "off"
-        }
-    )
 }

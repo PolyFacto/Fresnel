@@ -1,5 +1,7 @@
 //! How the frame smooths what a pixel is too coarse to show: sprites' edges and highlights thinner than a pixel.
 
+use std::fmt;
+
 use fresnel_ecs::Resource;
 
 /// The anti-aliasing, a resource the presentation and the quality presets may change: what smooths sprites'
@@ -30,6 +32,18 @@ pub struct AntiAliasing {
 
 impl Resource for AntiAliasing {}
 
+impl fmt::Display for AntiAliasing {
+    /// As the profiling overlay and the logs show it: "edges SMAA, specular on".
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let specular = if self.is_specular_enabled {
+            "on"
+        } else {
+            "off"
+        };
+        write!(formatter, "edges {}, specular {specular}", self.edges)
+    }
+}
+
 impl Default for AntiAliasing {
     /// [`EdgeAntiAliasing::Smaa`] and specular anti-aliasing.
     fn default() -> Self {
@@ -58,4 +72,15 @@ pub enum EdgeAntiAliasing {
     /// smoothly as sprites and the camera do, even where little contrasts; specks thinner than a pixel are not
     /// recovered.
     Coverage,
+}
+
+impl fmt::Display for EdgeAntiAliasing {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Off => "off",
+            Self::Fxaa => "FXAA",
+            Self::Smaa => "SMAA",
+            Self::Coverage => "from coverage",
+        })
+    }
 }

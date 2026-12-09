@@ -4,6 +4,7 @@
 use fresnel_core::math::UVec2;
 use wgpu::{CommandEncoder, Device, Queue, TextureFormat, TextureView};
 
+use crate::anti_aliasing::AntiAliasing;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
 
@@ -21,7 +22,14 @@ impl ProfilingOverlay {
     }
 
     #[inline]
-    pub(crate) fn prepare(&mut self, _device: &Device, _queue: &Queue, _viewport: UVec2) {}
+    pub(crate) fn prepare(
+        &mut self,
+        _device: &Device,
+        _queue: &Queue,
+        _viewport: UVec2,
+        _anti_aliasing: AntiAliasing,
+    ) {
+    }
 
     #[inline]
     pub(crate) fn draw(
