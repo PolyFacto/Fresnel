@@ -39,7 +39,7 @@
 | `fresnel_ui` | Game UI (in-house), Unicode text shaping and rendering |
 | `fresnel_steam` | Steamworks integration |
 | `fresnel_editor` | Editor (egui), separate binary |
-| `fresnel_tools` | Command-line tools (atlas packing, asset cooking) |
+| `fresnel_tools` | Command-line tools: sprites rendered from Blender models, atlas packing, asset cooking |
 
 All crates live in `crates/<name>/` inside a single Cargo workspace. The root `Cargo.toml` owns the shared package
 metadata (one version for the whole engine), the `[workspace.dependencies]` list and the lint configuration that

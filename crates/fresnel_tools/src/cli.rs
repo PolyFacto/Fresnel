@@ -1,0 +1,236 @@
+//! The command line: which tool to run, on what.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use crate::error::Error;
+
+/// What the tools do and how to call them, shown by `help` and after a mistake on the command line.
+pub(crate) const USAGE: &str = "usage:
+  fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--blender <executable>]
+      Renders a Blender model into sprite layers, at the angle and scale of the project's settings
+      (`project.ron` in the working directory by default).
+  fresnel_tools test-model <model.blend> [--blender <executable>]
+      Builds the test model, a small animated character, into a new Blender file.
+  fresnel_tools help
+      Shows this text.
+
+Blender is the executable `--blender` names, else the one the FRESNEL_BLENDER environment variable names, else
+`blender` on the PATH. See docs/asset-pipeline.md.";
+
+/// The project settings file `render` reads when `--project` is not given: at the root of the game's repository,
+/// where the tools run from (ADR 0036).
+const DEFAULT_PROJECT_FILE: &str = "project.ron";
+
+/// A tool to run, with its arguments.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Command {
+    /// Render a Blender model into sprite layers.
+    Render(RenderRequest),
+    /// Build the test model.
+    TestModel {
+        /// The Blender file to write.
+        model: PathBuf,
+        /// Blender's executable, if the command line names one.
+        blender: Option<PathBuf>,
+    },
+    /// Show the usage.
+    Help,
+}
+
+/// What `render` renders, where to, and how.
+#[derive(Debug, PartialEq)]
+pub(crate) struct RenderRequest {
+    /// The Blender file of the model.
+    pub(crate) model: PathBuf,
+    /// The game's project settings file.
+    pub(crate) project: PathBuf,
+    /// The directory the sprite is rendered into.
+    pub(crate) output: PathBuf,
+    /// Blender's executable, if the command line names one.
+    pub(crate) blender: Option<PathBuf>,
+}
+
+/// Reads the command line, without the program's name.
+///
+/// # Errors
+///
+/// [`Error::Usage`] if it names no command or an unknown one, or if the command's arguments are wrong.
+pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, Error> {
+    let mut arguments = arguments.into_iter();
+    let command = arguments.next().ok_or_else(|| usage("no command given"))?;
+    let mut arguments = Arguments::parse(arguments)?;
+    match command.to_str() {
+        Some("render") => {
+            let project = arguments.option("--project")?;
+            let output = arguments.option("--output")?;
+            let blender = arguments.option("--blender")?;
+            let model = arguments.finish("<model.blend>")?;
+            Ok(Command::Render(RenderRequest {
+                model,
+                project: project.unwrap_or_else(|| DEFAULT_PROJECT_FILE.into()),
+                output: output.ok_or_else(|| usage("`render` needs `--output <directory>`"))?,
+                blender,
+            }))
+        }
+        Some("test-model") => {
+            let blender = arguments.option("--blender")?;
+            let model = arguments.finish("<model.blend>")?;
+            Ok(Command::TestModel { model, blender })
+        }
+        Some("help" | "--help" | "-h") => Ok(Command::Help),
+        _ => Err(usage(format!("unknown command `{}`", command.display()))),
+    }
+}
+
+fn usage(problem: impl Into<String>) -> Error {
+    Error::Usage(problem.into())
+}
+
+/// A command's arguments: options (`--name value`) and positional arguments, taken out as the command reads them.
+struct Arguments {
+    options: Vec<(String, PathBuf)>,
+    positional: Vec<PathBuf>,
+}
+
+impl Arguments {
+    fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Self, Error> {
+        let mut parsed = Self {
+            options: Vec::new(),
+            positional: Vec::new(),
+        };
+        while let Some(argument) = arguments.next() {
+            match argument.to_str() {
+                Some(name) if name.starts_with("--") => {
+                    let value = arguments
+                        .next()
+                        .ok_or_else(|| usage(format!("`{name}` needs a value")))?;
+                    parsed.options.push((name.to_owned(), value.into()));
+                }
+                _ => parsed.positional.push(argument.into()),
+            }
+        }
+        Ok(parsed)
+    }
+
+    /// The value of the option `name`, if given, taken out of the arguments.
+    fn option(&mut self, name: &str) -> Result<Option<PathBuf>, Error> {
+        let mut values = Vec::new();
+        self.options.retain(|(option, value)| {
+            let is_match = option == name;
+            if is_match {
+                values.push(value.clone());
+            }
+            !is_match
+        });
+        if values.len() > 1 {
+            return Err(usage(format!("`{name}` is given {} times", values.len())));
+        }
+        Ok(values.pop())
+    }
+
+    /// The single positional argument, `what`, once every option the command knows has been taken out.
+    fn finish(mut self, what: &str) -> Result<PathBuf, Error> {
+        if let Some((option, _)) = self.options.first() {
+            return Err(usage(format!("unknown option `{option}`")));
+        }
+        match self.positional.len() {
+            1 => Ok(self.positional.remove(0)),
+            0 => Err(usage(format!("{what} is missing"))),
+            _ => Err(usage(format!(
+                "one {what} expected, {} arguments given",
+                self.positional.len()
+            ))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blender::BLENDER_ENV_VAR;
+
+    fn parse_line(line: &str) -> Result<Command, Error> {
+        parse(line.split_whitespace().map(OsString::from))
+    }
+
+    fn usage_problem(line: &str) -> String {
+        match parse_line(line) {
+            Err(Error::Usage(problem)) => problem,
+            other => panic!("`{line}` should be refused, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn render_reads_every_option_in_any_order() {
+        let command =
+            parse_line("render --blender b.exe --output out hero.blend --project game/project.ron");
+        assert_eq!(
+            command.expect("the line is valid"),
+            Command::Render(RenderRequest {
+                model: "hero.blend".into(),
+                project: "game/project.ron".into(),
+                output: "out".into(),
+                blender: Some("b.exe".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn render_reads_the_project_settings_of_the_working_directory_by_default() {
+        let Ok(Command::Render(request)) = parse_line("render hero.blend --output out") else {
+            panic!("the line is valid");
+        };
+        assert_eq!(request.project, PathBuf::from(DEFAULT_PROJECT_FILE));
+        assert_eq!(request.blender, None);
+    }
+
+    #[test]
+    fn test_model_reads_its_file_and_blender() {
+        assert_eq!(
+            parse_line("test-model --blender b.exe hero.blend").expect("the line is valid"),
+            Command::TestModel {
+                model: "hero.blend".into(),
+                blender: Some("b.exe".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn help_has_three_spellings() {
+        for line in ["help", "--help", "-h"] {
+            assert_eq!(parse_line(line).expect("help is valid"), Command::Help);
+        }
+    }
+
+    #[test]
+    fn mistakes_are_named() {
+        let cases = [
+            ("", "no command given"),
+            ("draw hero.blend", "unknown command `draw`"),
+            ("render hero.blend", "`render` needs `--output <directory>`"),
+            ("render --output out", "<model.blend> is missing"),
+            (
+                "render a.blend b.blend --output out",
+                "one <model.blend> expected, 2 arguments given",
+            ),
+            ("render hero.blend --output", "`--output` needs a value"),
+            (
+                "render hero.blend --output a --output b",
+                "`--output` is given 2 times",
+            ),
+            (
+                "test-model hero.blend --output out",
+                "unknown option `--output`",
+            ),
+        ];
+        for (line, problem) in cases {
+            assert_eq!(usage_problem(line), problem, "for `{line}`");
+        }
+    }
+
+    #[test]
+    fn usage_names_the_blender_environment_variable() {
+        assert!(USAGE.contains(BLENDER_ENV_VAR));
+    }
+}

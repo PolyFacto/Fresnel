@@ -1,0 +1,64 @@
+//! Fresnel's command-line tools: Blender models rendered into enriched sprites (docs/asset-pipeline.md), later
+//! packed into atlases.
+//!
+//! ```text
+//! fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--blender <executable>]
+//! fresnel_tools test-model <model.blend> [--blender <executable>]
+//! ```
+//!
+//! Blender does the rendering, in the background, through the Python scripts of `blender/`, embedded in the tool.
+
+#![forbid(unsafe_code)]
+
+mod blender;
+mod cli;
+mod error;
+mod render;
+mod sprite;
+
+use std::ffi::OsString;
+use std::process::ExitCode;
+
+use fresnel_core::log::{Filter, LogConfig};
+
+use crate::blender::{Blender, Script};
+use crate::cli::Command;
+use crate::error::Error;
+
+fn main() -> ExitCode {
+    init_log();
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            fresnel_core::error!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Logs to the console, at the level `FRESNEL_LOG` asks for (`debug` shows everything Blender prints).
+fn init_log() {
+    let filter = Filter::from_env_or(Filter::default());
+    fresnel_core::log::init(LogConfig {
+        filter: filter.as_ref().cloned().unwrap_or_default(),
+        is_console_enabled: true,
+        file: None,
+    })
+    .expect("the console cannot fail to open: only a log file can");
+    if let Err(error) = filter {
+        fresnel_core::warn!("{error}: logging at the default level");
+    }
+}
+
+fn run() -> Result<(), Error> {
+    match cli::parse(std::env::args_os().skip(1))? {
+        Command::Render(request) => render::run(&request),
+        Command::TestModel { model, blender } => {
+            Blender::locate(blender).run(Script::TestModel, None, &[OsString::from(&model)])
+        }
+        Command::Help => {
+            fresnel_core::info!("{}", cli::USAGE);
+            Ok(())
+        }
+    }
+}

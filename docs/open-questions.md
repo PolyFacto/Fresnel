@@ -21,6 +21,11 @@ Topics to discuss. Once settled, a topic moves to `decisions/` or to the relevan
   readable backtraces needs symbols (kept in the binary, or stored per build and resolved on our side) and a way for
   players to send the log; to settle before the first public build. Native crashes (not panics) are not logged at all.
 
+- [ ] **Sprites without 3D models** ([ADR 0037](decisions/0037-blender-sprite-rendering.md)): hand-painted or pixel
+  art sprites have no normals, depth or material layers. Making those layers optional, with defaults (flat facing
+  the camera, mid roughness, no metal), would let such sprites into the same pipeline. To settle when a game or
+  modders need it.
+
 ## Game
 
 - [ ] **First target game** (Vampire Survivors-like dark fantasy isometric proposed).
