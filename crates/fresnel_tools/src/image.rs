@@ -5,7 +5,7 @@ use std::fmt::{self, Display};
 use std::io::Cursor;
 
 use fresnel_assets::SpriteLayer;
-use png::{BitDepth, ColorType, Compression, Transformations};
+use png::{BitDepth, ColorType, Transformations};
 
 /// Byte that fills the empty pixels of the depth layer: every channel at its maximum, the depth layer's 1,
 /// farthest from the camera.
@@ -42,9 +42,14 @@ impl LayerFormat {
         }
     }
 
+    /// Channels of one pixel.
+    pub(crate) fn channels(self) -> usize {
+        self.color.samples()
+    }
+
     /// Bytes of one pixel.
     pub(crate) fn bytes_per_pixel(self) -> usize {
-        self.color.samples() * usize::from(self.depth as u8).div_ceil(8)
+        self.channels() * usize::from(self.depth as u8).div_ceil(8)
     }
 }
 
@@ -127,12 +132,14 @@ impl Image {
     }
 
     /// The PNG file of the image, the same bytes for the same pixels: no metadata (date, software) is written.
+    /// Tests render frames with it.
+    #[cfg(test)]
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
         encoder.set_color(self.format.color);
         encoder.set_depth(self.format.depth);
-        encoder.set_compression(Compression::High);
+        encoder.set_compression(png::Compression::High);
         let mut writer = encoder
             .write_header()
             .expect("a PNG header of a valid format is written into memory");
@@ -148,6 +155,34 @@ impl Image {
     /// Width and height, in pixels.
     pub(crate) fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    /// Bytes of its pixels.
+    pub(crate) fn byte_count(&self) -> usize {
+        self.pixels.len()
+    }
+
+    /// Channels of a pixel.
+    pub(crate) fn channels(&self) -> usize {
+        self.format.channels()
+    }
+
+    /// The value of every channel of every pixel, row after row from the top left corner, from 0 to 1.
+    pub(crate) fn values(&self) -> Vec<f32> {
+        match self.format.depth {
+            BitDepth::Sixteen => self
+                .pixels
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&bytes| f32::from(u16::from_be_bytes(bytes)) / f32::from(u16::MAX))
+                .collect(),
+            _ => self
+                .pixels
+                .iter()
+                .map(|&byte| f32::from(byte) / f32::from(u8::MAX))
+                .collect(),
+        }
     }
 
     /// Copies the pixels of `source` in `region` to this image, with the region's top left corner at `(x, y)`.
@@ -192,13 +227,6 @@ impl Image {
             }
         }
         image
-    }
-
-    /// The bytes of the pixel at `(x, y)`.
-    #[cfg(test)]
-    pub(crate) fn pixel(&self, x: u32, y: u32) -> &[u8] {
-        let offset = self.offset(x, y);
-        &self.pixels[offset..offset + self.format.bytes_per_pixel()]
     }
 
     /// The smallest rectangle holding every pixel the model covers, if it covers any: this must be an albedo
@@ -284,6 +312,17 @@ mod tests {
             let read = Image::decode(&image.encode(), format).expect("the image is valid");
             assert_eq!(read, image, "{layer:?}");
         }
+    }
+
+    #[test]
+    fn values_span_zero_to_one_at_every_bit_depth() {
+        let mut depth = Image::empty(LayerFormat::of(SpriteLayer::Depth), 2, 1);
+        depth.pixels = vec![0, 0, 0x80, 0x00];
+        assert_eq!(depth.values(), [0.0, 32768.0 / 65535.0]);
+        assert_eq!(depth.channels(), 1);
+        let albedo = albedo(1, 1, |_, _| true);
+        assert_eq!(albedo.values(), [0.0, 0.0, 7.0 / 255.0, 1.0]);
+        assert_eq!(albedo.channels(), 4);
     }
 
     #[test]

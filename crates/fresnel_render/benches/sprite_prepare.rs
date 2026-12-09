@@ -30,7 +30,9 @@ use std::thread;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use fresnel_app::{App, AppSettings, Position};
-use fresnel_assets::{Assets, PackedSprite, VirtualFileSystem, VirtualPath};
+use fresnel_assets::{
+    Assets, GpuImage, GpuImageFormat, PackedSprite, SpriteLayer, VirtualFileSystem, VirtualPath,
+};
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_jobs::JobSystem;
 use fresnel_render::{AnimatedSprite, Sprite, Texture, add_render_systems};
@@ -119,17 +121,19 @@ fn write_packed_sprite(root: &Path) {
     fs::write(directory.join("sprite.ron"), description)
         .expect("the benchmark's content can be written");
 
-    let mut page = Vec::new();
-    let mut encoder = png::Encoder::new(&mut page, page_width, FRAME_SIDE_PX);
-    encoder.set_color(png::ColorType::Rgba);
-    let mut writer = encoder.write_header().expect("the page is a valid PNG");
-    let pixels = vec![u8::MAX; (page_width * FRAME_SIDE_PX * 4) as usize];
-    writer
-        .write_image_data(&pixels)
-        .expect("the page is a valid PNG");
-    writer.finish().expect("the page is a valid PNG");
-    fs::write(directory.join("albedo_0.png"), page)
-        .expect("the benchmark's content can be written");
+    let format = GpuImageFormat::Bc7Srgb;
+    let page = GpuImage::new(
+        format,
+        page_width,
+        FRAME_SIDE_PX,
+        vec![0; format.data_bytes(page_width, FRAME_SIDE_PX)],
+    )
+    .expect("the page is whole blocks");
+    fs::write(
+        directory.join(SpriteLayer::Albedo.page_file(0)),
+        page.encode(),
+    )
+    .expect("the benchmark's content can be written");
 }
 
 /// An app with the renderer's systems and `count` animated sprites standing still, facing every way, their

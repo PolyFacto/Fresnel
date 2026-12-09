@@ -1,6 +1,6 @@
 //! The textures of the [`Assets<Texture>`](fresnel_assets::Assets) resource on the GPU, bound by the sprite pass.
 
-use fresnel_assets::{Assets, Handle};
+use fresnel_assets::{Assets, GpuImageFormat, Handle};
 use fresnel_core::debug;
 use wgpu::util::{DeviceExt, TextureDataOrder};
 use wgpu::{
@@ -13,11 +13,7 @@ use wgpu::{
 
 use crate::asset_mirror::{AssetMirror, Mirrored};
 use crate::error::Error;
-use crate::texture::Texture;
-
-/// Pixel format of the textures: four 8-bit channels, colors sRGB-encoded, which the GPU decodes to linear
-/// values when shaders read them.
-const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+use crate::texture::{PixelFormat, Texture};
 /// Side of the texture drawn in place of those that failed to load, in pixels, and of its squares.
 const MISSING_SIDE_PX: u32 = 64;
 const MISSING_SQUARE_PX: u32 = 8;
@@ -97,10 +93,12 @@ impl GpuTextures {
         let (layout, sampler) = (&self.layout, &self.sampler);
         self.copies.update(textures, |handle, texture| {
             debug!(
-                "texture {} copied to the GPU: {}×{} px",
+                "texture {} copied to the GPU: {}×{} px, {:?}, {} bytes",
                 handle.index(),
                 texture.width(),
-                texture.height()
+                texture.height(),
+                gpu_format(texture.format()),
+                texture.bytes().len()
             );
             upload_texture(device, queue, layout, sampler, texture)
         });
@@ -114,6 +112,19 @@ impl GpuTextures {
             Some(Mirrored::Waiting) => TextureBinding::Loading,
             None => TextureBinding::Unknown,
         }
+    }
+}
+
+/// The GPU's format for pixels stored in `format`. Colors sRGB-encoded are decoded to linear values when shaders
+/// read them; block-compressed formats are decoded by the GPU as it reads them, which needs the device's
+/// `TEXTURE_COMPRESSION_BC` feature ([`Gpu::open`](crate::gpu::Gpu::open)).
+fn gpu_format(format: PixelFormat) -> TextureFormat {
+    match format {
+        PixelFormat::Rgba8Srgb => TextureFormat::Rgba8UnormSrgb,
+        PixelFormat::Gpu(GpuImageFormat::Bc7Srgb) => TextureFormat::Bc7RgbaUnormSrgb,
+        PixelFormat::Gpu(GpuImageFormat::Bc7) => TextureFormat::Bc7RgbaUnorm,
+        PixelFormat::Gpu(GpuImageFormat::Bc4) => TextureFormat::Bc4RUnorm,
+        PixelFormat::Gpu(GpuImageFormat::Rg8) => TextureFormat::Rg8Unorm,
     }
 }
 
@@ -156,7 +167,7 @@ pub(crate) fn upload_texture(
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
-            format: FORMAT,
+            format: gpu_format(texture.format()),
             usage: TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: None,

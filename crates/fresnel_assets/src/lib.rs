@@ -48,9 +48,9 @@
 //! # Sprites
 //!
 //! [`PackedSprite`] describes an enriched sprite packed into atlases by `fresnel_tools pack`: the atlas pages,
-//! one PNG file per [`SpriteLayer`] and page, and where each frame of each animation and direction lies in them,
-//! with its anchor. It is an [`Asset`]: loading one reads its description and checks it, refusing it with a
-//! [`SpriteProblem`]; the renderer then loads its pages.
+//! one [`GpuImage`] file (`.ftex`, block-compressed) per [`SpriteLayer`] and page, and where each frame of each
+//! animation and direction lies in them, with its anchor. It is an [`Asset`]: loading one reads its description
+//! and checks it, refusing it with a [`SpriteProblem`]; the renderer then loads its pages.
 //!
 //! # Features
 //!
@@ -69,6 +69,7 @@ mod burst;
 mod error;
 mod file;
 mod file_system;
+mod gpu_image;
 mod handle;
 mod index;
 mod layer;
@@ -87,6 +88,7 @@ pub use assets::{Assets, update_assets};
 pub use error::Error;
 pub use file::VirtualFile;
 pub use file_system::{DirEntry, EntryKind, VirtualFileSystem};
+pub use gpu_image::{BLOCK_SIDE_PX, GpuImage, GpuImageFormat, GpuImageProblem, Storage};
 pub use handle::{Handle, LoadState};
 pub use path::{PathRule, VirtualPath};
 pub use project::{ProjectSettings, SettingsProblem};

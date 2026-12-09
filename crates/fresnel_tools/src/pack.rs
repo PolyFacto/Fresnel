@@ -3,7 +3,8 @@
 //!
 //! Each frame is trimmed to the pixels its model covers, read from the albedo's alpha; every layer of the frame
 //! is cut the same way and placed at the same spot of its page. Layers are packed one after the other, so that a
-//! sprite of thousands of frames never holds more than one layer's pages in memory.
+//! sprite of thousands of frames never holds more than one layer's pages in memory. Each page is compressed for
+//! the GPU (ADR 0041), and what compression lost is measured and logged.
 
 mod description;
 mod layout;
@@ -16,6 +17,7 @@ use std::time::Instant;
 use fresnel_assets::SpriteLayer;
 
 use crate::cli::PackRequest;
+use crate::compress::{self, LayerEncoding, Loss};
 use crate::error::Error;
 use crate::image::{Image, LayerFormat, Rect};
 use crate::sprite::{DESCRIPTION_FILE, FrameId, RenderedSprite};
@@ -73,11 +75,21 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
         })?;
 
     let mut output = Output::new(&request.output);
+    let mut coverage = Vec::new();
     for layer in SpriteLayer::ALL {
         let pages = compose(&request.input, &rendered, &frames, &layout, layer)?;
-        for (page, image) in (0..).zip(&pages) {
-            output.write(&layer.page_file(page), &image.encode())?;
+        if layer == SpriteLayer::Albedo {
+            coverage = pages.iter().map(compress::coverage).collect();
         }
+        let mut report = LayerReport::default();
+        for ((page, image), coverage) in (0..).zip(&pages).zip(&coverage) {
+            let compressed = compress::compress(image, layer, coverage);
+            report.loss.measure(layer, image, &compressed, coverage);
+            report.rendered_bytes += image.byte_count();
+            report.compressed_bytes += compressed.data().len();
+            output.write(&layer.page_file(page), &compressed.encode())?;
+        }
+        fresnel_core::info!("{}", report.describe(layer, rendered.depth_range_m));
     }
     let page_count = u32::try_from(layout.page_sizes_px.len()).expect("fewer pages than frames");
     let removed = output.remove_former_pages(page_count)?;
@@ -174,6 +186,53 @@ fn compose(
     Ok(pages)
 }
 
+/// What packing did to one layer: its size as rendered and compressed, and what compression lost.
+#[derive(Debug, Default)]
+struct LayerReport {
+    /// Bytes of its pages' pixels as rendered (PNG's formats), and compressed.
+    rendered_bytes: usize,
+    compressed_bytes: usize,
+    loss: Loss,
+}
+
+impl LayerReport {
+    /// The log's line about `layer`, whose depth layer spans `depth_range_m`.
+    fn describe(&self, layer: SpriteLayer, depth_range_m: (f32, f32)) -> String {
+        /// Bytes of a mebibyte, and centimeters of a meter.
+        const MIB: f64 = (1 << 20) as f64;
+        const CM_PER_M: f64 = 100.0;
+        let encoding = LayerEncoding::of(layer);
+        let loss = &self.loss;
+        let lost = match encoding {
+            LayerEncoding::Bc7 { .. } if layer == SpriteLayer::Albedo => format!(
+                "PSNR {:.1} dB, {} pixel(s) changed coverage",
+                loss.psnr_db(),
+                loss.coverage_changes
+            ),
+            LayerEncoding::Bc7 { .. } => format!("PSNR {:.1} dB", loss.psnr_db()),
+            LayerEncoding::OctahedralRg8 => {
+                format!("mean {:.2}°, max {:.1}°", loss.mean(), loss.max())
+            }
+            LayerEncoding::Bc4 => {
+                let span_cm = f64::from(depth_range_m.1 - depth_range_m.0) * CM_PER_M;
+                format!(
+                    "mean {:.2} cm, max {:.1} cm",
+                    loss.mean() * span_cm,
+                    loss.max() * span_cm
+                )
+            }
+        };
+        format!(
+            "{} in {}: {:.2} MiB where rendered pixels take {:.2} MiB ({:.0}%); lost on the covered pixels: {lost}",
+            layer.name(),
+            encoding.format().name(),
+            self.compressed_bytes as f64 / MIB,
+            self.rendered_bytes as f64 / MIB,
+            percent(self.compressed_bytes as u64, self.rendered_bytes as u64),
+        )
+    }
+}
+
 /// `part` as a percentage of `whole`, for the log.
 fn percent(part: u64, whole: u64) -> f64 {
     const PERCENT: f64 = 100.0;
@@ -188,7 +247,8 @@ fn percent(part: u64, whole: u64) -> f64 {
 mod tests {
     use std::path::PathBuf;
 
-    use fresnel_assets::{Asset, PackedFrame, PackedSprite};
+    use fresnel_assets::{Asset, GpuImage, PackedFrame, PackedSprite};
+    use fresnel_core::math::Vec3;
 
     use super::*;
     use crate::test_support::TemporaryDirectory;
@@ -295,12 +355,15 @@ mod tests {
         for layer in SpriteLayer::ALL {
             let pages: Vec<_> = (0..)
                 .zip(&sprite.page_sizes_px)
-                .map(|(page, _)| {
+                .map(|(page, &(width, _))| {
                     let bytes = fs::read(packed.path().join(layer.page_file(page)))
                         .expect("the page exists");
-                    Image::decode(&bytes, LayerFormat::of(layer)).expect("the page is valid")
+                    let image = GpuImage::decode(&bytes).expect("the page is valid");
+                    assert_eq!(image.format(), LayerEncoding::of(layer).format());
+                    (compress::decompress(&image, layer), width)
                 })
                 .collect();
+            let channels = LayerFormat::of(layer).channels();
             for (index, frame) in (0..).zip(&frames) {
                 let Some(rect) = coverage(index) else {
                     assert_eq!(frame.size_px, (0, 0));
@@ -308,19 +371,42 @@ mod tests {
                 };
                 assert_eq!(frame.size_px, (rect.width, rect.height));
                 assert_eq!(frame.anchor_px, (12 - rect.x as i32, 20 - rect.y as i32));
-                let page = &pages[frame.page as usize];
+                let (page, page_width) = &pages[frame.page as usize];
                 let (left, top) = frame.position_px;
                 for y in 0..rect.height {
                     for x in 0..rect.width {
-                        let expected = rendered_pixel(index, layer, rect.x + x, rect.y + y);
-                        assert_eq!(
-                            page.pixel(left + x, top + y),
-                            expected,
-                            "frame {index}, {layer:?}"
+                        let expected = rendered_values(index, layer, rect.x + x, rect.y + y);
+                        let at = ((top + y) * page_width + left + x) as usize * channels;
+                        let found = &page[at..at + channels];
+                        assert!(
+                            are_close(layer, found, &expected),
+                            "frame {index}, {layer:?}: {found:?} where {expected:?} was rendered"
                         );
                     }
                 }
             }
+        }
+    }
+
+    /// The values of frame `index`'s pixel at `(x, y)` in `layer`, from 0 to 1.
+    fn rendered_values(index: u32, layer: SpriteLayer, x: u32, y: u32) -> Vec<f32> {
+        let bytes = rendered_pixel(index, layer, x, y);
+        Image::from_fn(LayerFormat::of(layer), 1, 1, |_, _| bytes.clone()).values()
+    }
+
+    /// Whether a decompressed pixel of `layer` shows the rendered one: compression changes values a little.
+    fn are_close(layer: SpriteLayer, found: &[f32], expected: &[f32]) -> bool {
+        /// Largest change of a value, and of a normal's direction, in radians.
+        const MOST_CHANGE: f32 = 4.0 / 255.0;
+        const MOST_TURN_RAD: f32 = 0.02;
+        if layer == SpriteLayer::Normal {
+            let normal = |values: &[f32]| Vec3::from_slice(values) * 2.0 - Vec3::ONE;
+            normal(found).angle_between(normal(expected)) < MOST_TURN_RAD
+        } else {
+            found
+                .iter()
+                .zip(expected)
+                .all(|(found, expected)| (found - expected).abs() <= MOST_CHANGE)
         }
     }
 

@@ -45,6 +45,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0038](0038-atlas-packing.md) | Atlas packing: one atlas per sprite, trimmed frames in a skyline layout shared by every layer, a RON description in `fresnel_assets` | Accepted |
 | [0039](0039-animated-sprites.md) | Animated sprites: a component naming the animation, sheets derived from packed sprites, drawn through the sprite renderer, albedo only until the G-buffer | Accepted |
 | [0040](0040-scene-files.md) | Scene files: `.scene.ron`, entities by stable number, components by registered name, updated in place on reload | Accepted |
+| [0041](0041-gpu-texture-compression.md) | GPU texture compression: BC7 colors, BC4 depth, octahedral RG8 normals, in `.ftex` files, no mipmaps | Accepted |
 
 ## Template
 

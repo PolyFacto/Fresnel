@@ -53,9 +53,9 @@ ProjectSettings(
 3. **Fresnel packing tool**, run by `fresnel_tools pack` ([below](#packing-sprites-into-atlases)):
    - assembly into **atlases**, frames trimmed to the model;
    - generation of a description file (animations, directions, anchors);
-   - later, **GPU compression** suited to each layer (e.g. BC7 for color, BC5 for normals, BC4 for single-channel
-     layers), encoded by `intel_tex_2` ([ADR 0032](decisions/0032-image-decoding-file-watching-texture-compression.md),
-     [issue #62](https://github.com/PolyFacto/Fresnel/issues/62)).
+   - **GPU compression** suited to each layer ([below](#gpu-compression)): BC7 for colors, BC4 for depth,
+     uncompressed octahedral normals, encoded by `intel_tex_2`
+     ([ADR 0041](decisions/0041-gpu-texture-compression.md)).
 4. **Hot reload** in the editor and the game, in development builds only (file watching through `notify`, ADR 0032).
 
 ## Rendering sprites from Blender
@@ -157,7 +157,8 @@ RenderedSprite(
 ## Packing sprites into atlases
 
 Implemented ([issue #59](https://github.com/PolyFacto/Fresnel/issues/59)), following
-[ADR 0038](decisions/0038-atlas-packing.md).
+[ADR 0038](decisions/0038-atlas-packing.md); pages compressed for the GPU since
+[issue #62](https://github.com/PolyFacto/Fresnel/issues/62) ([ADR 0041](decisions/0041-gpu-texture-compression.md)).
 
 ```text
 fresnel_tools pack <rendered directory> --output <directory>
@@ -170,26 +171,30 @@ fresnel_tools pack <rendered directory> --output <directory>
 - **Trimming**: each frame is cut to the pixels its model covers (the albedo's alpha), the same way in every layer.
   A frame covering nothing takes no room.
 - **Layout**: frames are placed tallest first by a skyline packer, with at least one empty pixel between two frames
-  (linear filtering reads one beyond an edge), on 4 × 4 pixel blocks (block compression, #62). The page is as small
+  (linear filtering reads one beyond an edge), on 4 × 4 pixel blocks (block compression). The page is as small
   as the packer can make it, up to **4096 × 4096 pixels**; frames that do not fit go on further pages.
 - **Every layer has the same layout**: a frame lies at the same place in each layer of its page.
+- **Compression**: each page of each layer is stored as the GPU reads it, and what was lost is measured and logged
+  ([GPU compression](#gpu-compression)).
 - **Deterministic**: the same frames give the same bytes, and a file already holding them is not rewritten, so a
   running game reloads only what changed, and git shows only real changes. Pages of a former, larger pack are
   removed.
-- The log sums it up: `` packed `target/hero` into `content/sprites/hero`: 320 frames on 1 page(s) of [(2652, 536)]
-  px, 1421472 pixels per layer where the frames had 17822720 (8%); 6 files written, 0 unchanged, 0 former removed,
-  in 1.4 s `` (test model, release build).
+- The log sums it up, a line per layer then the whole: `` albedo in BC7 sRGB: 1.36 MiB where rendered pixels take
+  5.42 MiB (25%); lost on the covered pixels: PSNR 47.0 dB, 4 pixel(s) changed coverage ``, …, `` packed
+  `target/hero` into `content/sprites/hero`: 320 frames on 1 page(s) of [(2652, 536)] px, 1421472 pixels per layer
+  where the frames had 17822720 (8%); 6 files written, 0 unchanged, 0 former removed, in 5.0 s `` (test model,
+  release build).
 
 ### Packed sprites
 
 ```text
 <sprite>/sprite.ron
-<sprite>/<layer>_<page>.png    e.g. normal_0.png
+<sprite>/<layer>_<page>.ftex   e.g. normal_0.ftex
 ```
 
-Pages are numbered from 0. Each layer keeps its [rendered format](#rendered-sprites-the-contract) (albedo RGBA
-8 bits, normal RGB 16 bits, depth gray 16 bits, ORM and emission RGB 8 bits), uncompressed for now. Pixels between
-frames are empty: transparent in albedo, 1 (farthest) in depth, 0 elsewhere.
+Pages are numbered from 0. Each is a `.ftex` file, stored as the GPU reads it, in its layer's
+[format](#gpu-compression). Pixels between frames are transparent in albedo; in the other layers they hold no
+meaning (the packer fills them for compression).
 
 ```ron
 // Packed into atlases by `fresnel_tools pack` (docs/asset-pipeline.md).
@@ -225,10 +230,60 @@ PackedSprite(
   the albedo of its pages only, until the G-buffer (M4) loads the other layers. Packing a sprite again into a running
   game's content reloads it, with the `dev` feature.
 
+### GPU compression
+
+Implemented ([issue #62](https://github.com/PolyFacto/Fresnel/issues/62)), following
+[ADR 0041](decisions/0041-gpu-texture-compression.md). Each layer is stored in the format measurements chose for
+it:
+
+| Layer | GPU format | Bytes per pixel (uncompressed on the GPU) | Lost on the test model |
+|---|---|---|---|
+| `albedo` | BC7, sRGB | 1 (4) | PSNR 47.0 dB, 4 pixels changed coverage |
+| `normal` | Two 8-bit channels, octahedral mapping | 2 (8) | mean 0.33°, max 0.9° |
+| `depth` | BC4 | 0.5 (2) | mean 0.46 cm, max 5.0 cm |
+| `orm` | BC7 | 1 (4) | PSNR 46.0 dB |
+| `emission` | BC7, sRGB | 1 (4) | PSNR 74.4 dB |
+
+- **4 times less GPU memory**: 5.5 bytes per pixel for the five layers instead of 22. The test model takes 7.5 MiB
+  instead of 29.8 MiB.
+- **Normals** are stored in two values by the **octahedral mapping**, which holds every direction (a surface seen
+  from above may face slightly downward). The lighting shader (M4) unfolds them: with `e` the two values,
+  `f = 2e − 1`, `n = (f.x, f.y, 1 − |f.x| − |f.y|)`, `t = max(−n.z, 0)`, `n.x −= t × sign(n.x)`,
+  `n.y −= t × sign(n.y)` (0 counting as positive), then normalize. BC5 was measured and refused: one pixel in ten
+  turned by more than 5°.
+- **Depth** precision scales with the sprite's depth range: about 1 cm for a character, ten times more for a sprite
+  ten times deeper.
+- **Empty pixels** of the layers other than albedo take the mean of the covered pixels of their 4 × 4 block, so
+  that a block's few values all go to the model.
+- **The losses are measured at every pack**, on the pixels the model covers, and logged per layer: a model that
+  compresses badly shows at once. Above about 40 dB, losses of color are hard to see.
+- **No mipmaps**: at the default zoom, a screen pixel covers at most 1.78 texels (Steam Deck), within what bilinear
+  filtering shows cleanly (about 2). A game zooming out further needs them.
+- Per-asset pack settings, overriding a layer's format, will come with
+  [issue #73](https://github.com/PolyFacto/Fresnel/issues/73).
+
+#### The `.ftex` format
+
+A `GpuImage` (`fresnel_assets`), written by the packer and read by the engine through one definition:
+
+| Bytes | Content |
+|---|---|
+| 0–3 | `FTEX` |
+| 4–5 | Version, 1 (little endian, like every field) |
+| 6–7 | Pixel format: 0 BC7 sRGB, 1 BC7, 2 BC4, 3 RG8 |
+| 8–11, 12–15 | Width and height in pixels, multiples of 4 |
+| 16– | The blocks, row of blocks after row of blocks from the top left corner (RG8: the pixels, row after row) |
+
+A file of another version, an unknown format or a size that does not match its data is refused with the problem
+named.
+
 ## Points of attention
 
 - **Memory**: 8 directions × animations × layers is a lot of images. Packing keeps about a tenth of the rendered
-  pixels (8% for the test model); compression (#62) and the number of directions per asset are the next levers.
+  pixels (8% for the test model), and compression divides their GPU memory by 4; the number of directions per
+  asset is the next lever (#73).
+- **Disk**: `.ftex` pages take more room installed than PNG (7.8 MB against 2.1 MB for the test model), though less
+  to download through Steam (about 0.5 MB): see [open-questions.md](open-questions.md).
 - **Angle consistency**: changing a game's camera angle means re-rendering its assets (automatic with the script).
 
 ## Primitives

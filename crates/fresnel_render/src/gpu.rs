@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock};
 
 use fresnel_core::error;
-use wgpu::{Adapter, Device, DeviceDescriptor, DeviceLostReason, Queue};
+use wgpu::{Adapter, Device, DeviceDescriptor, DeviceLostReason, Features, Queue};
 
 use crate::block_on::block_on;
 use crate::error::Error;
@@ -11,10 +11,13 @@ use crate::gpu_timer;
 
 /// Name of the device in graphics debuggers and driver messages.
 const DEVICE_LABEL: &str = "fresnel";
+/// What the engine cannot render without: block-compressed textures (BC1 to BC7), in which sprites are packed
+/// (ADR 0041). Every GPU of the hardware targets reads them (ADR 0011).
+const REQUIRED_FEATURES: Features = Features::TEXTURE_COMPRESSION_BC;
 
 /// An open GPU device and its queue.
 ///
-/// Requests the WebGPU default limits and no optional feature: what the minimum hardware target supports
+/// Requests the WebGPU default limits and block-compressed textures: what the minimum hardware target supports
 /// (ADR 0011). Rendering features ask for more when they need it. With the `profiling` feature, also requests
 /// timestamp queries when the GPU offers them, to time the render passes.
 pub(crate) struct Gpu {
@@ -30,11 +33,18 @@ impl Gpu {
     ///
     /// # Errors
     ///
-    /// [`Error::Device`] if the GPU refuses to open one.
+    /// [`Error::MissingFeature`] if the GPU cannot read block-compressed textures, [`Error::Device`] if it
+    /// refuses to open a device.
     pub(crate) fn open(adapter: Adapter) -> Result<Self, Error> {
+        let missing = REQUIRED_FEATURES - adapter.features();
+        if !missing.is_empty() {
+            return Err(Error::MissingFeature {
+                feature: format!("{missing:?}"),
+            });
+        }
         let (device, queue) = block_on(adapter.request_device(&DeviceDescriptor {
             label: Some(DEVICE_LABEL),
-            required_features: gpu_timer::required_features(&adapter),
+            required_features: REQUIRED_FEATURES | gpu_timer::required_features(&adapter),
             ..DeviceDescriptor::default()
         }))
         .map_err(|source| Error::Device {

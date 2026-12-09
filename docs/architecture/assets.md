@@ -171,8 +171,11 @@ when none is left: `` `Texture` assets: 2 loaded, 0 failed, in 1.6 ms ``. Failur
 | An animation without frames for every direction, or with a different number of frames in one | `` animation `walk` has 15 frames in direction 3, and 16 in direction 0 `` |
 | A frame on a page the sprite lacks, or reaching beyond its page | `` frame 2 of direction 1 of animation `walk` reaches beyond its page `` |
 
-Its pages are textures, loaded by the renderer ([rendering.md](rendering.md#animated-sprites)). `fresnel_tools`'
-tests load the descriptions it writes the same way.
+Its pages are textures, loaded by the renderer ([rendering.md](rendering.md#animated-sprites)), from `.ftex` files:
+`GpuImage`s, stored as the GPU reads them ([asset-pipeline.md](../asset-pipeline.md#the-ftex-format),
+[ADR 0041](../decisions/0041-gpu-texture-compression.md)). `GpuImage::decode` checks the file and refuses it with a
+`GpuImageProblem` (not a `.ftex` file, another version, an unknown format, a size that does not match its data).
+`fresnel_tools`' tests load the descriptions and pages it writes the same way.
 
 The game's `ProjectSettings` are also a resource of the world, inserted by the game once loaded: the renderer reads
 the sprites' pixels per meter from it.
@@ -199,7 +202,7 @@ Release builds compile no file watching ([ADR 0032](../decisions/0032-image-deco
 - **Reload**: each `Assets<T>` loads the assets at the changed paths again, at its next update, in the background,
   through the same loader. **Handles stay valid.** A ready asset keeps its previous version until the new one is
   decoded (`` reloaded `sprites/hero.png` in 2.0 ms ``, at the info level), and **keeps it for good if the new one
-  fails**: `` cannot reload `sprites/hero.png`: not a valid PNG image…; it stays as it was ``. A failed asset —
+  fails**: `` cannot reload `sprites/hero.png`: not a valid image…; it stays as it was ``. A failed asset —
   a file missing at first included — becomes ready once its file loads. When a file changes again before its
   reload finishes, only the latest load counts.
 - **Copies**: `Assets::reloaded` lists the handles whose content a reload replaced, in order. The renderer copies

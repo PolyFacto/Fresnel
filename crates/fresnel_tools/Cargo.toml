@@ -20,6 +20,8 @@ fresnel_core.workspace = true
 fresnel_assets.workspace = true
 # The rendered sprite's frames are read, and the atlases written, as PNG (ADR 0032, ADR 0038).
 png.workspace = true
+# Atlas pages are compressed into BC7, BC5 and BC4 blocks for the GPU (ADR 0041).
+intel_tex_2.workspace = true
 # The rendered and packed sprites' description files are RON (ADR 0037, ADR 0038).
 ron.workspace = true
 serde.workspace = true
