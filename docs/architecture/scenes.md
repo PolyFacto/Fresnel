@@ -207,5 +207,5 @@ Compiled with the `profiling` feature only ([profiling.md](profiling.md)).
   shipped game.
 - Prefabs (`*.prefab.ron`), scenes spawned several times, references between entities (a parent, a door's key):
   with the features that need them; the numbers are their base.
-- Saving to disk, and numbering entities created in the editor: with the editor (M6).
+- Saving to disk, and numbering entities created in the editor: with the editor (M7).
 - A derive macro writing the saved forms: if their boilerplate grows.

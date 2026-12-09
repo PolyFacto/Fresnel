@@ -2,7 +2,7 @@
 
 > Living document. Implemented in `fresnel_physics`, following [ADR 0021](../decisions/0021-physics-crate-and-parallel-spatial-grid.md).
 > For now the broadphase only ([issue #27](https://github.com/PolyFacto/Fresnel/issues/27)); collisions v1 come
-> with milestone M5.
+> with milestone M6.
 
 ## Goals
 
@@ -74,7 +74,7 @@ and both passes take 88 µs at 10,000 enemies and 301 µs at 100,000 on 16 worke
 
 ## Not covered yet
 
-- Collisions v1 (M5): shapes (circles, capsules, boxes, polygons) with height, entity handles in the grid, overlap
+- Collisions v1 (M6): shapes (circles, capsules, boxes, polygons) with height, entity handles in the grid, overlap
   queries, separation and sliding.
 - Grids whose cells hold very different numbers of points (a crowd in one corner of a large map): the bands
   are equal in rows, not in points, so one band can hold most of the work. To measure with a real level first.

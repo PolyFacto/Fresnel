@@ -48,14 +48,14 @@ engine only loads 8-bit textures, and draws no G-buffer.
 - Preparing 10,000 animated sprites costs 0.46 ms per frame on every worker of the reference machine (0.33 ms for
   still ones), 100,000 cost 5.1 ms ([performance.md](../performance.md#animated-sprites)).
 - Animation names are compared as text, a few comparisons per sprite and frame: negligible at these scales. Names
-  must be known when the game is built (`&'static str`); Luau (M5) will need names made at run time, and will
+  must be known when the game is built (`&'static str`); Luau (M6) will need names made at run time, and will
   bring them (interned, or by index).
 - A camera turning around the scene would need the yaw the sprites were rendered at: not supported until a game
   asks for it.
 - Re-exporting a sprite may show a frame or two of the new description over the old atlas, while the atlas
   decodes: development builds only.
 - No animation event, no one-shot animation, no blending between animations: they come with the gameplay that
-  needs them (M5).
+  needs them (M6).
 
 ## Rejected alternatives
 - **Loading every layer now**: wrong formats (8 bits for 16-bit normals and depth) and GPU memory without use

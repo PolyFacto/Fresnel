@@ -10,11 +10,11 @@ the workers were busy less than half the time: every other system split its work
 ([issue #27](https://github.com/PolyFacto/Fresnel/issues/27)).
 
 The grid lived in the stress scene, an example. The engine's own spatial partition was planned for collisions
-v1 (M5), and would face the same cost. Parallelizing the example's grid alone would have meant writing the same
-code again in M5.
+v1 (M6), and would face the same cost. Parallelizing the example's grid alone would have meant writing the same
+code again in M6.
 
 ## Decision
-- **`fresnel_physics` is created now**, ahead of M5, with the broadphase only: `SpatialGrid`, a uniform grid of
+- **`fresnel_physics` is created now**, ahead of M6, with the broadphase only: `SpatialGrid`, a uniform grid of
   square cells over the ground plane, holding points. Collisions v1 builds on it. The crate depends on
   `fresnel_core` and `fresnel_jobs` only: the grid takes a slice of points, not a query.
 - **Full rebuild every tick**, in a compact layout: every point in one array grouped by cell, and the start of
@@ -40,7 +40,7 @@ code again in M5.
   preparation, GPU buffers) gathers it in parallel the same way.
 
 ## Rejected alternatives
-- **Parallelizing the stress scene's grid only**: throwaway code, written again in M5.
+- **Parallelizing the stress scene's grid only**: throwaway code, written again in M6.
 - **Per-chunk counts over every cell** (the textbook parallel counting sort): one counter per chunk and per cell,
   about 20 MB at 100,000 points, and a prefix sum over all of them every tick.
 - **Atomic counters shared by all threads**: the order within a cell would depend on the threads, and

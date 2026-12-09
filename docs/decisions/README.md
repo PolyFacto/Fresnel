@@ -25,7 +25,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0018](0018-system-scheduling.md) | Systems and scheduling: access from parameter types, conflict order by addition, audited `unsafe` core | Accepted |
 | [0019](0019-main-loop.md) | Main loop: integer fixed timestep, headless app, typed input and random streams | Accepted |
 | [0020](0020-no-external-timeline-profiler-for-now.md) | No external timeline profiler (Tracy) for now | Accepted |
-| [0021](0021-physics-crate-and-parallel-spatial-grid.md) | Physics crate created ahead of M5 with a spatial grid rebuilt in parallel; `par_map_into` gathers query items | Accepted |
+| [0021](0021-physics-crate-and-parallel-spatial-grid.md) | Physics crate created ahead of M6 with a spatial grid rebuilt in parallel; `par_map_into` gathers query items | Accepted |
 | [0022](0022-math-gpu-uploads-async-helper.md) | Math through `glam` (re-exported by `fresnel_core`), GPU uploads through `bytemuck`, in-house `block_on` for wgpu futures | Accepted |
 | [0023](0023-window-and-windowed-runner.md) | Window and windowed runner: `winit` 0.30, borderless fullscreen toggled by Alt+Enter, frames keep running while hidden | Accepted |
 | [0024](0024-gpu-device-surface-and-frame-pacing.md) | GPU device and surface: Vulkan first and DX12 with FXC as fallback, renderer owned by the windowed runner, frame limiter before the frame | Accepted |
