@@ -1,11 +1,11 @@
-//! Textures loaded from PNG files (ADR 0032).
+//! Textures loaded from PNG files (ADR 0032), or from `.ftex` files stored as the GPU reads them (ADR 0041).
 
 use std::io::Cursor;
 
-use fresnel_assets::Asset;
+use fresnel_assets::{Asset, GpuImage};
 use png::{ColorType, DecodingError, Transformations};
 
-use super::{Texture, check_size};
+use super::{PixelFormat, Texture, check_size};
 use crate::error::Error;
 
 /// Every PNG becomes 8 bits per channel with an alpha channel: palettes and bit depths under 8 are expanded,
@@ -14,50 +14,74 @@ use crate::error::Error;
 const TRANSFORMATIONS: Transformations = Transformations::EXPAND
     .union(Transformations::STRIP_16)
     .union(Transformations::ALPHA);
-/// Bytes of a grey and alpha pixel, and of an RGBA one.
+/// Bytes of a grey and alpha pixel.
 const GREY_ALPHA_BYTES: usize = 2;
-const RGBA_BYTES: usize = 4;
 
 /// A texture is loaded from a PNG file, of any color type and bit depth, its colors read as sRGB: the color
 /// space of image files, and of Blender's color exports. 16-bit channels are rounded down to 8 bits.
+///
+/// Or from a `.ftex` file ([`GpuImage`]), such as the pages of packed sprites: its pixels go to the GPU as they
+/// are, block-compressed.
 impl Asset for Texture {
     type Error = Error;
 
     fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        let mut decoder = png::Decoder::new(Cursor::new(bytes));
-        decoder.set_transformations(TRANSFORMATIONS);
-        // The size is checked before the pixels are decoded, so that no file makes the decoder allocate more than
-        // a texture can hold.
-        let header = decoder.read_header_info().map_err(image_error)?;
-        let (width, height) = (header.width, header.height);
-        check_size(width, height)?;
-        let mut reader = decoder.read_info().map_err(image_error)?;
-        let size = reader
-            .output_buffer_size()
-            .ok_or_else(|| image_error(DecodingError::LimitsExceeded))?;
-        let mut buffer = vec![0; size];
-        let frame = reader.next_frame(&mut buffer).map_err(image_error)?;
-        let bytes = &buffer[..frame.buffer_size()];
-        let pixels = match frame.color_type {
-            ColorType::Rgba => bytes.as_chunks::<RGBA_BYTES>().0.to_vec(),
-            ColorType::GrayscaleAlpha => bytes
-                .as_chunks::<GREY_ALPHA_BYTES>()
-                .0
-                .iter()
-                .map(|&[grey, alpha]| [grey, grey, grey, alpha])
-                .collect(),
-            other => {
-                return Err(image_error(format!(
-                    "decoded as {other:?} pixels, where RGBA or grey with alpha was asked for"
-                )));
-            }
-        };
-        Ok(Self {
-            width,
-            height,
-            pixels,
-        })
+        if GpuImage::is_gpu_image(bytes) {
+            decode_gpu_image(bytes)
+        } else {
+            decode_png(bytes)
+        }
     }
+}
+
+/// A texture of the pixels of a `.ftex` file, as they are.
+fn decode_gpu_image(bytes: &[u8]) -> Result<Texture, Error> {
+    let image = GpuImage::decode(bytes).map_err(image_error)?;
+    check_size(image.width(), image.height())?;
+    Ok(Texture {
+        width: image.width(),
+        height: image.height(),
+        format: PixelFormat::Gpu(image.format()),
+        data: image.data().to_vec(),
+    })
+}
+
+/// A texture of the pixels of a PNG file, 8-bit sRGB with alpha.
+fn decode_png(bytes: &[u8]) -> Result<Texture, Error> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(TRANSFORMATIONS);
+    // The size is checked before the pixels are decoded, so that no file makes the decoder allocate more than
+    // a texture can hold.
+    let header = decoder.read_header_info().map_err(image_error)?;
+    let (width, height) = (header.width, header.height);
+    check_size(width, height)?;
+    let mut reader = decoder.read_info().map_err(image_error)?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| image_error(DecodingError::LimitsExceeded))?;
+    let mut buffer = vec![0; size];
+    let frame = reader.next_frame(&mut buffer).map_err(image_error)?;
+    let bytes = &buffer[..frame.buffer_size()];
+    let data = match frame.color_type {
+        ColorType::Rgba => bytes.to_vec(),
+        ColorType::GrayscaleAlpha => bytes
+            .as_chunks::<GREY_ALPHA_BYTES>()
+            .0
+            .iter()
+            .flat_map(|&[grey, alpha]| [grey, grey, grey, alpha])
+            .collect(),
+        other => {
+            return Err(image_error(format!(
+                "decoded as {other:?} pixels, where RGBA or grey with alpha was asked for"
+            )));
+        }
+    };
+    Ok(Texture {
+        width,
+        height,
+        format: PixelFormat::Rgba8Srgb,
+        data,
+    })
 }
 
 /// An image that could not be decoded, because of `source`.
@@ -69,6 +93,7 @@ fn image_error(source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> E
 
 #[cfg(test)]
 mod tests {
+    use fresnel_assets::GpuImageFormat;
     use png::{BitDepth, Encoder};
 
     use super::*;
@@ -125,7 +150,8 @@ mod tests {
 
         /// The pixels of the decoded texture.
         fn pixels(&self) -> Vec<[u8; 4]> {
-            self.decode().expect("test images decode").pixels
+            let texture = self.decode().expect("test images decode");
+            texture.data.as_chunks::<4>().0.to_vec()
         }
     }
 
@@ -192,6 +218,43 @@ mod tests {
         ));
         let mut truncated = Png::row(1, ColorType::Rgb, &[1, 2, 3]).encode();
         truncated.truncate(truncated.len() / 2);
+        assert!(matches!(
+            Texture::decode(&truncated),
+            Err(Error::Image { .. })
+        ));
+    }
+
+    /// The `.ftex` file of an image of `width` × `height` pixels of `format`, its bytes counting up.
+    fn gpu_image(format: GpuImageFormat, width: u32, height: u32) -> Vec<u8> {
+        let data = (0..format.data_bytes(width, height))
+            .map(|byte| byte as u8)
+            .collect();
+        GpuImage::new(format, width, height, data)
+            .expect("the data fits")
+            .encode()
+    }
+
+    #[test]
+    fn gpu_images_keep_their_format_and_bytes() {
+        let bytes = gpu_image(GpuImageFormat::Bc7Srgb, 8, 4);
+        let texture = Texture::decode(&bytes).expect("a valid image");
+        assert_eq!((texture.width(), texture.height()), (8, 4));
+        assert_eq!(texture.format(), PixelFormat::Gpu(GpuImageFormat::Bc7Srgb));
+        assert_eq!(
+            texture.bytes(),
+            GpuImage::decode(&bytes).expect("valid").data()
+        );
+    }
+
+    #[test]
+    fn gpu_images_larger_than_a_texture_or_invalid_are_refused() {
+        let wide = gpu_image(GpuImageFormat::Bc4, MAX_TEXTURE_SIDE + 4, 4);
+        assert!(matches!(
+            Texture::decode(&wide),
+            Err(Error::TextureSize { .. })
+        ));
+        let mut truncated = gpu_image(GpuImageFormat::Bc4, 4, 4);
+        truncated.pop();
         assert!(matches!(
             Texture::decode(&truncated),
             Err(Error::Image { .. })

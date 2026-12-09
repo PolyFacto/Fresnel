@@ -44,19 +44,19 @@ impl SpriteLayer {
         }
     }
 
-    /// The name of the PNG file holding this layer of atlas page `page`, next to the packed sprite's
-    /// description: `<layer>_<page>.png`, such as `normal_0.png`.
+    /// The name of the [`GpuImage`](crate::GpuImage) file holding this layer of atlas page `page`, next to the
+    /// packed sprite's description: `<layer>_<page>.ftex`, such as `normal_0.ftex`.
     #[must_use]
     pub fn page_file(self, page: u32) -> String {
-        format!("{}_{page}.png", self.name())
+        format!("{}_{page}.ftex", self.name())
     }
 }
 
 /// A sprite packed into atlases: where each frame of each animation and direction lies in the atlas pages, and
 /// where its anchor is. Written by `fresnel_tools pack` as RON, next to the pages it describes.
 ///
-/// Each page holds every [`SpriteLayer`], one PNG file per layer ([`SpriteLayer::page_file`]), all laid out
-/// alike: a frame lies at the same place in every layer of its page.
+/// Each page holds every [`SpriteLayer`], one block-compressed [`GpuImage`](crate::GpuImage) file per layer
+/// ([`SpriteLayer::page_file`]), all laid out alike: a frame lies at the same place in every layer of its page.
 ///
 /// It is an [`Asset`](crate::Asset): loading one reads and checks its description, and refuses it with a
 /// [`SpriteProblem`] if it is not whole and consistent. Its pages are loaded by what draws it.
@@ -109,8 +109,8 @@ mod tests {
 
     #[test]
     fn page_files_are_named_after_their_layer_and_page() {
-        assert_eq!(SpriteLayer::Albedo.page_file(0), "albedo_0.png");
-        assert_eq!(SpriteLayer::Emission.page_file(12), "emission_12.png");
+        assert_eq!(SpriteLayer::Albedo.page_file(0), "albedo_0.ftex");
+        assert_eq!(SpriteLayer::Emission.page_file(12), "emission_12.ftex");
     }
 
     #[test]

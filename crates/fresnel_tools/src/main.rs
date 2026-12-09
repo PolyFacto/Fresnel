@@ -13,6 +13,7 @@
 
 mod blender;
 mod cli;
+mod compress;
 mod error;
 mod image;
 mod pack;

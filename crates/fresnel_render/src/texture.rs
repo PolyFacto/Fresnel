@@ -2,25 +2,38 @@
 
 mod decode;
 
+use fresnel_assets::GpuImageFormat;
+
 use crate::error::Error;
 
 /// Most pixels on a side of a texture: the largest 2D texture every GPU of the hardware targets holds (the
 /// WebGPU default limit the device asks for, ADR 0011).
 pub(crate) const MAX_TEXTURE_SIDE: u32 = 8192;
 
-/// An image sprites are cut from: 8-bit red, green, blue and alpha per pixel, colors sRGB-encoded as image
-/// files store them, alpha not premultiplied.
+/// An image sprites are cut from: red, green, blue and alpha per pixel, colors sRGB-encoded as image files store
+/// them, alpha not premultiplied.
 ///
-/// Textures are assets: games load them from PNG files into the [`Assets<Texture>`](fresnel_assets::Assets)
-/// resource, and sprites name them by their [`Handle`](fresnel_assets::Handle). Textures made in code are
+/// Textures are assets: games load them into the [`Assets<Texture>`](fresnel_assets::Assets) resource, from PNG
+/// files or from the block-compressed `.ftex` pages of packed sprites ([`GpuImage`](fresnel_assets::GpuImage)),
+/// and sprites name them by their [`Handle`](fresnel_assets::Handle). Textures made in code are
 /// [`add`](fresnel_assets::Assets::add)ed to it. The colors of fully transparent pixels still show at the edges of
 /// what they surround, where the GPU blends neighbouring pixels: give them the color of the edge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Texture {
     width: u32,
     height: u32,
-    /// Row after row, from the top-left corner.
-    pixels: Vec<[u8; 4]>,
+    format: PixelFormat,
+    /// As the GPU takes them: row after row from the top-left corner, of pixels or of blocks.
+    data: Vec<u8>,
+}
+
+/// How a [`Texture`]'s pixels are stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PixelFormat {
+    /// 8-bit red, green, blue and alpha, colors sRGB-encoded: images decoded from PNG, and made in code.
+    Rgba8Srgb,
+    /// As a `.ftex` file stores them, which the GPU reads as they are.
+    Gpu(GpuImageFormat),
 }
 
 impl Texture {
@@ -47,14 +60,15 @@ impl Texture {
         mut pixel: impl FnMut(u32, u32) -> [u8; 4],
     ) -> Result<Self, Error> {
         check_size(width, height)?;
-        let pixels = (0..height)
+        let data = (0..height)
             .flat_map(|y| (0..width).map(move |x| (x, y)))
-            .map(|(x, y)| pixel(x, y))
+            .flat_map(|(x, y)| pixel(x, y))
             .collect();
         Ok(Self {
             width,
             height,
-            pixels,
+            format: PixelFormat::Rgba8Srgb,
+            data,
         })
     }
 
@@ -70,9 +84,14 @@ impl Texture {
         self.height
     }
 
+    /// How its pixels are stored.
+    pub(crate) fn format(&self) -> PixelFormat {
+        self.format
+    }
+
     /// The pixels, row after row from the top-left corner, as the GPU takes them.
     pub(crate) fn bytes(&self) -> &[u8] {
-        self.pixels.as_flattened()
+        &self.data
     }
 }
 

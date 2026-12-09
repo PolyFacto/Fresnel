@@ -21,6 +21,11 @@ pub enum Error {
     },
     /// No GPU can present to the window, through the graphics APIs allowed.
     NoAdapter,
+    /// The GPU lacks a feature the engine cannot render without, such as block-compressed textures.
+    MissingFeature {
+        /// The features missing, as the graphics API names them.
+        feature: String,
+    },
     /// The GPU refused to open a device.
     Device {
         /// Underlying graphics API error (boxed: the engine does not expose wgpu's types).
@@ -38,7 +43,7 @@ pub enum Error {
         /// Height asked for, in pixels.
         height: u32,
     },
-    /// The bytes of a texture's file are not a valid PNG image.
+    /// The bytes of a texture's file are not a valid image: a PNG, or a `.ftex` file this build reads.
     Image {
         /// Underlying decoding error (boxed: the engine does not expose its PNG decoder's types).
         source: Box<dyn std::error::Error + Send + Sync>,
@@ -54,13 +59,17 @@ impl fmt::Display for Error {
             ),
             Self::Surface { source } => write!(f, "cannot create the window's surface: {source}"),
             Self::NoAdapter => write!(f, "no GPU can draw to the window"),
+            Self::MissingFeature { feature } => write!(
+                f,
+                "the GPU lacks what the engine needs ({feature}): update its driver, or play on another GPU"
+            ),
             Self::Device { source } => write!(f, "cannot open the GPU: {source}"),
             Self::DeviceLost { message } => write!(f, "GPU lost: {message}"),
             Self::TextureSize { width, height } => write!(
                 f,
                 "a texture of {width}×{height} pixels cannot be drawn: each side takes 1 to {MAX_TEXTURE_SIDE} pixels"
             ),
-            Self::Image { source } => write!(f, "not a valid PNG image: {source}"),
+            Self::Image { source } => write!(f, "not a valid image: {source}"),
         }
     }
 }
@@ -73,6 +82,7 @@ impl std::error::Error for Error {
             }
             Self::UnknownBackend { .. }
             | Self::NoAdapter
+            | Self::MissingFeature { .. }
             | Self::DeviceLost { .. }
             | Self::TextureSize { .. } => None,
         }

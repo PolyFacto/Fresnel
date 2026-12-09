@@ -115,7 +115,7 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 |---|---|---|
 | `ClearColor` | The `Color` each frame starts from | Black (also without the resource) |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
-| `Assets<Texture>` | The images sprites are cut from, loaded from PNG files or made in code ([Sprites](#sprites)) | Empty, added by the renderer's systems |
+| `Assets<Texture>` | The images sprites are cut from, loaded from PNG or `.ftex` files or made in code ([Sprites](#sprites)) | Empty, added by the renderer's systems |
 | `Assets<PackedSprite>` | The packed sprites animated sprites play ([Animated sprites](#animated-sprites)) | Empty, added by the renderer's systems |
 | `ProjectSettings` | The game's project settings: the renderer reads the sprites' pixels per meter | The default settings (64 pixels per meter) |
 | `DebugLines` | Segments drawn over the frame ([Debug lines](#debug-lines)) | None |
@@ -133,8 +133,10 @@ the chosen GPU at info level (name, kind, API, driver). The `FRESNEL_GPU_BACKEND
 `dx12`) restricts the choice to one API. Only the Vulkan and DX12 backends are compiled; DX12 compiles shaders with
 FXC, never with a DXC found on the `PATH` ([ADR 0024](../decisions/0024-gpu-device-surface-and-frame-pacing.md)).
 
-The device asks for the WebGPU default limits and no optional feature: what the minimum target supports
-([ADR 0011](../decisions/0011-hardware-targets.md)). Features ask for more when they need it. Profiled builds also
+The device asks for the WebGPU default limits and block-compressed textures (`TEXTURE_COMPRESSION_BC`, in which
+sprites are packed, [ADR 0041](../decisions/0041-gpu-texture-compression.md)): what the minimum target supports
+([ADR 0011](../decisions/0011-hardware-targets.md)). A GPU without them stops the renderer at startup with
+`Error::MissingFeature`. Features ask for more when they need it. Profiled builds also
 ask for timestamp queries when the GPU offers them, to time the render passes ([Profiling](#profiling)).
 
 ### Surface
@@ -215,15 +217,18 @@ app.world_mut().spawn((
 | `anchor` | The point of the image at the entity's position, fractions of the size from its bottom-left corner | `Sprite::BOTTOM_CENTER` (0.5, 0): a character's feet |
 | `tint` | Multiplies the image's colors | `Color::WHITE` |
 
-**Textures** are assets ([assets.md](assets.md#loading), [ADR 0034](../decisions/0034-asset-loading.md)): 8 bits
-per channel, colors sRGB-encoded as image files store them, alpha not premultiplied, 1 to 8192 pixels a side
-(`Error::TextureSize` otherwise), in the `Assets<Texture>` resource, named by `Handle<Texture>`.
+**Textures** are assets ([assets.md](assets.md#loading), [ADR 0034](../decisions/0034-asset-loading.md)): colors
+sRGB-encoded as image files store them, alpha not premultiplied, 1 to 8192 pixels a side (`Error::TextureSize`
+otherwise), in the `Assets<Texture>` resource, named by `Handle<Texture>`. The file's first bytes tell its kind.
 
 - **From PNG files**: `Assets::load` reads and decodes them in the background
   ([ADR 0032](../decisions/0032-image-decoding-file-watching-texture-compression.md)). Every color type and bit
   depth becomes RGBA: palettes and grey are expanded, a missing alpha is opaque, 16-bit channels keep their high
   byte. Colors are read as sRGB, the color space of image files and of Blender's color exports. The size is checked
   before the pixels are decoded. A file that is no valid PNG fails with `Error::Image`.
+- **From `.ftex` files**, the pages of packed sprites ([ADR 0041](../decisions/0041-gpu-texture-compression.md)):
+  their pixels go to the GPU as they are, block-compressed (BC7, BC4) or not (RG8), without decoding. An invalid
+  file fails with `Error::Image`, naming the `GpuImageProblem`.
 - **In code**: `Texture::from_fn(width, height, |x, y| [r, g, b, a])`, then `Assets::add`.
 
 The presentation system `render.textures` (`update_assets::<Texture>`) collects the textures loaded in the
@@ -299,9 +304,10 @@ Scene files write `Sprite` and `AnimatedSprite` with assets by path and the head
 
 - **Loading**: `Assets<PackedSprite>` reads and checks the description in the background
   ([assets.md](assets.md#loading)); once it is ready, the presentation system `render.sprite_sheets` loads the
-  albedo of its pages (`albedo_<page>.png`, next to the description) as textures, and turns each frame into the
-  sprite it shows, once: its region of the page, its size (pixels ÷ the project's `pixels_per_meter`), its anchor.
-  The other layers (normals, depth, ORM, emission) are loaded with the G-buffer (M4), which chooses their formats.
+  albedo of its pages (`albedo_<page>.ftex`, next to the description, BC7) as textures, and turns each frame into
+  the sprite it shows, once: its region of the page, its size (pixels ÷ the project's `pixels_per_meter`), its
+  anchor. The other layers (normals, depth, ORM, emission) are loaded with the G-buffer (M4), in the formats they
+  were packed in ([asset-pipeline.md](../asset-pipeline.md#gpu-compression)).
 - **Time**: the presentation system `render.animate` advances `time_secs` by the frame's duration, on every
   core, looping over the animation: animations play smoothly at any frame rate. Every animation loops.
 - **Frame and direction**: the frame shown is `⌊time × frames per second⌋`, wrapped over the animation's frames;

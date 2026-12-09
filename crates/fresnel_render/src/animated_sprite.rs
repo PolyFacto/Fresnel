@@ -124,7 +124,7 @@ mod tests {
     use std::time::Duration;
 
     use fresnel_app::{App, Position};
-    use fresnel_assets::{Assets, ProjectSettings, VirtualPath};
+    use fresnel_assets::{Assets, GpuImage, GpuImageFormat, ProjectSettings, VirtualPath};
     use fresnel_core::math::Vec3;
 
     use super::*;
@@ -139,7 +139,7 @@ mod tests {
     const PIXELS_PER_METER: f32 = 8.0;
     /// The test sprite's description and page.
     const DESCRIPTION: &str = "sprites/hero/sprite.ron";
-    const PAGE: &str = "sprites/hero/albedo_0.png";
+    const PAGE: &str = "sprites/hero/albedo_0.ftex";
     /// A sprite seen from 2 directions, `walk` of 2 frames at 10 per second, on a page of 16 × 32 pixels: frame
     /// `f` of direction `d` lies at (8 f, 16 d), its anchor 4 pixels from the left and 12 from the top.
     const WALK: &str = r#"PackedSprite(
@@ -160,24 +160,20 @@ mod tests {
         ],
     )"#;
 
-    /// A PNG of `width` × `height` opaque white pixels.
-    fn white_png(width: u32, height: u32) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        let mut encoder = png::Encoder::new(&mut bytes, width, height);
-        encoder.set_color(png::ColorType::Rgba);
-        let mut writer = encoder.write_header().expect("test images are valid");
-        writer
-            .write_image_data(&vec![u8::MAX; (width * height * 4) as usize])
-            .expect("test images are valid");
-        writer.finish().expect("test images are valid");
-        bytes
+    /// The `.ftex` file of an albedo page of `width` × `height` pixels, as packed: BC7 blocks.
+    fn albedo_page(width: u32, height: u32) -> Vec<u8> {
+        let format = GpuImageFormat::Bc7Srgb;
+        let data = vec![0; format.data_bytes(width, height)];
+        GpuImage::new(format, width, height, data)
+            .expect("the data fits")
+            .encode()
     }
 
     /// The content of the test `test`: the sprite of description `description`, and its page.
     fn hero(test: &str, description: &str) -> Content {
         let content = Content::new(test);
         content.file(DESCRIPTION, description);
-        content.file(PAGE, white_png(16, 32));
+        content.file(PAGE, albedo_page(16, 32));
         content
     }
 

@@ -50,6 +50,9 @@ ron = "0.12.3"
 
 # PNG decoding (ADR 0032): the images textures are loaded from, 8 and 16 bits per channel. Pure Rust.
 png = "0.18.1"
+# GPU texture compression in fresnel_tools only (ADR 0032, ADR 0041): BC7, BC5 and BC4 blocks, encoded when sprites
+# are packed, never in a game. Binds Intel's ISPC Texture Compressor, prebuilt for Windows x64 and Linux x64.
+intel_tex_2 = "0.5.0"
 # File watching for hot reload, in development builds only (ADR 0032): fresnel_assets' `dev` feature. Uses each
 # system's own notifications (ReadDirectoryChangesW, inotify). Default features off: they only add macOS' FSEvents.
 notify = { version = "9.0.0", default-features = false }
