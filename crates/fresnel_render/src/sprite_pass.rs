@@ -60,8 +60,12 @@ pub(crate) struct SpriteOutput<'a> {
 pub(crate) struct SpritePass {
     /// Plain sprites: their texture, the default material.
     plain: RenderPipeline,
-    /// Packed sprites: every layer of their page.
+    /// Packed sprites: every layer of their page, with specular anti-aliasing.
     packed: RenderPipeline,
+    /// Packed sprites without specular anti-aliasing.
+    packed_unfiltered: RenderPipeline,
+    /// Whether packed sprites are drawn with specular anti-aliasing.
+    is_specular_filtered: bool,
     instances: FrameVertexBuffer<SpriteInstance>,
     /// The frame's batches, copied from the [`SpriteList`]: drawing reads no resource of the world.
     batches: Vec<SpriteBatch>,
@@ -93,14 +97,28 @@ impl SpritePass {
         Self {
             plain: gbuffer_pipeline("render.sprites.plain", "fragment_plain", textures.layout()),
             packed: gbuffer_pipeline("render.sprites.packed", "fragment_packed", pages.layout()),
+            packed_unfiltered: gbuffer_pipeline(
+                "render.sprites.packed",
+                "fragment_packed_unfiltered",
+                pages.layout(),
+            ),
+            is_specular_filtered: true,
             instances: FrameVertexBuffer::new(device, INSTANCES),
             batches: Vec::new(),
         }
     }
 
-    /// Copies the frame's sprites to the GPU, and keeps its batches for [`draw`](Self::draw). Beyond the
-    /// largest buffer the GPU accepts, the last sprites are left out, with a warning.
-    pub(crate) fn prepare(&mut self, device: &Device, queue: &Queue, list: &SpriteList) {
+    /// Copies the frame's sprites to the GPU, and keeps its batches for [`draw`](Self::draw), packed sprites
+    /// drawn with specular anti-aliasing if `is_specular_filtered`. Beyond the largest buffer the GPU accepts, the
+    /// last sprites are left out, with a warning.
+    pub(crate) fn prepare(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        list: &SpriteList,
+        is_specular_filtered: bool,
+    ) {
+        self.is_specular_filtered = is_specular_filtered;
         let count = self.instances.write(device, queue, list.instances());
         profile_set!("render.sprites", u64::from(count));
         self.batches.clear();
@@ -170,7 +188,10 @@ impl SpritePass {
                 }
             },
             SpriteMaterial::Packed(page) => match pages.binding(page) {
-                PageBinding::Ready(bind_group) => Some((&self.packed, bind_group)),
+                PageBinding::Ready(bind_group) if self.is_specular_filtered => {
+                    Some((&self.packed, bind_group))
+                }
+                PageBinding::Ready(bind_group) => Some((&self.packed_unfiltered, bind_group)),
                 PageBinding::Failed => Some((&self.plain, textures.missing())),
                 PageBinding::Loading => None,
             },

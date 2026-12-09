@@ -3,3 +3,6 @@
 
 # Images are binary: never normalized.
 *.png binary
+
+# Raw data embedded in the binaries: never normalized.
+*.bin binary

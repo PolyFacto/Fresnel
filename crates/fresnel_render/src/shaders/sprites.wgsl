@@ -2,9 +2,9 @@
 // and `octahedral.wgsl`.
 //
 // The world's sprites fill the G-buffer (`gbuffer.rs`), opaque, their coverage tested against a half: plain
-// sprites (`fragment_plain`) with the default material, packed sprites (`fragment_packed`) with every layer of
-// their page and their depth per pixel. The profiling overlay blends its quads over the frame
-// (`fragment_blended`).
+// sprites (`fragment_plain`) with the default material, packed sprites with every layer of their page and their
+// depth per pixel, their roughness widened where their normals vary within a pixel (`fragment_packed`) or not
+// (`fragment_packed_unfiltered`). The profiling overlay blends its quads over the frame (`fragment_blended`).
 
 // The batch's textures (`gpu_textures.rs`, `gpu_pages.rs`). Plain sprites and the overlay bind the first two;
 // packed sprites bind them all, a layer of their page each.
@@ -25,6 +25,11 @@ var emission_texture: texture_2d<f32>;
 const COVERAGE_THRESHOLD: f32 = 0.5;
 // The material of plain sprites: open to the sky (ambient occlusion 1), matte (roughness 1), not metallic.
 const PLAIN_ORM: vec3<f32> = vec3<f32>(1.0, 1.0, 0.0);
+// Specular anti-aliasing (Tokuyoshi and Kaplanyan, "Stable Geometric Specular Antialiasing with Projected-Space
+// NDF Filtering", 2021): the variance of the pixel's filter, in pixels squared (1 / 2π, a Gaussian as wide as a
+// pixel), and the most it widens GGX's alpha squared, so that a crease does not turn matte.
+const PIXEL_FILTER_VARIANCE: f32 = 0.15915494;
+const MAX_FILTER_ALPHA_SQUARED: f32 = 0.18;
 
 // A sprite (`SpriteInstance` in `sprite_list.rs`).
 struct Instance {
@@ -110,23 +115,34 @@ fn fragment_plain(fragment: Fragment) -> GBufferColors {
     return gbuffer_colors(albedo.rgb * fragment.tint, -view.forward.xyz, PLAIN_ORM, vec3<f32>(0.0));
 }
 
-// A packed sprite: every layer of its page, each pixel at the depth its depth layer gives.
-@fragment
-fn fragment_packed(fragment: Fragment) -> GBufferPixel {
+// The roughness that shows `normal`, of `roughness`, steady: GGX's lobe widened by how much the normal varies
+// within the pixel, as if every normal the pixel covers were averaged (Tokuyoshi and Kaplanyan, 2021). A highlight
+// thinner than a pixel spreads over it instead of landing on its center or not. Reads the neighbors' normals:
+// called by every pixel of the quad.
+fn filtered_roughness(normal: vec3<f32>, roughness: f32) -> f32 {
+    let across = dpdx(normal);
+    let down = dpdy(normal);
+    let widening = 2.0 * PIXEL_FILTER_VARIANCE * (dot(across, across) + dot(down, down));
+    let alpha = roughness * roughness;
+    let alpha_squared = saturate(alpha * alpha + min(widening, MAX_FILTER_ALPHA_SQUARED));
+    return sqrt(sqrt(alpha_squared));
+}
+
+// A packed sprite: every layer of its page, each pixel at the depth its depth layer gives; its roughness widened by
+// `filtered_roughness` if `is_specular_filtered`.
+fn packed_pixel(fragment: Fragment, is_specular_filtered: bool) -> GBufferPixel {
     let albedo = textureSample(albedo_texture, sprite_sampler, fragment.uv);
-    let normal = textureSample(normal_texture, sprite_sampler, fragment.uv).rg;
+    let normal = octahedral_decode(textureSample(normal_texture, sprite_sampler, fragment.uv).rg);
     let depth = textureSample(depth_texture, sprite_sampler, fragment.uv).r;
-    let orm = textureSample(orm_texture, sprite_sampler, fragment.uv).rgb;
+    var orm = textureSample(orm_texture, sprite_sampler, fragment.uv).rgb;
     let emission = textureSample(emission_texture, sprite_sampler, fragment.uv).rgb;
+    // Before the coverage test: derivatives need every pixel of the quad.
+    let filtered = filtered_roughness(normal, orm.g);
     if albedo.a < COVERAGE_THRESHOLD {
         discard;
     }
-    let colors = gbuffer_colors(
-        albedo.rgb * fragment.tint,
-        octahedral_decode(normal),
-        orm,
-        emission * fragment.emission_nits,
-    );
+    orm.g = select(orm.g, filtered, is_specular_filtered);
+    let colors = gbuffer_colors(albedo.rgb * fragment.tint, normal, orm, emission * fragment.emission_nits);
     // The quad stands at its anchor's depth; the depth layer tells how far behind or before it each pixel lies.
     let offset_m = mix(fragment.depth_range.x, fragment.depth_range.y, depth);
     return GBufferPixel(
@@ -136,6 +152,18 @@ fn fragment_packed(fragment: Fragment) -> GBufferPixel {
         colors.emission,
         fragment.clip_position.z + offset_m * view.forward.w,
     );
+}
+
+// A packed sprite, with specular anti-aliasing.
+@fragment
+fn fragment_packed(fragment: Fragment) -> GBufferPixel {
+    return packed_pixel(fragment, true);
+}
+
+// A packed sprite, its roughness as its page holds it.
+@fragment
+fn fragment_packed_unfiltered(fragment: Fragment) -> GBufferPixel {
+    return packed_pixel(fragment, false);
 }
 
 // The profiling overlay: its quads blended over the frame, alpha not premultiplied.

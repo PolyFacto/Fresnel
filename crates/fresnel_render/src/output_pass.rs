@@ -1,7 +1,7 @@
 //! Makes the frame's image: the light buffer blended with its bloom (ADR 0046), through the [`Tonemapping`]
 //! (ADR 0045); or, as the debug view shows,
 //! the lights per tile of the light culling or a layer of the G-buffer. Dithered, against bands in the 8-bit
-//! surface's gradients.
+//! surface's gradients; or sRGB-encoded into the image the edge anti-aliasing smooths, which dithers it.
 
 use std::mem::size_of;
 use std::num::NonZeroU64;
@@ -15,6 +15,7 @@ use wgpu::{
     ShaderStages, TextureFormat, TextureSampleType, TextureView, TextureViewDimension,
 };
 
+use crate::anti_aliasing_pass::ENCODED_IMAGE;
 use crate::bloom_pass::{BloomBlend, BloomPass};
 use crate::camera::CameraView;
 use crate::exposure::Exposure;
@@ -32,6 +33,7 @@ const SHADER: &str = concat!(
     include_str!("shaders/light_tiles.wgsl"),
     include_str!("shaders/tonemapping.wgsl"),
     include_str!("shaders/filters.wgsl"),
+    include_str!("shaders/dither.wgsl"),
     include_str!("shaders/output.wgsl")
 );
 
@@ -104,6 +106,15 @@ impl OutputView {
     }
 }
 
+/// Where the output draws the frame's image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OutputTarget {
+    /// The surface, dithered: the frame shows it as it is.
+    Surface,
+    /// The image the edge anti-aliasing smooths into the surface, sRGB-encoded ([`ENCODED_IMAGE`]).
+    EncodedImage,
+}
+
 /// The settings of the output shader (`Settings` in `shaders/output.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -127,10 +138,13 @@ struct OutputSettings {
 /// Bytes of the settings in their buffer.
 const SETTINGS_SIZE: u64 = size_of::<OutputSettings>() as u64;
 
-/// The output pipeline, its settings, and the bind group reading the light buffer, the frame's lights and the
+/// The output pipelines, its settings, and the bind group reading the light buffer, the frame's lights and the
 /// bloom.
 pub(crate) struct OutputPass {
-    pipeline: RenderPipeline,
+    /// Into the surface, of its format, dithered.
+    surface_pipeline: RenderPipeline,
+    /// Into the [`ENCODED_IMAGE`] the edge anti-aliasing reads.
+    encoded_pipeline: RenderPipeline,
     layout: BindGroupLayout,
     settings: Buffer,
     /// The light buffer, the settings, the frame's lights and the bloom: made again whenever the light buffer, the
@@ -140,7 +154,7 @@ pub(crate) struct OutputPass {
 }
 
 impl OutputPass {
-    /// The pass drawing into images of `format`, from `light_buffer`, `lights`, `bloom` and `gbuffer`.
+    /// The pass drawing into the surface, of `format`, or into the edge anti-aliasing's image, from `light_buffer`, `lights`, `bloom` and `gbuffer`.
     pub(crate) fn new(
         device: &Device,
         format: TextureFormat,
@@ -155,17 +169,20 @@ impl OutputPass {
             mapped_at_creation: false,
         });
         let bind_group = create_bind_group(device, &layout, reads, &settings);
-        let pipeline = ScreenPipeline {
-            label: "render.output",
-            shader: SHADER,
-            fragment: FRAGMENT_MAIN,
-            bind_groups: &[&layout, gbuffer.layout()],
-            format,
-            blend: None,
-        }
-        .create(device);
+        let create_pipeline = |fragment, format| {
+            ScreenPipeline {
+                label: "render.output",
+                shader: SHADER,
+                fragment,
+                bind_groups: &[&layout, gbuffer.layout()],
+                format,
+                blend: None,
+            }
+            .create(device)
+        };
         Self {
-            pipeline,
+            surface_pipeline: create_pipeline(FRAGMENT_MAIN, format),
+            encoded_pipeline: create_pipeline("fragment_encoded", ENCODED_IMAGE.format),
             layout,
             settings,
             bind_group,
@@ -208,9 +225,13 @@ impl OutputPass {
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
     }
 
-    /// Draws the frame's image into `pass`, from the light buffer or `gbuffer`: one draw call.
-    pub(crate) fn draw(&self, pass: &mut RenderPass<'_>, gbuffer: &GBuffer) {
-        pass.set_pipeline(&self.pipeline);
+    /// Draws the frame's image into `pass`, which draws into `target`, from the light buffer or `gbuffer`: one
+    /// draw call.
+    pub(crate) fn draw(&self, pass: &mut RenderPass<'_>, gbuffer: &GBuffer, target: OutputTarget) {
+        pass.set_pipeline(match target {
+            OutputTarget::Surface => &self.surface_pipeline,
+            OutputTarget::EncodedImage => &self.encoded_pipeline,
+        });
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_bind_group(GBUFFER_GROUP, gbuffer.bind_group(), &[]);
         draw_screen_triangle(pass);

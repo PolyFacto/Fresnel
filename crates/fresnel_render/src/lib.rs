@@ -4,8 +4,9 @@
 //! A [`Renderer`] chooses the GPU (a discrete one first, Vulkan before DX12: ADR 0024), opens it, and draws each
 //! frame into the window's surface: the [`Sprite`]s of the world fill a G-buffer (ADR 0042), which the world's
 //! lights light (ADR 0043), under the [`Exposure`] resource, with the [`ClearColor`] resource where nothing was
-//! drawn, bloomed as the [`Bloom`] resource says (ADR 0046), shown through the [`Tonemapping`] resource (ADR 0045);
-//! then it draws the [`DebugLines`] resource over it, through the [`Camera`] resource. It follows the window's
+//! drawn, bloomed as the [`Bloom`] resource says (ADR 0046), shown through the [`Tonemapping`] resource (ADR 0045),
+//! smoothed as the [`AntiAliasing`] resource says; then it draws the [`DebugLines`] resource over it, through the
+//! [`Camera`] resource. It follows the window's
 //! size, presents with VSync on or off, and recovers on its own when the surface goes out of date or is lost; a
 //! lost GPU is reported as [`Error::DeviceLost`].
 //!
@@ -77,6 +78,8 @@
 
 mod adapter;
 mod animated_sprite;
+mod anti_aliasing;
+mod anti_aliasing_pass;
 mod asset_mirror;
 mod block_on;
 mod bloom;
@@ -89,6 +92,7 @@ mod drawn_sprite;
 mod error;
 mod exposure;
 mod frame_buffer;
+mod fxaa_pass;
 mod gbuffer;
 mod gpu;
 mod gpu_pages;
@@ -121,6 +125,7 @@ mod render_target;
 mod renderer;
 mod scene;
 mod screen_pass;
+mod smaa_pass;
 mod sprite;
 mod sprite_list;
 mod sprite_pass;
@@ -133,6 +138,7 @@ mod tonemapping;
 mod view_uniform;
 
 pub use animated_sprite::AnimatedSprite;
+pub use anti_aliasing::{AntiAliasing, EdgeAntiAliasing};
 pub use bloom::{Bloom, BloomResolution};
 pub use camera::{Camera, CameraAngle, CameraView};
 pub use clear_color::ClearColor;

@@ -36,7 +36,9 @@ use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{FramePacing, WindowSettings};
-use fresnel_render::{AmbientLight, Bloom, Camera, ClearColor, Color, Exposure, LightCulling};
+use fresnel_render::{
+    AmbientLight, AntiAliasing, Bloom, Camera, ClearColor, Color, Exposure, LightCulling,
+};
 
 use controls::SparkOrder;
 use measure::Series;
@@ -136,6 +138,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(ClearColor(hall::BACKGROUND));
     world.insert_resource(LightCulling::default());
     world.insert_resource(Bloom::default());
+    world.insert_resource(AntiAliasing::default());
     world.insert_resource(SparkOrder::default());
     let mut series = Series::default();
     if options.is_measuring {
