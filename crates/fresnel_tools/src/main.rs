@@ -5,6 +5,7 @@
 //! fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--blender <executable>]
 //! fresnel_tools pack <rendered directory> --output <directory>
 //! fresnel_tools test-model <model.blend> [--blender <executable>]
+//! fresnel_tools test-scene <directory> [--blender <executable>]
 //! ```
 //!
 //! Blender does the rendering, in the background, through the Python scripts of `blender/`, embedded in the tool.
@@ -27,7 +28,7 @@ use std::process::ExitCode;
 
 use fresnel_core::log::{Filter, LogConfig};
 
-use crate::blender::{Blender, Script};
+use crate::blender::Blender;
 use crate::cli::Command;
 use crate::error::Error;
 
@@ -60,9 +61,11 @@ fn run() -> Result<(), Error> {
     match cli::parse(std::env::args_os().skip(1))? {
         Command::Render(request) => render::run(&request),
         Command::Pack(request) => pack::run(&request),
-        Command::TestModel { model, blender } => {
-            Blender::locate(blender).run(Script::TestModel, None, &[OsString::from(&model)])
-        }
+        Command::BuildTest {
+            script,
+            output,
+            blender,
+        } => Blender::locate(blender).run(script, None, &[OsString::from(&output)]),
         Command::Help => {
             fresnel_core::info!("{}", cli::USAGE);
             Ok(())

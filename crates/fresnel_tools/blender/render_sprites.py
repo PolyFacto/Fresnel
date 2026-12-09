@@ -44,7 +44,8 @@ PADDING_PX = 1
 # Room between the camera and the model's farthest reach, in meters, so that nothing is clipped.
 CLIP_MARGIN_M = 1.0
 
-# Name of the single animation of a model without one: one frame, at the file's current frame.
+# Name of the single animation of a model without one: one frame, at the file's current frame. The engine knows it
+# as `PackedSprite::STATIC_ANIMATION` (fresnel_assets).
 STATIC_ANIMATION = "static"
 # What animation names may hold: they become directory names and the names games use.
 ANIMATION_NAME = re.compile(r"[a-z0-9_-]+")
@@ -435,7 +436,7 @@ def face(turntable, direction, directions):
 def render_animation(scene, rig, turntable, animation, args, staging):
     play(rig, animation)
     for direction in range(args.directions):
-        report("info", f"{animation.name}: direction {direction + 1}/{args.directions}, {animation.frames} frames")
+        report("info", f"{animation.name}: direction {direction + 1}/{args.directions}, {animation.frames} frame(s)")
         face(turntable, direction, args.directions)
         for frame in range(animation.frames):
             scene.frame_set(animation.first_frame + frame)

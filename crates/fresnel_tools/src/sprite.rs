@@ -156,7 +156,7 @@ impl Display for RenderedSprite {
         for animation in &self.animations {
             write!(
                 f,
-                " `{}` ({} frames at {} fps)",
+                " `{}` ({} frame(s) at {} fps)",
                 animation.name, animation.frames, animation.frames_per_second
             )?;
         }

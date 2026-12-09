@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use crate::blender::Script;
 use crate::error::Error;
 
 /// What the tools do and how to call them, shown by `help` and after a mistake on the command line.
@@ -15,6 +16,8 @@ pub(crate) const USAGE: &str = "usage:
       each frame lies.
   fresnel_tools test-model <model.blend> [--blender <executable>]
       Builds the test model, a small animated character, into a new Blender file.
+  fresnel_tools test-scene <directory> [--blender <executable>]
+      Builds the test scene, static props to judge lighting on, into a Blender file per prop in the directory.
   fresnel_tools help
       Shows this text.
 
@@ -32,10 +35,12 @@ pub(crate) enum Command {
     Render(RenderRequest),
     /// Pack a rendered sprite into atlases.
     Pack(PackRequest),
-    /// Build the test model.
-    TestModel {
-        /// The Blender file to write.
-        model: PathBuf,
+    /// Build test content: the test model or the test scene.
+    BuildTest {
+        /// The script building it.
+        script: Script,
+        /// The Blender file, or the directory of Blender files, to write.
+        output: PathBuf,
         /// Blender's executable, if the command line names one.
         blender: Option<PathBuf>,
     },
@@ -95,11 +100,8 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Com
                 output: output.ok_or_else(|| usage("`pack` needs `--output <directory>`"))?,
             }))
         }
-        Some("test-model") => {
-            let blender = arguments.option("--blender")?;
-            let model = arguments.finish("<model.blend>")?;
-            Ok(Command::TestModel { model, blender })
-        }
+        Some("test-model") => arguments.build_test(Script::TestModel, "<model.blend>"),
+        Some("test-scene") => arguments.build_test(Script::TestScene, "<directory>"),
         Some("help" | "--help" | "-h") => Ok(Command::Help),
         _ => Err(usage(format!("unknown command `{}`", command.display()))),
     }
@@ -149,6 +151,17 @@ impl Arguments {
             return Err(usage(format!("`{name}` is given {} times", values.len())));
         }
         Ok(values.pop())
+    }
+
+    /// The command building test content with `script`, into its single positional argument, `output`.
+    fn build_test(mut self, script: Script, output: &str) -> Result<Command, Error> {
+        let blender = self.option("--blender")?;
+        let output = self.finish(output)?;
+        Ok(Command::BuildTest {
+            script,
+            output,
+            blender,
+        })
     }
 
     /// The single positional argument, `what`, once every option the command knows has been taken out.
@@ -222,9 +235,22 @@ mod tests {
     fn test_model_reads_its_file_and_blender() {
         assert_eq!(
             parse_line("test-model --blender b.exe hero.blend").expect("the line is valid"),
-            Command::TestModel {
-                model: "hero.blend".into(),
+            Command::BuildTest {
+                script: Script::TestModel,
+                output: "hero.blend".into(),
                 blender: Some("b.exe".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn test_scene_reads_its_directory() {
+        assert_eq!(
+            parse_line("test-scene target/test_scene").expect("the line is valid"),
+            Command::BuildTest {
+                script: Script::TestScene,
+                output: "target/test_scene".into(),
+                blender: None,
             }
         );
     }
@@ -256,6 +282,7 @@ mod tests {
                 "test-model hero.blend --output out",
                 "unknown option `--output`",
             ),
+            ("test-scene", "<directory> is missing"),
             ("pack target/hero", "`pack` needs `--output <directory>`"),
             ("pack --output out", "<rendered directory> is missing"),
             (

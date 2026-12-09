@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! cargo run -p fresnel_tools -- test-model target/test_model.blend
-//! cargo run -p fresnel_tools -- render target/test_model.blend --output target/test_model --project crates/fresnel_platform/examples/animated_sprite/project.ron
+//! cargo run -p fresnel_tools -- render target/test_model.blend --output target/test_model --project crates/fresnel_platform/examples/test_content/project.ron
 //! cargo run -p fresnel_tools -- pack target/test_model --output target/animated_sprite/content/sprites/test_model
 //! ```
 //!
@@ -25,15 +25,17 @@
 //! and build it again), render and pack it again while the demo runs: every copy changes on screen, without a
 //! restart.
 
+#[path = "../test_content/content.rs"]
+mod content;
+
 use std::error::Error;
 use std::f32::consts::TAU;
-use std::path::PathBuf;
 
 use fresnel_app::{App, AppSettings, InputCommands, Position, SimulationTime};
-use fresnel_assets::{Assets, PackedSprite, ProjectSettings, VirtualFileSystem, VirtualPath};
+use fresnel_assets::{Assets, PackedSprite, ProjectSettings, VirtualPath};
+use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::{Vec2, Vec3};
-use fresnel_core::{error, info};
 use fresnel_ecs::{Component, Query, Res, ResMut, With};
 use fresnel_input::{
     Actions, AxisAction, Bindings, ButtonAxis, ButtonInput, GamepadButton, GamepadStick, KeyCode,
@@ -45,11 +47,6 @@ use fresnel_render::{AnimatedSprite, Camera, ClearColor, Color, DebugLines};
 /// Seed of the app; nothing in the demo is random.
 const SEED: u64 = 0;
 
-/// The demo's project settings, which the model must be rendered with.
-const PROJECT_FILE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/examples/animated_sprite/project.ron"
-);
 /// The content directory when the command line does not give one, where the model is packed.
 const DEFAULT_CONTENT_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -197,21 +194,6 @@ fn grid() -> DebugLines {
     lines
 }
 
-/// The content: the directory the command line gives, or the default one, where the model is packed.
-fn content() -> Result<VirtualFileSystem, Box<dyn Error>> {
-    let directory = std::env::args()
-        .nth(1)
-        .map_or_else(|| PathBuf::from(DEFAULT_CONTENT_DIR), PathBuf::from);
-    let mut content = VirtualFileSystem::new();
-    if let Err(problem) = content.mount_directory("demo", &directory) {
-        error!(
-            "{problem}: render and pack the test model first, as `examples/animated_sprite/main.rs` explains"
-        );
-        return Err(problem.into());
-    }
-    Ok(content)
-}
-
 /// Spawns the walker at the origin and the ring of copies around it, each facing one direction, outwards.
 fn populate(app: &mut App, model: fresnel_assets::Handle<PackedSprite>) {
     let world = app.world_mut();
@@ -253,8 +235,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         is_console_enabled: true,
         file: None,
     })?;
-    let settings = ProjectSettings::load(PROJECT_FILE)?;
-    let content = content()?;
+    let settings = ProjectSettings::load(content::PROJECT_FILE)?;
+    let content = content::mount(DEFAULT_CONTENT_DIR, "examples/animated_sprite/main.rs")?;
     let mut sprites = Assets::<PackedSprite>::new();
     let model = sprites.load(&content, &VirtualPath::new(MODEL)?);
 

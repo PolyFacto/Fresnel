@@ -67,6 +67,7 @@ refuses any version other than 4.5.
 ```text
 fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--blender <executable>]
 fresnel_tools test-model <model.blend> [--blender <executable>]
+fresnel_tools test-scene <directory> [--blender <executable>]
 ```
 
 - `render` reads the project settings (`project.ron` in the working directory unless `--project` names one),
@@ -77,6 +78,8 @@ fresnel_tools test-model <model.blend> [--blender <executable>]
   (`idle`, 24 frames, and `walk`, 16 frames, at 24 fps), emissive eyes, a metallic belt and a nose showing where
   it faces. It exists so that the pipeline can be tried without a game's model; nothing from a game is committed
   here.
+- `test-scene` builds the **test scene** ([below](#the-test-scene)): static props to develop and judge lighting
+  on, one Blender file per prop in the directory.
 - **Blender** is the executable `--blender` names, else the one the `FRESNEL_BLENDER` environment variable names,
   else `blender` on the PATH. On Windows, Steam installs it in
   `C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe`.
@@ -100,8 +103,8 @@ fresnel_tools test-model <model.blend> [--blender <executable>]
 | Materials use the **Principled BSDF** | Base color, roughness and metallic are read from it; other materials take defaults, with a warning |
 | Emission strength **up to 1** | The emission layer is clamped to 1 |
 
-A model without armature or action (a crate, a tree) gives one animation, `static`, of one frame. Cameras and
-lights of the file are ignored. The frame rate is the file's (*Output Properties › Frame Rate*).
+A model without armature or action (a crate, a tree) gives one animation, `static`, of one frame, seen from every
+direction: games play it as `PackedSprite::STATIC_ANIMATION`. Cameras and lights of the file are ignored. The frame rate is the file's (*Output Properties › Frame Rate*).
 
 ### How it renders
 
@@ -114,6 +117,32 @@ lights of the file are ignored. The frame rate is the file's (*Output Properties
 - One square frame size per model, large enough for every direction and frame, with the anchor at its center.
 - **Deterministic**: the images carry no metadata (date, render time, the model's path), so a model rendered again
   gives the same bytes, and only what changed looks changed.
+
+### The test scene
+
+Built by `fresnel_tools test-scene <directory>` ([issue #75](https://github.com/PolyFacto/Fresnel/issues/75)),
+from primitives, by `crates/fresnel_tools/blender/test_scene.py`: content to develop lighting on, without any art
+of a game in the repository. Each prop is its own Blender file, `<prop>.blend`, since `render` renders a whole file
+as one model; each is static.
+
+| Prop | Shows | Rendered (64 px/m, 8 directions) |
+|---|---|---|
+| `ground` | A 2 × 2 m tile of rough stone flags with sunken joints, each flag of its own shade | 194 × 194 px |
+| `pillar` | A 2.9 m stone column: fluted shaft (normals, ambient occlusion), chipped plinth, bumped grain | 384 × 384 px |
+| `brazier` | A worn metal bowl on a tripod, glowing embers and flames (emission) | 194 × 194 px |
+| `ball` | A ball of polished metal (roughness 0.1) on a stone pedestal | 170 × 170 px |
+| `barrel` | Wooden staves of varied shades, worn metal hoops with rust: roughness and metal varying over one surface | 132 × 132 px |
+
+- **The ground tiles seamlessly**: its stones repeat every 2 m, their grain too (a noise taken on a torus), and
+  tiles placed on a 2 m grid continue each other. Each tile reaches 5 cm under its neighbors (about 3 pixels), so
+  that no gap shows between tiles drawn at positions between pixels: what overlaps is the same stone in both. The
+  tile's edges cut through flags, never along a joint, whose ambient occlusion would change where its other side
+  is missing. A floor tiled from it shows no seam (checked on the albedo, normal and ORM layers).
+- **Worn metal** turns to rust in patches: no longer metal there, and rougher. Fire is emissive only (black albedo).
+- Rendering the five props takes about 15 s, packing them about 4 s. Their ORM layer compresses less well than
+  the test model's: PSNR 35.8 dB for the barrel and 38.1 dB for the brazier (fine grain of roughness, thin parts),
+  47 to 49 dB for the others; to be judged under lighting.
+- The commands that render and pack them are at the top of the demos using them (`examples/test_scene/main.rs`).
 
 ## Rendered sprites: the contract
 

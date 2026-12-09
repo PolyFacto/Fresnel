@@ -75,6 +75,12 @@ pub struct PackedSprite {
     pub animations: Vec<PackedAnimation>,
 }
 
+impl PackedSprite {
+    /// The animation of a sprite rendered from a model without animation (a pillar, a crate): one frame, seen from
+    /// every direction. Named so by the Blender render script (docs/asset-pipeline.md).
+    pub const STATIC_ANIMATION: &'static str = "static";
+}
+
 /// One animation of a packed sprite.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

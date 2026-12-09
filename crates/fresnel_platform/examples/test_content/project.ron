@@ -1,6 +1,6 @@
-// Project settings of the animated sprite demo (docs/asset-pipeline.md#project-settings): render the test model
-// with them (`fresnel_tools render … --project crates/fresnel_platform/examples/animated_sprite/project.ron`), so
-// that it is drawn at the angle and size it was rendered at.
+// Project settings of the demos drawing the test model and the test scene (docs/asset-pipeline.md#project-settings):
+// render them with these (`fresnel_tools render … --project crates/fresnel_platform/examples/test_content/project.ron`),
+// so that they are drawn at the angle and size they were rendered at.
 ProjectSettings(
     // Degrees down from the horizon: 0 is a side view, 90 straight down. 30 is 2:1 dimetric.
     camera_elevation_deg: 30.0,
