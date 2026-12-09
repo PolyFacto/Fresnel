@@ -1,6 +1,6 @@
-//! Makes the frame's image: the light buffer, clipped to what the screen shows until tonemapping
-//! ([issue #79](https://github.com/PolyFacto/Fresnel/issues/79)); or, as the debug view shows, the lights per tile
-//! of the light culling or a layer of the G-buffer.
+//! Makes the frame's image: the light buffer through the [`Tonemapping`] (ADR 0045); or, as the debug view shows,
+//! the lights per tile of the light culling or a layer of the G-buffer. Dithered, against bands in the 8-bit
+//! surface's gradients.
 
 use std::mem::size_of;
 use std::num::NonZeroU64;
@@ -19,6 +19,7 @@ use crate::exposure::Exposure;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_lights::{GpuLights, lights_entries, lights_layout_entries};
 use crate::screen_pass::{ScreenPipeline, draw_screen_triangle};
+use crate::tonemapping::Tonemapping;
 
 /// The output shader: a triangle covering the screen, reading the light buffer, the tiles' lights or the G-buffer.
 const SHADER: &str = concat!(
@@ -26,6 +27,7 @@ const SHADER: &str = concat!(
     include_str!("shaders/screen_triangle.wgsl"),
     include_str!("shaders/gbuffer.wgsl"),
     include_str!("shaders/light_tiles.wgsl"),
+    include_str!("shaders/tonemapping.wgsl"),
     include_str!("shaders/output.wgsl")
 );
 
@@ -59,7 +61,7 @@ pub(crate) enum OutputView {
     Metallic,
     /// Ambient occlusion: black is fully occluded.
     AmbientOcclusion,
-    /// Emitted light, under the exposure.
+    /// Emitted light, under the exposure, through the tonemapper.
     Emission,
 }
 
@@ -105,6 +107,8 @@ struct OutputSettings {
     shown: u32,
     /// [`Exposure::scale`]: what the emission view multiplies emission by.
     exposure: f32,
+    /// A [`Tonemapping::code`].
+    tonemapping: u32,
 }
 
 /// Bytes of the settings in their buffer.
@@ -167,19 +171,22 @@ impl OutputPass {
         self.shown
     }
 
-    /// Sets the frame's settings: the depth seen through `camera`, looking at `target`, and the `exposure`.
+    /// Sets the frame's settings: the depth seen through `camera`, looking at `target`, the `exposure` and the
+    /// `tonemapping`.
     pub(crate) fn prepare(
         &self,
         queue: &Queue,
         camera: &CameraView,
         target: Vec3,
         exposure: Exposure,
+        tonemapping: Tonemapping,
     ) {
         let settings = OutputSettings {
             target_depth: camera.clip_depth(target),
             depth_per_meter: camera.clip_depth_per_meter(),
             shown: self.shown.code(),
             exposure: exposure.scale(),
+            tonemapping: tonemapping.code(),
         };
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
     }
@@ -270,8 +277,8 @@ mod tests {
 
     #[test]
     fn settings_layout_matches_the_shader() {
-        // Two `f32`, a `u32` and an `f32`: a whole `vec4`.
-        assert_eq!(SETTINGS_SIZE, 16);
+        // Two `f32`, a `u32`, an `f32` and a `u32`, packed.
+        assert_eq!(SETTINGS_SIZE, 20);
     }
 
     #[test]

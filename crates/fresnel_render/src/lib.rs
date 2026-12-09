@@ -4,7 +4,7 @@
 //! A [`Renderer`] chooses the GPU (a discrete one first, Vulkan before DX12: ADR 0024), opens it, and draws each
 //! frame into the window's surface: the [`Sprite`]s of the world fill a G-buffer (ADR 0042), which the world's
 //! lights light (ADR 0043), under the [`Exposure`] resource, with the [`ClearColor`] resource where nothing was
-//! drawn; then it draws the [`DebugLines`] resource over it, through the [`Camera`] resource. It follows the window's
+//! drawn, shown through the [`Tonemapping`] resource (ADR 0045); then it draws the [`DebugLines`] resource over it, through the [`Camera`] resource. It follows the window's
 //! size, presents with VSync on or off, and recovers on its own when the surface goes out of date or is lost; a
 //! lost GPU is reported as [`Error::DeviceLost`].
 //!
@@ -126,6 +126,7 @@ mod surface;
 #[cfg(test)]
 mod test_support;
 mod texture;
+mod tonemapping;
 mod view_uniform;
 
 pub use animated_sprite::AnimatedSprite;
@@ -141,3 +142,4 @@ pub use presentation::add_render_systems;
 pub use renderer::Renderer;
 pub use sprite::{Sprite, TextureRegion};
 pub use texture::Texture;
+pub use tonemapping::Tonemapping;

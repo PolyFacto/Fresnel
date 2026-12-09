@@ -21,7 +21,8 @@ impl Resource for Exposure {}
 const SATURATION_FACTOR: f32 = 1.2;
 
 impl Exposure {
-    /// What multiplies a luminance, in candelas per square meter, to give the value shown: 1 is white.
+    /// What multiplies a luminance, in candelas per square meter, to give the exposed value: 1 is the white a
+    /// clip would show, which the [`Tonemapping`](crate::Tonemapping) rolls off; 0.18 is middle grey.
     #[must_use]
     pub fn scale(self) -> f32 {
         1.0 / (SATURATION_FACTOR * self.ev100.exp2())
@@ -29,7 +30,7 @@ impl Exposure {
 }
 
 impl Default for Exposure {
-    /// An exposure value of 0: a dim scene, 1.2 candelas per square meter showing as white.
+    /// An exposure value of 0: a dim scene, 1.2 candelas per square meter exposed to 1.
     fn default() -> Self {
         Self { ev100: 0.0 }
     }
