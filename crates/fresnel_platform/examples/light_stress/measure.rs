@@ -51,9 +51,9 @@ impl Step {
 }
 
 /// The steps measured, in turn. Every light at every pixel costs too much beyond a few thousand to be worth
-/// measuring; the bloom at a quarter resolution and off, FXAA, no edge anti-aliasing and no specular anti-aliasing
-/// are measured once.
-const STEPS: [Step; 13] = [
+/// measuring; the bloom at a quarter resolution and off, FXAA, the edge anti-aliasing from coverage, no edge
+/// anti-aliasing and no specular anti-aliasing are measured once.
+const STEPS: [Step; 14] = [
     Step::new(256, true),
     Step::new(256, false),
     Step::new(1_024, true),
@@ -72,6 +72,10 @@ const STEPS: [Step; 13] = [
     },
     Step::anti_aliased(AntiAliasing {
         edges: EdgeAntiAliasing::Fxaa,
+        is_specular_enabled: true,
+    }),
+    Step::anti_aliased(AntiAliasing {
+        edges: EdgeAntiAliasing::Coverage,
         is_specular_enabled: true,
     }),
     Step::anti_aliased(AntiAliasing {

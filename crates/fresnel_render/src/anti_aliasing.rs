@@ -53,4 +53,9 @@ pub enum EdgeAntiAliasing {
     /// in three passes.
     #[default]
     Smaa,
+    /// From coverage: each sprite records in the G-buffer where its edge passes within the pixel, from its image's
+    /// coverage; a pass blends each pixel it cuts with its neighbor across it by the share each covers. Edges move
+    /// smoothly as sprites and the camera do, even where little contrasts; specks thinner than a pixel are not
+    /// recovered.
+    Coverage,
 }

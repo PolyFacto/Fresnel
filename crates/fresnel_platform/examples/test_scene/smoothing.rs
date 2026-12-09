@@ -64,7 +64,8 @@ pub fn control(
         anti_aliasing.edges = match anti_aliasing.edges {
             EdgeAntiAliasing::Off => EdgeAntiAliasing::Fxaa,
             EdgeAntiAliasing::Fxaa => EdgeAntiAliasing::Smaa,
-            EdgeAntiAliasing::Smaa => EdgeAntiAliasing::Off,
+            EdgeAntiAliasing::Smaa => EdgeAntiAliasing::Coverage,
+            EdgeAntiAliasing::Coverage => EdgeAntiAliasing::Off,
         };
         info!("anti-aliasing: {}", describe(&anti_aliasing));
     }

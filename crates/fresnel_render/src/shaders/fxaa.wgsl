@@ -1,4 +1,4 @@
-// FXAA (`fxaa_pass.rs`): each pixel on an edge of the image blended with its neighbor across the edge, by how far it
+// FXAA (`smoothing_pass.rs`): each pixel on an edge of the image blended with its neighbor across the edge, by how far it
 // lies from the edge's ends (Lottes, "FXAA", NVIDIA, 2009; its quality algorithm). Reads the frame's image,
 // sRGB-encoded (`anti_aliasing_pass.rs`): contrasts as the eye sees them; dithers the result into the surface.
 // Follows `screen_triangle.wgsl`, `filters.wgsl` and `dither.wgsl`.

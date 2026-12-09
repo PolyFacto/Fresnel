@@ -30,6 +30,10 @@ const PLAIN_ORM: vec3<f32> = vec3<f32>(1.0, 1.0, 0.0);
 // pixel), and the most it widens GGX's alpha squared, so that a crease does not turn matte.
 const PIXEL_FILTER_VARIANCE: f32 = 0.15915494;
 const MAX_FILTER_ALPHA_SQUARED: f32 = 0.18;
+// Samples of the sprite's coverage per pixel searching for its edge (`edge_offset_toward`).
+const EDGE_SEARCH_STEPS: u32 = 4u;
+// What `edge_offset_toward` gives when it finds no edge: farther than any it finds.
+const UNFOUND_EDGE_PX: f32 = 2.0 * EDGE_REACH_PX;
 
 // A sprite (`SpriteInstance` in `sprite_list.rs`).
 struct Instance {
@@ -60,11 +64,11 @@ struct Fragment {
 
 // What a sprite writes to the G-buffer's color targets, in the order of `GBuffer::color_targets`.
 struct GBufferColors {
-    // Linear base color; alpha unused.
+    // Linear base color; alpha: where the sprite's edge passes across the screen (`edge_offsets`).
     @location(0) albedo: vec4<f32>,
     // The world-space normal in the octahedral mapping; blue and alpha unused.
     @location(1) normal: vec4<f32>,
-    // Ambient occlusion, roughness, metallic; alpha unused.
+    // Ambient occlusion, roughness, metallic; alpha: where the sprite's edge passes down the screen.
     @location(2) orm: vec4<f32>,
     // Emitted light, linear, candelas per square meter; alpha unused.
     @location(3) emission: vec4<f32>,
@@ -95,12 +99,75 @@ fn vertex_main(@builtin(vertex_index) corner_index: u32, sprite: Instance) -> Fr
     return fragment;
 }
 
-// The G-buffer's colors of a pixel of base color `albedo`, facing `normal`, of material `orm`, glowing `emission`.
-fn gbuffer_colors(albedo: vec3<f32>, normal: vec3<f32>, orm: vec3<f32>, emission: vec3<f32>) -> GBufferColors {
+// The sprite's coverage at `uv`: its image's alpha, 0 or 1, blended between texels by sampling.
+fn coverage_at(uv: vec2<f32>) -> f32 {
+    return textureSampleLevel(albedo_texture, sprite_sampler, uv, 0.0).a;
+}
+
+// The offset from the pixel at `uv`, of coverage `coverage`, to where coverage first falls below the threshold
+// toward `side` (1 or -1) along `pixel_step`, a pixel in texture coordinates; `UNFOUND_EDGE_PX` if it stays
+// above for `EDGE_REACH_PX`. Signed: toward `side`.
+fn edge_offset_toward(uv: vec2<f32>, pixel_step: vec2<f32>, coverage: f32, side: f32) -> f32 {
+    let reach_step = side * EDGE_REACH_PX * pixel_step;
+    if coverage_at(uv + reach_step) >= COVERAGE_THRESHOLD {
+        return UNFOUND_EDGE_PX;
+    }
+    var previous = coverage;
+    for (var index = 1u; index <= EDGE_SEARCH_STEPS; index++) {
+        let share = f32(index) / f32(EDGE_SEARCH_STEPS);
+        let current = coverage_at(uv + share * reach_step);
+        if current < COVERAGE_THRESHOLD {
+            let crossing = (previous - COVERAGE_THRESHOLD) / (previous - current);
+            let steps = f32(index - 1u) + crossing;
+            return side * EDGE_REACH_PX * steps / f32(EDGE_SEARCH_STEPS);
+        }
+        previous = current;
+    }
+    return UNFOUND_EDGE_PX;
+}
+
+// Where the sprite's edge passes near the pixel at `uv`, of coverage `coverage`, as the G-buffer records it
+// (`edge_offsets.wgsl`): searched across and down the screen toward where coverage falls, the nearer kept, the
+// other axis left without edge. Reads the neighbors' texture coordinates: called by every pixel of the quad.
+fn edge_offsets(uv: vec2<f32>, coverage: f32) -> vec2<f32> {
+    let across = dpdx(uv);
+    let down = dpdy(uv);
+    let side = select(
+        vec2<f32>(1.0),
+        vec2<f32>(-1.0),
+        vec2<bool>(
+            coverage_at(uv - across) < coverage_at(uv + across),
+            coverage_at(uv - down) < coverage_at(uv + down),
+        ),
+    );
+    let found = vec2<f32>(
+        edge_offset_toward(uv, across, coverage, side.x),
+        edge_offset_toward(uv, down, coverage, side.y),
+    );
+    let is_across_nearer = abs(found.x) <= abs(found.y);
+    let nearest = select(found.y, found.x, is_across_nearer);
+    let offset = select(nearest, NO_EDGE_OFFSET_PX, abs(nearest) > EDGE_REACH_PX);
+    let offsets = select(
+        vec2<f32>(NO_EDGE_OFFSET_PX, offset),
+        vec2<f32>(offset, NO_EDGE_OFFSET_PX),
+        is_across_nearer,
+    );
+    return vec2<f32>(encode_edge_offset(offsets.x), encode_edge_offset(offsets.y));
+}
+
+// The G-buffer's colors of a pixel of base color `albedo`, facing `normal`, of material `orm`, glowing `emission`,
+// near the sprite's edge as `edges` (`edge_offsets`) says.
+fn gbuffer_colors(
+    albedo: vec3<f32>,
+    normal: vec3<f32>,
+    orm: vec3<f32>,
+    emission: vec3<f32>,
+    edges: vec2<f32>,
+) -> GBufferColors {
     var colors: GBufferColors;
-    colors.albedo = vec4<f32>(albedo, 1.0);
+    colors.albedo = vec4<f32>(albedo, edges.x);
     colors.normal = vec4<f32>(octahedral_encode(normal), 0.0, 0.0);
-    colors.orm = vec4<f32>(orm, 0.0);
+    colors.orm = vec4<f32>(orm, edges.y);
     colors.emission = vec4<f32>(emission, 0.0);
     return colors;
 }
@@ -109,10 +176,12 @@ fn gbuffer_colors(albedo: vec3<f32>, normal: vec3<f32>, orm: vec3<f32>, emission
 @fragment
 fn fragment_plain(fragment: Fragment) -> GBufferColors {
     let albedo = textureSample(albedo_texture, sprite_sampler, fragment.uv);
+    // Before the coverage test: derivatives need every pixel of the quad.
+    let edges = edge_offsets(fragment.uv, albedo.a);
     if albedo.a < COVERAGE_THRESHOLD {
         discard;
     }
-    return gbuffer_colors(albedo.rgb * fragment.tint, -view.forward.xyz, PLAIN_ORM, vec3<f32>(0.0));
+    return gbuffer_colors(albedo.rgb * fragment.tint, -view.forward.xyz, PLAIN_ORM, vec3<f32>(0.0), edges);
 }
 
 // The roughness that shows `normal`, of `roughness`, steady: GGX's lobe widened by how much the normal varies
@@ -138,11 +207,12 @@ fn packed_pixel(fragment: Fragment, is_specular_filtered: bool) -> GBufferPixel 
     let emission = textureSample(emission_texture, sprite_sampler, fragment.uv).rgb;
     // Before the coverage test: derivatives need every pixel of the quad.
     let filtered = filtered_roughness(normal, orm.g);
+    let edges = edge_offsets(fragment.uv, albedo.a);
     if albedo.a < COVERAGE_THRESHOLD {
         discard;
     }
     orm.g = select(orm.g, filtered, is_specular_filtered);
-    let colors = gbuffer_colors(albedo.rgb * fragment.tint, normal, orm, emission * fragment.emission_nits);
+    let colors = gbuffer_colors(albedo.rgb * fragment.tint, normal, orm, emission * fragment.emission_nits, edges);
     // The quad stands at its anchor's depth; the depth layer tells how far behind or before it each pixel lies.
     let offset_m = mix(fragment.depth_range.x, fragment.depth_range.y, depth);
     return GBufferPixel(

@@ -92,11 +92,11 @@ mod drawn_sprite;
 mod error;
 mod exposure;
 mod frame_buffer;
-mod fxaa_pass;
 mod gbuffer;
 mod gpu;
 mod gpu_pages;
 mod gpu_textures;
+mod smoothing_pass;
 // The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.
 mod gpu_lights;
 #[cfg(feature = "profiling")]
