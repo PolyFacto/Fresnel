@@ -1,6 +1,6 @@
 # 0045 — Tonemapping: AgX as Blender shows it and ACES filmic, switchable; dithering before the 8-bit surface
 
-- **Status**: Proposed: the default tonemapper awaits the founder's choice in the test scene demo
+- **Status**: Accepted
 - **Date**: 2026-12-09
 
 ## Context
@@ -14,8 +14,8 @@ what the founder saw while modeling. The surface is 8 bits per channel: dark gra
 smooth floor) band.
 
 ## Decision
-- **A `Tonemapping` resource**, like `Exposure`: `AgX` or `AcesFilmic`, read each frame; the default is `AgX`
-  until the founder chooses. Volumes and post-processing will drive it later.
+- **A `Tonemapping` resource**, like `Exposure`: `AgX` or `AcesFilmic`, read each frame. The default is **`AgX`**,
+  chosen by the founder in the test scene demo against ACES filmic: the game looks as Blender's viewport. Volumes and post-processing will drive it later.
 - **AgX as Blender 4 shows it**, ported from Godot Engine's (MIT license, notice kept in the shader): Rec. 709 to
   Rec. 2020 and AgX's inset in one matrix, a curve with a power sigmoid's toe below middle grey and a Reinhard-like
   shoulder above (Allen Pestaluky's, contrast 1.25, white at 16.29), clipped to white, then the outset back to

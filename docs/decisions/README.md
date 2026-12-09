@@ -49,7 +49,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0042](0042-gbuffer-pass.md) | G-buffer pass: four 32-bit color targets and a 32-bit float depth, per-pixel depth from the depth layer, opaque sprites batched by material | Accepted; unlit output superseded by [0043](0043-deferred-lighting-and-light-units.md) |
 | [0043](0043-deferred-lighting-and-light-units.md) | Deferred lighting: physical light units, lights as components, a pre-exposed 32-bit light buffer | Accepted; every light at every pixel superseded by [0044](0044-tiled-light-culling.md), the clip by [0045](0045-tonemapping-and-dithering.md) |
 | [0044](0044-tiled-light-culling.md) | Tiled light culling: 32-pixel tiles bounded by depth as exact view boxes, lists in the lights' order, the brightest kept beyond the limits | Accepted |
-| [0045](0045-tonemapping-and-dithering.md) | Tonemapping: AgX as Blender shows it and ACES filmic, switchable; dithering before the 8-bit surface | Proposed (default to choose) |
+| [0045](0045-tonemapping-and-dithering.md) | Tonemapping: AgX as Blender shows it and ACES filmic, switchable; dithering before the 8-bit surface | Accepted |
 
 ## Template
 
