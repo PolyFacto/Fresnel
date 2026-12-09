@@ -1,4 +1,5 @@
-//! Makes the frame's image: the light buffer through the [`Tonemapping`] (ADR 0045); or, as the debug view shows,
+//! Makes the frame's image: the light buffer blended with its bloom (ADR 0046), through the [`Tonemapping`]
+//! (ADR 0045); or, as the debug view shows,
 //! the lights per tile of the light culling or a layer of the G-buffer. Dithered, against bands in the 8-bit
 //! surface's gradients.
 
@@ -10,33 +11,38 @@ use fresnel_core::math::Vec3;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
-    BufferDescriptor, BufferUsages, Device, Queue, RenderPass, RenderPipeline, ShaderStages,
-    TextureFormat, TextureSampleType, TextureView, TextureViewDimension,
+    BufferDescriptor, BufferUsages, Device, Queue, RenderPass, RenderPipeline, SamplerBindingType,
+    ShaderStages, TextureFormat, TextureSampleType, TextureView, TextureViewDimension,
 };
 
+use crate::bloom_pass::{BloomBlend, BloomPass};
 use crate::camera::CameraView;
 use crate::exposure::Exposure;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_lights::{GpuLights, lights_entries, lights_layout_entries};
-use crate::screen_pass::{ScreenPipeline, draw_screen_triangle};
+use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::tonemapping::Tonemapping;
 
-/// The output shader: a triangle covering the screen, reading the light buffer, the tiles' lights or the G-buffer.
+/// The output shader: a triangle covering the screen, reading the light buffer and its bloom, the tiles' lights or
+/// the G-buffer.
 const SHADER: &str = concat!(
     include_str!("shaders/octahedral.wgsl"),
     include_str!("shaders/screen_triangle.wgsl"),
     include_str!("shaders/gbuffer.wgsl"),
     include_str!("shaders/light_tiles.wgsl"),
     include_str!("shaders/tonemapping.wgsl"),
+    include_str!("shaders/filters.wgsl"),
     include_str!("shaders/output.wgsl")
 );
 
-/// Where the light buffer, the settings and the frame's lights are bound (`shaders/output.wgsl`), in group 0:
-/// the lighting, the point lights (which the shader does not read) and the tiles' lists from
-/// [`LIGHTS_BINDING`] on.
+/// Where the light buffer, the settings, the frame's lights and the bloom are bound (`shaders/output.wgsl`), in
+/// group 0: the lighting, the point lights (which the shader does not read) and the tiles' lists from
+/// [`LIGHTS_BINDING`] on, then the bloom's finest level and its sampler.
 const LIGHT_BUFFER_BINDING: u32 = 0;
 const SETTINGS_BINDING: u32 = 1;
 const LIGHTS_BINDING: u32 = 2;
+const BLOOM_BINDING: u32 = 5;
+const BLOOM_SAMPLER_BINDING: u32 = 6;
 
 /// What the frame's image shows: the picture, the light alone, or a layer of the G-buffer, to check what sprites
 /// fill it with.
@@ -63,11 +69,13 @@ pub(crate) enum OutputView {
     AmbientOcclusion,
     /// Emitted light, under the exposure, through the tonemapper.
     Emission,
+    /// The bloom alone, through the tonemapper: what the picture blends in; black when it is off.
+    Bloom,
 }
 
 impl OutputView {
     /// Every view, in the order the debug key cycles through them (`SHOW_*` in `shaders/output.wgsl`).
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Picture,
         Self::LightAlone,
         Self::LightsPerTile,
@@ -78,6 +86,7 @@ impl OutputView {
         Self::Metallic,
         Self::AmbientOcclusion,
         Self::Emission,
+        Self::Bloom,
     ];
 
     /// The view after this one, back to the first after the last.
@@ -109,29 +118,33 @@ struct OutputSettings {
     exposure: f32,
     /// A [`Tonemapping::code`].
     tonemapping: u32,
+    /// [`BloomBlend::intensity`]: the share of the light the bloom replaces, 0 when it is off.
+    bloom_intensity: f32,
+    /// [`BloomBlend::level_scale`]: what turns the bloom's finest level into the average of its levels.
+    bloom_level_scale: f32,
 }
 
 /// Bytes of the settings in their buffer.
 const SETTINGS_SIZE: u64 = size_of::<OutputSettings>() as u64;
 
-/// The output pipeline, its settings, and the bind group reading the light buffer and the frame's lights.
+/// The output pipeline, its settings, and the bind group reading the light buffer, the frame's lights and the
+/// bloom.
 pub(crate) struct OutputPass {
     pipeline: RenderPipeline,
     layout: BindGroupLayout,
     settings: Buffer,
-    /// The light buffer, the settings and the frame's lights: made again whenever the light buffer or the
-    /// lights' buffers are.
+    /// The light buffer, the settings, the frame's lights and the bloom: made again whenever the light buffer, the
+    /// lights' buffers or the bloom's levels are.
     bind_group: BindGroup,
     shown: OutputView,
 }
 
 impl OutputPass {
-    /// The pass drawing into images of `format`, from `light_buffer`, `lights` and `gbuffer`.
+    /// The pass drawing into images of `format`, from `light_buffer`, `lights`, `bloom` and `gbuffer`.
     pub(crate) fn new(
         device: &Device,
         format: TextureFormat,
-        light_buffer: &TextureView,
-        lights: &GpuLights,
+        reads: &OutputReads<'_>,
         gbuffer: &GBuffer,
     ) -> Self {
         let layout = create_layout(device);
@@ -141,12 +154,14 @@ impl OutputPass {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = create_bind_group(device, &layout, light_buffer, &settings, lights);
+        let bind_group = create_bind_group(device, &layout, reads, &settings);
         let pipeline = ScreenPipeline {
             label: "render.output",
             shader: SHADER,
+            fragment: FRAGMENT_MAIN,
             bind_groups: &[&layout, gbuffer.layout()],
             format,
+            blend: None,
         }
         .create(device);
         Self {
@@ -158,10 +173,9 @@ impl OutputPass {
         }
     }
 
-    /// Reads `light_buffer` and `lights`, one of them made again.
-    pub(crate) fn bind(&mut self, device: &Device, light_buffer: &TextureView, lights: &GpuLights) {
-        self.bind_group =
-            create_bind_group(device, &self.layout, light_buffer, &self.settings, lights);
+    /// Reads `reads`, one of them made again.
+    pub(crate) fn bind(&mut self, device: &Device, reads: &OutputReads<'_>) {
+        self.bind_group = create_bind_group(device, &self.layout, reads, &self.settings);
     }
 
     /// Shows the next view of [`OutputView`]; returns it.
@@ -171,8 +185,8 @@ impl OutputPass {
         self.shown
     }
 
-    /// Sets the frame's settings: the depth seen through `camera`, looking at `target`, the `exposure` and the
-    /// `tonemapping`.
+    /// Sets the frame's settings: the depth seen through `camera`, looking at `target`, the `exposure`, the
+    /// `tonemapping` and how the `bloom` blends.
     pub(crate) fn prepare(
         &self,
         queue: &Queue,
@@ -180,6 +194,7 @@ impl OutputPass {
         target: Vec3,
         exposure: Exposure,
         tonemapping: Tonemapping,
+        bloom: BloomBlend,
     ) {
         let settings = OutputSettings {
             target_depth: camera.clip_depth(target),
@@ -187,6 +202,8 @@ impl OutputPass {
             shown: self.shown.code(),
             exposure: exposure.scale(),
             tonemapping: tonemapping.code(),
+            bloom_intensity: bloom.intensity,
+            bloom_level_scale: bloom.level_scale,
         };
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
     }
@@ -200,7 +217,14 @@ impl OutputPass {
     }
 }
 
-/// How the output shader declares the light buffer, its settings and the frame's lights.
+/// What the output reads besides the G-buffer: the light buffer, the frame's lights and the bloom.
+pub(crate) struct OutputReads<'a> {
+    pub(crate) light_buffer: &'a TextureView,
+    pub(crate) lights: &'a GpuLights,
+    pub(crate) bloom: &'a BloomPass,
+}
+
+/// How the output shader declares the light buffer, its settings, the frame's lights and the bloom.
 fn create_layout(device: &Device) -> BindGroupLayout {
     let [lighting, point_lights, tiles] = lights_layout_entries(
         LIGHTS_BINDING,
@@ -233,26 +257,41 @@ fn create_layout(device: &Device) -> BindGroupLayout {
             lighting,
             point_lights,
             tiles,
+            BindGroupLayoutEntry {
+                binding: BLOOM_BINDING,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: BLOOM_SAMPLER_BINDING,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
         ],
     })
 }
 
-/// The bind group giving `light_buffer`, `settings` and `lights` to the output shader.
+/// The bind group giving `reads` and `settings` to the output shader.
 fn create_bind_group(
     device: &Device,
     layout: &BindGroupLayout,
-    light_buffer: &TextureView,
+    reads: &OutputReads<'_>,
     settings: &Buffer,
-    lights: &GpuLights,
 ) -> BindGroup {
-    let [lighting, point_lights, tiles] = lights_entries(LIGHTS_BINDING, lights);
+    let [lighting, point_lights, tiles] = lights_entries(LIGHTS_BINDING, reads.lights);
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("render.output"),
         layout,
         entries: &[
             BindGroupEntry {
                 binding: LIGHT_BUFFER_BINDING,
-                resource: BindingResource::TextureView(light_buffer),
+                resource: BindingResource::TextureView(reads.light_buffer),
             },
             BindGroupEntry {
                 binding: SETTINGS_BINDING,
@@ -261,6 +300,14 @@ fn create_bind_group(
             lighting,
             point_lights,
             tiles,
+            BindGroupEntry {
+                binding: BLOOM_BINDING,
+                resource: BindingResource::TextureView(reads.bloom.finest()),
+            },
+            BindGroupEntry {
+                binding: BLOOM_SAMPLER_BINDING,
+                resource: BindingResource::Sampler(reads.bloom.sampler()),
+            },
         ],
     })
 }
@@ -277,8 +324,17 @@ mod tests {
 
     #[test]
     fn settings_layout_matches_the_shader() {
-        // Two `f32`, a `u32`, an `f32` and a `u32`, packed.
-        assert_eq!(SETTINGS_SIZE, 20);
+        // Two `f32`, a `u32`, an `f32`, a `u32` and two `f32`, packed.
+        assert_eq!(SETTINGS_SIZE, 28);
+    }
+
+    #[test]
+    fn the_views_are_numbered_as_the_shader_reads_them() {
+        let shader = include_str!("shaders/output.wgsl");
+        assert_eq!(OutputView::Emission.code(), 9);
+        assert_eq!(OutputView::Bloom.code(), 10);
+        assert!(shader.contains("const SHOW_AMBIENT_OCCLUSION: u32 = 8u;"));
+        assert!(shader.contains("const SHOW_BLOOM: u32 = 10u;"));
     }
 
     #[test]

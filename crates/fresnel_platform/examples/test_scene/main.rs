@@ -4,13 +4,15 @@
 //!
 //! The hall is lit (docs/architecture/rendering.md#lighting): a sun turning around it, the sky's and ground's
 //! ambient light, a fire over each brazier, and a light following the cursor. L changes the time of day (dusk,
-//! night, day), the up and down arrows the exposure, T the tonemapper (AgX or ACES filmic). Polished metal must
-//! shine, rough stone not; the fires must glow and roll off toward white; nothing must go black where only the
-//! ambient light falls, and the dark gradients must show no bands.
+//! night, day), the up and down arrows the exposure, T the tonemapper (AgX or ACES filmic), B the bloom's intensity
+//! (then off), R its resolution (half or a quarter of the screen's). Polished metal must shine, rough stone not; the
+//! fires must glow and roll off toward white, a soft glow around them and around the model's eyes, without
+//! flickering as the model walks; nothing must go black where only the ambient light falls, and the dark gradients
+//! must show no bands.
 //!
 //! The floor must show no seam between its tiles, every prop must stand on it whole, and the walking model must
-//! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, then each
-//! layer of the G-buffer in turn (docs/architecture/rendering.md#debug-view).
+//! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, the lights per
+//! tile, each layer of the G-buffer, then the bloom alone, in turn (docs/architecture/rendering.md#debug-view).
 //!
 //! The props and the model are not in the repository: build, render and pack them first, from the workspace's
 //! root, with Blender 4.5 (docs/asset-pipeline.md):
@@ -121,6 +123,7 @@ fn add_systems(app: &mut App) {
         "demo.tonemapping",
         lighting::switch_tonemapping,
     );
+    schedule.add_system(world, stage, "demo.bloom", lighting::switch_bloom);
     schedule.add_system(world, stage, "demo.turn_sun", lighting::turn_sun);
     schedule.add_system(world, stage, "demo.follow_cursor", lighting::follow_cursor);
 }

@@ -4,7 +4,8 @@
 //! A [`Renderer`] chooses the GPU (a discrete one first, Vulkan before DX12: ADR 0024), opens it, and draws each
 //! frame into the window's surface: the [`Sprite`]s of the world fill a G-buffer (ADR 0042), which the world's
 //! lights light (ADR 0043), under the [`Exposure`] resource, with the [`ClearColor`] resource where nothing was
-//! drawn, shown through the [`Tonemapping`] resource (ADR 0045); then it draws the [`DebugLines`] resource over it, through the [`Camera`] resource. It follows the window's
+//! drawn, bloomed as the [`Bloom`] resource says (ADR 0046), shown through the [`Tonemapping`] resource (ADR 0045);
+//! then it draws the [`DebugLines`] resource over it, through the [`Camera`] resource. It follows the window's
 //! size, presents with VSync on or off, and recovers on its own when the surface goes out of date or is lost; a
 //! lost GPU is reported as [`Error::DeviceLost`].
 //!
@@ -54,7 +55,7 @@
 //! # Features
 //!
 //! - `dev`: hot reload of textures and packed sprites, through `fresnel_assets`' own; the debug view, showing
-//!   the light alone, the lights per tile or each layer of the G-buffer in turn instead of the picture
+//!   the light alone, the lights per tile, each layer of the G-buffer or the bloom in turn instead of the picture
 //!   (`Renderer::show_next_debug_view`).
 //! - `profiling`: records zones for acquiring the frame's image (`render.acquire`, which includes waiting for
 //!   the display with VSync on), sorting the sprites and putting them in order (`render.sprites.sort`,
@@ -78,6 +79,8 @@ mod adapter;
 mod animated_sprite;
 mod asset_mirror;
 mod block_on;
+mod bloom;
+mod bloom_pass;
 mod camera;
 mod clear_color;
 mod color;
@@ -130,6 +133,7 @@ mod tonemapping;
 mod view_uniform;
 
 pub use animated_sprite::AnimatedSprite;
+pub use bloom::{Bloom, BloomResolution};
 pub use camera::{Camera, CameraAngle, CameraView};
 pub use clear_color::ClearColor;
 pub use color::Color;

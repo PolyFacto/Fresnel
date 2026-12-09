@@ -13,7 +13,7 @@ Progress is tracked on the [GitHub Project board](https://github.com/users/PolyF
 | M1 | **Core runtime** | Job system, archetype ECS with benchmarks, fixed-timestep loop, headless simulation | Performance figures: thousands of entities |
 | M2 | **First pixels** | Window (`winit`), wgpu init, batched sprite rendering, input actions (keyboard, mouse, gamepad), profiling overlay v1 | A window with thousands of moving sprites |
 | M3 | **Assets** | Layered virtual file system, loading, hot reload, RON scenes, Blender render script v1, atlas packer | The founder's Blender models in the engine |
-| M4 | **Lighting v1** | G-buffer, deferred PBR, tiled light culling, HDR, bloom, tonemapping, quality presets | The first "stylish" render |
+| M4 | **Lighting v1** | G-buffer, deferred PBR, tiled light culling, HDR, bloom, tonemapping, anti-aliasing, quality presets | The first "stylish" render |
 | M5 | **Shadows v1** | Shadow techniques for pre-rendered sprites compared on the lighting test scene, the chosen one implemented with its Low-tier path | Pillars and characters cast shadows under torches and the sun |
 | M6 | **First playable prototype** | Luau integration, collisions v1, audio v1 | A character fighting in a lit scene |
 | M7 | **Editor v1** | egui shell, scene view, placement, gizmos, Play mode, project settings (camera angle) | The founder builds scenes |

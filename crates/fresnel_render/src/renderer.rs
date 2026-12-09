@@ -20,6 +20,8 @@ use wgpu::{
 };
 
 use crate::adapter::{backends_from_env, choose_adapter, create_instance};
+use crate::bloom::Bloom;
+use crate::bloom_pass::BloomPass;
 use crate::camera::Camera;
 use crate::clear_color::ClearColor;
 use crate::debug_lines::DebugLines;
@@ -36,9 +38,9 @@ use crate::light_culling_pass::LightCullingPass;
 use crate::light_list::LightList;
 use crate::lighting_pass::LightingPass;
 use crate::line_pass::LinePass;
-use crate::output_pass::OutputPass;
 #[cfg(feature = "dev")]
 use crate::output_pass::OutputView;
+use crate::output_pass::{OutputPass, OutputReads};
 use crate::profiling_overlay::ProfilingOverlay;
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::SpritePass;
@@ -64,7 +66,7 @@ pub(crate) const ACQUIRE_ZONE: &str = "render.acquire";
 /// The windowed runner of `fresnel_platform` creates it with the window, keeps it the window's size, and calls
 /// [`render`](Self::render) after the presentation of each visible frame. Games do not call it: they describe
 /// what to draw through components ([`Sprite`](crate::Sprite)) and resources ([`ClearColor`], [`Camera`],
-/// [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`]).
+/// [`Bloom`], [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`]).
 pub struct Renderer {
     instance: Instance,
     gpu: Gpu,
@@ -77,6 +79,7 @@ pub struct Renderer {
     lights: GpuLights,
     culling: LightCullingPass,
     lighting: LightingPass,
+    bloom: BloomPass,
     output: OutputPass,
     lines: LinePass,
     timer: GpuTimer,
@@ -114,11 +117,15 @@ impl Renderer {
         let lights = GpuLights::new(&gpu.device, gbuffer.size());
         let culling = LightCullingPass::new(&gpu.device, &view, &gbuffer, &lights);
         let lighting = LightingPass::new(&gpu.device, &view, &gbuffer, &lights);
+        let bloom = BloomPass::new(&gpu.device, &gpu.queue, lighting.target(), gbuffer.size());
         let output = OutputPass::new(
             &gpu.device,
             surface.format(),
-            lighting.target(),
-            &lights,
+            &OutputReads {
+                light_buffer: lighting.target(),
+                lights: &lights,
+                bloom: &bloom,
+            },
             &gbuffer,
         );
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
@@ -136,6 +143,7 @@ impl Renderer {
             lights,
             culling,
             lighting,
+            bloom,
             output,
             lines,
             timer,
@@ -156,9 +164,9 @@ impl Renderer {
     }
 
     /// Shows the next view of the frame: its picture, the light alone (white base colors, no emission), the lights
-    /// each tile of the screen pays for, then each layer of the G-buffer in turn (albedo, normals, depth, roughness, metallic, ambient occlusion,
-    /// emission), then the picture again; logs it. With the `dev` feature: the windowed runner calls it when the
-    /// developer presses its key.
+    /// each tile of the screen pays for, then each layer of the G-buffer in turn (albedo, normals, depth, roughness,
+    /// metallic, ambient occlusion, emission), the bloom alone, then the picture again; logs it. With the `dev`
+    /// feature: the windowed runner calls it when the developer presses its key.
     #[cfg(feature = "dev")]
     pub fn show_next_debug_view(&mut self) {
         let shown = self.output.show_next();
@@ -184,9 +192,9 @@ impl Renderer {
     /// Draws a frame of `world` and presents it: fills the G-buffer with the sprites the presentation prepared
     /// (see [`add_render_systems`](crate::add_render_systems)), lists the lights reaching each tile of the screen
     /// within the limits of [`LightCulling`], lights it with them under the [`Exposure`], the [`ClearColor`] where
-    /// nothing was drawn, makes the image from it through the [`Tonemapping`], then draws the
-    /// [`DebugLines`] over it, through the [`Camera`] (each resource's default when the world lacks it). With
-    /// VSync on, waits for the display when frames come faster than it shows them.
+    /// nothing was drawn, blooms it as [`Bloom`] says, makes the image from it through the [`Tonemapping`], then
+    /// draws the [`DebugLines`] over it, through the [`Camera`] (each resource's default when the world lacks
+    /// it). With VSync on, waits for the display when frames come faster than it shows them.
     ///
     /// The frame is skipped, without error, when there is nothing to draw into: the window has no area, the
     /// display is not ready, or the surface had to be configured again.
@@ -219,8 +227,9 @@ impl Renderer {
     }
 
     /// Copies what the frame draws from `world` to the GPU: the camera, the new textures and pages, the sprites,
-    /// the lights, the output's settings, the debug lines, and the profiling overlay if it shows. Follows the
-    /// window's size with the G-buffer, the light buffer and the tiles of the light culling.
+    /// the lights, the bloom's and the output's settings, the debug lines, and the profiling overlay if it shows.
+    /// Follows the window's size with the G-buffer, the light buffer, the bloom's levels and the tiles of the light
+    /// culling.
     fn prepare(&mut self, world: &World) {
         let is_resized = self.follow_window_size();
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
@@ -249,13 +258,33 @@ impl Renderer {
             self.culling.bind(device, &self.lights);
             self.lighting.bind(device, &self.lights);
         }
-        if is_resized || are_lights_remade {
-            self.output
-                .bind(device, self.lighting.target(), &self.lights);
+        let is_bloom_remade = self.bloom.prepare(
+            device,
+            queue,
+            self.lighting.target(),
+            self.gbuffer.size(),
+            world.resource::<Bloom>().copied().unwrap_or_default(),
+            is_resized,
+        );
+        if is_resized || are_lights_remade || is_bloom_remade {
+            self.output.bind(
+                device,
+                &OutputReads {
+                    light_buffer: self.lighting.target(),
+                    lights: &self.lights,
+                    bloom: &self.bloom,
+                },
+            );
         }
         let tonemapping = world.resource::<Tonemapping>().copied().unwrap_or_default();
-        self.output
-            .prepare(queue, &camera_view, camera.target, exposure, tonemapping);
+        self.output.prepare(
+            queue,
+            &camera_view,
+            camera.target,
+            exposure,
+            tonemapping,
+            self.bloom.blend(),
+        );
         if let Some(textures) = world.resource::<Assets<Texture>>() {
             self.textures.update(device, queue, textures);
         }
@@ -285,7 +314,7 @@ impl Renderer {
     }
 
     /// Records the frame's GPU work into `frame` and submits it: the G-buffer's pass, the light culling's, the
-    /// lighting's, the output's, then the profiling overlay's if it shows.
+    /// lighting's, the bloom's, the output's, then the profiling overlay's if it shows.
     fn submit(&mut self, frame: &SurfaceTexture) {
         profile_scope!("render.submit");
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
@@ -304,11 +333,12 @@ impl Renderer {
             &self.lights,
         );
         let lighting_draws = self.light(&mut encoder);
+        let bloom_draws = self.bloom.record(&mut encoder, &mut self.timer);
         let output_draws = self.draw_output(&mut encoder, &view);
         let overlay_draws = self.overlay.draw(&mut encoder, &view, &mut self.timer);
         profile_set!(
             "render.draw_calls",
-            u64::from(sprite_draws + lighting_draws + output_draws + overlay_draws)
+            u64::from(sprite_draws + lighting_draws + bloom_draws + output_draws + overlay_draws)
         );
         self.timer.resolve(&mut encoder);
         self.gpu.queue.submit([encoder.finish()]);
