@@ -77,6 +77,7 @@ mod path;
 mod project;
 mod report;
 mod ron_syntax;
+mod scene;
 mod sprite;
 #[cfg(feature = "dev")]
 mod watch;
@@ -89,6 +90,10 @@ pub use file_system::{DirEntry, EntryKind, VirtualFileSystem};
 pub use handle::{Handle, LoadState};
 pub use path::{PathRule, VirtualPath};
 pub use project::{ProjectSettings, SettingsProblem};
+pub use scene::{
+    SaveProblem, Scene, SceneComponent, SceneLoadContext, SceneProblem, SceneRegistry,
+    SceneSaveContext, SceneSpawner, save_scene, spawn_scenes,
+};
 pub use sprite::{
     FrameLocation, PackedAnimation, PackedFrame, PackedSprite, SpriteLayer, SpriteProblem,
 };

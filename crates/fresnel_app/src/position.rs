@@ -1,6 +1,7 @@
 //! Where entities stand in the world, and where they stood at the previous tick: what the presentation needs to
 //! draw them moving smoothly between two ticks.
 
+use fresnel_assets::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
 use fresnel_core::math::Vec3;
 use fresnel_ecs::{Component, Query};
 use fresnel_jobs::JobSystem;
@@ -33,6 +34,20 @@ pub struct Position {
 }
 
 impl Component for Position {}
+
+/// Written in scene files as the point where the entity stands, in meters: `Position: (2.0, 3.0, 0.0)`.
+impl SceneComponent for Position {
+    const NAME: &'static str = "Position";
+    type Saved = Vec3;
+
+    fn from_saved(saved: Vec3, _: &mut SceneLoadContext<'_>) -> Self {
+        Self::new(saved)
+    }
+
+    fn to_saved(&self, _: &SceneSaveContext<'_>) -> Result<Vec3, SaveProblem> {
+        Ok(self.current)
+    }
+}
 
 impl Position {
     /// An entity standing at `point`, in meters, as if it had been there since the previous tick: it appears

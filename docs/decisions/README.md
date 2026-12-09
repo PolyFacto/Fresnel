@@ -44,6 +44,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0037](0037-blender-sprite-rendering.md) | Blender sprite rendering: Cycles without edge blending, model conventions, PNG layers and a RON description as the contract | Accepted |
 | [0038](0038-atlas-packing.md) | Atlas packing: one atlas per sprite, trimmed frames in a skyline layout shared by every layer, a RON description in `fresnel_assets` | Accepted |
 | [0039](0039-animated-sprites.md) | Animated sprites: a component naming the animation, sheets derived from packed sprites, drawn through the sprite renderer, albedo only until the G-buffer | Accepted |
+| [0040](0040-scene-files.md) | Scene files: `.scene.ron`, entities by stable number, components by registered name, updated in place on reload | Accepted |
 
 ## Template
 

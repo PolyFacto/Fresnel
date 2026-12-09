@@ -31,7 +31,7 @@
 | `fresnel_render` | Rendering layer on top of wgpu: GPU choice, the window's surface, G-buffer, lighting, post-processing; knows neither `winit` nor the platform |
 | `fresnel_physics` | Collisions and dynamics |
 | `fresnel_volumes` | Generic volume system |
-| `fresnel_assets` | Layered virtual file system (mods), loading, atlases, hot reload |
+| `fresnel_assets` | Layered virtual file system (mods), loading, atlases, hot reload, scenes |
 | `fresnel_net` | Transport abstraction, replication (later, see ADR 0012) |
 | `fresnel_loc` | String tables, language selection |
 | `fresnel_audio` | Spatial audio, mixer, buses |

@@ -1,12 +1,16 @@
 //! The renderer's presentation systems: what prepares, on the CPU, what the renderer then copies to the GPU.
 
 use fresnel_app::App;
-use fresnel_assets::{Assets, PackedSprite, ProjectSettings, VirtualFileSystem, update_assets};
+use fresnel_assets::{
+    Assets, PackedSprite, ProjectSettings, Scene, SceneRegistry, SceneSpawner, VirtualFileSystem,
+    spawn_scenes, update_assets,
+};
 #[cfg(feature = "dev")]
 use fresnel_assets::{ContentWatcher, watch_content};
 
 use crate::animated_sprite::animate_sprites;
 use crate::camera::Camera;
+use crate::scene::register_scene_components;
 use crate::sprite_list::{SpriteList, prepare_sprites};
 use crate::sprite_sheet::{SpriteSheets, build_sprite_sheets};
 use crate::texture::Texture;
@@ -21,6 +25,10 @@ const PREPARE_STAGE: &str = "render.prepare";
 ///
 /// - With the `dev` feature, `assets.watch` watches the content's directories and scans them again after each
 ///   burst of changes, so that assets reload when their file changes (`ContentWatcher`).
+/// - `assets.scenes` collects the scenes loaded in the background, reloads those whose file changed, and starts
+///   waiting loads ([`update_assets`]).
+/// - `assets.spawn_scenes` spawns the scenes the [`SceneSpawner`] asks for once loaded, and updates their entities
+///   when their file reloads ([`spawn_scenes`]).
 /// - `render.packed_sprites` collects the packed sprites loaded in the background, reloads those whose file
 ///   changed, and starts waiting loads ([`update_assets`]).
 /// - `render.sprite_sheets` makes the packed sprites that became ready or were reloaded ready to draw, and asks
@@ -31,8 +39,11 @@ const PREPARE_STAGE: &str = "render.prepare";
 ///   their interpolated position, and sorts them for the renderer.
 ///
 /// Without a [`Camera`], it adds the default one; without the [`ProjectSettings`] resource, the default
-/// settings; without an [`Assets<Texture>`] or [`Assets<PackedSprite>`] resource, an empty one; and without a
-/// [`VirtualFileSystem`] resource, the game's content, an empty one too.
+/// settings; without an [`Assets<Texture>`], [`Assets<PackedSprite>`], [`Assets<Scene>`] or [`SceneSpawner`]
+/// resource, an empty one; and without a [`VirtualFileSystem`] resource, the game's content, an empty one too.
+/// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, [`Sprite`](crate::Sprite)
+/// and [`AnimatedSprite`](crate::AnimatedSprite)), adding the registry if the game gave none: a game registers
+/// its own components in it.
 ///
 /// The windowed runner of `fresnel_platform` calls it before the first frame, once the game has added its own
 /// systems: games need not call it.
@@ -54,6 +65,15 @@ pub fn add_render_systems(app: &mut App) {
     if world.resource::<Assets<PackedSprite>>().is_none() {
         world.insert_resource(Assets::<PackedSprite>::new());
     }
+    if world.resource::<Assets<Scene>>().is_none() {
+        world.insert_resource(Assets::<Scene>::new());
+    }
+    if world.resource::<SceneSpawner>().is_none() {
+        world.insert_resource(SceneSpawner::new());
+    }
+    let mut registry = world.remove_resource::<SceneRegistry>().unwrap_or_default();
+    register_scene_components(&mut registry);
+    world.insert_resource(registry);
     world.insert_resource(SpriteSheets::default());
     if world.resource::<VirtualFileSystem>().is_none() {
         world.insert_resource(VirtualFileSystem::new());
@@ -63,9 +83,12 @@ pub fn add_render_systems(app: &mut App) {
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage(PREPARE_STAGE);
     // Systems that conflict run in the order they are added: assets reload in the frame their file changed, a
-    // packed sprite's pages start loading in the frame it became ready, and sprites show the frame's animation.
+    // scene spawns in the frame it became ready, a packed sprite's pages start loading in the frame it became
+    // ready, and sprites show the frame's animation.
     #[cfg(feature = "dev")]
     schedule.add_system(world, stage, "assets.watch", watch_content);
+    schedule.add_system(world, stage, "assets.scenes", update_assets::<Scene>);
+    schedule.add_system(world, stage, "assets.spawn_scenes", spawn_scenes);
     schedule.add_system(
         world,
         stage,

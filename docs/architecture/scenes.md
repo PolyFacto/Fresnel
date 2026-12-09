@@ -1,0 +1,211 @@
+# Scenes
+
+> Living document. Implemented in `fresnel_assets` ([issue #61](https://github.com/PolyFacto/Fresnel/issues/61)),
+> following [ADR 0010](../decisions/0010-scene-format.md) and [ADR 0040](../decisions/0040-scene-files.md). The
+> engine's scene components are `Position` (`fresnel_app`), `Sprite` and `AnimatedSprite` (`fresnel_render`).
+
+## Goals
+
+- Scenes are text that the founder, Claude and the editor all read and write: RON, one entity per number, one
+  component per name.
+- Git diffs of a saved scene show only what changed.
+- A mistake in a scene file is reported with its line, never crashes the game, and never half-spawns a scene.
+- In development builds, a scene saved while the game runs changes on screen, and the game's references to its
+  entities stay valid.
+
+## Usage
+
+```rust
+let mut scenes = Assets::<Scene>::new();
+let arena = scenes.load(&content, &VirtualPath::new("scenes/arena.scene.ron")?);
+let mut spawner = SceneSpawner::new();
+spawner.spawn(arena);                        // its entities appear once the file is loaded
+let mut registry = SceneRegistry::new();
+registry.register::<Health>();               // the game's own components; the engine adds its own
+world.insert_resource(scenes);
+world.insert_resource(spawner);
+world.insert_resource(registry);
+world.insert_resource(content);
+
+// Later: the entity numbered 3 in the file, and the file's text as the scene is now.
+let door = world.resource::<SceneSpawner>().and_then(|spawner| spawner.entity(arena, 3));
+let text = save_scene(&world, arena)?;
+```
+
+The renderer's systems (`fresnel_render::add_render_systems`, added by the windowed runner) update the scenes and
+spawn them; they add an empty `Assets<Scene>`, `SceneSpawner` and `SceneRegistry` when the game gives none, and
+register the engine's components in the registry.
+
+## Files
+
+Scene files end with **`.scene.ron`**: the type reads in the name, and every tool sees RON.
+
+```ron
+// The arena: written by hand, saved by the engine in the same form.
+(
+    entities: {
+        1: (
+            Position: (-9.0, -9.0, 0.0),
+            Sprite: (
+                texture: "sprites/pillar.png",
+                size: (1.0, 3.0),
+            ),
+        ),
+        2: (
+            AnimatedSprite: (
+                sprite: "sprites/hero/sprite.ron",
+                animation: "idle",
+                heading_deg: 90.0,
+            ),
+            Position: (0.0, 0.0, 0.0),
+        ),
+    },
+)
+```
+
+- **Entities** are named by a number, unique in the file. A new entity takes a number not used yet; numbers are
+  never reused for another entity, so that what refers to one keeps meaning it.
+- **Components** are named by their scene name (the registry's), each at most once per entity. The value is the
+  component's **saved form**: assets by virtual path, angles in degrees, only what describes the scene.
+- A field left out takes its default value; a field the form does not have, a value of the wrong type or a path
+  breaking a [path rule](assets.md#virtual-paths) is an error with its line and column.
+- The file may start with `Scene(`, and hold comments (`//`, `/* */`).
+
+### The engine's components
+
+| Component | Fields | Defaults |
+|---|---|---|
+| `Position` | The point, in meters: `(x, y, z)` | |
+| `Sprite` | `texture` (path), `region` (`(min: (x, y), max: (x, y))`, fractions of the texture), `size` (meters), `anchor` (fractions of the image), `tint` (`(red: 1.0, green: 1.0, blue: 1.0)`, linear) | Whole texture, bottom center, white |
+| `AnimatedSprite` | `sprite` (path of the packed sprite's description), `animation`, `heading_deg` (compass, 0 faces +Y, 90 faces +X), `tint` | Heading 0, white |
+
+An animated sprite starts its animation when spawned: its time is not written.
+
+## Components
+
+A component becomes a scene component by implementing `SceneComponent`, and is made known to scenes by registering
+it in the `SceneRegistry` resource:
+
+```rust
+struct Badge { number: Handle<Number>, label: String }
+impl Component for Badge {}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]                                       // a misspelled field is an error
+struct SavedBadge {
+    number: VirtualPath,                                            // assets by path
+    #[serde(default, skip_serializing_if = "String::is_empty")]   // defaults are not written
+    label: String,
+}
+
+impl SceneComponent for Badge {
+    const NAME: &'static str = "Badge";                             // its name in files: never change it
+    type Saved = SavedBadge;
+
+    fn from_saved(saved: SavedBadge, context: &mut SceneLoadContext) -> Self {
+        Self { number: context.load(&saved.number), label: saved.label }   // starts loading the asset
+    }
+
+    fn to_saved(&self, context: &SceneSaveContext) -> Result<SavedBadge, SaveProblem> {
+        Ok(SavedBadge { number: context.path(self.number)?, label: self.label.clone() })
+    }
+}
+```
+
+- The scene name is unique: registering two types under one name panics (a bug). Registering a type again does
+  nothing.
+- `SceneLoadContext::load` loads an asset into the world's `Assets<T>` (added empty if missing), like
+  `Assets::load`. `SceneSaveContext::path` gives an asset's path, or fails for an asset made in code.
+
+## Spawning
+
+1. `Assets<Scene>` loads the file in the background ([assets.md](assets.md#loading)) and checks its structure: RON,
+   each entity once, each component of an entity once. A file failing this fails to load, with its line.
+2. `spawn_scenes`, a presentation system (`assets.spawn_scenes`), finds the scenes asked for that became ready, and
+   records a command that spawns them when the stage's commands apply.
+3. Every component of the file is read through the registry. If any cannot be (an unknown name, an invalid value),
+   **nothing is spawned**, and each problem is logged.
+4. Otherwise each entity is spawned, in increasing order of number, with its components:
+   `` scene `scenes/arena.scene.ron`: 20 entities spawned ``.
+
+A scene asked for twice is spawned once. Entities spawned by a scene carry nothing that marks them: the
+`SceneSpawner` knows which entity each number became (`entity(scene, number)`).
+
+### Hot reload
+
+In development builds, when a scene's file changes ([assets.md](assets.md#hot-reload)), its entities are updated
+**in place, by number**, all or nothing again:
+
+- an entity still in the file keeps its `Entity`, holds the registered components the file gives it (new values
+  replace the old), and loses the registered components the file no longer gives it;
+- an entity no longer in the file is despawned; a new number is spawned; an entity the game despawned is spawned
+  again;
+- components the registry does not know (added by gameplay) are left as they are.
+
+`` scene `scenes/arena.scene.ron` reloaded: 1 spawned, 19 updated, 0 despawned ``. A file that is not RON keeps
+the previous version of the scene ([assets.md](assets.md#hot-reload)); a file whose components cannot all be read
+leaves the entities as they were:
+`` cannot update scene `scenes/arena.scene.ron`: line 12, column 20: entity 3, `Sprite`: Unexpected field named `colour`…; its entities stay as they were ``.
+A scene that could not spawn at first spawns once its file is fixed.
+
+## Saving
+
+`save_scene(&world, scene)` gives the text of the scene's file as its entities are now; the editor writes it to the
+file on disk.
+
+- Entities by number; those despawned are left out.
+- Each entity's registered components, by name; unregistered ones are not written.
+- Fields in their declared order, those at their default value left out; four spaces of indentation; `\n` line
+  endings.
+- Comments are not kept.
+
+A file in that form, loaded and saved again, is **unchanged**: tests check it, the engine's components included.
+Headings are rounded to a thousandth of a degree, so that a heading read from a file comes back as written.
+
+Saving fails with `Error::SceneNotSpawned` for a scene the spawner has not spawned, and `Error::SaveScene` naming
+the entity and the component when a component holds an asset made in code, which no file names.
+
+## Errors
+
+| Problem | When | Message |
+|---|---|---|
+| Not RON, not a scene | Loading | `` cannot load `scenes/arena.scene.ron`: line 4, column 9: Unexpected field named `entitites`… `` |
+| An entity numbered twice | Loading | `line 9, column 9: entity 3 appears twice` |
+| A component twice in an entity | Loading | ``line 6, column 13: the entity holds `Sprite` twice`` |
+| An unknown component | Spawning | ``line 7, column 20: entity 3: no component is named `Sprit` (scene components: AnimatedSprite, Position, Sprite)`` |
+| An invalid value | Spawning | ``line 8, column 17: entity 3, `Sprite`: Unexpected field named `colour`…`` |
+
+## Profiling
+
+| Name | Kind | Measures |
+|---|---|---|
+| `assets.scenes.spawn` | Zone | Spawning or updating the scenes due in the frame: reading their components and changing the world |
+| `assets.scenes`, `assets.spawn_scenes` | Zones | The presentation systems ([ecs.md](ecs.md#profiling)) |
+
+Compiled with the `profiling` feature only ([profiling.md](profiling.md)).
+
+## Verification
+
+- Unit tests: reading a file (entities by number, components as written with their place, names and comments,
+  duplicates, text that is no scene); placing a component's error in the file; every unreadable component
+  reported with its place while nothing spawns; spawning in increasing order, updating by number, an entity the
+  game despawned spawned again.
+- Integration tests (`fresnel_assets`, `tests/assets/scenes.rs`), with test components and assets on disk: a file
+  loaded and saved again unchanged; a file written by hand saved in the engine's form; all or nothing; despawned
+  entities and unregistered components left out of the save; an asset made in code refused; a scene asked for
+  twice spawned once. With `dev`: a reload updating entities in place (kept, changed, removed, despawned,
+  spawned, gameplay components untouched), a reload that cannot be read changing nothing, a scene spawning once
+  fixed, a scene whose file failed to load spawning once it loads.
+- `fresnel_render`: the engine's components (`Position`, `Sprite` with every field, `AnimatedSprite` with a heading
+  that does not survive radians unrounded) loaded and saved again unchanged, through the renderer's systems.
+- Demo: the sprite demo's arena is a scene (`cargo run -p fresnel_platform --example sprites --features
+  profiling,dev --release`): edit `examples/sprites/content/scenes/arena.scene.ron` while it runs.
+
+## Not covered yet
+
+- The cooked binary format of release builds ([ADR 0010](../decisions/0010-scene-format.md)): before the first
+  shipped game.
+- Prefabs (`*.prefab.ron`), scenes spawned several times, references between entities (a parent, a door's key):
+  with the features that need them; the numbers are their base.
+- Saving to disk, and numbering entities created in the editor: with the editor (M6).
+- A derive macro writing the saved forms: if their boilerplate grows.

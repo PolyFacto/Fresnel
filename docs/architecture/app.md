@@ -86,6 +86,9 @@ it for every sprite, [rendering.md](rendering.md#sprites)). The drawn position l
 one tick (16.7 ms at 60 Hz). Entities with no place in the world (rules, timers, quests) have no `Position`
 and cost nothing.
 
+Scene files write a position as its point, `Position: (2.0, 3.0, 0.0)` ([scenes.md](scenes.md)): `fresnel_app`
+depends on `fresnel_assets` for it, which depends on no presentation crate.
+
 Other values that must move smoothly (a rotation, a health bar) follow the same pattern: the simulation keeps
 their state at the previous tick, the presentation blends.
 

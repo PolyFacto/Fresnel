@@ -92,7 +92,7 @@ fn millis(duration: Duration) -> f64 {
 }
 
 /// The name of `T` without its module path: `Texture` for `fresnel_render::texture::Texture`.
-fn short_type_name<T>() -> &'static str {
+pub(crate) fn short_type_name<T>() -> &'static str {
     let name = any::type_name::<T>();
     name.rsplit("::").next().unwrap_or(name)
 }

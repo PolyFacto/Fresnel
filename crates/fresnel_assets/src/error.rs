@@ -4,7 +4,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use crate::{PathRule, SettingsProblem, VirtualPath};
+use crate::{Handle, PathRule, SaveProblem, Scene, SettingsProblem, VirtualPath};
 
 /// Errors reported by `fresnel_assets`.
 #[derive(Debug)]
@@ -64,6 +64,20 @@ pub enum Error {
         /// What is wrong with it.
         problem: SettingsProblem,
     },
+    /// The scene to save was not spawned by the world's `SceneSpawner`.
+    SceneNotSpawned {
+        /// The scene.
+        scene: Handle<Scene>,
+    },
+    /// A component of a scene's entity cannot be written to its file.
+    SaveScene {
+        /// The entity's number in the scene file.
+        entity: u32,
+        /// The component's name in scene files.
+        component: &'static str,
+        /// Why it cannot be written.
+        problem: SaveProblem,
+    },
 }
 
 impl fmt::Display for Error {
@@ -101,6 +115,17 @@ impl fmt::Display for Error {
                     path.display()
                 )
             }
+            Self::SceneNotSpawned { scene } => {
+                write!(f, "cannot save scene {scene:?}: it was not spawned")
+            }
+            Self::SaveScene {
+                entity,
+                component,
+                problem,
+            } => write!(
+                f,
+                "cannot save entity {entity} of the scene: cannot write `{component}`: {problem}"
+            ),
         }
     }
 }
@@ -111,8 +136,10 @@ impl std::error::Error for Error {
             Self::Mount { source, .. }
             | Self::Read { source, .. }
             | Self::ReadProjectSettings { source, .. } => Some(source),
+            Self::SaveScene { problem, .. } => Some(problem),
             Self::InvalidPath { .. }
             | Self::InvalidProjectSettings { .. }
+            | Self::SceneNotSpawned { .. }
             | Self::NotFound { .. }
             | Self::NotAFile { .. }
             | Self::NotADirectory { .. } => None,

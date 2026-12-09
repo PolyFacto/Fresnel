@@ -3,6 +3,8 @@
 use std::borrow::Borrow;
 use std::fmt;
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+
 use crate::Error;
 
 /// Separator between the names of a virtual path, on every platform.
@@ -174,6 +176,20 @@ impl fmt::Display for VirtualPath {
 impl Borrow<str> for VirtualPath {
     fn borrow(&self) -> &str {
         &self.0
+    }
+}
+
+/// Written in files as its text: `"sprites/hero.png"`.
+impl Serialize for VirtualPath {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+/// Read from files as text, checked against the [`PathRule`]s: a path breaking one is refused, naming the rule.
+impl<'de> Deserialize<'de> for VirtualPath {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::new(String::deserialize(deserializer)?).map_err(de::Error::custom)
     }
 }
 
@@ -409,6 +425,21 @@ mod tests {
             !VirtualPath::new("sprites/hero.png")
                 .unwrap()
                 .is_child_of_prefix(&root)
+        );
+    }
+
+    #[test]
+    fn paths_are_written_as_their_text_and_checked_when_read() {
+        let path = VirtualPath::new("sprites/hero.png").unwrap();
+        assert_eq!(ron::to_string(&path).unwrap(), "\"sprites/hero.png\"");
+        assert_eq!(
+            ron::from_str::<VirtualPath>("\"sprites/hero.png\"").unwrap(),
+            path
+        );
+        let refused = ron::from_str::<VirtualPath>("\"sprites//hero.png\"").unwrap_err();
+        assert_eq!(
+            refused.code.to_string(),
+            "invalid virtual path `sprites//hero.png`: a name is empty (leading, trailing or doubled `/`)"
         );
     }
 }

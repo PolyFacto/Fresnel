@@ -1,6 +1,10 @@
 //! Sprite demo: thousands of creatures wandering an arena among stone pillars, drawn by the batched sprite
 //! renderer, with the sprites, draw calls and timings of the frame logged every few seconds.
 //!
+//! The arena itself, its pillars and its signposts, is a scene: `examples/sprites/content/scenes/arena.scene.ron`,
+//! a RON file listing each entity by number with its components. The creatures are the demo's gameplay: spawned
+//! by its code.
+//!
 //! The creatures move in the simulation, at 60 ticks per second; the renderer draws them between two ticks, so
 //! their motion must look smooth at any frame rate. The camera drifts slowly around the arena: the pillars
 //! stand still in the world and must not shimmer. Nearer sprites cover farther ones.
@@ -22,8 +26,11 @@
 //!
 //! **Hot reload**: with the `dev` feature as well (`--features profiling,dev`), edit an image while the demo runs
 //! and save it: it changes on screen a moment later. Copy an image to `sprites/signpost.png` and the signposts
-//! show it; save an image that is not a valid PNG and the log reports it, while the previous image stays. Without
-//! `dev`, edit them and run the demo again.
+//! show it; save an image that is not a valid PNG and the log reports it, while the previous image stays. Edit the
+//! arena's scene and save it: move a pillar (its `Position`), make one taller (its `size`), add an entity under a
+//! new number, or remove one; the arena changes a moment later, the log saying how many entities were spawned,
+//! updated and despawned. Misspell a field or a component and the log names its line, while the arena stays as it
+//! was. Without `dev`, edit them and run the demo again.
 //!
 //! Each report also gives the main thread's zones of the frame (CPU time; `render.acquire` includes waiting for
 //! the display with VSync on) and the time the GPU spent in each render pass, measured a few frames earlier.
@@ -37,7 +44,7 @@ use std::num::NonZeroU32;
 use fresnel_app::{
     App, AppSettings, FrameTime, Position, RngStream, RngStreamName, SimulationTime,
 };
-use fresnel_assets::Assets;
+use fresnel_assets::{Assets, Scene, SceneSpawner, VirtualPath};
 use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::{Vec2, Vec3};
@@ -63,14 +70,9 @@ const MOVE_BATCH_LEN: usize = 1_024;
 /// Width and height of a creature, in meters.
 const CREATURE_SIZE_M: Vec2 = Vec2::splat(0.6);
 
-/// Pillars on a side of the grid of pillars.
-const PILLARS_PER_SIDE: u32 = 4;
-/// Width and height of a pillar, in meters.
-const PILLAR_SIZE_M: Vec2 = Vec2::new(1.0, 3.0);
-/// The signposts' image, missing on purpose: they show the checkerboard of textures that failed to load.
-const SIGNPOST: &str = "sprites/signpost.png";
-/// Width and height of a signpost, in meters.
-const SIGNPOST_SIZE_M: Vec2 = Vec2::new(1.0, 2.0);
+/// The arena's scene: its pillars and signposts. The signposts' image is missing on purpose: they show the
+/// checkerboard of textures that failed to load.
+const ARENA: &str = "scenes/arena.scene.ron";
 
 /// Distance of the camera's target from the arena's center, in meters, and seconds for it to go around.
 const CAMERA_DRIFT_RADIUS_M: f32 = 2.0;
@@ -203,16 +205,19 @@ fn gpu_passes(profile: &FrameProfile) -> String {
     format!("{} (frame {})", passes.join(", "), millis(frame_nanos))
 }
 
-/// Spawns `count` creatures at random places of the arena, of random kinds, heading anywhere; the pillars, and
-/// the signposts. Their textures start loading in the background.
+/// Spawns `count` creatures at random places of the arena, of random kinds, heading anywhere, and asks for the
+/// arena's scene, spawned once loaded. The scene and the textures start loading in the background.
 fn populate(app: &mut App, count: u32) -> Result<(), Box<dyn Error>> {
     let content = art::content()?;
     let mut textures = Assets::<Texture>::new();
     let creatures = art::load(&mut textures, &content, art::CREATURES)?;
-    let pillar = art::load(&mut textures, &content, art::PILLAR)?;
-    let signpost = art::load(&mut textures, &content, SIGNPOST)?;
+    let mut scenes = Assets::<Scene>::new();
+    let mut spawner = SceneSpawner::new();
+    spawner.spawn(scenes.load(&content, &VirtualPath::new(ARENA)?));
     let world = app.world_mut();
     world.insert_resource(textures);
+    world.insert_resource(scenes);
+    world.insert_resource(spawner);
     world.insert_resource(content);
     for _ in 0..count {
         let rng = &mut **world
@@ -230,23 +235,6 @@ fn populate(app: &mut App, count: u32) -> Result<(), Box<dyn Error>> {
             ..Sprite::new(creatures, CREATURE_SIZE_M)
         };
         world.spawn((Position::new(at), velocity, sprite));
-    }
-    let spacing = 2.0 * ARENA_HALF_SIDE_M / PILLARS_PER_SIDE as f32;
-    for row in 0..PILLARS_PER_SIDE {
-        for column in 0..PILLARS_PER_SIDE {
-            let at = Vec2::new(column as f32 + 0.5, row as f32 + 0.5) * spacing - ARENA_HALF_SIDE_M;
-            world.spawn((
-                Position::new(at.extend(0.0)),
-                Sprite::new(pillar, PILLAR_SIZE_M),
-            ));
-        }
-    }
-    for corner in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-        let at = Vec2::from(corner) * ARENA_HALF_SIDE_M;
-        world.spawn((
-            Position::new(at.extend(0.0)),
-            Sprite::new(signpost, SIGNPOST_SIZE_M),
-        ));
     }
     Ok(())
 }
