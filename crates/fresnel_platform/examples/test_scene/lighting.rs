@@ -1,5 +1,6 @@
 //! The test scene's lights, besides the braziers' (`hall.rs`): a sun or moon turning around the hall, the sky's
-//! and ground's ambient light, and a light following the cursor; keys to change the time of day and the exposure.
+//! and ground's ambient light, and a light following the cursor; keys to change the time of day, the exposure and
+//! the tonemapper.
 
 use std::f32::consts::TAU;
 
@@ -9,7 +10,9 @@ use fresnel_core::math::{UVec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::WindowState;
-use fresnel_render::{AmbientLight, Camera, Color, DirectionalLight, Exposure, PointLight};
+use fresnel_render::{
+    AmbientLight, Camera, Color, DirectionalLight, Exposure, PointLight, Tonemapping,
+};
 
 /// Seconds the sun takes to go once around the hall.
 const SUN_TURN_SECS: f32 = 40.0;
@@ -24,6 +27,7 @@ const CURSOR_LIGHT_HEIGHT_M: f32 = 1.2;
 const NEXT_MOOD: ButtonAction = ButtonAction::new("demo.next_mood");
 const BRIGHTER: ButtonAction = ButtonAction::new("demo.brighter");
 const DARKER: ButtonAction = ButtonAction::new("demo.darker");
+const NEXT_TONEMAPPING: ButtonAction = ButtonAction::new("demo.next_tonemapping");
 
 /// The time of day the hall is lit at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,16 +112,19 @@ impl Component for Sky {}
 pub struct CursorLight;
 impl Component for CursorLight {}
 
-/// The demo's keys, besides the runner's: L for the next time of day, the up and down arrows for the exposure.
+/// The demo's keys, besides the runner's: L for the next time of day, the up and down arrows for the exposure, T for
+/// the other tonemapper.
 pub fn bindings() -> Bindings {
     let mut bindings = Bindings::new();
     bindings.bind_button(NEXT_MOOD, ButtonInput::Key(KeyCode::KeyL));
     bindings.bind_button(BRIGHTER, ButtonInput::Key(KeyCode::ArrowUp));
     bindings.bind_button(DARKER, ButtonInput::Key(KeyCode::ArrowDown));
+    bindings.bind_button(NEXT_TONEMAPPING, ButtonInput::Key(KeyCode::KeyT));
     bindings
 }
 
-/// Spawns the sky and the cursor's light, and sets the exposure of the first time of day.
+/// Spawns the sky and the cursor's light, and sets the exposure of the first time of day and the default
+/// tonemapper.
 pub fn spawn(world: &mut World) {
     let mood = Mood::default();
     let lights = mood.lights();
@@ -130,10 +137,13 @@ pub fn spawn(world: &mut World) {
     world.insert_resource(Exposure {
         ev100: lights.ev100,
     });
+    world.insert_resource(Tonemapping::default());
     world.insert_resource(Lighting { mood });
     info!(
-        "lighting: {mood:?} at {} EV; L for the next time of day, up and down arrows for the exposure",
-        lights.ev100
+        "lighting: {mood:?} at {} EV, {:?}; L for the next time of day, up and down arrows for the exposure, T \
+         for the other tonemapper",
+        lights.ev100,
+        Tonemapping::default()
     );
 }
 
@@ -164,6 +174,18 @@ pub fn control(
     };
     exposure.ev100 += step;
     info!("exposure: {} EV", exposure.ev100);
+}
+
+/// Switches to the other tonemapper when T is pressed (presentation).
+pub fn switch_tonemapping(actions: Res<Actions>, mut tonemapping: ResMut<Tonemapping>) {
+    if !actions.just_pressed(NEXT_TONEMAPPING) {
+        return;
+    }
+    *tonemapping = match *tonemapping {
+        Tonemapping::AgX => Tonemapping::AcesFilmic,
+        Tonemapping::AcesFilmic => Tonemapping::AgX,
+    };
+    info!("tonemapping: {:?}", *tonemapping);
 }
 
 /// Turns the sun around the hall (presentation).

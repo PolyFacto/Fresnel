@@ -129,8 +129,9 @@ pub struct AmbientLight {
 impl Component for AmbientLight {}
 
 impl Default for AmbientLight {
-    /// White all around, as bright as shows the base color of matte surfaces as it is at the default
-    /// [`Exposure`]: a world without lights looks as the sprites were drawn.
+    /// White all around, as bright as exposes the base color of matte surfaces as it is at the default
+    /// [`Exposure`]: a world without lights looks as the sprites were drawn, through the
+    /// [`Tonemapping`](crate::Tonemapping) (middle tones as they are, light ones a little darker).
     fn default() -> Self {
         Self {
             sky: Color::WHITE,

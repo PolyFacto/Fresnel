@@ -4,8 +4,9 @@
 //!
 //! The hall is lit (docs/architecture/rendering.md#lighting): a sun turning around it, the sky's and ground's
 //! ambient light, a fire over each brazier, and a light following the cursor. L changes the time of day (dusk,
-//! night, day), the up and down arrows the exposure. Polished metal must shine, rough stone not; the fires must
-//! glow; nothing must go black where only the ambient light falls.
+//! night, day), the up and down arrows the exposure, T the tonemapper (AgX or ACES filmic). Polished metal must
+//! shine, rough stone not; the fires must glow and roll off toward white; nothing must go black where only the
+//! ambient light falls, and the dark gradients must show no bands.
 //!
 //! The floor must show no seam between its tiles, every prop must stand on it whole, and the walking model must
 //! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, then each
@@ -114,6 +115,12 @@ fn add_systems(app: &mut App) {
     let stage = schedule.add_stage("demo.presentation");
     schedule.add_system(world, stage, "demo.face_patrol", face_patrol);
     schedule.add_system(world, stage, "demo.lighting", lighting::control);
+    schedule.add_system(
+        world,
+        stage,
+        "demo.tonemapping",
+        lighting::switch_tonemapping,
+    );
     schedule.add_system(world, stage, "demo.turn_sun", lighting::turn_sun);
     schedule.add_system(world, stage, "demo.follow_cursor", lighting::follow_cursor);
 }

@@ -137,13 +137,15 @@ world.insert_resource(Exposure { ev100: 1.5 });
 
 | Resource | Meaning | Default |
 |---|---|---|
-| `Exposure` | `ev100`, the exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night | 0: 1.2 cd/m² shows as white |
+| `Exposure` | `ev100`, the exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night | 0: 1.2 cd/m² gives 1, the light buffer's white, which the tonemapper shows light grey (0.18 cd/m² gives middle grey, shown as it is) |
+| `Tonemapping` | How the exposed light reaches the screen ([Output](#output)): `AgX` or `AcesFilmic` | `AgX` |
 | `LightCulling` | `max_point_lights`: point lights in view lighting the frame, at most; `max_lights_per_tile`: lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`: off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)) | 4,096 lights, 256 per tile, enabled |
 
 - **One directional light and one ambient light** are used: those of the entity of the smallest index, with a
   warning (every 5 s) if there are several. Without a directional light, there is none (a night inside). Without
   an ambient light, `AmbientLight::default()`: white all around, as bright as shows matte base colors as they are
-  at the default exposure. A world without lights therefore looks as the sprites were drawn.
+  at the default exposure. A world without lights therefore looks as the sprites were drawn, through the
+  tonemapper: middle tones as they are, light ones a little darker.
 - **Point lights**: thousands; each pixel pays only for those whose range reaches what its tile of the screen shows
   ([Light culling](#light-culling)). Beyond the limits of `LightCulling`, the **brightest** are kept (the most
   lumens, then the entity of the smallest index), with a warning every 5 s. Lights out of view cost nothing and
@@ -202,7 +204,8 @@ drawn:
    square of the distance, faded to nothing at the range (`(1 − (d/r)⁴)²`), never closer than 1 cm.
 5. Plus the **emission**, times the **exposure** (`1 / (1.2 × 2^ev100)`), into the light buffer.
 
-Where nothing was drawn, the light buffer holds the `ClearColor`, as it is: not lit, not exposed.
+Where nothing was drawn, the light buffer holds the `ClearColor`, as it is: not lit, not exposed (the output
+tonemaps it with the rest).
 
 | Target | Format | Content |
 |---|---|---|
@@ -210,10 +213,24 @@ Where nothing was drawn, the light buffer holds the `ClearColor`, as it is: not 
 
 ### Output
 
-Until tonemapping ([issue #79](https://github.com/PolyFacto/Fresnel/issues/79)), the frame's image is the light
-buffer clipped to what the screen shows (`render.output`, `output_pass.rs`): what lies above white is white, and
-saturated colors turn paler before they do (a bright orange fire shows yellow, then white). The debug lines are
-drawn over it, then the profiling overlay.
+The frame's image is the light buffer through the **tonemapper** the `Tonemapping` resource chooses
+(`render.output`, `output_pass.rs`, `shaders/tonemapping.wgsl`,
+[ADR 0045](../decisions/0045-tonemapping-and-dithering.md)): light far above white rolls off toward it instead of
+clipping, and middle grey (0.18) shows as it is with either curve.
+
+| Tonemapper | Look |
+|---|---|
+| `AgX` (default) | Blender 4's default view transform, as Godot approximates it: within 2/255 of Blender 4.5 on average, 15/255 at most in very bright saturated colors. Bright colors pale toward white keeping their hue: a fire's core goes white, its edges stay orange |
+| `AcesFilmic` | ACES 1.0's rendering and sRGB output, in Stephen Hill's fit, its input scaled to keep middle grey: more contrast and saturation; very bright colors drift toward yellow, cyan or magenta on their way to white |
+
+Everything the frame shows goes through it, the `ClearColor` included (black stays black); in the debug view, the
+light alone, the emission and the picture under the lights per tile too, the G-buffer's layers not.
+
+The image is then **dithered** for the 8-bit surface: triangular noise of at most one step of 255 added to each
+pixel's sRGB encoding, from a hash of the pixel, so that it never flickers. Gradients that would show bands (a
+torch's light fading on a smooth floor) show a grain too fine to see; black and white stay exact.
+
+The debug lines are drawn over the image, then the profiling overlay: neither is tonemapped nor dithered.
 
 ### Debug view
 
@@ -232,7 +249,7 @@ picture, the light alone, the lights per tile, then each layer of the G-buffer i
 | `Roughness` | Black polished, white matte |
 | `Metallic` | White metal |
 | `AmbientOcclusion` | Black fully occluded, white open |
-| `Emission` | Emitted light, under the exposure |
+| `Emission` | Emitted light, under the exposure, tonemapped |
 
 ## Pipeline stages
 
@@ -258,7 +275,8 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 
 | Resource | Meaning | Default |
 |---|---|---|
-| `ClearColor` | The `Color` shown where nothing was drawn, as it is: not lit, not exposed | Black (also without the resource) |
+| `ClearColor` | The `Color` shown where nothing was drawn: not lit, not exposed, but tonemapped like the rest | Black (also without the resource) |
+| `Tonemapping` | How the exposed light reaches the screen ([Output](#output)) | `AgX` |
 | `Exposure` | How bright the world shows ([Lighting](#lighting)) | EV100 0 |
 | `LightCulling` | How many point lights the frame and each tile of the screen take ([Lighting](#lighting)) | 4,096, 256 per tile |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
@@ -537,7 +555,8 @@ they use, joined at compile time (`with_view!`).
 | `light_tiles.wgsl` | Nothing: the point lights, the lighting's settings and the tiles' lists, shared by the culling, the lighting and the output |
 | `light_culling.wgsl` | Nothing: a compute shader listing each tile's lights ([Light culling](#light-culling)) |
 | `lighting.wgsl` | The light buffer: each pixel of the G-buffer lit ([Lighting pass](#lighting-pass)) |
-| `output.wgsl` | The frame's image: the light buffer clipped, or for the debug view the lights per tile or a layer of the G-buffer |
+| `tonemapping.wgsl` | Nothing: the tonemappers, AgX and ACES filmic, used by the output |
+| `output.wgsl` | The frame's image: the light buffer tonemapped, or for the debug view the lights per tile or a layer of the G-buffer; dithered |
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
 
 ### Verification
@@ -564,7 +583,8 @@ position, sorted brightest first then by entity, ten thousand listed, one direct
 whatever their number, lights in lux on the GPU, the light buffer's 4 bytes per pixel, the lighting shader's and
 its buffers' layouts), light culling (spheres reaching into the view kept, the tiles covering the screen, a
 workgroup per tile within WebGPU's limits, the default lists fitting a storage binding up to 8K and oversized ones
-shortened, the culling shader valid), the lights and the emission's
+shortened, the culling shader valid), tonemapping (the tonemappers numbered as the shader reads them, the output
+shader valid with its settings' layout), the lights and the emission's
 brightness in scene files, the depth buffer's units per meter along the view under every angle, textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
 transparency, images too large, invalid and truncated files), the growing buffer's limits, and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
@@ -611,10 +631,10 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   the test model walking back and forth through a pillar; a sun turning around the hall once every 40 s, the sky's
   and ground's ambient light, a fire's light over each brazier, and a 100 W bulb 1.2 m above the ground under the
   cursor. L changes the time of day (dusk, night, day; logged with the exposure), the up and down arrows the
-  exposure by half a step. Build, render and pack the props first (commands at the top of
+  exposure by half a step, T the tonemapper (AgX or ACES filmic, logged). Build, render and pack the props first (commands at the top of
   `examples/test_scene/main.rs`): they are read from `target/test_scene/content`. Polished metal must shine (the
   ball reflecting the sky above, the ground below, and a highlight for each light), rough stone not; the fires must
-  glow; the cursor's light must light what it passes over and fade out at its range; nothing must go black where
+  glow, their cores rolling off to white while their edges keep their color; the darks must show no bands; the cursor's light must light what it passes over and fade out at its range; nothing must go black where
   only the ambient light falls; by day, the fires' light must vanish. The floor must show no seam between its
   tiles, every prop must stand on it whole, and the model must be cut by the pillar it crosses pixel by pixel;
   rendering and packing a prop again while the demo runs must change it on screen. F4 must show the light alone,
@@ -651,7 +671,7 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
 - Debug lines are not hidden by what stands in front of them, and have no thickness.
 - Lighting: no shadows yet (M5): every light passes through walls and roofs. Tiles over silhouettes list every
   light between the prop and what lies behind it: splitting their depth (2.5D culling) would help if games show
-  it matters. The light buffer is clipped to white until tonemapping (#79).
+  it matters.
   Emission lights nothing around it. No spot or area lights: to add when a game needs them.
 - Animated sprites: animations always loop, without events or blending; names are `&'static str`, known when the
   game is built; a camera turning around the scene would need the yaw the sprites were rendered at. Re-exporting a

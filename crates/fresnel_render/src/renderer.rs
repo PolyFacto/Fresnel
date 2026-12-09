@@ -45,6 +45,7 @@ use crate::sprite_pass::SpritePass;
 use crate::sprite_sheet::SpriteSheets;
 use crate::surface::{WindowSurface, WindowTarget, create_surface};
 use crate::texture::Texture;
+use crate::tonemapping::Tonemapping;
 use crate::view_uniform::{GpuView, ViewUniform};
 
 /// The render pass filling the G-buffer with the world's sprites. Also its name in the GPU timings.
@@ -183,7 +184,7 @@ impl Renderer {
     /// Draws a frame of `world` and presents it: fills the G-buffer with the sprites the presentation prepared
     /// (see [`add_render_systems`](crate::add_render_systems)), lists the lights reaching each tile of the screen
     /// within the limits of [`LightCulling`], lights it with them under the [`Exposure`], the [`ClearColor`] where
-    /// nothing was drawn, makes the image from it, then draws the
+    /// nothing was drawn, makes the image from it through the [`Tonemapping`], then draws the
     /// [`DebugLines`] over it, through the [`Camera`] (each resource's default when the world lacks it). With
     /// VSync on, waits for the display when frames come faster than it shows them.
     ///
@@ -252,8 +253,9 @@ impl Renderer {
             self.output
                 .bind(device, self.lighting.target(), &self.lights);
         }
+        let tonemapping = world.resource::<Tonemapping>().copied().unwrap_or_default();
         self.output
-            .prepare(queue, &camera_view, camera.target, exposure);
+            .prepare(queue, &camera_view, camera.target, exposure, tonemapping);
         if let Some(textures) = world.resource::<Assets<Texture>>() {
             self.textures.update(device, queue, textures);
         }

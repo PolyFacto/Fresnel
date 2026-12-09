@@ -1,7 +1,8 @@
 # 0043 — Deferred lighting: physical light units, lights as components, a pre-exposed 32-bit light buffer
 
 - **Status**: Accepted; every point light at every pixel, 64 at most, is superseded by
-  [0044](0044-tiled-light-culling.md): each pixel reads the lights its tile lists, thousands at most
+  [0044](0044-tiled-light-culling.md): each pixel reads the lights its tile lists, thousands at most; the temporary
+  clip by [0045](0045-tonemapping-and-dithering.md): the output tonemaps and dithers
 - **Date**: 2026-12-09
 
 ## Context

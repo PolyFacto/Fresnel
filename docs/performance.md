@@ -394,3 +394,24 @@ What it means for the games:
   it (the red edges of the heat map). The default 256 lights per tile overflow there first, from about 4,000
   sparks in this hall.
 - The defaults (4,096 lights, 256 per tile) cost at most 0.5 ms at 1080p on this GPU in this crowded hall.
+
+### Tonemapping ([#79](https://github.com/PolyFacto/Fresnel/issues/79), December 2026)
+
+Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, driver 616.92, Windows 11, rustc
+1.100.1, release profile with `profiling` and `dev`). The output pass tonemaps the light buffer and dithers the
+image instead of clipping it ([ADR 0045](decisions/0045-tonemapping-and-dithering.md)). Measured with the light
+stress demo's series (`--measure`, 300 frames per step), reading the `render.output` zone instead of the
+lighting's, on this branch and on `main` just before; the pass does not depend on the lights, so each figure is the
+range over the series' eight steps.
+
+| Window | `render.output`, `main` (clip) | `render.output`, AgX and dithering |
+|---|---|---|
+| 1280×720 | 0.006 to 0.008 ms | 0.012 to 0.014 ms |
+| 3440×1440 | 0.074 to 0.102 ms | 0.095 to 0.124 ms |
+
+What it means for the games:
+
+- **Tonemapping and dithering cost 5 to 7 ns per thousand pixels** on this GPU: 0.006 ms at 1280×720, 0.025 ms
+  at 3440×1440, a fixed price whatever the scene. The GPUs of [ADR 0011](decisions/0011-hardware-targets.md),
+  about a twentieth of this one, would pay under 0.1 ms at 1080p, to confirm on the hardware.
+- Only AgX was measured; ACES filmic runs a few instructions of the same kind.
