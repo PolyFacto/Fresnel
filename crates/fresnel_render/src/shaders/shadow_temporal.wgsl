@@ -23,9 +23,11 @@ var previous_depths: texture_2d<f32>;
 @group(2) @binding(5)
 var guide: texture_2d<f32>;
 
-// The share of the frame's visibility in what a pixel holds: the history keeps the rest, about the last ten
-// frames.
-const CURRENT_SHARE: f32 = 0.1;
+// The share of the frame's visibility in what a pixel holds: the history keeps the rest, about the last twenty
+// frames. A tenth, half as many frames, left the soft edges of the Low preset's shadows (8 steps) flickering
+// twice as much without the temporal anti-aliasing; a moving shadow does not trail, the neighborhood's range
+// bounds its history.
+const CURRENT_SHARE: f32 = 0.05;
 // Meters by which what a pixel showed before may stand off where it stands now and still be the same thing:
 // more than a walking character moves between two frames, less than what stands apart in depth (a pillar and the
 // floor behind it).

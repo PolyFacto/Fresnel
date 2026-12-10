@@ -16,8 +16,8 @@ var guide: texture_2d<f32>;
 
 // Pixels the blur reaches on each side, and the weight of each, from the center out: a binomial kernel, near a
 // Gaussian.
-const BLUR_REACH: i32 = 2;
-const BLUR_WEIGHTS: array<f32, 3> = array<f32, 3>(6.0, 4.0, 1.0);
+const BLUR_REACH: i32 = 3;
+const BLUR_WEIGHTS: array<f32, 4> = array<f32, 4>(20.0, 15.0, 6.0, 1.0);
 
 // The visibility at the pixel of the shadows at `position`, blurred along `direction`.
 fn blurred(position: vec2<f32>, direction: vec2<i32>) -> vec4<f32> {

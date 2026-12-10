@@ -28,13 +28,17 @@ pixel of the screen and every light casting shadows. It was not shippable
      of `N` at `(n/N)²` of the way), where contact shadows need them; towards a point light, **crowded at both
      ends** (a smoothstep of `n/N`): what holds a light (a brazier's bowl) stands near it and shadows a wide cone,
      which sparse steps there found only in turns, leaving the brazier's shadow mottled and half its size;
-  3. **temporal**: blended with its **own history** (a tenth of the frame), found through the motion, each of the
+  3. **temporal**: blended with its **own history** (a twentieth of the frame), found through the motion, each of the
      four bilinear taps kept only where its depth agrees (within 15 cm); **the history is clamped to the least and
      the most visibility of the 5 × 5 pixels around this frame**, not to their mean and spread as the temporal
      anti-aliasing does: a walking character's shadow leaves no trail, and at a shadow's edge, where the noise
      spans both, it stays whole. Over 3 × 3 pixels, where few steps find a caster (a soft edge), the neighborhood
      often missed it wholly and the history followed the noise: mottled shadows;
-  4. and 5. **blur**: separable, binomial (radius 2), stopping where the depth jumps (30 cm) or the normal turns.
+  4. and 5. **blur**: separable, binomial (radius 3), stopping where the depth jumps (30 cm) or the normal turns.
+  Measured on the soft edge of a brazier's shadow at Low (8 steps, FXAA, still camera), the change from frame to
+  frame: halved from a tenth of the frame and a radius of 2 (most of it from the history); a golden-ratio
+  sequence per pixel instead of the noise moving across the screen changed nothing; the history unclamped,
+  little.
 - **Brought to the screen where it is read**: the lighting, and the output's shadows debug view, blend the four
   nearest pixels of the shadows, weighed by how near they stand and by how near their depth is to the pixel's
   (`shaders/shadow_mask.wgsl`). A pass bringing them to the screen's resolution first was measured: its writes and
@@ -76,11 +80,11 @@ pixel of the screen and every light casting shadows. It was not shippable
 
 ## Consequences
 - No grain, no flicker of thin casters, no trail behind a moving shadow under every anti-aliasing method, the
-  history giving about ten frames of steps for one; lights changing channels fade their shadows over half a
+  history giving about twenty frames of steps for one; lights changing channels fade their shadows over half a
   second instead of popping.
-- On the reference GPU, 0.12 to 0.16 ms at 1080p and 0.7 to 1.2 ms at 4K at Low to High, Ultra (full resolution)
-  0.6 to 0.8 ms and 3.7 to 4.7 ms ([performance.md](../performance.md#shadow-pass-83-december-2026)). Low on the
-  minimum tier: around 2.7 ms at 1080p by estimate, above the 2 ms aimed at: the depth, temporal and blur steps, which do not
+- On the reference GPU, 0.14 to 0.17 ms at 1080p and 0.7 to 1 ms at 4K at Low to High, Ultra (full resolution)
+  0.8 ms and 3.6 to 4.8 ms ([performance.md](../performance.md#shadow-pass-83-december-2026)). Low on the
+  minimum tier: around 3 ms at 1080p by estimate, above the 2 ms aimed at: the depth, temporal and blur steps, which do not
   depend on the steps or the lights, are two thirds of it. To confirm on the hardware
   ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
 - GPU memory: 52 bytes per pixel of the shadows (the front and back and the history twice, for this frame and the

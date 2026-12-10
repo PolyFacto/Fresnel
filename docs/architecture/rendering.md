@@ -248,7 +248,7 @@ the G-buffer and the lighting, at the shadows' resolution (half the screen's by 
    brazier's bowl), each moved by an interleaved gradient noise of the pixel and the frame. A point is **in
    shadow** when it lies behind what the screen shows there by more than 3 cm and before its back: inside it. The
    way stops at the screen's edge. A surface facing away from the light is in its own shadow.
-3. **Temporal** (`shaders/shadow_temporal.wgsl`): blended with the shadows' own history (a tenth of the frame),
+3. **Temporal** (`shaders/shadow_temporal.wgsl`): blended with the shadows' own history (a twentieth of the frame),
    found through the motion where the depth agrees, and kept within the least and the most visibility of the
    5 × 5 pixels around: no trail behind a moving shadow.
 4. and 5. **Blur** (`shaders/shadow_blur.wgsl`): along the rows, then the columns, stopping where the depth jumps
@@ -1010,7 +1010,7 @@ world.insert_resource(quality);
 | `light_culling`: point lights / per tile | 1,024 / 64 | 2,048 / 128 | 4,096 / 256 | 8,192 / 512 |
 | `shadows`: resolution, steps, lights | half, 8, 2 | half, 12, 3 | half, 16, 4 | full, 24, 4 |
 | GPU memory of these options at 1080p, 4K | 36 MB, 146 MB | 52 MB, 206 MB | 73 MB, 293 MB | 156 MB, 625 MB |
-| GPU frame of the showcase, reference GPU, 1080p and 4K | 0.48 ms, 2.28 ms | 0.62 ms, 2.63 ms | 0.69 ms, 3.16 ms | 1.23 ms, 5.68 ms |
+| GPU frame of the showcase, reference GPU, 1080p and 4K | 0.68 ms, 2.29 ms | 0.82 ms, 2.58 ms | 0.88 ms, 2.92 ms | 1.49 ms, 5.44 ms |
 
 - **Presets are values**: `QualityPreset::quality()` gives every option; any can then be changed.
   `RenderQuality::preset()` recognizes a preset, `None` for a custom profile. `Display` writes it as the profiling
@@ -1024,10 +1024,11 @@ world.insert_resource(quality);
 - **Memory**: what the options make besides what every preset pays (the G-buffer, 50 MB at 1080p, and the light
   buffer, 8 MB): the anti-aliasing's images, the bloom's levels, the tiles' lists and the shadows' images.
 - **Costs**: [performance.md](../performance.md#quality-presets-81-december-2026), shadows included
-  [there](../performance.md#shadow-pass-83-december-2026). On the reference GPU, Low to High take 0.5 to 0.7 ms at
-  1080p, Ultra 1.2 ms (its shadows at full resolution); Low saves a third at 1080p and a quarter at 4K against
-  High. GPUs of GTX 1050 Ti class (about a twentieth of the reference) would take around 10 ms at 1080p at Low:
-  well within 60 FPS, to confirm on the hardware ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+  [there](../performance.md#shadow-pass-83-december-2026). On the reference GPU, Low to High take 0.7 to 0.9 ms at
+  1080p (a run whose clocks were low: a quarter less in others), Ultra 1.5 ms (its shadows at full resolution);
+  Low saves a fifth at 1080p and at 4K against High. GPUs of GTX 1050 Ti class (about a twentieth of the reference)
+  would take around 11 ms at 1080p at Low: well within 60 FPS, to confirm on the hardware
+  ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
 - **No HDR precision option**: the light buffer stays 11- and 10-bit floats; half floats changed nothing visible
   ([ADR 0051](../decisions/0051-quality-presets.md)).
 - **Effects to come** each bring their option, from their own milestone: global illumination, reflections,
