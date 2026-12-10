@@ -1,18 +1,19 @@
 //! The measurement series: for each step of [`STEPS`], the sparks are replaced, with the limits of the light
-//! culling raised to take them all and the bloom at the step's resolution, the frames settle for
+//! culling raised to take them all, the bloom at the step's resolution and the step's anti-aliasing, the frames
+//! settle for
 //! [`WARMUP_FRAMES`], then [`MEASURED_FRAMES`] are measured. Each step logs its figures; the series ends with a
 //! table to paste into `docs/performance.md`.
 //!
 //! The figures come from the profile of each frame (`LastFrameProfile`): the frame's real duration, the GPU's
-//! time for the culling, the lighting, the bloom and the output passes and for the whole frame (measured a few
-//! frames late), the CPU's time gathering the lights (the system `render.lights`), the lights lighting the frame
+//! time for the G-buffer, the culling, the lighting, the bloom, the output and the anti-aliasing passes and for the
+//! whole frame (measured a few frames late), the CPU's time gathering the lights (the system `render.lights`), the lights lighting the frame
 //! and what the culling found.
 
 use fresnel_core::info;
 use fresnel_core::profile::FrameProfile;
 use fresnel_ecs::{Res, ResMut, Resource};
 use fresnel_platform::{LastFrameProfile, WindowState};
-use fresnel_render::{Bloom, BloomResolution, LightCulling};
+use fresnel_render::{AntiAliasing, Bloom, BloomResolution, LightCulling};
 
 use crate::controls::SparkOrder;
 
@@ -23,6 +24,8 @@ struct Step {
     is_culled: bool,
     /// The bloom's resolution, `None` when it is off. The bloom costs the same whatever the lights.
     bloom: Option<BloomResolution>,
+    /// The anti-aliasing, which costs the same whatever the lights.
+    anti_aliasing: AntiAliasing,
 }
 
 impl Step {
@@ -31,13 +34,22 @@ impl Step {
             sparks,
             is_culled,
             bloom: Some(BloomResolution::Half),
+            anti_aliasing: AntiAliasing::Smaa,
+        }
+    }
+
+    /// The step of 1,024 lights, culled, the bloom at half the resolution, with `anti_aliasing`.
+    const fn anti_aliased(anti_aliasing: AntiAliasing) -> Self {
+        Self {
+            anti_aliasing,
+            ..Self::new(1_024, true)
         }
     }
 }
 
 /// The steps measured, in turn. Every light at every pixel costs too much beyond a few thousand to be worth
-/// measuring; the bloom at a quarter resolution and off are measured once.
-const STEPS: [Step; 10] = [
+/// measuring; the bloom at a quarter resolution and off, FXAA and no anti-aliasing are measured once.
+const STEPS: [Step; 12] = [
     Step::new(256, true),
     Step::new(256, false),
     Step::new(1_024, true),
@@ -54,6 +66,8 @@ const STEPS: [Step; 10] = [
         bloom: None,
         ..Step::new(1_024, true)
     },
+    Step::anti_aliased(AntiAliasing::Fxaa),
+    Step::anti_aliased(AntiAliasing::Off),
 ];
 /// Frames each step waits before measuring: the sparks spawn at the next tick, the GPU's timings arrive a few
 /// frames late.
@@ -63,10 +77,12 @@ const MEASURED_FRAMES: u32 = 300;
 /// Lights a tile lists while measuring: the most any step's tiles are touched by, so that none overflows.
 const MEASURED_LIGHTS_PER_TILE: u32 = 1_024;
 /// Zones and counters read in the frames' profiles.
+const GBUFFER_PASS: &str = "render.gbuffer";
 const CULLING_PASS: &str = "render.light_culling";
 const LIGHTING_PASS: &str = "render.lighting";
 const BLOOM_PASS: &str = "render.bloom";
 const OUTPUT_PASS: &str = "render.output";
+const ANTI_ALIASING_PASS: &str = "render.anti_aliasing";
 const GATHER_ZONE: &str = "render.lights";
 const GPU_FRAME_COUNTER: &str = "render.gpu_frame_ns";
 const LIGHTS_COUNTER: &str = "render.lights";
@@ -139,6 +155,7 @@ impl Series {
                     sparks,
                     is_culled,
                     bloom,
+                    anti_aliasing,
                 } = STEPS[*step];
                 *settings.culling = LightCulling {
                     max_point_lights: sparks,
@@ -150,6 +167,7 @@ impl Series {
                     is_enabled: bloom.is_some(),
                     ..Bloom::default()
                 };
+                *settings.anti_aliasing = anti_aliasing;
                 order.order(sparks);
                 self.stage = Stage::WarmUp {
                     step: *step,
@@ -194,19 +212,20 @@ impl Series {
     fn log_table(&self) {
         info!("measurement done:");
         info!(
-            "| Resolution | Lights | Culling | Bloom | Frame (ms) | `render.light_culling` (ms) | `render.lighting` (ms) | `render.bloom` (ms) | `render.output` (ms) | GPU frame (ms) | Most lights in a tile | Gathering, CPU (ms) |"
+            "| Resolution | Lights | Culling | Bloom | Anti-aliasing | Frame (ms) | `render.gbuffer` (ms) | `render.light_culling` (ms) | `render.lighting` (ms) | `render.bloom` (ms) | `render.output` (ms) | `render.anti_aliasing` (ms) | GPU frame (ms) | Most lights in a tile | Gathering, CPU (ms) |"
         );
-        info!("|---|---|---|---|---|---|---|---|---|---|---|---|");
+        info!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         for figures in &self.figures {
             info!("{}", figures.table_row());
         }
     }
 }
 
-/// What the series sets for each step: the light culling's limits and the bloom.
+/// What the series sets for each step: the light culling's limits, the bloom and the anti-aliasing.
 pub struct Settings<'a> {
     pub culling: &'a mut LightCulling,
     pub bloom: &'a mut Bloom,
+    pub anti_aliasing: &'a mut AntiAliasing,
 }
 
 impl Settings<'_> {
@@ -214,6 +233,7 @@ impl Settings<'_> {
     fn reset(&mut self) {
         *self.culling = LightCulling::default();
         *self.bloom = Bloom::default();
+        *self.anti_aliasing = AntiAliasing::default();
     }
 }
 
@@ -231,10 +251,12 @@ struct Frame<'a> {
 struct Samples {
     frames: u32,
     frame_secs: f64,
+    gbuffer: u64,
     culling: u64,
     lighting: u64,
     bloom: u64,
     output: u64,
+    anti_aliasing: u64,
     gathering: u64,
     gpu_frames: u64,
     gpu_frame: u64,
@@ -254,10 +276,12 @@ impl Samples {
                 .map(|zone| zone.duration_nanos())
                 .sum::<u64>()
         };
+        self.gbuffer += pass(GBUFFER_PASS);
         self.culling += pass(CULLING_PASS);
         self.lighting += pass(LIGHTING_PASS);
         self.bloom += pass(BLOOM_PASS);
         self.output += pass(OUTPUT_PASS);
+        self.anti_aliasing += pass(ANTI_ALIASING_PASS);
         self.gathering += profile.zone_nanos(GATHER_ZONE);
         if let Some(nanos) = profile.counter(GPU_FRAME_COUNTER) {
             self.gpu_frame += nanos;
@@ -278,10 +302,12 @@ impl Samples {
             step,
             lights_shown: self.lights as f64 / frames,
             frame_millis: self.frame_secs * 1e3 / frames,
+            gbuffer_millis: millis(self.gbuffer, frames),
             culling_millis: millis(self.culling, frames),
             lighting_millis: millis(self.lighting, frames),
             bloom_millis: millis(self.bloom, frames),
             output_millis: millis(self.output, frames),
+            anti_aliasing_millis: millis(self.anti_aliasing, frames),
             gpu_frame_millis: millis(self.gpu_frame, self.gpu_frames.max(1) as f64),
             most_per_tile: self.most_per_tile,
             gathering_millis: millis(self.gathering, frames),
@@ -296,10 +322,12 @@ struct Figures {
     /// Lights lighting the frame, on average: those in view.
     lights_shown: f64,
     frame_millis: f64,
+    gbuffer_millis: f64,
     culling_millis: f64,
     lighting_millis: f64,
     bloom_millis: f64,
     output_millis: f64,
+    anti_aliasing_millis: f64,
     gpu_frame_millis: f64,
     most_per_tile: u64,
     gathering_millis: f64,
@@ -308,7 +336,7 @@ struct Figures {
 impl Figures {
     fn table_row(&self) -> String {
         format!(
-            "| {}×{} | {} ({:.0} in view) | {} | {} | {:.2} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {} | {:.3} |",
+            "| {}×{} | {} ({:.0} in view) | {} | {} | {} | {:.2} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {} | {:.3} |",
             self.size.0,
             self.size.1,
             self.step.sparks,
@@ -317,17 +345,27 @@ impl Figures {
             self.step
                 .bloom
                 .map_or_else(|| "off".to_owned(), |bloom| format!("{bloom:?}")),
+            self.step.anti_aliasing,
             self.frame_millis,
+            self.gbuffer_millis,
             self.culling_millis,
             self.lighting_millis,
             self.bloom_millis,
             self.output_millis,
+            self.anti_aliasing_millis,
             self.gpu_frame_millis,
             self.most_per_tile,
             self.gathering_millis,
         )
     }
 }
+
+/// The resources a step of the series sets.
+type SettingsParam<'w> = (
+    ResMut<'w, LightCulling>,
+    ResMut<'w, Bloom>,
+    ResMut<'w, AntiAliasing>,
+);
 
 /// Moves the measurement series on by the previous frame's profile (presentation).
 pub fn measure(
@@ -336,8 +374,7 @@ pub fn measure(
     window: Res<WindowState>,
     mut series: ResMut<Series>,
     mut order: ResMut<SparkOrder>,
-    mut culling: ResMut<LightCulling>,
-    mut bloom: ResMut<Bloom>,
+    (mut culling, mut bloom, mut anti_aliasing): SettingsParam<'_>,
 ) {
     let frame = Frame {
         profile: profile.profile(),
@@ -347,6 +384,7 @@ pub fn measure(
     let mut settings = Settings {
         culling: &mut culling,
         bloom: &mut bloom,
+        anti_aliasing: &mut anti_aliasing,
     };
     series.advance(&frame, &mut order, &mut settings);
 }

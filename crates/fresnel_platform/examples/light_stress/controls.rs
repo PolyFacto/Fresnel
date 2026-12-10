@@ -8,7 +8,7 @@ use fresnel_core::info;
 use fresnel_ecs::{Res, ResMut, Resource};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::FramePacing;
-use fresnel_render::{Bloom, LightCulling};
+use fresnel_render::{AntiAliasing, Bloom, LightCulling};
 
 use crate::measure::{Series, Settings};
 use crate::sparks::SpawnSparks;
@@ -72,12 +72,14 @@ pub fn control(
     mut order: ResMut<SparkOrder>,
     mut culling: ResMut<LightCulling>,
     mut bloom: ResMut<Bloom>,
+    mut anti_aliasing: ResMut<AntiAliasing>,
     mut series: ResMut<Series>,
     mut pacing: ResMut<FramePacing>,
 ) {
     let mut settings = Settings {
         culling: &mut culling,
         bloom: &mut bloom,
+        anti_aliasing: &mut anti_aliasing,
     };
     for (_, action, count) in SPARK_COUNTS {
         if actions.just_pressed(action) {

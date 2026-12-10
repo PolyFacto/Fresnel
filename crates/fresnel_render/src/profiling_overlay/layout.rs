@@ -1,5 +1,6 @@
 //! Where the overlay puts what it shows: a translucent panel in the window's top-left corner, with a table of
-//! the frame's times, a graph of the last frames, and lists of zones, passes and counters.
+//! the frame's times, a graph of the last frames, the rendering's settings, and lists of zones, passes and
+//! counters.
 //!
 //! Positions are in font pixels ([`Hud`]).
 
@@ -10,6 +11,7 @@ use fresnel_core::math::Vec2;
 use super::history::{FrameHistory, HISTORY_LEN, Stats};
 use super::hud::{CHAR_ADVANCE, Hud, LINE_HEIGHT};
 use super::summary::{Entry, Report};
+use crate::anti_aliasing::AntiAliasing;
 use crate::color::Color;
 
 /// Font pixels from the window's corner to the panel, and from the panel's edges to what it holds.
@@ -52,13 +54,16 @@ const GUIDE_COLOR: Color = Color::new(0.35, 0.35, 0.4);
 
 /// Lines of the table of times: its headings, the frame, the CPU and the GPU.
 const TABLE_LINES: usize = 4;
+/// Lines of the rendering's settings: the anti-aliasing.
+const SETTINGS_LINES: usize = 1;
 
-/// Draws the overlay into `hud`: the `report`'s text and the `history`'s graph. `text` is a buffer to format
-/// lines in, kept from frame to frame.
+/// Draws the overlay into `hud`: the `report`'s text, the `history`'s graph and the frame's `anti_aliasing`.
+/// `text` is a buffer to format lines in, kept from frame to frame.
 pub(crate) fn draw_overlay(
     hud: &mut Hud,
     report: &Report,
     history: &FrameHistory,
+    anti_aliasing: AntiAliasing,
     text: &mut String,
 ) {
     let column_width = COLUMN_CHARS as f32 * CHAR_ADVANCE;
@@ -67,6 +72,8 @@ pub(crate) fn draw_overlay(
     let height = TABLE_LINES as f32 * LINE_HEIGHT
         + GAP
         + GRAPH_HEIGHT
+        + GAP
+        + SETTINGS_LINES as f32 * LINE_HEIGHT
         + GAP
         + list_lines as f32 * LINE_HEIGHT;
     let panel = Vec2::splat(MARGIN);
@@ -77,6 +84,14 @@ pub(crate) fn draw_overlay(
     at.y += TABLE_LINES as f32 * LINE_HEIGHT + GAP;
     draw_graph(hud, history, text, at);
     at.y += GRAPH_HEIGHT + GAP;
+    write_line(
+        hud,
+        text,
+        at,
+        TEXT,
+        format_args!("Anti-aliasing: {anti_aliasing}"),
+    );
+    at.y += SETTINGS_LINES as f32 * LINE_HEIGHT + GAP;
     draw_left_column(hud, report, text, at);
     let right = Vec2::new(
         at.x + column_width + COLUMN_GAP_CHARS as f32 * CHAR_ADVANCE,
@@ -409,7 +424,13 @@ mod tests {
         };
         let (mut hud, mut text) = (Hud::default(), String::new());
         hud.begin(2);
-        draw_overlay(&mut hud, &report, &history_of(&[2_000_000; 10]), &mut text);
+        draw_overlay(
+            &mut hud,
+            &report,
+            &history_of(&[2_000_000; 10]),
+            AntiAliasing::default(),
+            &mut text,
+        );
         let panel = hud.instances()[0];
         assert_eq!(
             panel.size.x,

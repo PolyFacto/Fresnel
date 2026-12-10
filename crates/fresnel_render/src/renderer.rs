@@ -14,12 +14,13 @@ use fresnel_core::{profile_count, profile_scope, profile_set};
 use fresnel_ecs::World;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 use wgpu::{
-    CommandEncoder, CommandEncoderDescriptor, Instance, LoadOp, Operations,
-    RenderPassColorAttachment, RenderPassDescriptor, StoreOp, SurfaceTexture, TextureView,
-    TextureViewDescriptor,
+    CommandEncoder, CommandEncoderDescriptor, Instance, RenderPassDescriptor, SurfaceTexture,
+    TextureView, TextureViewDescriptor,
 };
 
 use crate::adapter::{backends_from_env, choose_adapter, create_instance};
+use crate::anti_aliasing::AntiAliasing;
+use crate::anti_aliasing_pass::AntiAliasingPass;
 use crate::bloom::Bloom;
 use crate::bloom_pass::BloomPass;
 use crate::camera::Camera;
@@ -40,8 +41,9 @@ use crate::lighting_pass::LightingPass;
 use crate::line_pass::LinePass;
 #[cfg(feature = "dev")]
 use crate::output_pass::OutputView;
-use crate::output_pass::{OutputPass, OutputReads};
+use crate::output_pass::{OutputPass, OutputReads, OutputTarget};
 use crate::profiling_overlay::ProfilingOverlay;
+use crate::screen_pass::begin_screen_pass;
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::SpritePass;
 use crate::sprite_sheet::SpriteSheets;
@@ -54,8 +56,8 @@ use crate::view_uniform::{GpuView, ViewUniform};
 const GBUFFER_PASS: &str = "render.gbuffer";
 /// The render pass lighting the G-buffer into the light buffer. Also its name in the GPU timings.
 const LIGHTING_PASS: &str = "render.lighting";
-/// The render pass making the frame's image from the light buffer, then drawing the debug lines over it. Also
-/// its name in the GPU timings.
+/// The render pass making the frame's image from the light buffer, then, unless the edge anti-aliasing smooths it,
+/// drawing the debug lines over it. Also its name in the GPU timings.
 const OUTPUT_PASS: &str = "render.output";
 
 /// The zone acquiring the frame's image, which waits for the display with VSync on.
@@ -66,7 +68,7 @@ pub(crate) const ACQUIRE_ZONE: &str = "render.acquire";
 /// The windowed runner of `fresnel_platform` creates it with the window, keeps it the window's size, and calls
 /// [`render`](Self::render) after the presentation of each visible frame. Games do not call it: they describe
 /// what to draw through components ([`Sprite`](crate::Sprite)) and resources ([`ClearColor`], [`Camera`],
-/// [`Bloom`], [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`]).
+/// [`Bloom`], [`AntiAliasing`], [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`]).
 pub struct Renderer {
     instance: Instance,
     gpu: Gpu,
@@ -81,6 +83,7 @@ pub struct Renderer {
     lighting: LightingPass,
     bloom: BloomPass,
     output: OutputPass,
+    anti_aliasing: AntiAliasingPass,
     lines: LinePass,
     timer: GpuTimer,
     overlay: ProfilingOverlay,
@@ -128,6 +131,7 @@ impl Renderer {
             },
             &gbuffer,
         );
+        let anti_aliasing = AntiAliasingPass::new(&gpu.device, &gpu.queue, surface.format());
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
         let timer = GpuTimer::new(&gpu.device, &gpu.queue);
         let overlay = ProfilingOverlay::new(&gpu.device, &gpu.queue, surface.format(), &textures);
@@ -145,6 +149,7 @@ impl Renderer {
             lighting,
             bloom,
             output,
+            anti_aliasing,
             lines,
             timer,
             overlay,
@@ -192,9 +197,9 @@ impl Renderer {
     /// Draws a frame of `world` and presents it: fills the G-buffer with the sprites the presentation prepared
     /// (see [`add_render_systems`](crate::add_render_systems)), lists the lights reaching each tile of the screen
     /// within the limits of [`LightCulling`], lights it with them under the [`Exposure`], the [`ClearColor`] where
-    /// nothing was drawn, blooms it as [`Bloom`] says, makes the image from it through the [`Tonemapping`], then
-    /// draws the [`DebugLines`] over it, through the [`Camera`] (each resource's default when the world lacks
-    /// it). With VSync on, waits for the display when frames come faster than it shows them.
+    /// nothing was drawn, blooms it as [`Bloom`] says, makes the image from it through the [`Tonemapping`],
+    /// smooths it as [`AntiAliasing`] says, then draws the [`DebugLines`] over it, through the [`Camera`] (each
+    /// resource's default when the world lacks it). With VSync on, waits for the display when frames come faster than it shows them.
     ///
     /// The frame is skipped, without error, when there is nothing to draw into: the window has no area, the
     /// display is not ready, or the surface had to be configured again.
@@ -228,8 +233,8 @@ impl Renderer {
 
     /// Copies what the frame draws from `world` to the GPU: the camera, the new textures and pages, the sprites,
     /// the lights, the bloom's and the output's settings, the debug lines, and the profiling overlay if it shows.
-    /// Follows the window's size with the G-buffer, the light buffer, the bloom's levels and the tiles of the light
-    /// culling.
+    /// Follows the window's size and the anti-aliasing with the G-buffer, the light buffer, the bloom's levels, the
+    /// tiles of the light culling and the anti-aliasing's textures.
     fn prepare(&mut self, world: &World) {
         let is_resized = self.follow_window_size();
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
@@ -291,6 +296,12 @@ impl Renderer {
         if let Some(sheets) = world.resource::<SpriteSheets>() {
             self.pages.update(device, &self.textures, sheets.pages());
         }
+        let anti_aliasing = world
+            .resource::<AntiAliasing>()
+            .copied()
+            .unwrap_or_default();
+        self.anti_aliasing
+            .prepare(device, anti_aliasing, self.gbuffer.size());
         let empty = SpriteList::default();
         let sprites = world.resource::<SpriteList>().unwrap_or(&empty);
         self.sprites.prepare(device, queue, sprites);
@@ -298,7 +309,8 @@ impl Renderer {
             .resource::<DebugLines>()
             .map_or(&[][..], DebugLines::vertices);
         self.lines.prepare(device, queue, vertices);
-        self.overlay.prepare(device, queue, self.surface.size());
+        self.overlay
+            .prepare(device, queue, self.surface.size(), anti_aliasing);
     }
 
     /// Makes the G-buffer and the light buffer again when the window's size changed; returns whether it did.
@@ -314,7 +326,7 @@ impl Renderer {
     }
 
     /// Records the frame's GPU work into `frame` and submits it: the G-buffer's pass, the light culling's, the
-    /// lighting's, the bloom's, the output's, then the profiling overlay's if it shows.
+    /// lighting's, the bloom's, the output's, the anti-aliasing's, then the profiling overlay's if it shows.
     fn submit(&mut self, frame: &SurfaceTexture) {
         profile_scope!("render.submit");
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
@@ -334,7 +346,7 @@ impl Renderer {
         );
         let lighting_draws = self.light(&mut encoder);
         let bloom_draws = self.bloom.record(&mut encoder, &mut self.timer);
-        let output_draws = self.draw_output(&mut encoder, &view);
+        let output_draws = self.draw_image(&mut encoder, &view);
         let overlay_draws = self.overlay.draw(&mut encoder, &view, &mut self.timer);
         profile_set!(
             "render.draw_calls",
@@ -359,44 +371,36 @@ impl Renderer {
 
     /// Records the pass lighting the G-buffer into the light buffer; returns its draw calls.
     fn light(&mut self, encoder: &mut CommandEncoder) -> u32 {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some(LIGHTING_PASS),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: self.lighting.target(),
-                depth_slice: None,
-                resolve_target: None,
-                // Every pixel is drawn over: what it starts as never shows.
-                ops: Operations {
-                    load: LoadOp::Clear(wgpu::Color::BLACK),
-                    store: StoreOp::Store,
-                },
-            })],
-            timestamp_writes: self.timer.pass(LIGHTING_PASS),
-            ..RenderPassDescriptor::default()
-        });
+        let mut pass = begin_screen_pass(
+            encoder,
+            LIGHTING_PASS,
+            self.lighting.target(),
+            self.timer.pass(LIGHTING_PASS),
+        );
         self.lighting.draw(&mut pass, &self.view, &self.gbuffer);
         1
     }
 
-    /// Records the pass making the frame's image into `target` from the light buffer, then drawing the debug
-    /// lines over it; returns its draw calls.
-    fn draw_output(&mut self, encoder: &mut CommandEncoder, target: &TextureView) -> u32 {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some(OUTPUT_PASS),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                // Every pixel is drawn over: what it starts as never shows.
-                ops: Operations {
-                    load: LoadOp::Clear(wgpu::Color::BLACK),
-                    store: StoreOp::Store,
-                },
-            })],
-            timestamp_writes: self.timer.pass(OUTPUT_PASS),
-            ..RenderPassDescriptor::default()
-        });
-        self.output.draw(&mut pass, &self.gbuffer);
-        1 + u32::from(self.lines.draw(&mut pass, &self.view))
+    /// Records the passes making the frame's image into `target` from the light buffer, smoothing its edges as the
+    /// anti-aliasing says, then drawing the debug lines over it; returns their draw calls.
+    fn draw_image(&mut self, encoder: &mut CommandEncoder, target: &TextureView) -> u32 {
+        let Some(image) = self.anti_aliasing.image() else {
+            let mut pass =
+                begin_screen_pass(encoder, OUTPUT_PASS, target, self.timer.pass(OUTPUT_PASS));
+            self.output
+                .draw(&mut pass, &self.gbuffer, OutputTarget::Surface);
+            return 1 + u32::from(self.lines.draw(&mut pass, &self.view));
+        };
+        {
+            let mut pass =
+                begin_screen_pass(encoder, OUTPUT_PASS, image, self.timer.pass(OUTPUT_PASS));
+            self.output
+                .draw(&mut pass, &self.gbuffer, OutputTarget::EncodedImage);
+        }
+        let (mut pass, smoothing_draws) = self
+            .anti_aliasing
+            .record(encoder, &mut self.timer, target)
+            .expect("the anti-aliasing smooths the image it gives");
+        1 + smoothing_draws + u32::from(self.lines.draw(&mut pass, &self.view))
     }
 }

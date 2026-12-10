@@ -9,5 +9,5 @@ ProjectSettings(
     // Directions each sprite is rendered from in Blender.
     sprite_directions: 8,
     // Pixels of a pre-rendered sprite per meter of the world.
-    pixels_per_meter: 64.0,
+    pixels_per_meter: 128.0,
 )

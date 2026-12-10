@@ -5,10 +5,12 @@
 //! The hall is lit (docs/architecture/rendering.md#lighting): a sun turning around it, the sky's and ground's
 //! ambient light, a fire over each brazier, and a light following the cursor. L changes the time of day (dusk,
 //! night, day), the up and down arrows the exposure, T the tonemapper (AgX or ACES filmic), B the bloom's intensity
-//! (then off), R its resolution (half or a quarter of the screen's). Polished metal must shine, rough stone not; the
-//! fires must glow and roll off toward white, a soft glow around them and around the model's eyes, without
-//! flickering as the model walks; nothing must go black where only the ambient light falls, and the dark gradients
-//! must show no bands.
+//! (then off), R its resolution (half or a quarter of the screen's). A goes to the next anti-aliasing (SMAA, off,
+//! FXAA), C drifts the camera or stops it. Polished metal must shine, rough stone not; the fires must glow and roll
+//! off toward white, a soft glow around them and around the model's eyes, without flickering as the model walks;
+//! nothing must go black where only the ambient light falls, and the dark gradients must show no bands. Sprites'
+//! silhouettes must be smooth with SMAA and FXAA, still and moving (fine detail inside them shimmers as the camera
+//! drifts, until sprites have mipmaps: issue #92).
 //!
 //! The floor must show no seam between its tiles, every prop must stand on it whole, and the walking model must
 //! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, the lights per
@@ -44,6 +46,7 @@
 mod content;
 mod hall;
 mod lighting;
+mod smoothing;
 
 use std::error::Error;
 
@@ -126,6 +129,8 @@ fn add_systems(app: &mut App) {
     schedule.add_system(world, stage, "demo.bloom", lighting::switch_bloom);
     schedule.add_system(world, stage, "demo.turn_sun", lighting::turn_sun);
     schedule.add_system(world, stage, "demo.follow_cursor", lighting::follow_cursor);
+    schedule.add_system(world, stage, "demo.anti_aliasing", smoothing::control);
+    schedule.add_system(world, stage, "demo.drift_camera", smoothing::drift_camera);
 }
 
 /// Spawns the hall, its lights, then the walking model.
@@ -166,12 +171,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let jobs = JobSystem::new()?;
     let mut app = App::new(AppSettings::new(SEED));
     populate(&mut app, &mut sprites, &content)?;
-    fresnel_input::add_actions(&mut app, lighting::bindings());
+    let mut bindings = lighting::bindings();
+    smoothing::bind(&mut bindings);
+    fresnel_input::add_actions(&mut app, bindings);
     add_systems(&mut app);
     let world = app.world_mut();
     world.insert_resource(content);
     world.insert_resource(sprites);
     world.insert_resource(settings);
+    smoothing::insert(world, &camera);
     world.insert_resource(camera);
     world.insert_resource(ClearColor(BACKGROUND));
 

@@ -125,23 +125,28 @@ from primitives, by `crates/fresnel_tools/blender/test_scene.py`: content to dev
 of a game in the repository. Each prop is its own Blender file, `<prop>.blend`, since `render` renders a whole file
 as one model; each is static.
 
-| Prop | Shows | Rendered (64 px/m, 8 directions) |
+| Prop | Shows | Rendered (128 px/m, 8 directions) |
 |---|---|---|
-| `ground` | A 2 × 2 m tile of rough stone flags with sunken joints, each flag of its own shade | 194 × 194 px |
-| `pillar` | A 2.9 m stone column: fluted shaft (normals, ambient occlusion), chipped plinth, bumped grain | 384 × 384 px |
-| `brazier` | A worn metal bowl on a tripod, glowing embers and flames (emission) | 194 × 194 px |
-| `ball` | A ball of polished metal (roughness 0.1) on a stone pedestal | 170 × 170 px |
-| `barrel` | Wooden staves of varied shades, worn metal hoops with rust: roughness and metal varying over one surface | 132 × 132 px |
+| `ground` | A 2 × 2 m tile of rough stone flags with sunken joints, each flag of its own shade | 384 × 384 px |
+| `pillar` | A 2.9 m stone column: fluted shaft (normals, ambient occlusion), chipped plinth, bumped grain | 764 × 764 px |
+| `brazier` | A worn metal bowl on a tripod, glowing embers and flames (emission) | 386 × 386 px |
+| `ball` | A ball of polished metal (roughness 0.1) on a stone pedestal | 336 × 336 px |
+| `barrel` | Wooden staves of varied shades, worn metal hoops with rust: roughness and metal varying over one surface | 260 × 260 px |
+
+The demos render them, and the test model, at 128 pixels per meter (`examples/test_content/project.ron`), twice
+the default: the test scene's camera shows about 100 pixels per meter at 1080p, so that sprites are drawn a little
+smaller than rendered, sharp, instead of stretched (at 64 px/m, the brazier's legs were a pixel wide and broke up
+as the camera moved, [issue #91](https://github.com/PolyFacto/Fresnel/issues/91)).
 
 - **The ground tiles seamlessly**: its stones repeat every 2 m, their grain too (a noise taken on a torus), and
-  tiles placed on a 2 m grid continue each other. Each tile reaches 5 cm under its neighbors (about 3 pixels), so
+  tiles placed on a 2 m grid continue each other. Each tile reaches 5 cm under its neighbors (about 6 pixels), so
   that no gap shows between tiles drawn at positions between pixels: what overlaps is the same stone in both. The
   tile's edges cut through flags, never along a joint, whose ambient occlusion would change where its other side
   is missing. A floor tiled from it shows no seam (checked on the albedo, normal and ORM layers).
 - **Worn metal** turns to rust in patches: no longer metal there, and rougher. Fire is emissive only (black albedo).
-- Rendering the five props takes about 15 s, packing them about 4 s. Their ORM layer compresses less well than
-  the test model's: PSNR 35.8 dB for the barrel and 38.1 dB for the brazier (fine grain of roughness, thin parts),
-  47 to 49 dB for the others; to be judged under lighting.
+- Rendering the five props takes about 40 s, packing them about 10 s. Their ORM layer compresses less well than
+  the test model's: PSNR 39.6 dB for the barrel and 41.6 dB for the brazier (fine grain of roughness, thin parts),
+  50 to 52 dB for the others; to be judged under lighting.
 - The commands that render and pack them are at the top of the demos using them (`examples/test_scene/main.rs`).
 
 ## Rendered sprites: the contract
@@ -286,8 +291,10 @@ it:
   that a block's few values all go to the model.
 - **The losses are measured at every pack**, on the pixels the model covers, and logged per layer: a model that
   compresses badly shows at once. Above about 40 dB, losses of color are hard to see.
-- **No mipmaps**: at the default zoom, a screen pixel covers at most 1.78 texels (Steam Deck), within what bilinear
-  filtering shows cleanly (about 2). A game zooming out further needs them.
+- **No mipmaps**: at the default zoom, a screen pixel covers at most 1.78 texels (Steam Deck). Bilinear filtering
+  shows a still image cleanly there, but not a moving one: as the camera drifts, details a texel wide (a pillar's
+  flutes, a barrel's staves) land on a pixel's center or between two, and shimmer. They come with
+  [issue #92](https://github.com/PolyFacto/Fresnel/issues/92).
 - Per-asset pack settings, overriding a layer's format, will come with
   [issue #73](https://github.com/PolyFacto/Fresnel/issues/73).
 
