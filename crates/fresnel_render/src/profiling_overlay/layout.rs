@@ -55,8 +55,8 @@ const GUIDE_COLOR: Color = Color::new(0.35, 0.35, 0.4);
 
 /// Lines of the table of times: its headings, the frame, the CPU and the GPU.
 const TABLE_LINES: usize = 4;
-/// Lines of the rendering's settings: the quality and the view shown.
-const SETTINGS_LINES: usize = 2;
+/// Lines of the rendering's settings: the quality, the shadows' and the view shown.
+const SETTINGS_LINES: usize = 3;
 
 /// Draws the overlay into `hud`: the `report`'s text, the `history`'s graph, the frame's `quality` and the `view`
 /// it shows (the picture or a debug view).
@@ -88,13 +88,12 @@ pub(crate) fn draw_overlay(
     draw_graph(hud, history, text, at);
     at.y += GRAPH_HEIGHT + GAP;
     write_line(hud, text, at, TEXT, format_args!("Quality: {quality}"));
-    write_line(
-        hud,
-        text,
-        at + Vec2::new(0.0, LINE_HEIGHT),
-        TEXT,
-        format_args!("View: {view:?}"),
-    );
+    let line = |index: u8| at + Vec2::new(0.0, f32::from(index) * LINE_HEIGHT);
+    match quality.shadows {
+        Some(shadows) => write_line(hud, text, line(1), TEXT, format_args!("Shadows: {shadows}")),
+        None => write_line(hud, text, line(1), TEXT, format_args!("Shadows: off")),
+    };
+    write_line(hud, text, line(2), TEXT, format_args!("View: {view:?}"));
     at.y += SETTINGS_LINES as f32 * LINE_HEIGHT + GAP;
     draw_left_column(hud, report, text, at);
     let right = Vec2::new(

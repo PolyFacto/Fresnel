@@ -1,0 +1,59 @@
+// The shadows smoothed in space (`shadow_pass.rs`, ADR 0053): what the history leaves of the noise blurred, along a
+// row then along a column, over pixels showing the same surface only: a blur stopping where the depth jumps (a
+// pillar's edge over the floor behind it) or the normal turns (the foot of a wall). Follows `view.wgsl`,
+// `octahedral.wgsl`, `screen_triangle.wgsl`, `gbuffer.wgsl`, `shadow_settings.wgsl`, `shadow_group.wgsl` and
+// `shadow_edges.wgsl`.
+
+// The visibility to blur: the history, or the rows already blurred.
+@group(2) @binding(1)
+var source: texture_2d<f32>;
+// The front and the back of what the screen shows (`shadow_depth.wgsl`).
+@group(2) @binding(2)
+var depths: texture_2d<f32>;
+// The normal and the motion of each pixel of the shadows (`shadow_depth.wgsl`).
+@group(2) @binding(3)
+var guide: texture_2d<f32>;
+
+// Pixels the blur reaches on each side, and the weight of each, from the center out: a binomial kernel, near a
+// Gaussian.
+const BLUR_REACH: i32 = 2;
+const BLUR_WEIGHTS: array<f32, 3> = array<f32, 3>(6.0, 4.0, 1.0);
+
+// The visibility at the pixel of the shadows at `position`, blurred along `direction`.
+fn blurred(position: vec2<f32>, direction: vec2<i32>) -> vec4<f32> {
+    let cell = vec2<i32>(position.xy);
+    let center = textureLoad(source, cell, 0);
+    let depth = textureLoad(depths, cell, 0).r;
+    if depth >= FAR_DEPTH {
+        return center;
+    }
+    let normal = octahedral_decode(textureLoad(guide, cell, 0).rg);
+    let last = vec2<i32>(textureDimensions(source)) - 1;
+    var sum = center * BLUR_WEIGHTS[0];
+    var weight = BLUR_WEIGHTS[0];
+    for (var offset = 1; offset <= BLUR_REACH; offset++) {
+        for (var side = -1; side <= 1; side += 2) {
+            let at = clamp(cell + direction * offset * side, vec2<i32>(0), last);
+            let similarity = surface_similarity(
+                depth,
+                normal,
+                textureLoad(depths, at, 0).r,
+                octahedral_decode(textureLoad(guide, at, 0).rg),
+            );
+            let tap = BLUR_WEIGHTS[offset] * similarity;
+            sum += textureLoad(source, at, 0) * tap;
+            weight += tap;
+        }
+    }
+    return sum / weight;
+}
+
+@fragment
+fn fragment_rows(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    return blurred(position.xy, vec2<i32>(1, 0));
+}
+
+@fragment
+fn fragment_columns(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    return blurred(position.xy, vec2<i32>(0, 1));
+}

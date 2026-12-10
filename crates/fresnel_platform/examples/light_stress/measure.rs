@@ -148,6 +148,7 @@ impl Series {
                         max_lights_per_tile: MEASURED_LIGHTS_PER_TILE,
                         is_enabled: is_culled,
                     },
+                    ..RenderQuality::default()
                 };
                 order.order(sparks);
                 self.samples = Samples::default();

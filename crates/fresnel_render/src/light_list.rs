@@ -15,9 +15,13 @@ use crate::light::{AmbientLight, DirectionalLight, PointLight};
 /// Interval between two warnings about the frame's lights, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
-/// A point light as the lighting shader reads it (`PointLight` in `shaders/lighting.wgsl`).
+/// What [`GpuPointLight::shadow_channel`] holds for a light casting no shadow this frame (`NO_SHADOW` in
+/// `shaders/light_tiles.wgsl`).
+pub(crate) const NO_SHADOW: u32 = u32::MAX;
+
+/// A point light as the lighting shader reads it (`PointLight` in `shaders/light_tiles.wgsl`).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuPointLight {
     /// Where it stands this frame, meters.
     pub(crate) position: Vec3,
@@ -25,8 +29,8 @@ pub(crate) struct GpuPointLight {
     pub(crate) range_m: f32,
     /// Luminous intensity, candelas, per color component.
     pub(crate) intensity_cd: Vec3,
-    /// Not 0: it casts shadows.
-    pub(crate) casts_shadows: u32,
+    /// The channel of the shadow pass's images holding its shadows this frame, or [`NO_SHADOW`].
+    pub(crate) shadow_channel: u32,
 }
 
 /// The frame's lights, a resource the presentation fills (system `render.lights`) and the renderer copies to the
@@ -41,11 +45,16 @@ pub(crate) struct LightList {
 
 /// A point light of the list, and where it ranks.
 #[derive(Clone, Copy, Debug)]
-struct PointLightEntry {
+pub(crate) struct PointLightEntry {
     /// Sorts the brightest first (the most lumens), then by entity index: the order never changes between frames
     /// while the lights stay as they are, so that the lights left out beyond the limits stay the same.
     order: u64,
-    light: GpuPointLight,
+    /// Its entity's index: who it is from frame to frame.
+    pub(crate) id: u32,
+    /// Whether it may cast shadows ([`PointLight::casts_shadows`]).
+    pub(crate) casts_shadows: bool,
+    /// As the GPU reads it, casting no shadow until the renderer gives it a channel.
+    pub(crate) light: GpuPointLight,
 }
 
 impl PointLightEntry {
@@ -54,11 +63,13 @@ impl PointLightEntry {
         let brightness = light.intensity_lm.max(0.0).to_bits();
         Self {
             order: (u64::from(!brightness) << u32::BITS) | u64::from(entity.index()),
+            id: entity.index(),
+            casts_shadows: light.casts_shadows,
             light: GpuPointLight {
                 position,
                 range_m: light.range_m,
                 intensity_cd: light.intensity_cd(),
-                casts_shadows: u32::from(light.casts_shadows),
+                shadow_channel: NO_SHADOW,
             },
         }
     }
@@ -68,8 +79,8 @@ impl Resource for LightList {}
 
 impl LightList {
     /// The frame's point lights, the brightest first.
-    pub(crate) fn point_lights(&self) -> impl ExactSizeIterator<Item = &GpuPointLight> {
-        self.point_lights.iter().map(|entry| &entry.light)
+    pub(crate) fn point_lights(&self) -> impl ExactSizeIterator<Item = &PointLightEntry> {
+        self.point_lights.iter()
     }
 
     /// The directional light, if the world has one.
@@ -166,7 +177,10 @@ mod tests {
             .get_mut::<Position>(light)
             .expect("alive")
             .current = Vec3::new(2.0, 0.0, 4.0);
-        let lights: Vec<_> = prepare(&mut app).point_lights().copied().collect();
+        let lights: Vec<_> = prepare(&mut app)
+            .point_lights()
+            .map(|entry| entry.light)
+            .collect();
         assert_eq!(lights.len(), 1);
         assert_eq!(lights[0].position, Vec3::new(1.0, 0.0, 2.0));
         assert!((lights[0].range_m - 5.0).abs() < f32::EPSILON);
@@ -189,7 +203,7 @@ mod tests {
         }
         let order: Vec<f32> = prepare(&mut app)
             .point_lights()
-            .map(|light| light.position.x)
+            .map(|entry| entry.light.position.x)
             .collect();
         assert_eq!(order, [2.0, 1.0, 3.0, 0.0]);
     }

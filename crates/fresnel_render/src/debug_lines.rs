@@ -46,6 +46,11 @@ impl DebugLines {
         self.vertices.clear();
     }
 
+    /// Adds the segments of `other`.
+    pub(crate) fn extend_from(&mut self, other: &Self) {
+        self.vertices.extend_from_slice(&other.vertices);
+    }
+
     /// The segments' ends, two per segment, as the GPU reads them.
     pub(crate) fn vertices(&self) -> &[LineVertex] {
         &self.vertices

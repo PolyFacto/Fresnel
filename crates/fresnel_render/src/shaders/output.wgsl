@@ -1,7 +1,8 @@
 // The frame's image (`output_pass.rs`): the light buffer blended with its bloom, through the tonemapper, or for the
-// debug view, the lights per tile, a layer of the G-buffer or the bloom alone; dithered for the 8-bit surface, or
+// debug view, the shadows, the lights per tile, a layer of the G-buffer or the bloom alone; dithered for the 8-bit surface, or
 // sRGB-encoded for the edge anti-aliasing. Follows `octahedral.wgsl`, `screen_triangle.wgsl`, `gbuffer.wgsl`,
-// `light_tiles.wgsl`, `tonemapping.wgsl`, `filters.wgsl`, `dither.wgsl` and `thickness.wgsl`.
+// `light_tiles.wgsl`, `tonemapping.wgsl`, `filters.wgsl`, `dither.wgsl`, `thickness.wgsl`, `shadow_settings.wgsl`,
+// `shadow_edges.wgsl` and `shadow_mask.wgsl`.
 
 // The lit image, multiplied by the exposure (`lighting_pass.rs`).
 @group(0) @binding(0)
@@ -38,21 +39,36 @@ var<storage, read> tile_lights: array<u32>;
 var bloom: texture_2d<f32>;
 @group(0) @binding(6)
 var bloom_sampler: sampler;
+// Where the shadows are bound (`shadow_mask.wgsl`), after the G-buffer.
+const SHADOW_MASK_GROUP: u32 = 2u;
 
-// `OutputView` in `output_pass.rs`: the picture, the light alone and the lights per tile come from the light
-// buffer and its bloom; 10, the emission, is the layer shown when no other is.
+// `OutputView` in `output_pass.rs`: the picture, the light alone, the shadows and the lights per tile come from the
+// light buffer and its bloom; 11, the emission, is the layer shown when no other is.
 const SHOW_PICTURE: u32 = 0u;
 const SHOW_LIGHT_ALONE: u32 = 1u;
-const SHOW_LIGHTS_PER_TILE: u32 = 2u;
-const SHOW_ALBEDO: u32 = 3u;
-const SHOW_NORMAL: u32 = 4u;
-const SHOW_DEPTH: u32 = 5u;
-const SHOW_THICKNESS: u32 = 6u;
-const SHOW_ROUGHNESS: u32 = 7u;
-const SHOW_METALLIC: u32 = 8u;
-const SHOW_AMBIENT_OCCLUSION: u32 = 9u;
-const SHOW_BLOOM: u32 = 11u;
-const SHOW_MOTION: u32 = 12u;
+const SHOW_SHADOWS: u32 = 2u;
+const SHOW_LIGHTS_PER_TILE: u32 = 3u;
+const SHOW_ALBEDO: u32 = 4u;
+const SHOW_NORMAL: u32 = 5u;
+const SHOW_DEPTH: u32 = 6u;
+const SHOW_THICKNESS: u32 = 7u;
+const SHOW_ROUGHNESS: u32 = 8u;
+const SHOW_METALLIC: u32 = 9u;
+const SHOW_AMBIENT_OCCLUSION: u32 = 10u;
+const SHOW_BLOOM: u32 = 12u;
+const SHOW_MOTION: u32 = 13u;
+
+// The color each channel of the shadow mask shows its light's shadows in (`SHADOW_CHANNEL_COLORS` in
+// `output_pass.rs`): red, green, blue, yellow.
+const CHANNEL_COLORS: array<vec3<f32>, 4> = array<vec3<f32>, 4>(
+    vec3<f32>(1.0, 0.3, 0.3),
+    vec3<f32>(0.3, 1.0, 0.3),
+    vec3<f32>(0.3, 0.5, 1.0),
+    vec3<f32>(1.0, 0.9, 0.2),
+);
+// The shadows view's picture in grey, lifted from black so that the shadows show even in the dark: its least
+// shade.
+const SHADOW_VIEW_FLOOR: f32 = 0.35;
 
 // Meters of thickness the thickness view shows as white, from black for none.
 const THICKNESS_VIEW_M: f32 = 2.0;
@@ -142,6 +158,22 @@ fn lights_per_tile(pixel: vec2<i32>) -> vec3<f32> {
     return select(shown, shown * TILE_EDGE_SHADE, is_edge);
 }
 
+// The shadows view at `pixel`: the picture in grey, lifted, tinted by each channel's shadow in its color, the
+// tints multiplying where shadows overlap.
+fn shadows_shown(pixel: vec2<i32>) -> vec3<f32> {
+    let grey = mix(SHADOW_VIEW_FLOOR, 1.0, saturate(luminance(tonemapped(pixel))));
+    let depth = load_depth(pixel);
+    var mask = vec4<f32>(1.0);
+    if depth < FAR_DEPTH {
+        mask = shadow_mask(pixel, depth);
+    }
+    var shown = vec3<f32>(grey);
+    for (var channel = 0u; channel < 4u; channel += 1u) {
+        shown *= mix(CHANNEL_COLORS[channel], vec3<f32>(1.0), mask[channel]);
+    }
+    return shown;
+}
+
 // The bloom alone at `pixel`, as the screen shows it: black when it is off.
 fn bloom_alone(pixel: vec2<i32>) -> vec3<f32> {
     if settings.bloom_intensity <= 0.0 {
@@ -198,6 +230,8 @@ fn layer(pixel: vec2<i32>) -> vec3<f32> {
 fn shown(pixel: vec2<i32>) -> vec3<f32> {
     if settings.shown == SHOW_PICTURE || settings.shown == SHOW_LIGHT_ALONE {
         return saturate(tonemapped(pixel));
+    } else if settings.shown == SHOW_SHADOWS {
+        return saturate(shadows_shown(pixel));
     } else if settings.shown == SHOW_LIGHTS_PER_TILE {
         return saturate(lights_per_tile(pixel));
     } else if settings.shown == SHOW_BLOOM {

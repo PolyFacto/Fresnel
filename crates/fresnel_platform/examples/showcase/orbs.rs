@@ -1,5 +1,7 @@
 //! The orbs: glowing balls of magic the walker fires, lighting what they pass, until they hit a pillar or a wall.
-//! Simulation: they leave from the walker at each of its [`Shots`], fly straight, and vanish where they hit.
+//! Simulation: they leave from the walker at each of its [`Shots`], fly straight, and vanish where they hit. They
+//! cast no shadows: brighter than the fires near the camera, each would take a fire's shadows for its short flight
+//! (docs/architecture/rendering.md#shadows).
 
 use fresnel_app::{Position, SimulationTime};
 use fresnel_core::math::{Vec2, Vec3};

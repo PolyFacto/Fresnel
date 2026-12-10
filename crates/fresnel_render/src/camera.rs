@@ -10,6 +10,7 @@ use fresnel_core::math::{UVec2, Vec2, Vec3};
 use fresnel_ecs::Resource;
 
 pub use angle::CameraAngle;
+pub(crate) use angle::CameraAxes;
 pub use view::CameraView;
 
 /// Width over height of the area a game is designed for, which is always fully visible (see

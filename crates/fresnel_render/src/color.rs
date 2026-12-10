@@ -40,3 +40,11 @@ impl Color {
         Vec4::new(self.red, self.green, self.blue, 1.0)
     }
 }
+
+/// What red, green and blue each weigh in the luminance of a linear color (Rec. 709), as the eye sees them.
+const LUMINANCE_WEIGHTS: Vec3 = Vec3::new(0.2126, 0.7152, 0.0722);
+
+/// The luminance of `rgb`, linear red, green and blue: one figure to compare lights of different colors by.
+pub(crate) fn luminance(rgb: Vec3) -> f32 {
+    rgb.dot(LUMINANCE_WEIGHTS)
+}

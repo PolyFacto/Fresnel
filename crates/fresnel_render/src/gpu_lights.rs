@@ -17,12 +17,12 @@ use wgpu::{
 
 use crate::camera::CameraView;
 use crate::clear_color::ClearColor;
-use crate::color::Color;
+use crate::color::{Color, luminance};
 use crate::exposure::Exposure;
 use crate::light::AmbientLight;
 use crate::light_culling::LightCulling;
-use crate::light_list::{GpuPointLight, LightList};
-use crate::shadows::Shadows;
+use crate::light_list::{GpuPointLight, LightList, NO_SHADOW};
+use crate::shadow_casters::{Candidate, ShadowCasters, ShadowLight};
 
 /// Pixels along each side of a tile of the light culling, a multiple of the 16 invocations along each side of its
 /// workgroup (`WORKGROUP_SIDE` in `shaders/light_culling.wgsl`). Measured in
@@ -31,10 +31,6 @@ pub(crate) const LIGHT_TILE_SIZE: u32 = 32;
 
 /// Interval between two warnings about the frame's lights, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
-
-/// The golden ratio's fractional part: added to the shadows' noise each frame, it moves the depths read evenly
-/// over every offset as frames pass, for the temporal anti-aliasing to average.
-const NOISE_STEP: f32 = 0.618_034;
 
 /// The frame's lighting as the shaders read it (`Lighting` in `shaders/light_tiles.wgsl`).
 #[repr(C)]
@@ -50,9 +46,6 @@ struct GpuLighting {
     ground_illuminance: Vec4,
     /// Where nothing was drawn, linear, as shown.
     clear_color: Vec4,
-    /// `x`: [`Shadows::thickness_m`]; `y`: [`Shadows::sun_reach_m`]; `z`: the frame's offset of the noise
-    /// spreading the depths read along each way, from 0 to 1; `w` unused.
-    shadows: Vec4,
     /// [`Exposure::scale`].
     exposure: f32,
     point_light_count: u32,
@@ -63,8 +56,8 @@ struct GpuLighting {
     tile_columns: u32,
     tile_size: u32,
     max_lights_per_tile: u32,
-    /// Depths read along each way towards a light; 0: no shadows.
-    shadow_steps: u32,
+    /// The channel of the shadow pass's images holding the directional light's shadows, or [`NO_SHADOW`].
+    sun_shadow_channel: u32,
 }
 
 impl GpuLighting {
@@ -86,6 +79,7 @@ impl GpuLighting {
             clear_color: clear_color.0.to_vec4(),
             exposure: exposure.scale(),
             tile_size: LIGHT_TILE_SIZE,
+            sun_shadow_channel: NO_SHADOW,
             ..Self::default()
         }
     }
@@ -158,8 +152,8 @@ pub(crate) struct GpuLights {
     in_view: Vec<GpuPointLight>,
     /// Whether base colors are taken as white and emission left out.
     shows_light_alone: bool,
-    /// The offset of the shadows' noise, moved each frame while the temporal anti-aliasing averages frames.
-    noise_offset: f32,
+    /// The lights casting shadows, each in a channel of the shadow pass's images.
+    casters: ShadowCasters,
 }
 
 impl GpuLights {
@@ -180,7 +174,7 @@ impl GpuLights {
             grid,
             in_view: Vec::new(),
             shows_light_alone: false,
-            noise_offset: 0.0,
+            casters: ShadowCasters::default(),
         }
     }
 
@@ -229,26 +223,12 @@ impl GpuLights {
             self.point_lights = create_point_lights(device, max_point_lights);
             is_remade = true;
         }
-        self.gather_in_view(frame.lights, frame.camera);
+        self.gather_in_view(frame);
         if !self.in_view.is_empty() {
             queue.write_buffer(&self.point_lights, 0, bytemuck::cast_slice(&self.in_view));
         }
-        if frame.is_noise_averaged {
-            self.noise_offset = (self.noise_offset + NOISE_STEP).fract();
-        }
-        let shadows = frame.shadows;
         let lighting = GpuLighting {
-            shadows: Vec4::new(
-                shadows.thickness_m,
-                shadows.sun_reach_m,
-                self.noise_offset,
-                0.0,
-            ),
-            shadow_steps: if shadows.is_enabled {
-                shadows.steps.max(1)
-            } else {
-                0
-            },
+            sun_shadow_channel: channel_code(self.casters.sun_channel()),
             point_light_count: u32::try_from(self.in_view.len()).expect("at most `capacity`"),
             shows_light_alone: u32::from(self.shows_light_alone),
             culls_lights: u32::from(frame.culling.is_enabled),
@@ -260,17 +240,40 @@ impl GpuLights {
         is_remade
     }
 
-    /// Keeps the point lights of `lights` that `camera` may show, the brightest first, as many as the buffer
-    /// holds; warns when there are more.
-    fn gather_in_view(&mut self, lights: &LightList, camera: &CameraView) {
+    /// Keeps the point lights of the frame's lights that its camera may show, the brightest first, as many as the
+    /// buffer holds, and warns when there are more; chooses those casting shadows among them and the directional
+    /// light.
+    fn gather_in_view(&mut self, frame: &LightFrame<'_>) {
         self.in_view.clear();
+        self.casters.clear();
+        if let Some(sun) = frame.lights.sun() {
+            let illuminance = illuminance(sun.color, sun.illuminance_lux);
+            self.casters
+                .offer(Candidate::sun(sun.direction(), luminance(illuminance)));
+        }
         let mut count = 0_usize;
-        for light in lights.point_lights() {
-            if camera.may_show_sphere(light.position, light.range_m) {
+        for entry in frame.lights.point_lights() {
+            let light = &entry.light;
+            if frame.camera.may_show_sphere(light.position, light.range_m) {
                 count += 1;
                 if self.in_view.len() < self.capacity as usize {
+                    if entry.casts_shadows {
+                        self.casters.offer(Candidate::point(
+                            entry.id,
+                            self.in_view.len(),
+                            light,
+                            frame.target,
+                        ));
+                    }
                     self.in_view.push(*light);
                 }
+            }
+        }
+        self.casters
+            .choose(frame.max_shadowed_lights, frame.shadow_fade);
+        for (channel, light) in self.casters.channels().iter().enumerate() {
+            if let Some(ShadowLight::Point { index, .. }) = light.map(|channel| channel.light) {
+                self.in_view[index].shadow_channel = channel_code(Some(channel));
             }
         }
         profile_set!("render.lights", self.in_view.len() as u64);
@@ -309,6 +312,18 @@ impl GpuLights {
     pub(crate) fn max_lights_per_tile(&self) -> u32 {
         self.grid.max_lights_per_tile
     }
+
+    /// The lights casting shadows this frame, each in its channel.
+    pub(crate) fn casters(&self) -> &ShadowCasters {
+        &self.casters
+    }
+}
+
+/// `channel` as the shaders read it: [`NO_SHADOW`] for none.
+fn channel_code(channel: Option<usize>) -> u32 {
+    channel.map_or(NO_SHADOW, |channel| {
+        u32::try_from(channel).expect("one of a few channels")
+    })
 }
 
 /// What [`GpuLights::prepare`] copies to the GPU.
@@ -318,11 +333,15 @@ pub(crate) struct LightFrame<'a> {
     pub(crate) camera: &'a CameraView,
     /// The screen's physical pixels.
     pub(crate) size: UVec2,
+    /// Where the camera looks: the lights lighting most there cast shadows.
+    pub(crate) target: Vec3,
     pub(crate) exposure: Exposure,
     pub(crate) clear_color: ClearColor,
-    pub(crate) shadows: Shadows,
-    /// Whether frames are averaged (the temporal anti-aliasing): the shadows' noise then changes each frame.
-    pub(crate) is_noise_averaged: bool,
+    /// Lights casting shadows at once, at most: 0 for no shadows.
+    pub(crate) max_shadowed_lights: usize,
+    /// The share of a whole fade of a light's shadows the frame lasts
+    /// ([`SHADOW_FADE_SECS`](crate::shadow_casters::SHADOW_FADE_SECS)): 1 or more for none.
+    pub(crate) shadow_fade: f32,
 }
 
 /// A buffer binding of a layout, seen by `visibility`, of `ty`, of `size` bytes at least.
@@ -421,8 +440,8 @@ mod tests {
 
     #[test]
     fn layouts_match_the_shader() {
-        // Six `vec4<f32>`, an `f32` and seven `u32`.
-        assert_eq!(LIGHTING_SIZE, 128);
+        // Five `vec4<f32>`, an `f32` and seven `u32`.
+        assert_eq!(LIGHTING_SIZE, 112);
         // A `vec3<f32>` and an `f32`, then a `vec3<f32>` and a `u32`.
         assert_eq!(POINT_LIGHT_SIZE, 32);
     }

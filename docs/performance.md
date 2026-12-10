@@ -703,3 +703,69 @@ What it means for the games:
   ([issue #83](https://github.com/PolyFacto/Fresnel/issues/83)).
 - **Sprite renders take 3 to 5 % longer** for the back depth layer (the pillar 45.3 s then 46.7 s), and packed
   sprites half a byte more per pixel (9 %).
+
+### Shadow pass ([#83](https://github.com/PolyFacto/Fresnel/issues/83), December 2026)
+
+Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, Windows 11, release profile with
+`profiling` and `dev`). The shadow pass of [ADR 0053](decisions/0053-shadow-pass.md), each preset's shadows; the
+rest of the frame at High (TAA) in the shadows bench, at each preset in the showcase. Times per frame, in
+milliseconds; `render.shadows` is the five passes together, the lighting reads their result.
+
+The shadows bench, `cargo run -p fresnel_platform --example shadows --release --features dev,profiling --
+--size=<width>x<height> --measure` (the scene of [#82](#screen-space-shadows-82-december-2026): a sun and two point
+lights casting shadows, 3 channels used), 600 frames per case after 120 of warm-up:
+
+| Resolution | Shadows | Frame | FPS | `render.gbuffer` | `render.light_culling` | `render.shadows` | `render.lighting` | `render.taa` | `render.bloom` | `render.output` | GPU frame |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1920×1080 | off | 0.64 | 1,573 | 0.098 | 0.013 | 0 | 0.051 | 0.111 | 0.060 | 0.033 | 0.389 |
+| 1920×1080 | Low: half, 8 steps, 2 lights | 0.84 | 1,185 | 0.098 | 0.014 | 0.135 | 0.061 | 0.095 | 0.157 | 0.034 | 0.657 |
+| 1920×1080 | Medium: half, 12 steps, 3 lights | 0.86 | 1,157 | 0.098 | 0.014 | 0.149 | 0.062 | 0.145 | 0.154 | 0.034 | 0.683 |
+| 1920×1080 | High: half, 16 steps, 4 lights | 0.87 | 1,147 | 0.098 | 0.014 | 0.157 | 0.061 | 0.111 | 0.105 | 0.034 | 0.683 |
+| 1920×1080 | Ultra: full, 24 steps, 4 lights | 1.53 | 653 | 0.098 | 0.014 | 0.784 | 0.106 | 0.185 | 0.101 | 0.034 | 1.406 |
+| 3840×2160 | off | 2.06 | 486 | 0.479 | 0.059 | 0 | 0.313 | 0.587 | 0.216 | 0.153 | 1.911 |
+| 3840×2160 | Low | 2.92 | 343 | 0.366 | 0.048 | 1.081 | 0.291 | 0.421 | 0.286 | 0.239 | 2.789 |
+| 3840×2160 | Medium | 2.95 | 339 | 0.367 | 0.048 | 1.176 | 0.288 | 0.422 | 0.456 | 0.134 | 2.923 |
+| 3840×2160 | High | 3.02 | 331 | 0.366 | 0.049 | 1.232 | 0.288 | 0.432 | 0.430 | 0.134 | 2.997 |
+| 3840×2160 | Ultra | 6.52 | 153 | 0.437 | 0.054 | 4.727 | 0.344 | 0.460 | 0.191 | 0.124 | 6.377 |
+
+The showcase, as for [#81](#quality-presets-81-december-2026) (the nave lit by 4 flickering braziers casting
+shadows and a faint moon, about 8 point lights in view, each preset over a lap of the autopilot's round); its orbs
+cast no shadows:
+
+| Resolution | Preset | Frame | FPS | `render.gbuffer` | `render.light_culling` | `render.shadows` | `render.lighting` | `render.taa` or `render.anti_aliasing` | `render.bloom` | `render.output` | GPU frame |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1920×1080 | Low | 0.70 | 1,439 | 0.121 | 0.015 | 0.123 | 0.076 | 0.052 | 0.031 | 0.030 | 0.479 |
+| 1920×1080 | Medium | 0.81 | 1,240 | 0.108 | 0.014 | 0.120 | 0.075 | 0.164 | 0.070 | 0.034 | 0.619 |
+| 1920×1080 | High | 0.85 | 1,175 | 0.105 | 0.014 | 0.143 | 0.082 | 0.127 | 0.094 | 0.034 | 0.686 |
+| 1920×1080 | Ultra | 1.35 | 742 | 0.125 | 0.018 | 0.629 | 0.097 | 0.123 | 0.100 | 0.044 | 1.233 |
+| 3840×2160 | Low | 2.35 | 426 | 0.544 | 0.076 | 0.658 | 0.447 | 0.226 | 0.107 | 0.144 | 2.278 |
+| 3840×2160 | Medium | 2.68 | 373 | 0.559 | 0.092 | 0.752 | 0.437 | 0.346 | 0.228 | 0.145 | 2.627 |
+| 3840×2160 | High | 3.23 | 309 | 0.656 | 0.112 | 0.876 | 0.413 | 0.631 | 0.232 | 0.164 | 3.164 |
+| 3840×2160 | Ultra | 5.71 | 175 | 0.615 | 0.092 | 3.736 | 0.380 | 0.466 | 0.189 | 0.138 | 5.684 |
+
+Each pass at High, 1080p, in the bench (timed one by one for this measure, an earlier build): depth 0.030, march
+0.070, temporal 0.028, blur along the rows 0.011, along the columns 0.011. Variants measured on the way, at High,
+1080p, in the bench:
+
+| Variant | `render.shadows` + what the lighting adds |
+|---|---|
+| A sixth pass bringing the shadows to the screen's resolution, the lighting reading its image | 0.183 + 0.044 |
+| Brought to the screen by the lighting itself, weighing the depth and the normal | 0.151 + 0.033 |
+| By the depth alone | 0.151 + 0.013 |
+| As kept: besides, the history clamped over 5 × 5 pixels instead of 3 × 3, and the steps towards point lights crowded at both ends (against mottled shadows) | +0.013 at 1080p, +0.2 at 4K (Low) |
+
+GPU memory: 52 bytes per pixel of the shadows, 27 MB at 1080p and 108 MB at 4K at half resolution (Low to High),
+108 MB and 431 MB at full resolution (Ultra).
+
+What it means for the games:
+
+- **The shadows cost a quarter of what the prototype did** at 1080p, for 4 lights instead of 3 and without grain:
+  0.12 to 0.16 ms from Low to High (0.6 ms for 24 steps in the prototype), about 1 ms at 4K (4.4 ms).
+- **The steps and the lights cost little at half resolution**: Low and High differ by 0.02 ms at 1080p. What costs
+  is fixed: the depth, the temporal and the blur passes are about two thirds of Low.
+- **The minimum tier stays near the target without reaching it**: at Low, about 2.7 ms of shadows at 1080p on
+  GPUs of GTX 1050 Ti class (a twentieth of this one), for the 2 ms aimed at, and the whole frame around 10 ms
+  (8 ms before the shadows): well within 60 FPS. To confirm on the hardware
+  ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+- **Full resolution (Ultra) costs four to five times as much** (0.6 to 0.8 ms at 1080p, 3.7 to 4.7 ms at 4K) and
+  four times the memory, for shadows sharper on details thinner than two pixels.

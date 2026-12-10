@@ -4,6 +4,7 @@ use std::sync::Arc;
 #[cfg(feature = "profiling")]
 use std::time::Duration;
 
+use fresnel_app::FrameTime;
 use fresnel_assets::Assets;
 #[cfg(feature = "dev")]
 use fresnel_core::info;
@@ -23,7 +24,7 @@ use crate::anti_aliasing::AntiAliasing;
 use crate::anti_aliasing_pass::AntiAliasingPass;
 use crate::bloom::Bloom;
 use crate::bloom_pass::BloomPass;
-use crate::camera::Camera;
+use crate::camera::{Camera, CameraAxes, CameraView};
 use crate::clear_color::ClearColor;
 use crate::debug_lines::DebugLines;
 use crate::error::Error;
@@ -39,13 +40,14 @@ use crate::light_list::LightList;
 use crate::lighting_pass::LightingPass;
 use crate::line_pass::LinePass;
 use crate::mipmap_bias::MipmapBias;
-#[cfg(feature = "dev")]
-use crate::output_pass::OutputView;
-use crate::output_pass::{OutputPass, OutputReads, OutputTarget};
+use crate::output_pass::{OutputPass, OutputReads, OutputTarget, OutputView};
 use crate::profiling_overlay::ProfilingOverlay;
 use crate::quality::RenderQuality;
 use crate::screen_pass::begin_screen_pass;
-use crate::shadows::Shadows;
+use crate::shadow_casters::SHADOW_FADE_SECS;
+use crate::shadow_markers::mark_shadow_casters;
+use crate::shadow_pass::{ShadowFrame, ShadowPass};
+use crate::shadows::{ShadowQuality, Shadows};
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::SpritePass;
 use crate::sprite_sheet::SpriteSheets;
@@ -84,12 +86,15 @@ pub struct Renderer {
     sprites: SpritePass,
     lights: GpuLights,
     culling: LightCullingPass,
+    shadows: ShadowPass,
     lighting: LightingPass,
     taa: TaaPass,
     bloom: BloomPass,
     output: OutputPass,
     anti_aliasing: AntiAliasingPass,
     lines: LinePass,
+    /// The world's debug lines and the shadows debug view's markers, kept from frame to frame.
+    marked_lines: DebugLines,
     timer: GpuTimer,
     overlay: ProfilingOverlay,
 }
@@ -124,7 +129,9 @@ impl Renderer {
         let sprites = SpritePass::new(&gpu.device, &view, &textures, &pages);
         let lights = GpuLights::new(&gpu.device, gbuffer.size());
         let culling = LightCullingPass::new(&gpu.device, &view, &gbuffer, &lights);
-        let lighting = LightingPass::new(&gpu.device, &view, &gbuffer, &lights);
+        let shadows = ShadowPass::new(&gpu.device, &view, &gbuffer);
+        let lighting =
+            LightingPass::new(&gpu.device, &view, &gbuffer, &lights, shadows.mask_layout());
         let taa = TaaPass::new(&gpu.device, &gbuffer);
         let bloom = BloomPass::new(&gpu.device, &gpu.queue, lighting.target(), gbuffer.size());
         let output = OutputPass::new(
@@ -136,6 +143,7 @@ impl Renderer {
                 bloom: &bloom,
             },
             &gbuffer,
+            shadows.mask_layout(),
         );
         let anti_aliasing = AntiAliasingPass::new(&gpu.device, &gpu.queue, surface.format());
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
@@ -152,12 +160,14 @@ impl Renderer {
             sprites,
             lights,
             culling,
+            shadows,
             lighting,
             taa,
             bloom,
             output,
             anti_aliasing,
             lines,
+            marked_lines: DebugLines::new(),
             timer,
             overlay,
         })
@@ -277,12 +287,19 @@ impl Renderer {
                 culling: quality.light_culling,
                 camera: &camera_view,
                 size: self.gbuffer.size(),
+                target: camera.target,
                 exposure,
                 clear_color,
-                shadows: world.resource::<Shadows>().copied().unwrap_or_default(),
-                is_noise_averaged: anti_aliasing == AntiAliasing::Taa,
+                max_shadowed_lights: quality
+                    .shadows
+                    .map_or(0, |shadows| shadows.max_lights as usize),
+                shadow_fade: world
+                    .resource::<FrameTime>()
+                    .map_or(1.0, |time| time.frame_secs() / SHADOW_FADE_SECS),
             },
         );
+        self.prepare_shadows(world, quality.shadows, &camera_view);
+        let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         if are_lights_remade {
             self.culling.bind(device, &self.lights);
             self.lighting.bind(device, &self.lights);
@@ -328,10 +345,8 @@ impl Renderer {
         let empty = SpriteList::default();
         let sprites = world.resource::<SpriteList>().unwrap_or(&empty);
         self.sprites.prepare(device, queue, sprites);
-        let vertices = world
-            .resource::<DebugLines>()
-            .map_or(&[][..], DebugLines::vertices);
-        self.lines.prepare(device, queue, vertices);
+        self.prepare_lines(world, camera_view.axes());
+        let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         self.overlay.prepare(
             device,
             queue,
@@ -339,6 +354,45 @@ impl Renderer {
             &quality,
             self.output.shown(),
         );
+    }
+
+    /// Copies the settings of the shadows of `world`, of `quality`, seen through `camera`, to the GPU, for the lights
+    /// the frame's lights gave them.
+    fn prepare_shadows(
+        &mut self,
+        world: &World,
+        quality: Option<ShadowQuality>,
+        camera: &CameraView,
+    ) {
+        self.shadows.prepare(
+            &self.gpu.device,
+            &self.gpu.queue,
+            &ShadowFrame {
+                quality,
+                look: world.resource::<Shadows>().copied().unwrap_or_default(),
+                screen: self.gbuffer.size(),
+                depth_per_meter: camera.clip_depth_per_meter(),
+                casters: self.lights.casters(),
+            },
+        );
+    }
+
+    /// Copies the debug lines of `world` to the GPU, with, while the shadows' debug view shows, a circle around each
+    /// light casting shadows, facing the camera of `axes`.
+    fn prepare_lines(&mut self, world: &World, axes: CameraAxes) {
+        let world_lines = world.resource::<DebugLines>();
+        let vertices = if self.output.shown() == OutputView::Shadows {
+            self.marked_lines.clear();
+            if let Some(lines) = world_lines {
+                self.marked_lines.extend_from(lines);
+            }
+            mark_shadow_casters(&mut self.marked_lines, self.lights.casters(), axes);
+            self.marked_lines.vertices()
+        } else {
+            world_lines.map_or(&[][..], DebugLines::vertices)
+        };
+        self.lines
+            .prepare(&self.gpu.device, &self.gpu.queue, vertices);
     }
 
     /// Makes the G-buffer and the light buffer again when the window's size changed; returns whether it did.
@@ -354,7 +408,7 @@ impl Renderer {
     }
 
     /// Records the frame's GPU work into `frame` and submits it: the G-buffer's pass, the light culling's, the
-    /// lighting's, the temporal anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, then the
+    /// shadows', the lighting's, the temporal anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, then the
     /// profiling overlay's if it shows.
     fn submit(&mut self, frame: &SurfaceTexture) {
         profile_scope!("render.submit");
@@ -373,6 +427,9 @@ impl Renderer {
             &self.gbuffer,
             &self.lights,
         );
+        let shadow_draws =
+            self.shadows
+                .record(&mut encoder, &mut self.timer, &self.view, &self.gbuffer);
         let lighting_draws = self.light(&mut encoder);
         let taa_draws = self.taa.record(
             &mut encoder,
@@ -387,6 +444,7 @@ impl Renderer {
             "render.draw_calls",
             u64::from(
                 sprite_draws
+                    + shadow_draws
                     + lighting_draws
                     + taa_draws
                     + bloom_draws
@@ -421,7 +479,12 @@ impl Renderer {
             target,
             self.timer.pass(LIGHTING_PASS),
         );
-        self.lighting.draw(&mut pass, &self.view, &self.gbuffer);
+        self.lighting.draw(
+            &mut pass,
+            &self.view,
+            &self.gbuffer,
+            self.shadows.mask_group(),
+        );
         1
     }
 
@@ -431,15 +494,23 @@ impl Renderer {
         let Some(image) = self.anti_aliasing.image() else {
             let mut pass =
                 begin_screen_pass(encoder, OUTPUT_PASS, target, self.timer.pass(OUTPUT_PASS));
-            self.output
-                .draw(&mut pass, &self.gbuffer, OutputTarget::Surface);
+            self.output.draw(
+                &mut pass,
+                &self.gbuffer,
+                self.shadows.mask_group(),
+                OutputTarget::Surface,
+            );
             return 1 + u32::from(self.lines.draw(&mut pass, &self.view));
         };
         {
             let mut pass =
                 begin_screen_pass(encoder, OUTPUT_PASS, image, self.timer.pass(OUTPUT_PASS));
-            self.output
-                .draw(&mut pass, &self.gbuffer, OutputTarget::EncodedImage);
+            self.output.draw(
+                &mut pass,
+                &self.gbuffer,
+                self.shadows.mask_group(),
+                OutputTarget::EncodedImage,
+            );
         }
         let (mut pass, smoothing_draws) = self
             .anti_aliasing

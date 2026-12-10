@@ -1,6 +1,8 @@
 //! The set: a long, dark nave built from the test scene's props. Two rows of stone pillars, braziers whose fires
 //! flicker between them, barrels along the walls and polished metal balls on their pedestals, lit only by the fires,
-//! a faint moon and what the player fires.
+//! a faint moon and what the player fires. U opens the roof to a bright moon: as a sun would outdoors, it then
+//! outshines the fires and takes one of the shadows' channels from them, where the faint moon of the closed nave, as
+//! a cave's, leaves them all to the fires (docs/architecture/rendering.md#shadows).
 
 use std::f32::consts::TAU;
 
@@ -8,6 +10,7 @@ use fresnel_app::{FrameTime, Position};
 use fresnel_core::info;
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
+use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_render::{AmbientLight, AnimatedSprite, Color, DirectionalLight, Exposure, PointLight};
 
 use crate::props::{BRAZIER_LIGHT, BRAZIER_LIGHT_HEIGHT_M, Prop, Props, TILE_M, tile_center};
@@ -56,13 +59,21 @@ const WALL_MARGIN_M: f32 = 0.3;
 
 /// Background: almost black, linear. The nave stands in the dark.
 pub const BACKGROUND: Color = Color::new(0.004, 0.004, 0.007);
-/// A faint moon, high, cold: enough to see the shapes in the dark between the fires.
+/// A faint moon, high, cold: enough to see the shapes in the dark between the fires, too faint to take a shadows'
+/// channel from them.
 const MOON: DirectionalLight = DirectionalLight {
     color: Color::new(0.55, 0.65, 1.0),
     illuminance_lux: 0.4,
     heading: 1.2,
     elevation: 0.9,
 };
+/// The moon through the open roof: a quarter of what the fires give the floor under them, more than twice what the
+/// fires a few meters away give where the camera looks: it takes a shadows' channel from them.
+const OPEN_MOON: DirectionalLight = DirectionalLight {
+    illuminance_lux: 8.0,
+    ..MOON
+};
+const SWITCH_MOON: ButtonAction = ButtonAction::new("demo.switch_moon");
 /// A dark night sky through the windows, and the stone floor's reflection of it.
 const NIGHT: AmbientLight = AmbientLight {
     sky: Color::new(0.3, 0.4, 0.7),
@@ -174,6 +185,31 @@ pub fn spawn(world: &mut World, props: &Props) {
         COLUMNS * ROWS,
         LAYOUT.len()
     );
+}
+
+/// Binds U, which opens or closes the roof, by its place on the keyboard: the same letter on QWERTY and AZERTY
+/// keyboards.
+pub fn bind(bindings: &mut Bindings) {
+    bindings.bind_button(SWITCH_MOON, ButtonInput::Key(KeyCode::KeyU));
+}
+
+/// Opens the roof to the bright moon, or closes it to the faint one, as U is pressed (presentation).
+pub fn switch_moon(actions: Res<Actions>, mut moons: Query<&mut DirectionalLight>) {
+    if !actions.just_pressed(SWITCH_MOON) {
+        return;
+    }
+    for moon in moons.iter_mut() {
+        let is_opening = *moon == MOON;
+        *moon = if is_opening { OPEN_MOON } else { MOON };
+        info!(
+            "the roof: {}",
+            if is_opening {
+                "open, a bright moon"
+            } else {
+                "closed, a faint moon"
+            }
+        );
+    }
 }
 
 /// Where the walker enters: the middle of the nave's first row.
