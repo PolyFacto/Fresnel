@@ -1,18 +1,24 @@
 //! Frames of every size laid out in atlas pages, without overlapping, in as little room as possible (ADR 0038).
 //!
-//! Each frame takes a **slot**: the frame, at least [`GUTTER_PX`] empty pixels on its right and bottom, rounded up
+//! Each frame takes a **slot**: the frame, at least a gutter of empty pixels on its right and bottom, rounded up
 //! to whole [`BLOCK_PX`] blocks. Slots are placed by a skyline packer, tallest first: each goes where its bottom
 //! is highest on the page, then leftmost. The page's width is searched for the smallest area; frames that do not
 //! fit in one page of at most `max_page_px` fill whole pages, and the rest goes on the next one.
 //!
+//! The gutter grows with the pages' mipmap levels (ADR 0048): two pixels of the smallest level, so that filtering
+//! at a frame's edge, at every level, reads only pixels filled from that frame. Pages are whole blocks at their
+//! smallest level.
+//!
 //! The layout depends only on the frames' sizes and order: the same frames give the same layout.
 
+use fresnel_assets::GpuImage;
+
 /// Pixels of a side of a compressed texture's block (ADR 0032): slots start on a block's corner and cover whole
-/// blocks, so pages are whole blocks, and no block mixes two frames.
+/// blocks, so that no block of the full size mixes two frames.
 pub(crate) const BLOCK_PX: u32 = 4;
-/// Empty pixels at least between two frames: linear filtering at a frame's edge reads the pixel beyond it, which
-/// must be empty, not another frame's.
-const GUTTER_PX: u32 = 1;
+/// Pixels of the smallest level between two frames: filtering at a frame's edge reads the pixel beyond it, which
+/// must be filled from that frame, so nearer to it than to the next frame.
+const GUTTER_PIXELS_OF_SMALLEST_LEVEL: u32 = 2;
 
 /// Where a frame lies: its page, and its top left corner in it, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +49,46 @@ pub(crate) struct TooLarge {
     pub(crate) size_px: (u32, u32),
 }
 
-/// Lays out frames of `sizes_px` (width and height, in pixels) in pages of at most `max_page_px` on a side.
+/// How far apart frames lie, and what pages' sides are multiples of, for pages of some mipmap levels.
+#[derive(Clone, Copy, Debug)]
+struct Spacing {
+    /// Empty pixels at least on a frame's right and bottom.
+    gutter_px: u32,
+    /// What a page's sides are multiples of.
+    page_multiple_px: u32,
+}
+
+impl Spacing {
+    /// The spacing of pages of `levels` levels: a gutter of 2 pixels for one level, 8 for three.
+    fn of(levels: u32) -> Self {
+        let smallest_level_scale = 1 << (levels - 1);
+        assert!(
+            smallest_level_scale <= BLOCK_PX,
+            "frames start on a pixel of the smallest level"
+        );
+        Self {
+            gutter_px: GUTTER_PIXELS_OF_SMALLEST_LEVEL * smallest_level_scale,
+            page_multiple_px: GpuImage::side_multiple_px(levels),
+        }
+    }
+
+    /// The slot of a frame's side: the side and its gutter, rounded up to whole blocks; nothing for an empty side.
+    fn slot(self, side_px: u32) -> u32 {
+        if side_px == 0 {
+            0
+        } else {
+            (side_px + self.gutter_px).next_multiple_of(BLOCK_PX)
+        }
+    }
+
+    /// A page's side holding `side_px` pixels of slots.
+    fn page_side(self, side_px: u32) -> u32 {
+        side_px.next_multiple_of(self.page_multiple_px)
+    }
+}
+
+/// Lays out frames of `sizes_px` (width and height, in pixels) in pages of `levels` mipmap levels, at most
+/// `max_page_px` on a side.
 ///
 /// # Errors
 ///
@@ -51,12 +96,22 @@ pub(crate) struct TooLarge {
 ///
 /// # Panics
 ///
-/// If `max_page_px` is not a multiple of [`BLOCK_PX`].
-pub(crate) fn lay_out(sizes_px: &[(u32, u32)], max_page_px: u32) -> Result<Layout, TooLarge> {
-    assert_eq!(max_page_px % BLOCK_PX, 0, "pages are whole blocks");
+/// If `levels` is 0 or above 3 (a frame's corner would fall inside a pixel of the smallest level), or if
+/// `max_page_px` is not whole blocks at the smallest level.
+pub(crate) fn lay_out(
+    sizes_px: &[(u32, u32)],
+    max_page_px: u32,
+    levels: u32,
+) -> Result<Layout, TooLarge> {
+    let spacing = Spacing::of(levels);
+    assert_eq!(
+        max_page_px % spacing.page_multiple_px,
+        0,
+        "pages are whole blocks"
+    );
     let slots: Vec<(u32, u32)> = sizes_px
         .iter()
-        .map(|&(width, height)| (slot(width), slot(height)))
+        .map(|&(width, height)| (spacing.slot(width), spacing.slot(height)))
         .collect();
     if let Some(index) = slots
         .iter()
@@ -85,7 +140,7 @@ pub(crate) fn lay_out(sizes_px: &[(u32, u32)], max_page_px: u32) -> Result<Layou
     };
     while !remaining.is_empty() {
         let page = u32::try_from(layout.page_sizes_px.len()).expect("fewer pages than frames");
-        let fill = fill_page(&slots, &remaining, max_page_px);
+        let fill = fill_page(&slots, &remaining, max_page_px, spacing);
         for &(index, x, y) in &fill.placed {
             layout.placements[index] = Some(Placement { page, x, y });
         }
@@ -93,15 +148,6 @@ pub(crate) fn lay_out(sizes_px: &[(u32, u32)], max_page_px: u32) -> Result<Layou
         remaining = fill.left_over;
     }
     Ok(layout)
-}
-
-/// The slot of a frame's side: the side and its gutter, rounded up to whole blocks; nothing for an empty side.
-fn slot(side_px: u32) -> u32 {
-    if side_px == 0 {
-        0
-    } else {
-        (side_px + GUTTER_PX).next_multiple_of(BLOCK_PX)
-    }
 }
 
 /// One page filled with slots.
@@ -133,8 +179,14 @@ impl Fill {
 }
 
 /// The next page for the slots `remaining` (indices into `slots`, in placing order): the smallest page holding
-/// them all if one of at most `max_page_px` does, else a page of that size holding as many as fit.
-fn fill_page(slots: &[(u32, u32)], remaining: &[usize], max_page_px: u32) -> Fill {
+/// them all if one of at most `max_page_px` does, else a page of that size holding as many as fit. Its sides
+/// follow `spacing`.
+fn fill_page(
+    slots: &[(u32, u32)],
+    remaining: &[usize],
+    max_page_px: u32,
+    spacing: Spacing,
+) -> Fill {
     let total_area: u64 = remaining
         .iter()
         .map(|&index| u64::from(slots[index].0) * u64::from(slots[index].1))
@@ -152,13 +204,15 @@ fn fill_page(slots: &[(u32, u32)], remaining: &[usize], max_page_px: u32) -> Fil
         .unwrap_or(0);
     let mut best: Option<Fill> = None;
     if total_area <= page_area {
-        for width in (widest..=max_page_px).step_by(BLOCK_PX as usize) {
-            let fill = skyline(slots, remaining, width, max_page_px);
+        for width in
+            (spacing.page_side(widest)..=max_page_px).step_by(spacing.page_multiple_px as usize)
+        {
+            let fill = skyline(slots, remaining, width, max_page_px, spacing);
             if !fill.left_over.is_empty() {
                 continue;
             }
             // Every slot fits in one row: wider pages hold the same row.
-            let is_one_row = fill.size_px.1 == tallest;
+            let is_one_row = fill.size_px.1 == spacing.page_side(tallest);
             if best.as_ref().is_none_or(|best| fill.is_smaller_than(best)) {
                 best = Some(fill);
             }
@@ -167,7 +221,7 @@ fn fill_page(slots: &[(u32, u32)], remaining: &[usize], max_page_px: u32) -> Fil
             }
         }
     }
-    best.unwrap_or_else(|| skyline(slots, remaining, max_page_px, max_page_px))
+    best.unwrap_or_else(|| skyline(slots, remaining, max_page_px, max_page_px, spacing))
 }
 
 /// A run of the skyline: the top of what is placed, from `x` over `width` pixels, is at row `y`.
@@ -179,8 +233,14 @@ struct Segment {
 }
 
 /// Places the slots `order` on a page `width` wide and at most `max_height` high, each where its bottom is
-/// highest, then leftmost.
-fn skyline(slots: &[(u32, u32)], order: &[usize], width: u32, max_height: u32) -> Fill {
+/// highest, then leftmost; the page's sides follow `spacing`.
+fn skyline(
+    slots: &[(u32, u32)],
+    order: &[usize],
+    width: u32,
+    max_height: u32,
+    spacing: Spacing,
+) -> Fill {
     let mut skyline = vec![Segment { x: 0, y: 0, width }];
     let mut fill = Fill {
         placed: Vec::new(),
@@ -204,8 +264,8 @@ fn skyline(slots: &[(u32, u32)], order: &[usize], width: u32, max_height: u32) -
             },
         );
         fill.placed.push((index, x, y));
-        fill.size_px.0 = fill.size_px.0.max(x + slot_width);
-        fill.size_px.1 = fill.size_px.1.max(y + slot_height);
+        fill.size_px.0 = fill.size_px.0.max(spacing.page_side(x + slot_width));
+        fill.size_px.1 = fill.size_px.1.max(spacing.page_side(y + slot_height));
     }
     fill
 }
@@ -268,6 +328,8 @@ mod tests {
 
     /// Page size of the tests: small, so that a few frames fill several pages.
     const MAX_PAGE_PX: u32 = 128;
+    /// Levels of the tests' pages, as sprites are packed: a gutter of 8 pixels, pages multiples of 16.
+    const LEVELS: u32 = 3;
 
     /// Frame sizes as a game's frames vary: from 1 to 40 pixels wide and high, the same on every run.
     fn varied_sizes(count: u32) -> Vec<(u32, u32)> {
@@ -282,13 +344,13 @@ mod tests {
             placement.page,
             placement.x,
             placement.y,
-            placement.x + width + GUTTER_PX,
-            placement.y + height + GUTTER_PX,
+            placement.x + width + Spacing::of(LEVELS).gutter_px,
+            placement.y + height + Spacing::of(LEVELS).gutter_px,
         )
     }
 
-    /// Checks that every frame is placed on a block's corner, inside its page, with its gutter overlapping no
-    /// other frame's.
+    /// Checks that every frame is placed on a block's corner, inside its page of whole blocks at its smallest
+    /// level, with its gutter overlapping no other frame's.
     fn check(layout: &Layout, sizes: &[(u32, u32)]) {
         let rectangles: Vec<_> = layout
             .placements
@@ -298,7 +360,8 @@ mod tests {
             .collect();
         for &(width, height) in &layout.page_sizes_px {
             assert!(width <= MAX_PAGE_PX && height <= MAX_PAGE_PX);
-            assert_eq!((width % BLOCK_PX, height % BLOCK_PX), (0, 0));
+            let multiple = Spacing::of(LEVELS).page_multiple_px;
+            assert_eq!((width % multiple, height % multiple), (0, 0));
         }
         for (index, &(page, left, top, right, bottom)) in rectangles.iter().enumerate() {
             assert_eq!((left % BLOCK_PX, top % BLOCK_PX), (0, 0), "frame {index}");
@@ -323,7 +386,7 @@ mod tests {
     #[test]
     fn frames_fill_one_page_without_overlapping() {
         let sizes = varied_sizes(12);
-        let layout = lay_out(&sizes, MAX_PAGE_PX).expect("every frame fits");
+        let layout = lay_out(&sizes, MAX_PAGE_PX, LEVELS).expect("every frame fits");
         assert_eq!(layout.page_sizes_px.len(), 1);
         check(&layout, &sizes);
     }
@@ -331,7 +394,7 @@ mod tests {
     #[test]
     fn frames_too_many_for_a_page_fill_several() {
         let sizes = varied_sizes(60);
-        let layout = lay_out(&sizes, MAX_PAGE_PX).expect("every frame fits");
+        let layout = lay_out(&sizes, MAX_PAGE_PX, LEVELS).expect("every frame fits");
         assert!(layout.page_sizes_px.len() > 1);
         check(&layout, &sizes);
     }
@@ -339,28 +402,41 @@ mod tests {
     #[test]
     fn full_pages_come_first_and_the_last_one_is_as_small_as_it_can_be() {
         // Slots of 64 × 64: four fill a page, the fifth goes alone on a second page of its size.
-        let layout = lay_out(&[(60, 60); 5], MAX_PAGE_PX).expect("every frame fits");
+        let layout = lay_out(&[(56, 56); 5], MAX_PAGE_PX, LEVELS).expect("every frame fits");
         assert_eq!(layout.page_sizes_px, [(128, 128), (64, 64)]);
     }
 
     #[test]
     fn the_page_is_the_smallest_and_squarest() {
         // Slots of 32 × 32: a row of four is as small as a square of two by two, which is squarer.
-        let layout = lay_out(&[(28, 28); 4], MAX_PAGE_PX).expect("every frame fits");
+        let layout = lay_out(&[(24, 24); 4], MAX_PAGE_PX, LEVELS).expect("every frame fits");
         assert_eq!(layout.page_sizes_px, [(64, 64)]);
     }
 
     #[test]
     fn slots_hold_the_frame_and_its_gutter_in_whole_blocks() {
+        let one_level = Spacing::of(1);
         assert_eq!(
-            [slot(0), slot(1), slot(3), slot(4), slot(7), slot(8)],
+            [0, 1, 2, 3, 6, 7].map(|side| one_level.slot(side)),
             [0, 4, 4, 8, 8, 12]
+        );
+        let three_levels = Spacing::of(LEVELS);
+        assert_eq!(
+            [0, 1, 4, 5, 12, 13].map(|side| three_levels.slot(side)),
+            [0, 12, 12, 16, 20, 24]
         );
     }
 
     #[test]
+    fn pages_are_whole_blocks_at_their_smallest_level() {
+        assert_eq!(Spacing::of(1).page_side(20), 20);
+        assert_eq!(Spacing::of(LEVELS).page_side(20), 32);
+    }
+
+    #[test]
     fn frames_of_no_pixels_take_no_room() {
-        let layout = lay_out(&[(0, 0), (10, 10), (0, 5)], MAX_PAGE_PX).expect("every frame fits");
+        let layout =
+            lay_out(&[(0, 0), (10, 10), (0, 5)], MAX_PAGE_PX, LEVELS).expect("every frame fits");
         assert_eq!(layout.placements[0], None);
         assert_eq!(
             layout.placements[1],
@@ -371,12 +447,13 @@ mod tests {
             })
         );
         assert_eq!(layout.placements[2], None);
-        assert_eq!(layout.page_sizes_px, [(12, 12)]);
+        // A slot of 20 × 20 pixels, on a page whose sides are multiples of 16.
+        assert_eq!(layout.page_sizes_px, [(32, 32)]);
     }
 
     #[test]
     fn no_frame_gives_no_page() {
-        let layout = lay_out(&[(0, 0)], MAX_PAGE_PX).expect("an empty frame fits");
+        let layout = lay_out(&[(0, 0)], MAX_PAGE_PX, LEVELS).expect("an empty frame fits");
         assert!(layout.page_sizes_px.is_empty());
     }
 
@@ -384,7 +461,7 @@ mod tests {
     fn a_frame_too_large_for_a_page_with_its_gutter_is_refused() {
         let sizes = [(10, 10), (40, MAX_PAGE_PX)];
         assert_eq!(
-            lay_out(&sizes, MAX_PAGE_PX),
+            lay_out(&sizes, MAX_PAGE_PX, LEVELS),
             Err(TooLarge {
                 index: 1,
                 size_px: (40, MAX_PAGE_PX),
@@ -395,6 +472,9 @@ mod tests {
     #[test]
     fn the_same_frames_give_the_same_layout() {
         let sizes = varied_sizes(60);
-        assert_eq!(lay_out(&sizes, MAX_PAGE_PX), lay_out(&sizes, MAX_PAGE_PX));
+        assert_eq!(
+            lay_out(&sizes, MAX_PAGE_PX, LEVELS),
+            lay_out(&sizes, MAX_PAGE_PX, LEVELS)
+        );
     }
 }

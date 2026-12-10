@@ -3,8 +3,8 @@
 //!
 //! Each frame is trimmed to the pixels its model covers, read from the albedo's alpha; every layer of the frame
 //! is cut the same way and placed at the same spot of its page. Layers are packed one after the other, so that a
-//! sprite of thousands of frames never holds more than one layer's pages in memory. Each page is compressed for
-//! the GPU (ADR 0041), and what compression lost is measured and logged.
+//! sprite of thousands of frames never holds more than one layer's pages in memory. Each page is given its mipmaps
+//! (ADR 0048) and compressed for the GPU (ADR 0041), and what compression lost is measured and logged.
 
 mod description;
 mod layout;
@@ -20,6 +20,7 @@ use crate::cli::PackRequest;
 use crate::compress::{self, LayerEncoding, Loss};
 use crate::error::Error;
 use crate::image::{Image, LayerFormat, Rect};
+use crate::mipmap::{self, Coverage};
 use crate::sprite::{DESCRIPTION_FILE, FrameId, RenderedSprite};
 use layout::Layout;
 use output::Output;
@@ -27,6 +28,10 @@ use output::Output;
 /// Largest side of an atlas page, in pixels: every target GPU reads textures this large (ADR 0011), and one page
 /// of one layer stays within 128 MiB before compression, 16 MiB after.
 const MAX_PAGE_PX: u32 = 4096;
+/// Levels of every page: the full size, then its half and its quarter (ADR 0048). Sprites are drawn at about 1.3
+/// texels per screen pixel at 1080p, 1.8 on the Steam Deck: the half size is what steadies them, the quarter
+/// leaves room to zoom out. Each level widens the gutters between frames.
+const MIP_LEVELS: u32 = 3;
 
 /// A frame of the rendered sprite, and the pixels its model covers: `None` if it covers none.
 #[derive(Clone, Copy, Debug)]
@@ -65,26 +70,31 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
                 .map_or((0, 0), |bounds| (bounds.width, bounds.height))
         })
         .collect();
-    let layout =
-        layout::lay_out(&sizes, MAX_PAGE_PX).map_err(|too_large| Error::FrameTooLarge {
+    let layout = layout::lay_out(&sizes, MAX_PAGE_PX, MIP_LEVELS).map_err(|too_large| {
+        Error::FrameTooLarge {
             path: request
                 .input
                 .join(frames[too_large.index].id.path(SpriteLayer::Albedo)),
             size_px: too_large.size_px,
             max_px: MAX_PAGE_PX,
-        })?;
+        }
+    })?;
 
     let mut output = Output::new(&request.output);
     let mut coverage = Vec::new();
     for layer in SpriteLayer::ALL {
         let pages = compose(&request.input, &rendered, &frames, &layout, layer)?;
         if layer == SpriteLayer::Albedo {
-            coverage = pages.iter().map(compress::coverage).collect();
+            coverage = pages
+                .iter()
+                .map(|albedo| Coverage::of(albedo, MIP_LEVELS))
+                .collect();
         }
         let mut report = LayerReport::default();
         for ((page, image), coverage) in (0..).zip(&pages).zip(&coverage) {
-            let compressed = compress::compress(image, layer, coverage);
-            report.loss.measure(layer, image, &compressed, coverage);
+            let levels = mipmap::levels(image, layer, coverage);
+            let compressed = compress::compress(&levels, layer);
+            report.loss.measure(layer, &levels, &compressed, coverage);
             report.rendered_bytes += image.byte_count();
             report.compressed_bytes += compressed.data().len();
             output.write(&layer.page_file(page), &compressed.encode())?;
@@ -360,7 +370,8 @@ mod tests {
                         .expect("the page exists");
                     let image = GpuImage::decode(&bytes).expect("the page is valid");
                     assert_eq!(image.format(), LayerEncoding::of(layer).format());
-                    (compress::decompress(&image, layer), width)
+                    assert_eq!(image.levels(), MIP_LEVELS);
+                    (compress::decompress(&image, layer, 0), width)
                 })
                 .collect();
             let channels = LayerFormat::of(layer).channels();

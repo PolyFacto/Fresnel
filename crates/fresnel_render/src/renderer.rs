@@ -39,6 +39,7 @@ use crate::light_culling_pass::LightCullingPass;
 use crate::light_list::LightList;
 use crate::lighting_pass::LightingPass;
 use crate::line_pass::LinePass;
+use crate::mipmap_bias::MipmapBias;
 #[cfg(feature = "dev")]
 use crate::output_pass::OutputView;
 use crate::output_pass::{OutputPass, OutputReads, OutputTarget};
@@ -240,7 +241,9 @@ impl Renderer {
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         let camera = world.resource::<Camera>().copied().unwrap_or_default();
         let camera_view = camera.view(self.surface.size());
-        self.view.write(queue, &GpuView::of_camera(&camera_view));
+        let mipmap_bias = world.resource::<MipmapBias>().copied().unwrap_or_default();
+        self.view
+            .write(queue, &GpuView::of_camera(&camera_view, mipmap_bias));
         let exposure = world.resource::<Exposure>().copied().unwrap_or_default();
         let clear_color = world.resource::<ClearColor>().copied().unwrap_or_default();
         let no_lights = LightList::default();

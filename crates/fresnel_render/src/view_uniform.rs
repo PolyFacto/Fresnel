@@ -17,6 +17,7 @@ use wgpu::{
 };
 
 use crate::camera::CameraView;
+use crate::mipmap_bias::MipmapBias;
 
 /// The source of a shader that reads the view, from files given by paths relative to `src/`: the declaration of
 /// the view (`shaders/view.wgsl`: `View`, group 0, binding 0), followed by the files, in order (shared functions
@@ -42,11 +43,13 @@ pub(crate) struct GpuView {
     up: Vec4,
     /// Into the screen, in the world; `w` is the clip space's depth per meter along it.
     forward: Vec4,
+    /// `x` is the bias of the mipmap level packed sprites are read at; `yzw` are unused.
+    sprite_sampling: Vec4,
 }
 
 impl GpuView {
-    /// The view of `camera`: the world through it.
-    pub(crate) fn of_camera(camera: &CameraView) -> Self {
+    /// The view of `camera`: the world through it, packed sprites read with `mipmap_bias`.
+    pub(crate) fn of_camera(camera: &CameraView, mipmap_bias: MipmapBias) -> Self {
         let axes = camera.axes();
         Self {
             view_projection: camera.view_projection(),
@@ -54,6 +57,7 @@ impl GpuView {
             right: axes.right.extend(0.0),
             up: axes.up.extend(0.0),
             forward: axes.forward.extend(camera.clip_depth_per_meter()),
+            sprite_sampling: Vec4::new(mipmap_bias.0, 0.0, 0.0, 0.0),
         }
     }
 
@@ -71,6 +75,8 @@ impl GpuView {
             up: Vec4::NEG_Y,
             // Nothing drawn through it has depth.
             forward: Vec4::Z,
+            // Nor packed sprites.
+            sprite_sampling: Vec4::ZERO,
         }
     }
 }
@@ -161,8 +167,8 @@ mod tests {
 
     #[test]
     fn view_layout_matches_the_shader() {
-        // Two 4×4 matrices, then three `vec4<f32>`, tightly packed.
-        assert_eq!(VIEW_SIZE, 176);
+        // Two 4×4 matrices, then four `vec4<f32>`, tightly packed.
+        assert_eq!(VIEW_SIZE, 192);
     }
 
     #[cfg(feature = "profiling")]

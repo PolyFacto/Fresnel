@@ -20,8 +20,8 @@ const GREY_ALPHA_BYTES: usize = 2;
 /// A texture is loaded from a PNG file, of any color type and bit depth, its colors read as sRGB: the color
 /// space of image files, and of Blender's color exports. 16-bit channels are rounded down to 8 bits.
 ///
-/// Or from a `.ftex` file ([`GpuImage`]), such as the pages of packed sprites: its pixels go to the GPU as they
-/// are, block-compressed.
+/// Or from a `.ftex` file ([`GpuImage`]), such as the pages of packed sprites: its pixels and its mipmaps go to
+/// the GPU as they are, block-compressed.
 impl Asset for Texture {
     type Error = Error;
 
@@ -42,6 +42,7 @@ fn decode_gpu_image(bytes: &[u8]) -> Result<Texture, Error> {
         width: image.width(),
         height: image.height(),
         format: PixelFormat::Gpu(image.format()),
+        levels: image.levels(),
         data: image.data().to_vec(),
     })
 }
@@ -80,6 +81,7 @@ fn decode_png(bytes: &[u8]) -> Result<Texture, Error> {
         width,
         height,
         format: PixelFormat::Rgba8Srgb,
+        levels: 1,
         data,
     })
 }
@@ -224,21 +226,24 @@ mod tests {
         ));
     }
 
-    /// The `.ftex` file of an image of `width` × `height` pixels of `format`, its bytes counting up.
-    fn gpu_image(format: GpuImageFormat, width: u32, height: u32) -> Vec<u8> {
-        let data = (0..format.data_bytes(width, height))
-            .map(|byte| byte as u8)
-            .collect();
-        GpuImage::new(format, width, height, data)
+    /// The `.ftex` file of an image of `width` × `height` pixels of `format` and its `levels` levels, its bytes
+    /// counting up.
+    fn gpu_image(format: GpuImageFormat, width: u32, height: u32, levels: u32) -> Vec<u8> {
+        let bytes = (0..levels)
+            .map(|level| format.data_bytes(width >> level, height >> level))
+            .sum();
+        let data = (0..bytes).map(|byte| byte as u8).collect();
+        GpuImage::new(format, width, height, levels, data)
             .expect("the data fits")
             .encode()
     }
 
     #[test]
-    fn gpu_images_keep_their_format_and_bytes() {
-        let bytes = gpu_image(GpuImageFormat::Bc7Srgb, 8, 4);
+    fn gpu_images_keep_their_format_levels_and_bytes() {
+        let bytes = gpu_image(GpuImageFormat::Bc7Srgb, 16, 8, 2);
         let texture = Texture::decode(&bytes).expect("a valid image");
-        assert_eq!((texture.width(), texture.height()), (8, 4));
+        assert_eq!((texture.width(), texture.height()), (16, 8));
+        assert_eq!(texture.levels(), 2);
         assert_eq!(texture.format(), PixelFormat::Gpu(GpuImageFormat::Bc7Srgb));
         assert_eq!(
             texture.bytes(),
@@ -248,12 +253,12 @@ mod tests {
 
     #[test]
     fn gpu_images_larger_than_a_texture_or_invalid_are_refused() {
-        let wide = gpu_image(GpuImageFormat::Bc4, MAX_TEXTURE_SIDE + 4, 4);
+        let wide = gpu_image(GpuImageFormat::Bc4, MAX_TEXTURE_SIDE + 4, 4, 1);
         assert!(matches!(
             Texture::decode(&wide),
             Err(Error::TextureSize { .. })
         ));
-        let mut truncated = gpu_image(GpuImageFormat::Bc4, 4, 4);
+        let mut truncated = gpu_image(GpuImageFormat::Bc4, 4, 4, 1);
         truncated.pop();
         assert!(matches!(
             Texture::decode(&truncated),
