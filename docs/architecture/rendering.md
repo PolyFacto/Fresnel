@@ -377,6 +377,10 @@ then the picture again; the view shown is logged
 ## Pipeline stages
 
 1. **G-buffer pass**: opaque sprites (alpha test) and static meshes.
+   **Deferred decals** follow it ([issue #102](https://github.com/PolyFacto/Fresnel/issues/102)): a box in the
+   world; each pixel inside it, from the depth, changes the G-buffer's layers (albedo, normal, roughness, metallic,
+   emission), so that a scorch mark wraps over the ground and the walls of pre-rendered sprites and is lit like
+   them. A mask keeps them off characters.
 2. **Shadows**: reconstruct world positions from depth, then compute shadows against that geometry. Exact technique to be prototyped.
 3. **Direct lighting** in deferred, PBR (GGX / Cook-Torrance), with **tiled light culling** to support thousands
    of lights. Implemented ([Lighting](#lighting), [Light culling](#light-culling)).
@@ -386,7 +390,12 @@ then the picture again; the view shown is logged
    - **screen-space reflections (SSR)** for wet floors, polished floors, puddles;
    - **planar reflections** for water.
    Roughness controls reflection sharpness.
-6. **Transparent pass (forward)**: GPU particles, effects, smoke.
+6. **Transparent pass (forward)**: GPU particles, effects, smoke
+   ([issue #101](https://github.com/PolyFacto/Fresnel/issues/101)), tested against the sprites' depth.
+   **Whatever moves gives its motion** (particles as sprites do), or the temporal anti-aliasing blurs it and leaves
+   trails ([ADR 0050](../decisions/0050-temporal-anti-aliasing.md)); whether effects are drawn before its resolve,
+   with their motion, or after it, is decided with how effects are made
+   ([issue #100](https://github.com/PolyFacto/Fresnel/issues/100)).
 7. **HDR post-processing**, driven by [volumes](volumes.md): physically based bloom, exposure, tonemapping,
    color grading (LUT), vignette, film grain, chromatic aberration, distortion. Bloom, exposure and tonemapping are
    implemented ([Bloom](#bloom), [Output](#output)), as resources; volumes will drive them. The temporal
@@ -871,6 +880,6 @@ at 60 FPS; Ultra carries the full visual ambition. Each rendering milestone incl
 2. G-buffer + direct PBR lighting + light culling
 3. Bloom + tonemapping + basic post-processing
 4. Shadows
-5. GPU particles
+5. Effects: GPU particles and deferred decals (M8 VFX v1)
 6. Reflections
 7. Radiance cascades
