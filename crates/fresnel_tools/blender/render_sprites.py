@@ -5,6 +5,10 @@ as:
 
     blender --background --factory-startup <model.blend> --python render_sprites.py -- --output <dir>
         --camera-elevation-rad <a> --camera-yaw-rad <a> --directions <n> --pixels-per-meter <p>
+        --supersampling <s>
+
+Frames are rendered `s` times larger than the sprite is packed, each rendered pixel one surface: the packer
+averages each square of `s` × `s` rendered pixels into one (ADR 0049).
 
 The model follows the conventions of ADR 0037: it stands on the origin (its anchor), faces -Y (Blender's front
 view), has at most one armature, and each action of the file is one of its animations, played on that armature.
@@ -27,19 +31,20 @@ from mathutils import Vector
 # The Blender release the script is tested on. Others are refused rather than trusted to give the same images.
 SUPPORTED_BLENDER = (4, 5)
 
-# Samples per pixel: enough for the ambient occlusion layer to be smooth. Every other layer is exact at one.
+# Samples per packed pixel: enough for the ambient occlusion layer to be smooth. Every other layer is exact at one.
+# Each rendered pixel takes its share: a packed pixel averages several.
 SAMPLES = 64
-# Width of the pixel filter, a Gaussian, in pixels: Cycles' smallest. Every sample of a pixel lands near its
-# center, so each pixel is wholly the model or wholly empty, and its normal, depth and material are those of one
-# surface. A G-buffer cannot blend edges (ADR 0037): the engine smooths them after lighting. Cycles' box filter
-# ignores this width: its samples spread over the whole pixel.
+# Width of the pixel filter, a Gaussian, in rendered pixels: Cycles' smallest. Every sample of a pixel lands near
+# its center, so each rendered pixel is wholly the model or wholly empty, and its normal, depth and material are
+# those of one surface. The packer averages them, surface by surface (ADR 0049); the engine smooths silhouettes
+# after lighting (ADR 0037). Cycles' box filter ignores this width: its samples spread over the whole pixel.
 PIXEL_FILTER_WIDTH_PX = 0.01
 # Coverage above which a pixel belongs to the model. Only pixels whose center lies within a hundredth of a pixel
 # from an edge have another coverage.
 COVERAGE_THRESHOLD = 0.5
 # How far the ambient occlusion layer looks for occluders, in meters: the scale of a character's creases.
 AO_DISTANCE_M = 0.5
-# Empty pixels around the model's farthest reach, on each side of the image.
+# Empty packed pixels around the model's farthest reach, on each side of the image.
 PADDING_PX = 1
 # Room between the camera and the model's farthest reach, in meters, so that nothing is clipped.
 CLIP_MARGIN_M = 1.0
@@ -104,6 +109,7 @@ def parse_arguments():
     parser.add_argument("--camera-yaw-rad", type=float, required=True)
     parser.add_argument("--directions", type=int, required=True)
     parser.add_argument("--pixels-per-meter", type=float, required=True)
+    parser.add_argument("--supersampling", type=int, required=True)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
     # Blender reads relative paths from the model's directory, Python from the working directory: make them agree.
     args.output = os.path.abspath(args.output)
@@ -119,8 +125,9 @@ def render(args):
     animations = list_animations(rig, scene)
     fix_materials(model, scene.view_layers[0])
     reach_m = farthest_reach(scene, rig, animations)
+    # Packed pixels: the rendered frames are `supersampling` times larger.
     size_px = 2 * (math.ceil(reach_m * args.pixels_per_meter) + PADDING_PX)
-    setup_render(scene, size_px)
+    setup_render(scene, size_px, args.supersampling)
     camera_distance_m = reach_m + CLIP_MARGIN_M
     place_camera(scene, args, size_px, camera_distance_m, reach_m)
     staging = os.path.join(args.output, STAGING_DIRECTORY)
@@ -256,10 +263,11 @@ def farthest_reach(scene, rig, animations):
     return reach
 
 
-def setup_render(scene, size_px):
+def setup_render(scene, size_px, supersampling):
+    """Cycles' settings for frames of `size_px` packed pixels, rendered `supersampling` times larger."""
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.samples = SAMPLES
+    scene.cycles.samples = max(1, SAMPLES // supersampling**2)
     scene.cycles.use_adaptive_sampling = False
     scene.cycles.use_denoising = False
     scene.cycles.pixel_filter_type = "GAUSSIAN"
@@ -268,8 +276,8 @@ def setup_render(scene, size_px):
     scene.cycles.max_bounces = 0
     scene.render.film_transparent = True
     scene.render.use_persistent_data = True
-    scene.render.resolution_x = size_px
-    scene.render.resolution_y = size_px
+    scene.render.resolution_x = size_px * supersampling
+    scene.render.resolution_y = size_px * supersampling
     scene.render.resolution_percentage = 100
     # No metadata in the images (date, render time, the model's full path): a model rendered again gives the same
     # files, and they reveal nothing of the machine they were rendered on.
@@ -294,8 +302,8 @@ def setup_render(scene, size_px):
 
 def place_camera(scene, args, size_px, distance_m, reach_m):
     """An orthographic camera at the project's angle, looking at the anchor from `distance_m` away, framing
-    `size_px` pixels at the project's pixels per meter. Its axes are the engine's (fresnel_render's
-    `CameraAngle`): yaw is a compass heading, 0 facing +Y and π/2 facing +X."""
+    `size_px` packed pixels at the project's pixels per meter, however many pixels render them. Its axes are the
+    engine's (fresnel_render's `CameraAngle`): yaw is a compass heading, 0 facing +Y and π/2 facing +X."""
     elevation = args.camera_elevation_rad
     yaw = args.camera_yaw_rad
     camera = bpy.data.objects.new("fresnel_camera", bpy.data.cameras.new("fresnel_camera"))
@@ -454,14 +462,17 @@ def move_layers(staging, output, animation, direction, frame):
 
 
 def write_description(args, size_px, reach_m, animations, scene):
-    """The description file: what the packer needs to read the frames (docs/asset-pipeline.md)."""
+    """The description file: what the packer needs to read the frames (docs/asset-pipeline.md). `size_px` is in
+    packed pixels; the description gives the frames' size as rendered."""
     frames_per_second = scene.render.fps / scene.render.fps_base
-    anchor_px = size_px // 2
+    rendered_px = size_px * args.supersampling
+    anchor_px = rendered_px // 2
     lines = [
         f"// Rendered from `{os.path.basename(bpy.data.filepath)}` by Fresnel's Blender render script.",
         "RenderedSprite(",
-        f"    size_px: ({size_px}, {size_px}),",
+        f"    size_px: ({rendered_px}, {rendered_px}),",
         f"    anchor_px: ({anchor_px}, {anchor_px}),",
+        f"    supersampling: {args.supersampling},",
         f"    depth_range_m: ({-reach_m!r}, {reach_m!r}),",
         f"    directions: {args.directions},",
         "    animations: [",

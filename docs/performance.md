@@ -505,7 +505,8 @@ GPU memory of the packed sprites (every layer of their pages, as the `.ftex` fil
 | All | 35.77 MiB | 52.70 MiB (+47%) |
 
 The levels add 31% (a quarter, then a sixteenth); the rest is the wider gutters (8 pixels between frames instead of
-1) and pages rounded to 16 pixels. Packing the test model takes 28 s instead of 18 s (release build); filling the
+1) and pages rounded to 16 pixels. Packing the test model takes 28 s instead of 18 s (release build, 45 s from frames
+rendered twice as large, below); filling the
 whole page's empty space instead of 4 pixels around the model took 36 s, BC7 encoding the empty space.
 
 What it means for the games:
@@ -515,3 +516,38 @@ What it means for the games:
 - **Sprites take about half more GPU memory.** A game whose sprites would not fit the Steam Deck's budget can give
   fewer levels to sprites always seen up close, through per-asset pack settings
   ([issue #73](https://github.com/PolyFacto/Fresnel/issues/73)); fewer directions remain the larger lever.
+
+### Supersampled sprite renders ([#92](https://github.com/PolyFacto/Fresnel/issues/92), December 2026)
+
+Sprites rendered twice as large and reduced by the packer ([ADR 0049](decisions/0049-supersampled-sprite-renders.md)),
+on the same machine (Blender 4.5, Cycles on the CPU, i9-9900K), at 128 pixels per meter:
+
+| Step | At the packed size | Twice as large |
+|---|---|---|
+| Rendering the ball (8 frames) | 4 s | 10 s |
+| Rendering the pillar (8 frames) | 17 s | 44 s |
+| Rendering the test model (320 frames) | 262 s | 661 s |
+| Packing the test model (release build) | 28 s | 45 s |
+
+Rendering takes about 2.5 times longer: four times the pixels at a quarter of the samples each, the rest spent
+writing and reading images four times larger (which take four times the disk). The packed sprites are the same size:
+GPU memory and `render.gbuffer` do not change. Packing quality is kept (the test model's albedo 52.3 dB, no pixel
+changing coverage).
+
+How much a texel-wide detail pulses as the camera moves less than a pixel: the variation of the lit floor's fine
+detail over eight sub-pixel offsets, at one texel per pixel (the 1440p case, where mipmaps are not read), simulated
+from the floor's normals:
+
+| Floor's normals | Pulse | Fine detail kept |
+|---|---|---|
+| Rendered at the packed size | 100% | 100% |
+| Rendered twice as large, averaged 2 × 2 (chosen) | 75% | 66% |
+| Rendered twice as large, a softer 4 × 4 filter | 58% | 51% |
+
+What it means for the games:
+
+- **Sprites shimmer a quarter less, at no cost in the game**: only rendering and packing take longer.
+- **No filter of the sprites alone stops the pulse** of detail drawn at a texel per pixel with a camera moving less
+  than a pixel: a softer one blurs the still image for little gain. Modern engines hide it with temporal
+  anti-aliasing ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)), the next step; polished metal's
+  highlights wait for specular anti-aliasing ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).

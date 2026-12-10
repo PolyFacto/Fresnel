@@ -22,7 +22,7 @@ const ALPHA_CHANNEL: usize = 3;
 /// Channels of a rendered normal: X, Y and Z.
 const NORMAL_CHANNELS: usize = 3;
 /// A pixel is covered where its alpha, or its coverage, is at least this, as the sprite shader decides.
-const COVERED_ALPHA: f32 = 0.5;
+pub(crate) const COVERED_ALPHA: f32 = 0.5;
 
 /// How a layer is stored on the GPU.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -306,8 +306,10 @@ Costs on the reference GPU ([performance.md](../performance.md#anti-aliasing-91-
 - **Made again** with the window's size and when the method changes; freed when it is off.
 - **What it does not fix**: as the camera moves, detail a texel wide inside sprites (a pillar's flutes, a barrel's
   staves, the floor's joints) lands on a pixel's center or between two, and shimmers; edge anti-aliasing never
-  sees it. The pages' mipmaps steady it ([Animated sprites](#animated-sprites),
-  [ADR 0048](../decisions/0048-sprite-mipmaps.md)), except the highlights of polished metal, thinner than a pixel.
+  sees it. Sprites rendered twice as large and reduced when packed have those edges smoothed in every layer
+  ([ADR 0049](../decisions/0049-supersampled-sprite-renders.md)), and the pages' mipmaps steady them when drawn
+  smaller ([Animated sprites](#animated-sprites), [ADR 0048](../decisions/0048-sprite-mipmaps.md)), except the
+  highlights of polished metal, thinner than a pixel.
   Specular anti-aliasing (widening GGX's lobe where the normal varies within a pixel) and snapping the camera to
   whole pixels were tried and turned down ([ADR 0047](../decisions/0047-anti-aliasing.md)); TAA will be tried
   ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)) and specular anti-aliasing again, from mipmapped
@@ -760,7 +762,8 @@ the hall or stops it. Build, render and pack the props first (commands at the to
   polished and metallic, the hoops of the barrels metallic, ambient occlusion in the flutes and under the props,
   the braziers' flames alone glowing, then the bloom alone, centered on what glows. Sprites' silhouettes must be
 smooth with SMAA and FXAA, the inside of sprites as sharp with SMAA as off; the drifting camera must move smoothly,
-the fine detail inside sprites steady, their edges without colored fringe. M goes through the mipmap biases (0,
+the fine detail inside sprites steadier than rendered at the packed size (what still pulses waits for TAA,
+[issue #94](https://github.com/PolyFacto/Fresnel/issues/94)), their edges without colored fringe. M goes through the mipmap biases (0,
 0.25, 0.5, −0.5, −0.25, then the full size alone, as without mipmaps), to compare them with the camera drifting;
 only the highlights of polished metal still shimmer ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
 - `cargo run -p fresnel_platform --example light_stress --release --features profiling,dev [-- <content directory>]

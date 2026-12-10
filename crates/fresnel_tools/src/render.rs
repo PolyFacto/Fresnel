@@ -12,6 +12,12 @@ use crate::cli::RenderRequest;
 use crate::error::Error;
 use crate::sprite::RenderedSprite;
 
+/// Rendered pixels of a packed pixel, along each side (ADR 0049): the render script gives each rendered pixel one
+/// surface, so that the G-buffer's layers never blend two; the packer then averages each square of them into one
+/// pixel, which smooths the edges inside the model (a pillar's flutes, the joints of a floor) without blurring
+/// its silhouette. Two gives an edge five shades instead of two, at about 2.5 times the render time.
+const SUPERSAMPLING: u32 = 2;
+
 /// Renders the model of `request`, then checks that every frame its description promises was written.
 ///
 /// # Errors
@@ -48,7 +54,8 @@ pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
     Ok(())
 }
 
-/// The render script's arguments: where to write, and the project's angle (in radians), directions and scale.
+/// The render script's arguments: where to write, the project's angle (in radians), directions and scale, and the
+/// [`SUPERSAMPLING`].
 fn script_arguments(settings: &ProjectSettings, output: &Path) -> Vec<OsString> {
     let options = [
         (
@@ -58,6 +65,7 @@ fn script_arguments(settings: &ProjectSettings, output: &Path) -> Vec<OsString> 
         ("--camera-yaw-rad", settings.camera_yaw.to_string()),
         ("--directions", settings.sprite_directions.to_string()),
         ("--pixels-per-meter", settings.pixels_per_meter.to_string()),
+        ("--supersampling", SUPERSAMPLING.to_string()),
     ];
     let mut arguments = vec![OsString::from("--output"), output.into()];
     for (name, value) in options {
@@ -92,6 +100,8 @@ mod tests {
             "16",
             "--pixels-per-meter",
             "48",
+            "--supersampling",
+            "2",
         ];
         assert_eq!(arguments, expected.map(OsString::from));
     }

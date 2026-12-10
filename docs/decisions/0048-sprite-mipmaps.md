@@ -47,7 +47,8 @@ Measured on the test content (5 props and the test model, 128 pixels per meter, 
 - **GPU memory of sprites: +47%** (35.8 to 52.7 MiB): +31% for the levels, the rest for the wider gutters. The
   test model's page grew from 3692 × 1488 to 3536 × 1760 pixels.
 - **`render.gbuffer` did not change** (0.021 ms at 1280×800, 0.044 ms at 1080p, about 0.17 ms in 4K).
-- **Packing the test model takes 28 s instead of 18 s.**
+- **Packing the test model takes 28 s instead of 18 s** (45 s once its frames are rendered twice as large,
+  [ADR 0049](0049-supersampled-sprite-renders.md)).
 - **Quality at the full size is kept**: albedo PSNR 52.6 dB (54.0 before), no pixel changing coverage, other
   layers equal or better. The mipmaps lose more (albedo 43.6 dB, ORM 43.1 dB on the test model), at a scale where
   less detail shows.

@@ -41,7 +41,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0034](0034-asset-loading.md) | Asset loading: typed handles, one store per type, background loads on detached jobs | Accepted |
 | [0035](0035-hot-reload.md) | Hot reload: the content as a world resource, a full rescan after each burst of changes, previous versions kept on failure | Accepted |
 | [0036](0036-project-settings.md) | Project settings: one RON file next to the content, angles in degrees, unknown fields refused, missing ones defaulted with a warning | Accepted |
-| [0037](0037-blender-sprite-rendering.md) | Blender sprite rendering: Cycles without edge blending, model conventions, PNG layers and a RON description as the contract | Accepted |
+| [0037](0037-blender-sprite-rendering.md) | Blender sprite rendering: Cycles without edge blending, model conventions, PNG layers and a RON description as the contract | Accepted; edges inside the model smoothed by 0049 |
 | [0038](0038-atlas-packing.md) | Atlas packing: one atlas per sprite, trimmed frames in a skyline layout shared by every layer, a RON description in `fresnel_assets` | Accepted; pages' formats superseded by 0041, gutters by 0048 |
 | [0039](0039-animated-sprites.md) | Animated sprites: a component naming the animation, sheets derived from packed sprites, drawn through the sprite renderer, albedo only until the G-buffer | Accepted; albedo only superseded by [0042](0042-gbuffer-pass.md) |
 | [0040](0040-scene-files.md) | Scene files: `.scene.ron`, entities by stable number, components by registered name, updated in place on reload | Accepted |
@@ -53,6 +53,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0046](0046-physically-based-bloom.md) | Physically based bloom: a chain of half-size levels without a threshold, blended before tonemapping | Accepted |
 | [0047](0047-anti-aliasing.md) | Anti-aliasing: SMAA 1x after tonemapping by default, FXAA for the Low preset; no specular anti-aliasing, no pixel snapping | Accepted |
 | [0048](0048-sprite-mipmaps.md) | Sprite mipmaps: three levels made by the packer, each layer filtered as what it means, trilinear sampling with a bias | Accepted |
+| [0049](0049-supersampled-sprite-renders.md) | Supersampled sprite renders: frames rendered twice as large, reduced by the packer layer by layer | Accepted |
 
 ## Template
 

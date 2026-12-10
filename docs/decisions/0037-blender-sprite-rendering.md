@@ -1,6 +1,7 @@
 # 0037 — Blender sprite rendering: Cycles without edge blending, model conventions, PNG layers and a RON description as the contract
 
-- **Status**: Accepted
+- **Status**: Accepted; edges inside the model smoothed by rendering twice as large
+  ([ADR 0049](0049-supersampled-sprite-renders.md)), silhouettes still sharp
 - **Date**: 2026-12-09
 
 ## Context

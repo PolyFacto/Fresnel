@@ -47,10 +47,12 @@ ProjectSettings(
 2. **Blender render script**, run by `fresnel_tools render` ([below](#rendering-sprites-from-blender)):
    - orthographic camera **at the project's camera angle**, read from the project settings;
    - rendering from **N directions** (8 by default, configurable);
-   - for every animation frame: **albedo, normals, depth, roughness/metallic/AO, emission**;
+   - for every animation frame: **albedo, normals, depth, roughness/metallic/AO, emission**, rendered **twice as
+     large** as packed, each rendered pixel one surface ([below](#how-it-renders));
    - export of the anchor point (foot position on the ground) and animation metadata, in a description file
      ([the rendered sprite](#rendered-sprites-the-contract)).
 3. **Fresnel packing tool**, run by `fresnel_tools pack` ([below](#packing-sprites-into-atlases)):
+   - frames **reduced to their packed size**, each layer filtered as what it means, silhouettes kept sharp;
    - assembly into **atlases**, frames trimmed to the model;
    - generation of a description file (animations, directions, anchors);
    - **mipmaps**, each layer filtered as what it means ([below](#mipmaps));
@@ -88,7 +90,8 @@ fresnel_tools test-scene <directory> [--blender <executable>]
   Blender, and Blender starts from its factory settings, without the user's add-ons or preferences.
 - Progress and problems reported by the script go to the log; Blender's own output shows with
   `FRESNEL_LOG=debug`.
-- Duration: about a minute for the test model (8 directions, 40 frames, on the CPU).
+- Duration: 11 minutes for the test model at 128 pixels per meter (8 directions, 40 frames, on the CPU), 2.5 times
+  what rendering at the packed size took ([performance.md](performance.md#supersampled-sprite-renders-92-december-2026)).
 - An output directory rendered again keeps files the new render does not write (an animation removed since): the
   description is what lists the frames.
 
@@ -109,11 +112,17 @@ direction: games play it as `PackedSprite::STATIC_ANIMATION`. Cameras and lights
 
 ### How it renders
 
-- Cycles on the CPU, 64 samples per pixel for a smooth ambient occlusion; no denoising, no light bounces.
+- Cycles on the CPU, 64 samples per packed pixel for a smooth ambient occlusion (16 per rendered pixel); no
+  denoising, no light bounces.
 - An orthographic camera at the project's angle, framing `pixels_per_meter` pixels per meter; the **model turns**
   in front of it, so that normals are in the world's space for each heading.
-- **Sharp edges**: every sample of a pixel lands at its center, so each pixel is wholly the model or wholly empty,
-  with the normal, depth and material of one surface. A G-buffer cannot blend edges; the engine smooths them after
+- **Supersampled, one surface per rendered pixel** ([ADR 0049](decisions/0049-supersampled-sprite-renders.md)):
+  frames are rendered twice as large as they are packed, and every sample of a rendered pixel lands at its center,
+  so each rendered pixel is wholly the model or wholly empty, with the normal, depth and material of one surface.
+  The packer averages each 2 × 2 rendered pixels into one, each layer as what it means: edges **inside** the model
+  (a pillar's flutes, the joints of a floor, a barrel's staves) are smoothed in every layer, so that they stay
+  steady as the camera moves; the **silhouette** stays sharp, a pixel being covered where the model covers at
+  least half of it. A G-buffer cannot blend a silhouette with empty space; the engine smooths silhouettes after
   lighting.
 - One square frame size per model, large enough for every direction and frame, with the anchor at its center.
 - **Deterministic**: the images carry no metadata (date, render time, the model's path), so a model rendered again
@@ -176,8 +185,9 @@ Layers other than `albedo` hold no meaningful value where the albedo's alpha is 
 ```ron
 // Rendered from `hero.blend` by Fresnel's Blender render script.
 RenderedSprite(
-    size_px: (236, 236),            // width and height of every frame
-    anchor_px: (118, 118),          // the anchor, in pixels from the top left corner, at a corner between pixels
+    size_px: (472, 472),            // width and height of every frame, as rendered
+    anchor_px: (236, 236),          // the anchor, in pixels from the top left corner, at a corner between pixels
+    supersampling: 2,               // rendered pixels of a packed pixel, along each side: 1 if left out
     depth_range_m: (-1.82, 1.82),   // meters along the view from the anchor's depth, for the depth layer's 0 and 1
     directions: 8,
     animations: [
@@ -187,7 +197,9 @@ RenderedSprite(
 )
 ```
 
-`fresnel_tools` reads it (`RenderedSprite`, refusing unknown fields) and checks every frame it promises.
+`fresnel_tools` reads it (`RenderedSprite`, refusing unknown fields) and checks every frame it promises. The
+supersampling is a power of two, and the size and the anchor are multiples of it: whole packed pixels. A tool
+rendering at the packed size leaves it out; the frames are then packed as they are, each pixel one surface.
 
 ## Packing sprites into atlases
 
@@ -205,6 +217,10 @@ fresnel_tools pack <rendered directory> --output <directory>
   (present, a PNG of its layer's format, of the sprite's size), and writes the **packed sprite** into the output
   directory, typically in the game's content: `content/sprites/hero/`. The rendered directory itself is refused as
   output, since its description would be overwritten.
+- **Reducing**: frames rendered larger than packed are reduced first, each 2 × 2 rendered pixels into one, as a
+  mipmap level is made ([Mipmaps](#mipmaps)): coverage averaged, values averaged over the covered pixels only (colors
+  as light, normals as directions). A pixel the model covers at least half of is covered, wholly; the others are
+  empty ([ADR 0049](decisions/0049-supersampled-sprite-renders.md)).
 - **Trimming**: each frame is cut to the pixels its model covers (the albedo's alpha), the same way in every layer.
   A frame covering nothing takes no room.
 - **Layout**: frames are placed tallest first by a skyline packer, with at least 8 empty pixels between two frames
@@ -219,10 +235,10 @@ fresnel_tools pack <rendered directory> --output <directory>
   running game reloads only what changed, and git shows only real changes. Pages of a former, larger pack are
   removed.
 - The log sums it up, a line per layer then the whole: `` albedo in BC7 sRGB: 7.79 MiB where rendered pixels take
-  23.74 MiB (33%); lost on the covered pixels: PSNR 52.6 dB, 0 pixel(s) changed coverage; on their mipmaps: PSNR
+  23.74 MiB (33%); lost on the covered pixels: PSNR 52.3 dB, 0 pixel(s) changed coverage; on their mipmaps: PSNR
   43.6 dB ``, …, `` packed `target/test_model` into `content/sprites/test_model`: 320 frames on 1 page(s) of
   [(3536, 1760)] px, 6223360 pixels per layer where the frames had 70688000 (9%); 6 files written, 0 unchanged, 0
-  former removed, in 28.0 s `` (test model at 128 pixels per meter, release build).
+  former removed, in 44.9 s `` (test model at 128 pixels per meter, release build).
 
 ### Packed sprites
 
@@ -330,7 +346,7 @@ it:
 - **The losses are measured at every pack**, on the pixels the model covers (at least half covered, on the
   mipmaps), and logged per layer, at the full size and on the mipmaps apart: a model that compresses badly shows
   at once. Above about 40 dB, losses of color are hard to see. The mipmaps lose more (the test model's albedo
-  43.6 dB, ORM 43.1 dB), at a scale where less detail shows.
+  43.6 dB, ORM 43.0 dB), at a scale where less detail shows.
 - Per-asset pack settings, overriding a layer's format, will come with
   [issue #73](https://github.com/PolyFacto/Fresnel/issues/73).
 

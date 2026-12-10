@@ -1,5 +1,6 @@
 //! The mipmaps of atlas pages (ADR 0048): each level half the previous one's width and height, each layer filtered
-//! as what it means, and every pixel the model does not cover filled from the nearest one it covers.
+//! as what it means, and every pixel the model does not cover filled from the nearest one it covers. Frames
+//! rendered larger than they are packed are reduced the same way (ADR 0049).
 //!
 //! - **Coverage** (the albedo's alpha) is averaged: a pixel of a smaller level is covered by the share of its four
 //!   pixels the model covers.
@@ -14,11 +15,10 @@
 use fresnel_assets::{BLOCK_SIDE_PX, SpriteLayer};
 use fresnel_core::math::Vec3;
 
-use crate::compress::LayerEncoding;
+use crate::compress::{COVERED_ALPHA, LayerEncoding};
 use crate::image::Image;
 
-/// Channels of an albedo pixel, red, green, blue then alpha, and where its alpha is.
-const ALBEDO_CHANNELS: usize = 4;
+/// Where an albedo pixel's alpha is, after red, green and blue.
 const ALBEDO_ALPHA_CHANNEL: usize = 3;
 /// Pixels of a level averaged into one pixel of the next: two by two.
 const SCALE: usize = 2;
@@ -60,18 +60,20 @@ impl Coverage {
     /// two by two pixels.
     pub(crate) fn of(albedo: &Image, levels: u32) -> Self {
         let (width, height) = albedo.size();
-        let alpha = albedo
-            .values()
-            .as_chunks::<ALBEDO_CHANNELS>()
-            .0
-            .iter()
-            .map(|pixel| pixel[ALBEDO_ALPHA_CHANNEL])
-            .collect();
+        Self::of_alpha(width, height, &albedo.alpha(), levels)
+    }
+
+    /// The coverage of `levels` levels of an image of `width` × `height` pixels whose albedo's alpha is `alpha`,
+    /// row after row.
+    pub(crate) fn of_alpha(width: u32, height: u32, alpha: &[u8], levels: u32) -> Self {
         let mut coverage = Level {
             width,
             height,
             channels: 1,
-            values: alpha,
+            values: alpha
+                .iter()
+                .map(|&alpha| f32::from(alpha) / f32::from(u8::MAX))
+                .collect(),
         };
         let mut all = Vec::with_capacity(levels as usize);
         for _ in 1..levels {
@@ -99,13 +101,7 @@ impl Coverage {
 /// The levels of `page`, a page of `layer` whose coverage is `coverage`: the page then its mipmaps, as many as
 /// `coverage` has levels, each with its empty pixels filled.
 pub(crate) fn levels(page: &Image, layer: SpriteLayer, coverage: &Coverage) -> Vec<Level> {
-    let (width, height) = page.size();
-    let mut level = Level {
-        width,
-        height,
-        channels: page.channels(),
-        values: page.values(),
-    };
+    let mut level = Level::of(page);
     fill_uncovered(&mut level, layer, coverage.level(0));
     let mut levels = vec![level];
     for index in 1..coverage.levels() {
@@ -117,7 +113,44 @@ pub(crate) fn levels(page: &Image, layer: SpriteLayer, coverage: &Coverage) -> V
     levels
 }
 
+/// `frame`, a frame of `layer` rendered larger than it is packed, reduced to its packed size: as many times by
+/// half as `coverage`, the frame's, has levels after the first, each layer filtered as mipmaps are. A pixel is
+/// covered where the model covers at least half of it, as the sprite shader decides: the others are left empty,
+/// and the albedo's alpha is 0 or 1 again, so that silhouettes stay sharp while edges inside the model are
+/// smoothed.
+pub(crate) fn reduce(frame: &Image, layer: SpriteLayer, coverage: &Coverage) -> Image {
+    let mut level = Level::of(frame);
+    for index in 1..coverage.levels() {
+        level = downsample(&level, layer, coverage.level(index - 1));
+    }
+    let format = frame.format();
+    let channels = level.channels;
+    let mut values = Image::empty(format, level.width, level.height).values();
+    let shares = coverage.level(coverage.levels() - 1);
+    for (pixel, &share) in shares.iter().enumerate() {
+        if share >= COVERED_ALPHA {
+            let place = pixel * channels;
+            values[place..place + channels].copy_from_slice(level.pixel(pixel));
+            if layer == SpriteLayer::Albedo {
+                values[place + ALBEDO_ALPHA_CHANNEL] = 1.0;
+            }
+        }
+    }
+    Image::from_values(format, level.width, level.height, &values)
+}
+
 impl Level {
+    /// The full size: `image`'s values.
+    fn of(image: &Image) -> Self {
+        let (width, height) = image.size();
+        Self {
+            width,
+            height,
+            channels: image.channels(),
+            values: image.values(),
+        }
+    }
+
     /// The next level: each pixel made by `average` from the indices of the four pixels it covers.
     fn reduce(&self, average: impl Fn(&[usize]) -> Vec<f32>) -> Self {
         let (width, height) = (self.width as usize / SCALE, self.height as usize / SCALE);
@@ -287,6 +320,8 @@ mod tests {
     const LEVELS: u32 = 2;
     /// Largest difference between values taken as equal: rounding of 8-bit values.
     const TOLERANCE: f32 = 1e-3;
+    /// Channels of an albedo pixel, red, green, blue then alpha.
+    const ALBEDO_CHANNELS: usize = 4;
 
     /// An albedo page covered where `is_covered(x, y)`, of color `color(x, y)` there, transparent black elsewhere.
     fn albedo(is_covered: impl Fn(u32, u32) -> bool, color: impl Fn(u32, u32) -> u8) -> Image {
@@ -463,6 +498,62 @@ mod tests {
                     assert_close(value, 0.6);
                 }
             }
+        }
+    }
+
+    /// A frame rendered twice as large as packed, 4 × 4 for 2 × 2: the top left packed pixel fully covered,
+    /// half the top right one (its left column), a quarter of the bottom left one, none of the last.
+    fn supersampled(x: u32, y: u32) -> bool {
+        match (x / 2, y / 2) {
+            (0, 0) => true,
+            (1, 0) => x == 2,
+            (0, 1) => (x, y) == (0, 2),
+            _ => false,
+        }
+    }
+
+    /// Asserts that `found` is `expected` stored in 8 bits.
+    fn assert_stored(found: f32, expected: f32) {
+        assert!(
+            (found - expected).abs() <= 0.5 / f32::from(u8::MAX),
+            "{found} where {expected} was expected"
+        );
+    }
+
+    #[test]
+    fn supersampled_frames_are_averaged_into_sharp_silhouettes() {
+        // Black on even columns, white on odd ones.
+        let frame = albedo(supersampled, |x, _| if x % 2 == 0 { 0 } else { u8::MAX });
+        let packed = reduce(&frame, SpriteLayer::Albedo, &Coverage::of(&frame, LEVELS));
+        assert_eq!(packed.size(), (2, 2));
+        // Covered where the model covers at least half the pixel, wholly.
+        assert_eq!(packed.alpha(), [u8::MAX, u8::MAX, 0, 0]);
+        let values = packed.values();
+        // Black and white averaged as light; the half covered pixel is its covered black column alone.
+        assert_stored(values[0], srgb_encode(0.5));
+        assert_stored(values[ALBEDO_CHANNELS], 0.0);
+        // A pixel the model covers a quarter of is empty: transparent black.
+        assert_eq!(values[2 * ALBEDO_CHANNELS..3 * ALBEDO_CHANNELS], [0.0; 4]);
+    }
+
+    #[test]
+    fn supersampled_layers_leave_their_empty_pixels_empty() {
+        let coverage = Coverage::of(&albedo(supersampled, |_, _| 0), LEVELS);
+        // 0.2 where covered, 0.6 elsewhere: the empty pixels' values never blend in.
+        let frame = Image::from_fn(
+            LayerFormat::of(SpriteLayer::Depth),
+            SIDE_PX,
+            SIDE_PX,
+            |x, y| {
+                let value: u16 = if supersampled(x, y) { 13_107 } else { 39_321 };
+                value.to_be_bytes().to_vec()
+            },
+        );
+        let values = reduce(&frame, SpriteLayer::Depth, &coverage).values();
+        // The empty pixels are the farthest depth.
+        assert_eq!(values.len(), 4);
+        for (found, expected) in values.into_iter().zip([0.2, 0.2, 1.0, 1.0]) {
+            assert_close(found, expected);
         }
     }
 
