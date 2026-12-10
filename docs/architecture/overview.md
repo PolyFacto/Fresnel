@@ -83,7 +83,10 @@ on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that 
 ## Physics (in-house)
 
 Initial scope, suited to 2.5D:
-- ground-plane collisions (circles, capsules, boxes, polygons) taking height into account;
+- **collisions v1, shaped by the first game (a mini golf)**: a rolling 3D sphere against static triangles exported
+  from Blender, deterministic on every machine ([ADR 0056](../decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md));
+- ground-plane collisions (circles, capsules, boxes, polygons) taking height into account, with the game that
+  needs them;
 - **spatial grid broadphase**, built for thousands of entities: implemented, rebuilt in parallel every tick with a
   result independent of the threads;
 - simple response (separation, sliding); rigid-body dynamics only if a game needs it.

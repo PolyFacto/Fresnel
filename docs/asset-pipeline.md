@@ -50,7 +50,11 @@ ProjectSettings(
    - for every animation frame: **albedo, normals, depth, back depth, roughness/metallic/AO, emission**, rendered **twice as
      large** as packed, each rendered pixel one surface ([below](#how-it-renders));
    - export of the anchor point (foot position on the ground) and animation metadata, in a description file
-     ([the rendered sprite](#rendered-sprites-the-contract)).
+     ([the rendered sprite](#rendered-sprites-the-contract));
+   - export of the model's **collision geometry** (planned, [issue #115](https://github.com/PolyFacto/Fresnel/issues/115)):
+     what is visible collides, except the `Decor` collection; the `Collision` collection collides without being
+     rendered; a face's surface is its material's name up to the first dot
+     ([ADR 0056](decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md)).
 3. **Fresnel packing tool**, run by `fresnel_tools pack` ([below](#packing-sprites-into-atlases)):
    - frames **reduced to their packed size**, each layer filtered as what it means, silhouettes kept sharp;
    - assembly into **atlases**, frames trimmed to the model;
