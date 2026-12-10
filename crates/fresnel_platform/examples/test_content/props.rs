@@ -12,7 +12,8 @@ use fresnel_render::{AnimatedSprite, Color, PointLight};
 pub const TILE_M: f32 = 2.0;
 
 /// The fire of a brazier: orange, as bright as a 60 W bulb.
-pub const BRAZIER_LIGHT: PointLight = PointLight::new(Color::new(1.0, 0.55, 0.25), 800.0, 6.0);
+pub const BRAZIER_LIGHT: PointLight =
+    PointLight::new(Color::new(1.0, 0.55, 0.25), 800.0, 6.0).with_shadows();
 /// Meters above a brazier's foot its light stands: amid the flames.
 pub const BRAZIER_LIGHT_HEIGHT_M: f32 = 1.15;
 

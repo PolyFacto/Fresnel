@@ -23,7 +23,8 @@ const EXPOSURE_STEP_EV: f32 = 0.5;
 const BLOOM_INTENSITIES: [f32; 4] = [0.02, 0.04, 0.08, 0.16];
 
 /// The light following the cursor: a bare bulb of 100 W, warm white, held above the ground.
-const CURSOR_LIGHT: PointLight = PointLight::new(Color::new(1.0, 0.85, 0.7), 1_500.0, 8.0);
+const CURSOR_LIGHT: PointLight =
+    PointLight::new(Color::new(1.0, 0.85, 0.7), 1_500.0, 8.0).with_shadows();
 /// Meters above the ground under the cursor the cursor's light is held.
 const CURSOR_LIGHT_HEIGHT_M: f32 = 1.2;
 

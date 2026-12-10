@@ -15,6 +15,9 @@
 //! colored fringes. With TAA the fine detail and the ball's highlight must also hold steady, and nothing may trail
 //! behind the walking model, its changing frames or the cursor's light.
 //!
+//! The sun, the braziers' fires and the cursor's light cast shadows: H turns them off or on, J goes to the next
+//! assumed thickness of what casts them, K to the next count of depths read along each way.
+//!
 //! The floor must show no seam between its tiles, every prop must stand on it whole, and the walking model must
 //! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, the lights per
 //! tile, each layer of the G-buffer, the bloom alone, then each pixel's motion, in turn
@@ -50,23 +53,27 @@
 mod content;
 mod hall;
 mod lighting;
+#[path = "../test_content/patrol.rs"]
+mod patrol;
 #[path = "../test_content/props.rs"]
 mod props;
+#[path = "../test_content/shadows.rs"]
+mod shadows;
 mod smoothing;
 
 use std::error::Error;
 
-use fresnel_app::{App, AppSettings, Position, SimulationTime};
-use fresnel_assets::{Assets, PackedSprite, ProjectSettings, VirtualFileSystem, VirtualPath};
+use fresnel_app::{App, AppSettings};
+use fresnel_assets::{Assets, PackedSprite, ProjectSettings, VirtualFileSystem};
 use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::Vec2;
-use fresnel_ecs::{Component, Query, Res};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
-use fresnel_render::{AnimatedSprite, Camera, ClearColor};
+use fresnel_render::{Camera, ClearColor, Shadows};
 
 use crate::hall::{BACKGROUND, VIEW_HEIGHT_M, tile_center};
+use crate::patrol::Line;
 
 /// Seed of the app; nothing in the demo is random.
 const SEED: u64 = 0;
@@ -77,54 +84,16 @@ const DEFAULT_CONTENT_DIR: &str = concat!(
     "/../../target/test_scene/content"
 );
 
-/// The test model's description, in the content, and the animation it plays.
-const MODEL: &str = "sprites/test_model/sprite.ron";
-const WALK: &str = "walk";
-
 /// The tile of the pillar the model walks through, and the direction of the ground it walks along, both ways.
 const PATROL_TILE: (i32, i32) = (4, 1);
 const PATROL_DIRECTION: Vec2 = Vec2::X;
 /// How far the model walks on each side of the pillar's center, in meters.
 const PATROL_HALF_LENGTH_M: f32 = 2.0;
-/// Walking speed of the model, in meters per second: a person's.
-const WALK_SPEED_M_PER_S: f32 = 1.4;
-
-/// The model walking back and forth along a line of the ground.
-struct Patrol {
-    /// The middle of the line.
-    center: Vec2,
-    /// The unit direction of the ground it walks towards now.
-    heading: Vec2,
-}
-impl Component for Patrol {}
-
-/// Simulation: walks the model along its line, turning back at each end.
-fn patrol(time: Res<SimulationTime>, mut walkers: Query<(&mut Position, &mut Patrol)>) {
-    let step_m = WALK_SPEED_M_PER_S * time.step_secs();
-    for (position, patrol) in walkers.iter_mut() {
-        let walked = position.current.truncate() + patrol.heading * step_m;
-        if (walked - patrol.center).dot(patrol.heading) >= PATROL_HALF_LENGTH_M {
-            patrol.heading = -patrol.heading;
-        }
-        position.current = walked.extend(0.0);
-    }
-}
-
-/// Presentation: the model faces where it walks.
-fn face_patrol(mut walkers: Query<(&Patrol, &mut AnimatedSprite)>) {
-    for (patrol, sprite) in walkers.iter_mut() {
-        sprite.face(patrol.heading);
-    }
-}
 
 fn add_systems(app: &mut App) {
-    let (schedule, world) = app.simulation_mut();
-    let stage = schedule.add_stage("demo.simulation");
-    schedule.add_system(world, stage, "demo.patrol", patrol);
-
+    patrol::add_systems(app);
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage("demo.presentation");
-    schedule.add_system(world, stage, "demo.face_patrol", face_patrol);
     schedule.add_system(world, stage, "demo.lighting", lighting::control);
     schedule.add_system(
         world,
@@ -137,6 +106,7 @@ fn add_systems(app: &mut App) {
     schedule.add_system(world, stage, "demo.follow_cursor", lighting::follow_cursor);
     schedule.add_system(world, stage, "demo.smoothing", smoothing::control);
     schedule.add_system(world, stage, "demo.drift_camera", smoothing::drift_camera);
+    schedule.add_system(world, stage, "demo.shadows", shadows::control);
 }
 
 /// Spawns the hall, its lights, then the walking model.
@@ -146,18 +116,18 @@ fn populate(
     content: &VirtualFileSystem,
 ) -> Result<(), Box<dyn Error>> {
     hall::spawn(app, assets, content)?;
-    let model = assets.load(content, &VirtualPath::new(MODEL)?);
     let world = app.world_mut();
     lighting::spawn(world);
-    let center = tile_center(PATROL_TILE);
-    world.spawn((
-        Position::new(center.extend(0.0)),
-        Patrol {
-            center,
-            heading: PATROL_DIRECTION,
+    patrol::spawn(
+        world,
+        assets,
+        content,
+        Line {
+            center: tile_center(PATROL_TILE),
+            direction: PATROL_DIRECTION,
+            half_length_m: PATROL_HALF_LENGTH_M,
         },
-        AnimatedSprite::new(model, WALK),
-    ));
+    )?;
     Ok(())
 }
 
@@ -179,6 +149,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     populate(&mut app, &mut sprites, &content)?;
     let mut bindings = lighting::bindings();
     smoothing::bind(&mut bindings);
+    shadows::bind(&mut bindings);
     fresnel_input::add_actions(&mut app, bindings);
     add_systems(&mut app);
     let world = app.world_mut();
@@ -186,6 +157,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(sprites);
     world.insert_resource(settings);
     smoothing::insert(world, &camera);
+    shadows::insert(world, Shadows::default());
     world.insert_resource(camera);
     world.insert_resource(ClearColor(BACKGROUND));
 

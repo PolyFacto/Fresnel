@@ -45,6 +45,7 @@ use crate::output_pass::{OutputPass, OutputReads, OutputTarget};
 use crate::profiling_overlay::ProfilingOverlay;
 use crate::quality::RenderQuality;
 use crate::screen_pass::begin_screen_pass;
+use crate::shadows::Shadows;
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::SpritePass;
 use crate::sprite_sheet::SpriteSheets;
@@ -278,6 +279,8 @@ impl Renderer {
                 size: self.gbuffer.size(),
                 exposure,
                 clear_color,
+                shadows: world.resource::<Shadows>().copied().unwrap_or_default(),
+                is_noise_averaged: anti_aliasing == AntiAliasing::Taa,
             },
         );
         if are_lights_remade {

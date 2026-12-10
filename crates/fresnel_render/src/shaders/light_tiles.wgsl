@@ -14,6 +14,8 @@ struct PointLight {
     range_m: f32,
     // Luminous intensity, candelas, per color component.
     intensity_cd: vec3<f32>,
+    // Not 0: it casts shadows.
+    casts_shadows: u32,
 }
 
 // The frame's lighting (`GpuLighting` in `gpu_lights.rs`).
@@ -27,6 +29,9 @@ struct Lighting {
     ground_illuminance: vec4<f32>,
     // What shows where nothing was drawn, linear, as shown: not lit, not exposed.
     clear_color: vec4<f32>,
+    // `x`: meters behind the front of what the camera sees taken as filled; `y`: meters a pixel looks towards the
+    // directional light; `z`: the frame's offset of the noise spreading the depths read, from 0 to 1.
+    shadows: vec4<f32>,
     // Multiplies luminance into the value shown (`Exposure::scale`).
     exposure: f32,
     point_light_count: u32,
@@ -40,6 +45,8 @@ struct Lighting {
     tile_size: u32,
     // Lights a tile lists, at most.
     max_lights_per_tile: u32,
+    // Depths read along each way towards a light; 0: no shadows.
+    shadow_steps: u32,
 }
 
 // Where the list of the tile holding `pixel` starts in `tile_lights`.
