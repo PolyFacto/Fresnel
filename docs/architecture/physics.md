@@ -74,7 +74,10 @@ and both passes take 88 µs at 10,000 enemies and 301 µs at 100,000 on 16 worke
 
 ## Not covered yet
 
-- Collisions v1 (M6): shapes (circles, capsules, boxes, polygons) with height, entity handles in the grid, overlap
-  queries, separation and sliding.
+- Collisions v1 (M6), shaped by the first game, a mini golf ([ADR 0055](../decisions/0055-first-game-mini-golf-in-the-dark.md)):
+  a rolling ball (a sphere) against the course's static triangle meshes, exported from Blender, to be designed in
+  [issue #114](https://github.com/PolyFacto/Fresnel/issues/114).
+- Shapes for characters and crowds (circles, capsules, boxes) with height, entity handles in the grid, separation
+  and sliding: with the game that needs them.
 - Grids whose cells hold very different numbers of points (a crowd in one corner of a large map): the bands
   are equal in rows, not in points, so one band can hold most of the work. To measure with a real level first.

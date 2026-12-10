@@ -25,7 +25,12 @@ The engine must stay general enough for these genres and for projections other t
 ## Guiding principle
 
 **The engine grows out of a real game.** Every feature answers a concrete need of a game in progress.
-The first target game is still to be decided (see [open-questions.md](open-questions.md)).
+
+## The first game
+
+A **mini golf played in the dark** ([ADR 0055](decisions/0055-first-game-mini-golf-in-the-dark.md)): isometric with
+a fixed camera, the ball glowing in dark courses and torches to light, holes assembled from a modular kit of pieces
+made in Blender, single player. Small on purpose: its first goal is to learn how to ship a game on Steam.
 
 ## Visual ambitions
 
