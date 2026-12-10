@@ -5,7 +5,7 @@
 //! frame into the window's surface: the [`Sprite`]s of the world fill a G-buffer (ADR 0042), which the world's
 //! lights light (ADR 0043), under the [`Exposure`] resource, with the [`ClearColor`] resource where nothing was
 //! drawn, bloomed as the [`Bloom`] resource says (ADR 0046), shown through the [`Tonemapping`] resource (ADR 0045),
-//! smoothed as the [`AntiAliasing`] resource says; then it draws the [`DebugLines`] resource over it, through the
+//! its sprites' edges smoothed as the [`AntiAliasing`] resource says (SMAA by default, ADR 0047); then it draws the [`DebugLines`] resource over it, through the
 //! [`Camera`] resource. It follows the window's
 //! size, presents with VSync on or off, and recovers on its own when the surface goes out of date or is lost; a
 //! lost GPU is reported as [`Error::DeviceLost`].
@@ -69,7 +69,8 @@
 //!   (GPU zones, measured a few frames late) and sets the GPU time of the frame (`render.gpu_frame_ns`), when
 //!   the GPU supports timestamp queries. Draws the profiling overlay over the frame while it shows
 //!   (`Renderer::toggle_profiling_overlay`, fed by `Renderer::record_frame_profile`): the frame's times and
-//!   their graph, the costliest zones, the GPU passes and the counters, in an embedded bitmap font. Enables
+//!   their graph, the anti-aliasing in use, the costliest zones, the GPU passes and the counters, in an embedded
+//!   bitmap font. Enables
 //!   `fresnel_assets`' profiling: the textures' loading zones and counters.
 //!
 //! Design notes: `docs/architecture/rendering.md`.
@@ -92,11 +93,11 @@ mod drawn_sprite;
 mod error;
 mod exposure;
 mod frame_buffer;
+mod fxaa_pass;
 mod gbuffer;
 mod gpu;
 mod gpu_pages;
 mod gpu_textures;
-mod smoothing_pass;
 // The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.
 mod gpu_lights;
 #[cfg(feature = "profiling")]

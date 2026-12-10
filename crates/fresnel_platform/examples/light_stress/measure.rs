@@ -48,9 +48,8 @@ impl Step {
 }
 
 /// The steps measured, in turn. Every light at every pixel costs too much beyond a few thousand to be worth
-/// measuring; the bloom at a quarter resolution and off, FXAA, the anti-aliasing from coverage and no
-/// anti-aliasing are measured once.
-const STEPS: [Step; 13] = [
+/// measuring; the bloom at a quarter resolution and off, FXAA and no anti-aliasing are measured once.
+const STEPS: [Step; 12] = [
     Step::new(256, true),
     Step::new(256, false),
     Step::new(1_024, true),
@@ -68,7 +67,6 @@ const STEPS: [Step; 13] = [
         ..Step::new(1_024, true)
     },
     Step::anti_aliased(AntiAliasing::Fxaa),
-    Step::anti_aliased(AntiAliasing::Coverage),
     Step::anti_aliased(AntiAliasing::Off),
 ];
 /// Frames each step waits before measuring: the sparks spawn at the next tick, the GPU's timings arrive a few

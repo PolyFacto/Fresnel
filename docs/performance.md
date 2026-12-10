@@ -446,3 +446,34 @@ What it means for the games:
 - **`Quarter` costs less than half at 1080p and a third at 4K**, for a glow without its tightest edge: the Low
   preset's choice (#81), around 0.7 ms at 1080p on those GPUs with the blending.
 - Off, the bloom costs nothing: no pass runs, the output reads no level.
+
+### Anti-aliasing ([#91](https://github.com/PolyFacto/Fresnel/issues/91), December 2026)
+
+Same machine and series as the bloom's: the light stress demo times `render.anti_aliasing` at every step, with
+SMAA at the eight steps of lights and bloom (each SMAA figure is the range over them: the smoothing does not depend
+on the lights), then FXAA and off once each (1,024 sparks, bloom at `Half`). The output then writes into the
+anti-aliasing's image instead of the surface, at the same cost (`render.output` 0.030 ms with SMAA, 0.032 ms off,
+at 1080p). The test content is rendered at 128 pixels per meter.
+
+| Window | `render.anti_aliasing`, SMAA | `render.anti_aliasing`, FXAA | Memory, SMAA | Memory, FXAA |
+|---|---|---|---|---|
+| 1280×800 | 0.042 to 0.045 ms | 0.024 ms | 10 MB | 4 MB |
+| 1920×1080 | 0.074 to 0.089 ms | 0.046 ms | 21 MB | 8 MB |
+| 3840×2160 | 0.27 to 0.32 ms (0.39 once) | 0.23 ms | 83 MB | 33 MB |
+
+Memory: the encoded image (4 bytes a pixel) for both; SMAA adds its edges (2 bytes a pixel), its blending weights
+(4 bytes a pixel) and its lookup textures (176 KiB).
+
+Along the way: specular anti-aliasing (Tokuyoshi and Kaplanyan's widening of the roughness, in the G-buffer pass)
+cost nothing measurable, and an edge anti-aliasing from the sprites' coverage, recorded in the G-buffer, cost
+0.047 ms at 1080p and 0.25 ms at 4K; both were turned down for how they looked
+([ADR 0047](decisions/0047-anti-aliasing.md#rejected-alternatives)).
+
+What it means for the games:
+
+- **SMAA costs about 0.08 ms at 1080p and 0.3 ms at 4K**, a fixed price whatever the scene. The GPUs of
+  [ADR 0011](decisions/0011-hardware-targets.md), about a twentieth of this one, would pay around 1.5 ms at 1080p,
+  to confirm on the hardware.
+- **FXAA costs about 60 % of SMAA at 1080p**, around 0.9 ms on those GPUs: the Low preset's choice (#81), for a
+  slightly softer image.
+- Off, the anti-aliasing costs nothing: no pass runs, no image is made.

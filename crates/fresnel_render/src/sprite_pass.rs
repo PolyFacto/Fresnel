@@ -23,11 +23,7 @@ use crate::sprite_list::{SpriteBatch, SpriteInstance, SpriteList};
 use crate::view_uniform::{ViewUniform, with_view};
 
 /// The sprite shader: textured quads facing the camera.
-const SHADER: &str = with_view!(
-    "shaders/octahedral.wgsl",
-    "shaders/edge_offsets.wgsl",
-    "shaders/sprites.wgsl"
-);
+const SHADER: &str = with_view!("shaders/octahedral.wgsl", "shaders/sprites.wgsl");
 
 /// The instance buffer: it starts at a thousand sprites.
 const INSTANCES: BufferContents = BufferContents {

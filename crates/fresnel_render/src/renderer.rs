@@ -131,8 +131,7 @@ impl Renderer {
             },
             &gbuffer,
         );
-        let anti_aliasing =
-            AntiAliasingPass::new(&gpu.device, &gpu.queue, surface.format(), &gbuffer);
+        let anti_aliasing = AntiAliasingPass::new(&gpu.device, &gpu.queue, surface.format());
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
         let timer = GpuTimer::new(&gpu.device, &gpu.queue);
         let overlay = ProfilingOverlay::new(&gpu.device, &gpu.queue, surface.format(), &textures);
@@ -400,7 +399,7 @@ impl Renderer {
         }
         let (mut pass, smoothing_draws) = self
             .anti_aliasing
-            .record(encoder, &mut self.timer, target, &self.gbuffer)
+            .record(encoder, &mut self.timer, target)
             .expect("the anti-aliasing smooths the image it gives");
         1 + smoothing_draws + u32::from(self.lines.draw(&mut pass, &self.view))
     }

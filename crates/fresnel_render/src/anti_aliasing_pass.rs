@@ -1,6 +1,6 @@
 //! Smooths sprites' edges after tonemapping, as [`AntiAliasing`] says: the output draws the frame's image,
-//! sRGB-encoded, into an image of its own, which FXAA, SMAA or the coverage the G-buffer records smooths into the
-//! surface, dithered. Off, the output draws into the surface and nothing here runs.
+//! sRGB-encoded, into an image of its own, which FXAA or SMAA smooths into the surface, dithered. Off, the output
+//! draws into the surface and nothing here runs.
 
 use fresnel_core::math::UVec2;
 use wgpu::{
@@ -9,12 +9,11 @@ use wgpu::{
 };
 
 use crate::anti_aliasing::AntiAliasing;
-use crate::gbuffer::GBuffer;
+use crate::fxaa_pass::FxaaPass;
 use crate::gpu_textures::create_sampler;
 use crate::gpu_timer::GpuTimer;
 use crate::render_target::RenderTarget;
 use crate::smaa_pass::{SMAA_PASS_COUNT, SmaaPass, SmaaTargets};
-use crate::smoothing_pass::{COVERAGE_SHADER, FXAA_SHADER, SmoothingPass};
 
 /// The passes smoothing the edges, timed together. Also their name in the GPU timings.
 pub(crate) const ANTI_ALIASING_PASS: &str = "render.anti_aliasing";
@@ -27,15 +26,13 @@ pub(crate) const ENCODED_IMAGE: RenderTarget = RenderTarget {
     format: TextureFormat::Rgb10a2Unorm,
 };
 
-/// Where the shaders bind the image (`shaders/fxaa.wgsl`, `shaders/smaa.wgsl`, `shaders/coverage.wgsl`), after the
-/// sampler.
+/// Where the shaders of FXAA and SMAA bind the image (`shaders/fxaa.wgsl`, `shaders/smaa.wgsl`), after the sampler.
 pub(crate) const IMAGE_BINDING: u32 = 1;
 
 /// The pipelines of each method, the sampler they read through, and the textures of the method in use.
 pub(crate) struct AntiAliasingPass {
-    fxaa: SmoothingPass,
+    fxaa: FxaaPass,
     smaa: SmaaPass,
-    coverage: SmoothingPass,
     /// Blends the four nearest texels, stretches the edges.
     sampler: Sampler,
     /// The image and the method's textures, at the screen's size; `None` while the edges are not smoothed.
@@ -54,22 +51,15 @@ struct Targets {
 enum MethodTargets {
     Fxaa(BindGroup),
     Smaa(SmaaTargets),
-    Coverage(BindGroup),
 }
 
 impl AntiAliasingPass {
-    /// The passes drawing into the surface, of `format`, reading `gbuffer` for the coverage; nothing is smoothed
-    /// until [`prepare`](Self::prepare) says to.
-    pub(crate) fn new(
-        device: &Device,
-        queue: &Queue,
-        format: TextureFormat,
-        gbuffer: &GBuffer,
-    ) -> Self {
+    /// The passes drawing into the surface, of `format`; nothing is smoothed until [`prepare`](Self::prepare)
+    /// says to.
+    pub(crate) fn new(device: &Device, queue: &Queue, format: TextureFormat) -> Self {
         Self {
-            fxaa: SmoothingPass::new(device, format, FXAA_SHADER, None),
+            fxaa: FxaaPass::new(device, format),
             smaa: SmaaPass::new(device, queue, format),
-            coverage: SmoothingPass::new(device, format, COVERAGE_SHADER, Some(gbuffer)),
             sampler: create_sampler(device, FilterMode::Linear),
             targets: None,
         }
@@ -78,21 +68,10 @@ impl AntiAliasingPass {
     /// Smooths the edges of the next frames, `size` pixels, as `anti_aliasing` says: makes the image and the
     /// method's textures again when the method or the size changes; frees them when the edges are not smoothed.
     pub(crate) fn prepare(&mut self, device: &Device, anti_aliasing: AntiAliasing, size: UVec2) {
-        let bind: fn(&Self, &Device, &TextureView, UVec2) -> MethodTargets = match anti_aliasing {
-            AntiAliasing::Off => {
-                self.targets = None;
-                return;
-            }
-            AntiAliasing::Fxaa => |pass, device, image, _| {
-                MethodTargets::Fxaa(pass.fxaa.bind(device, image, &pass.sampler))
-            },
-            AntiAliasing::Smaa => |pass, device, image, size| {
-                MethodTargets::Smaa(pass.smaa.bind(device, image, size, &pass.sampler))
-            },
-            AntiAliasing::Coverage => |pass, device, image, _| {
-                MethodTargets::Coverage(pass.coverage.bind(device, image, &pass.sampler))
-            },
-        };
+        if anti_aliasing == AntiAliasing::Off {
+            self.targets = None;
+            return;
+        }
         let is_current = self
             .targets
             .as_ref()
@@ -101,7 +80,11 @@ impl AntiAliasingPass {
             return;
         }
         let image = ENCODED_IMAGE.create(device, size);
-        let method = bind(self, device, &image, size);
+        let method = if anti_aliasing == AntiAliasing::Fxaa {
+            MethodTargets::Fxaa(self.fxaa.bind(device, &image, &self.sampler))
+        } else {
+            MethodTargets::Smaa(self.smaa.bind(device, &image, size, &self.sampler))
+        };
         self.targets = Some(Targets {
             anti_aliasing,
             size,
@@ -116,24 +99,16 @@ impl AntiAliasingPass {
         self.targets.as_ref().map(|targets| &targets.image)
     }
 
-    /// Records into `encoder` the passes smoothing the image into `target`, reading `gbuffer` for the coverage,
-    /// timed together by `timer`; returns the last, for what is drawn over the image, and the draw calls made.
-    /// `None` when the edges are not smoothed.
+    /// Records into `encoder` the passes smoothing the image into `target`, timed together by `timer`; returns the
+    /// last, for what is drawn over the image, and the draw calls made. `None` when the edges are not smoothed.
     pub(crate) fn record<'encoder>(
         &self,
         encoder: &'encoder mut CommandEncoder,
         timer: &mut GpuTimer,
         target: &TextureView,
-        gbuffer: &GBuffer,
     ) -> Option<(RenderPass<'encoder>, u32)> {
         Some(match &self.targets.as_ref()?.method {
-            MethodTargets::Fxaa(bound) => {
-                (self.fxaa.record(encoder, timer, target, bound, gbuffer), 1)
-            }
-            MethodTargets::Coverage(bound) => (
-                self.coverage.record(encoder, timer, target, bound, gbuffer),
-                1,
-            ),
+            MethodTargets::Fxaa(bound) => (self.fxaa.record(encoder, timer, target, bound), 1),
             MethodTargets::Smaa(targets) => (
                 self.smaa.record(encoder, timer, target, targets),
                 SMAA_PASS_COUNT,
