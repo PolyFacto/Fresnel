@@ -9,7 +9,7 @@ use fresnel_core::info;
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
-use fresnel_render::{AntiAliasing, Camera, MipmapBias};
+use fresnel_render::{AntiAliasing, Camera, MipmapBias, RenderQuality};
 
 /// Radius of the circle the drifting camera's target goes round, in meters.
 const DRIFT_RADIUS_M: f32 = 1.0;
@@ -48,10 +48,11 @@ pub fn bind(bindings: &mut Bindings) {
     bindings.bind_button(SWITCH_DRIFT, ButtonInput::Key(KeyCode::KeyC));
 }
 
-/// Sets the default anti-aliasing and mipmap bias, and a still camera looking at `camera`'s target.
+/// Sets the default quality and mipmap bias, and a still camera looking at `camera`'s target.
 pub fn insert(world: &mut World, camera: &Camera) {
-    let anti_aliasing = AntiAliasing::default();
-    world.insert_resource(anti_aliasing);
+    let quality = RenderQuality::default();
+    let anti_aliasing = quality.anti_aliasing;
+    world.insert_resource(quality);
     world.insert_resource(MipmapBias::default());
     world.insert_resource(CameraDrift {
         center: camera.target,
@@ -67,18 +68,18 @@ pub fn insert(world: &mut World, camera: &Camera) {
 /// Applies the keys pressed since the previous frame (presentation).
 pub fn control(
     actions: Res<Actions>,
-    mut anti_aliasing: ResMut<AntiAliasing>,
+    mut quality: ResMut<RenderQuality>,
     mut mipmap_bias: ResMut<MipmapBias>,
     mut drift: ResMut<CameraDrift>,
 ) {
     if actions.just_pressed(NEXT_ANTI_ALIASING) {
-        *anti_aliasing = match *anti_aliasing {
+        quality.anti_aliasing = match quality.anti_aliasing {
             AntiAliasing::Off => AntiAliasing::Fxaa,
             AntiAliasing::Fxaa => AntiAliasing::Smaa,
             AntiAliasing::Smaa => AntiAliasing::Taa,
             AntiAliasing::Taa => AntiAliasing::Off,
         };
-        info!("anti-aliasing: {}", *anti_aliasing);
+        info!("anti-aliasing: {}", quality.anti_aliasing);
     }
     if actions.just_pressed(NEXT_MIPMAP_BIAS) {
         let index = MIPMAP_BIASES

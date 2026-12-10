@@ -99,7 +99,7 @@ demo, with no code of the game's ([ADR 0031](../decisions/0031-profiling-overlay
 |---|---|
 | Table | Current, average and worst over the last 240 frames, in milliseconds: **Frame** (real time between frames, with the frames per second), **CPU** (green), **GPU** (orange; "unavailable" without GPU timings) |
 | Graph | The last 240 frames, the newest on the right: a green bar per frame for the CPU, an orange mark for the GPU. Its top (on its right) is the smallest of 1, 2, 5, 10, 20, 50… ms above every time shown; a line marks 16.7 ms (60 FPS) when it fits |
-| Rendering | The anti-aliasing in use (`Anti-aliasing: SMAA`, [rendering.md](rendering.md#anti-aliasing)) |
+| Rendering | The quality in use, its preset or `Custom` and each effect (`Quality: High (TAA, bloom 1/2, lights 4096/256)`, [rendering.md](rendering.md#quality-presets)) |
 | CPU zones | The 8 costliest zones of every thread, by name, in milliseconds per frame; a zone's time includes its children's |
 | GPU passes | Each render pass, in milliseconds per frame |
 | Counters | Every counter, per frame (18 at most, then how many more) |

@@ -1,6 +1,7 @@
 # 0044 — Tiled light culling: exact view boxes, lists in the lights' order, the brightest kept beyond the limits
 
-- **Status**: Accepted
+- **Status**: Accepted; the `LightCulling` resource superseded by [0051](0051-quality-presets.md), a field of
+  `RenderQuality`
 - **Date**: 2026-12-09
 
 ## Context

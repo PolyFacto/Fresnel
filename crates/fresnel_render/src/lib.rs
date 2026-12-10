@@ -5,9 +5,10 @@
 //! frame into the window's surface: the [`Sprite`]s of the world fill a G-buffer (ADR 0042), which the world's
 //! lights light (ADR 0043), under the [`Exposure`] resource, with the [`ClearColor`] resource where nothing was
 //! drawn, bloomed as the [`Bloom`] resource says (ADR 0046), shown through the [`Tonemapping`] resource (ADR 0045),
-//! smoothed as the [`AntiAliasing`] resource says (by default the temporal anti-aliasing, which also steadies the
-//! detail inside sprites, ADR 0050; or SMAA or FXAA on its edges, ADR 0047); then it draws the [`DebugLines`] resource over it,
-//! through the [`Camera`] resource. It follows the window's size, presents with VSync on or off, and recovers on
+//! smoothed by the anti-aliasing (by default the temporal anti-aliasing, which also steadies the detail inside
+//! sprites, ADR 0050; or SMAA or FXAA on its edges, ADR 0047); then it draws the [`DebugLines`] resource over it,
+//! through the [`Camera`] resource. What each effect may cost is the player's choice, the [`RenderQuality`]
+//! resource: a [`QualityPreset`] (Low, Medium, High, Ultra), each effect adjustable on its own (ADR 0051). It follows the window's size, presents with VSync on or off, and recovers on
 //! its own when the surface goes out of date or is lost; a lost GPU is reported as [`Error::DeviceLost`].
 //!
 //! The windowed runner of `fresnel_platform` owns the renderer: it creates it with the window, adds the
@@ -35,7 +36,7 @@
 //! ambient light, a default one shows base colors as they are.
 //!
 //! Thousands of point lights can light a frame: each pixel pays only for those reaching what its tile of the screen
-//! shows (ADR 0044). The [`LightCulling`] resource bounds how many the frame and each tile take; beyond, the
+//! shows (ADR 0044). The quality's [`LightCulling`] bounds how many the frame and each tile take; beyond, the
 //! brightest are kept, with a warning.
 //!
 //! The [`Camera`] is orthographic, at the project's [`CameraAngle`]. Its [`CameraView`] converts between the
@@ -70,7 +71,7 @@
 //!   (GPU zones, measured a few frames late) and sets the GPU time of the frame (`render.gpu_frame_ns`), when
 //!   the GPU supports timestamp queries. Draws the profiling overlay over the frame while it shows
 //!   (`Renderer::toggle_profiling_overlay`, fed by `Renderer::record_frame_profile`): the frame's times and
-//!   their graph, the anti-aliasing in use, the costliest zones, the GPU passes and the counters, in an embedded
+//!   their graph, the quality in use, the costliest zones, the GPU passes and the counters, in an embedded
 //!   bitmap font. Enables
 //!   `fresnel_assets`' profiling: the textures' loading zones and counters.
 //!
@@ -124,6 +125,7 @@ mod profiling_overlay;
 #[cfg(not(feature = "profiling"))]
 #[path = "profiling_overlay_disabled.rs"]
 mod profiling_overlay;
+mod quality;
 mod render_target;
 mod renderer;
 mod scene;
@@ -154,6 +156,7 @@ pub use light::{AmbientLight, DirectionalLight, PointLight};
 pub use light_culling::LightCulling;
 pub use mipmap_bias::MipmapBias;
 pub use presentation::add_render_systems;
+pub use quality::{QualityPreset, RenderQuality};
 pub use renderer::Renderer;
 pub use sprite::{Sprite, TextureRegion};
 pub use texture::Texture;

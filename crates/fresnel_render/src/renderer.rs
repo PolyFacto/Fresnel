@@ -34,7 +34,6 @@ use crate::gpu_lights::{GpuLights, LightFrame};
 use crate::gpu_pages::GpuPages;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
-use crate::light_culling::LightCulling;
 use crate::light_culling_pass::LightCullingPass;
 use crate::light_list::LightList;
 use crate::lighting_pass::LightingPass;
@@ -44,6 +43,7 @@ use crate::mipmap_bias::MipmapBias;
 use crate::output_pass::OutputView;
 use crate::output_pass::{OutputPass, OutputReads, OutputTarget};
 use crate::profiling_overlay::ProfilingOverlay;
+use crate::quality::RenderQuality;
 use crate::screen_pass::begin_screen_pass;
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::SpritePass;
@@ -70,7 +70,8 @@ pub(crate) const ACQUIRE_ZONE: &str = "render.acquire";
 /// The windowed runner of `fresnel_platform` creates it with the window, keeps it the window's size, and calls
 /// [`render`](Self::render) after the presentation of each visible frame. Games do not call it: they describe
 /// what to draw through components ([`Sprite`](crate::Sprite)) and resources ([`ClearColor`], [`Camera`],
-/// [`Bloom`], [`AntiAliasing`], [`MipmapBias`], [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`]).
+/// [`Bloom`], [`MipmapBias`], [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`]), and what it may cost
+/// through the player's [`RenderQuality`].
 pub struct Renderer {
     instance: Instance,
     gpu: Gpu,
@@ -201,10 +202,11 @@ impl Renderer {
 
     /// Draws a frame of `world` and presents it: fills the G-buffer with the sprites the presentation prepared
     /// (see [`add_render_systems`](crate::add_render_systems)), lists the lights reaching each tile of the screen
-    /// within the limits of [`LightCulling`], lights it with them under the [`Exposure`], the [`ClearColor`] where
-    /// nothing was drawn, blends it with the previous frames if [`AntiAliasing`] says to, blooms it as [`Bloom`]
-    /// says, makes the image from it through the [`Tonemapping`], smooths its edges as [`AntiAliasing`] says, then
-    /// draws the [`DebugLines`] over it, through the [`Camera`] (each resource's default when the world lacks it).
+    /// within the limits of the [`RenderQuality`], lights it with them under the [`Exposure`], the [`ClearColor`]
+    /// where nothing was drawn, blends it with the previous frames if its [`AntiAliasing`] says to, blooms it as
+    /// [`Bloom`] and the quality say, makes the image from it through the [`Tonemapping`], smooths its edges as the
+    /// anti-aliasing says, then draws the [`DebugLines`] over it, through the [`Camera`] (each resource's default
+    /// when the world lacks it).
     /// With VSync on, waits for the display when frames come faster than it shows them.
     ///
     /// The frame is skipped, without error, when there is nothing to draw into: the window has no area, the
@@ -239,18 +241,19 @@ impl Renderer {
 
     /// Copies what the frame draws from `world` to the GPU: the camera, the new textures and pages, the sprites,
     /// the lights, the bloom's and the output's settings, the debug lines, and the profiling overlay if it shows.
-    /// Follows the window's size and the anti-aliasing with the G-buffer, the light buffer, the bloom's levels, the
-    /// tiles of the light culling and the anti-aliasing's textures.
+    /// Follows the window's size and the [`RenderQuality`] with the G-buffer, the light buffer, the bloom's levels,
+    /// the tiles of the light culling and the anti-aliasing's textures.
     fn prepare(&mut self, world: &World) {
         let is_resized = self.follow_window_size();
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         let camera = world.resource::<Camera>().copied().unwrap_or_default();
         let camera_view = camera.view(self.surface.size());
         let mipmap_bias = world.resource::<MipmapBias>().copied().unwrap_or_default();
-        let anti_aliasing = world
-            .resource::<AntiAliasing>()
+        let quality = world
+            .resource::<RenderQuality>()
             .copied()
             .unwrap_or_default();
+        let anti_aliasing = quality.anti_aliasing;
         let temporal = self.taa.prepare(
             device,
             queue,
@@ -270,10 +273,7 @@ impl Renderer {
             queue,
             &LightFrame {
                 lights: world.resource::<LightList>().unwrap_or(&no_lights),
-                culling: world
-                    .resource::<LightCulling>()
-                    .copied()
-                    .unwrap_or_default(),
+                culling: quality.light_culling,
                 camera: &camera_view,
                 size: self.gbuffer.size(),
                 exposure,
@@ -289,7 +289,10 @@ impl Renderer {
             queue,
             self.lighting.target(),
             self.gbuffer.size(),
-            world.resource::<Bloom>().copied().unwrap_or_default(),
+            (
+                world.resource::<Bloom>().copied().unwrap_or_default(),
+                quality.bloom,
+            ),
             is_resized,
         );
         if is_resized || are_lights_remade || is_bloom_remade {
@@ -327,7 +330,7 @@ impl Renderer {
             .map_or(&[][..], DebugLines::vertices);
         self.lines.prepare(device, queue, vertices);
         self.overlay
-            .prepare(device, queue, self.surface.size(), anti_aliasing);
+            .prepare(device, queue, self.surface.size(), &quality);
     }
 
     /// Makes the G-buffer and the light buffer again when the window's size changed; returns whether it did.

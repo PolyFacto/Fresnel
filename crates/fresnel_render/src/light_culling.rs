@@ -1,10 +1,9 @@
-//! How many point lights the frame and each tile of the screen take (ADR 0044): a resource the game sets, from its
-//! quality presets.
+//! How many point lights the frame and each tile of the screen take (ADR 0044): a setting of the quality presets.
 
-use fresnel_ecs::Resource;
+use serde::{Deserialize, Serialize};
 
 /// How the renderer bounds what point lights cost: the most lighting the frame, and the most each tile of the
-/// screen lists. The renderer uses [`LightCulling::default`] when the world lacks it.
+/// screen lists. A setting of [`RenderQuality`](crate::RenderQuality).
 ///
 /// The screen is cut into tiles of 32×32 pixels; each pixel pays only for the lights whose range reaches what its
 /// tile shows. Beyond either limit, the **brightest** lights are kept (the most lumens; the entity of the smallest
@@ -12,17 +11,21 @@ use fresnel_ecs::Resource;
 ///
 /// ```
 /// use fresnel_ecs::World;
-/// use fresnel_render::LightCulling;
+/// use fresnel_render::{LightCulling, QualityPreset, RenderQuality};
 ///
 /// let mut world = World::new();
-/// // A lower quality preset: fewer lights, a cheaper worst case per pixel.
-/// world.insert_resource(LightCulling {
-///     max_point_lights: 1_024,
-///     max_lights_per_tile: 64,
-///     ..LightCulling::default()
+/// // High, with fewer lights: a cheaper worst case per pixel.
+/// world.insert_resource(RenderQuality {
+///     light_culling: LightCulling {
+///         max_point_lights: 1_024,
+///         max_lights_per_tile: 64,
+///         ..LightCulling::default()
+///     },
+///     ..QualityPreset::High.quality()
 /// });
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LightCulling {
     /// Point lights in view lighting the frame, at most. Lights out of view never count. Each costs 32 bytes of
     /// GPU memory, and the culling of every tile tests each.
@@ -34,8 +37,6 @@ pub struct LightCulling {
     /// same picture, slower, to compare.
     pub is_enabled: bool,
 }
-
-impl Resource for LightCulling {}
 
 impl LightCulling {
     /// Default [`max_point_lights`](Self::max_point_lights): culling and lighting take under 0.5 ms at 1080p on the

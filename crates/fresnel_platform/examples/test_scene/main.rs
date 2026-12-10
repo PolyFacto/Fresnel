@@ -50,6 +50,8 @@
 mod content;
 mod hall;
 mod lighting;
+#[path = "../test_content/props.rs"]
+mod props;
 mod smoothing;
 
 use std::error::Error;

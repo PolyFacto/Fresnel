@@ -388,6 +388,7 @@ fn create_tiles(device: &Device, grid: TileGrid) -> Buffer {
 mod tests {
     use super::*;
     use crate::light::DirectionalLight;
+    use crate::quality::QualityPreset;
 
     #[test]
     fn layouts_match_the_shader() {
@@ -432,13 +433,18 @@ mod tests {
     }
 
     #[test]
-    fn the_default_lists_fit_every_screen_up_to_8k() {
+    fn every_preset_s_lists_fit_every_screen_up_to_8k() {
         let max_bytes = Limits::default().max_storage_buffer_binding_size;
-        let culling = LightCulling::default();
-        let grid = TileGrid::new(UVec2::new(7680, 4320), culling.max_lights_per_tile);
-        assert!(grid.bytes() <= max_bytes);
-        assert_eq!(grid.fitting(max_bytes), grid);
-        assert!(culling.max_point_lights <= most_point_lights(&Limits::default()));
+        for preset in QualityPreset::ALL {
+            let culling = preset.quality().light_culling;
+            let grid = TileGrid::new(UVec2::new(7680, 4320), culling.max_lights_per_tile);
+            assert!(grid.bytes() <= max_bytes, "{preset}");
+            assert_eq!(grid.fitting(max_bytes), grid, "{preset}");
+            assert!(
+                culling.max_point_lights <= most_point_lights(&Limits::default()),
+                "{preset}"
+            );
+        }
     }
 
     #[test]

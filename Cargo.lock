@@ -685,6 +685,7 @@ dependencies = [
  "fresnel_ecs",
  "fresnel_jobs",
  "png",
+ "ron",
  "serde",
  "wgpu",
 ]

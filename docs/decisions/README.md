@@ -48,13 +48,14 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0041](0041-gpu-texture-compression.md) | GPU texture compression: BC7 colors, BC4 depth, octahedral RG8 normals, in `.ftex` files, no mipmaps | Accepted; mipmaps, empty pixels' fill and `.ftex` version superseded by 0048 |
 | [0042](0042-gbuffer-pass.md) | G-buffer pass: four 32-bit color targets and a 32-bit float depth, per-pixel depth from the depth layer, opaque sprites batched by material | Accepted; unlit output superseded by [0043](0043-deferred-lighting-and-light-units.md) |
 | [0043](0043-deferred-lighting-and-light-units.md) | Deferred lighting: physical light units, lights as components, a pre-exposed 32-bit light buffer | Accepted; every light at every pixel superseded by [0044](0044-tiled-light-culling.md), the clip by [0045](0045-tonemapping-and-dithering.md) |
-| [0044](0044-tiled-light-culling.md) | Tiled light culling: 32-pixel tiles bounded by depth as exact view boxes, lists in the lights' order, the brightest kept beyond the limits | Accepted |
+| [0044](0044-tiled-light-culling.md) | Tiled light culling: 32-pixel tiles bounded by depth as exact view boxes, lists in the lights' order, the brightest kept beyond the limits | Accepted; the limits' resource superseded by [0051](0051-quality-presets.md) |
 | [0045](0045-tonemapping-and-dithering.md) | Tonemapping: AgX as Blender shows it and ACES filmic, switchable; dithering before the 8-bit surface | Accepted |
-| [0046](0046-physically-based-bloom.md) | Physically based bloom: a chain of half-size levels without a threshold, blended before tonemapping | Accepted |
-| [0047](0047-anti-aliasing.md) | Anti-aliasing: SMAA 1x after tonemapping by default, FXAA for the Low preset; no specular anti-aliasing, no pixel snapping | Accepted; the default superseded by [0050](0050-temporal-anti-aliasing.md) |
+| [0046](0046-physically-based-bloom.md) | Physically based bloom: a chain of half-size levels without a threshold, blended before tonemapping | Accepted; the resolution and the off switch superseded by [0051](0051-quality-presets.md) |
+| [0047](0047-anti-aliasing.md) | Anti-aliasing: SMAA 1x after tonemapping by default, FXAA for the Low preset; no specular anti-aliasing, no pixel snapping | Accepted; the default superseded by [0050](0050-temporal-anti-aliasing.md), the resource by [0051](0051-quality-presets.md) |
 | [0048](0048-sprite-mipmaps.md) | Sprite mipmaps: three levels made by the packer, each layer filtered as what it means, trilinear sampling with a bias | Accepted |
 | [0049](0049-supersampled-sprite-renders.md) | Supersampled sprite renders: frames rendered twice as large, reduced by the packer layer by layer | Accepted |
 | [0050](0050-temporal-anti-aliasing.md) | Temporal anti-aliasing by default: jittered camera, motion in the G-buffer, history clipped to the neighborhood, before the bloom | Accepted |
+| [0051](0051-quality-presets.md) | Quality presets: the player's settings in one resource (`RenderQuality`), apart from the scene's look; presets as values, custom profiles saved as RON; no HDR precision option | Accepted |
 
 ## Template
 
