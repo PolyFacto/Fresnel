@@ -1,11 +1,13 @@
-//! Fresnel's command-line tools: Blender models rendered into enriched sprites, then packed into atlases
-//! (docs/asset-pipeline.md).
+//! Fresnel's command-line tools: Blender models rendered into enriched sprites, their collision exported beside
+//! them, then packed into atlases (docs/asset-pipeline.md).
 //!
 //! ```text
-//! fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--blender <executable>]
+//! fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--surfaces <surfaces.ron>]
+//!                      [--blender <executable>]
 //! fresnel_tools pack <rendered directory> --output <directory>
 //! fresnel_tools test-model <model.blend> [--blender <executable>]
 //! fresnel_tools test-scene <directory> [--blender <executable>]
+//! fresnel_tools test-kit <directory> [--blender <executable>]
 //! ```
 //!
 //! Blender does the rendering, in the background, through the Python scripts of `blender/`, embedded in the tool.
@@ -14,6 +16,7 @@
 
 mod blender;
 mod cli;
+mod collision;
 mod compress;
 mod error;
 mod image;

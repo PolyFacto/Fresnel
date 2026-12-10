@@ -1,5 +1,5 @@
 //! The `render` command: a Blender model rendered into enriched sprite layers, at the angle and scale of the
-//! game's project settings (docs/asset-pipeline.md).
+//! game's project settings, and its collision exported beside them (docs/asset-pipeline.md).
 
 use std::ffi::OsString;
 use std::fs;
@@ -9,6 +9,7 @@ use fresnel_assets::ProjectSettings;
 
 use crate::blender::{Blender, Script};
 use crate::cli::RenderRequest;
+use crate::collision;
 use crate::error::Error;
 use crate::sprite::RenderedSprite;
 
@@ -18,12 +19,13 @@ use crate::sprite::RenderedSprite;
 /// its silhouette. Two gives an edge five shades instead of two, at about 2.5 times the render time.
 const SUPERSAMPLING: u32 = 2;
 
-/// Renders the model of `request`, then checks that every frame its description promises was written.
+/// Renders the model of `request`, then checks that every frame its description promises was written, and writes
+/// the model's collision.
 ///
 /// # Errors
 ///
 /// Any [`Error`] but [`Error::Usage`]: the project settings are invalid, the model or Blender cannot be found,
-/// the render fails, or its output is incomplete.
+/// the render fails, its output is incomplete, or the model's collision is refused (see [`collision::export`]).
 pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
     let settings = ProjectSettings::load(&request.project)?;
     // Blender opens its default scene when the file does not exist, and would render that.
@@ -42,6 +44,8 @@ pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
         request.output.display(),
         settings.sprite_directions
     );
+    // A former render's export, left by a failure, must not pass for this one's.
+    collision::remove(&request.output.join(collision::SOURCE_FILE))?;
     Blender::locate(request.blender.clone()).run(
         Script::RenderSprites,
         Some(&request.model),
@@ -51,11 +55,11 @@ pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
     let sprite = RenderedSprite::load(&request.output)?;
     sprite.check_frames(&request.output)?;
     fresnel_core::info!("rendered sprite: {sprite}");
-    Ok(())
+    collision::export(&request.output, request.surfaces.as_deref())
 }
 
-/// The render script's arguments: where to write, the project's angle (in radians), directions and scale, and the
-/// [`SUPERSAMPLING`].
+/// The render script's arguments: where to write the sprite and its collided objects, the project's angle (in
+/// radians), directions and scale, and the [`SUPERSAMPLING`].
 fn script_arguments(settings: &ProjectSettings, output: &Path) -> Vec<OsString> {
     let options = [
         (
@@ -67,7 +71,12 @@ fn script_arguments(settings: &ProjectSettings, output: &Path) -> Vec<OsString> 
         ("--pixels-per-meter", settings.pixels_per_meter.to_string()),
         ("--supersampling", SUPERSAMPLING.to_string()),
     ];
-    let mut arguments = vec![OsString::from("--output"), output.into()];
+    let mut arguments = vec![
+        OsString::from("--output"),
+        output.into(),
+        OsString::from("--collision-source"),
+        output.join(collision::SOURCE_FILE).into(),
+    ];
     for (name, value) in options {
         arguments.extend([name.into(), value.into()]);
     }
@@ -89,9 +98,12 @@ mod tests {
             pixels_per_meter: 48.0,
         };
         let arguments = script_arguments(&settings, Path::new("out/hero"));
+        let source = Path::new("out/hero").join(collision::SOURCE_FILE);
         let expected = [
             "--output",
             "out/hero",
+            "--collision-source",
+            source.to_str().expect("the path is text"),
             "--camera-elevation-rad",
             "0.5235988",
             "--camera-yaw-rad",

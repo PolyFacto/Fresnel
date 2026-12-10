@@ -51,14 +51,15 @@ ProjectSettings(
      large** as packed, each rendered pixel one surface ([below](#how-it-renders));
    - export of the anchor point (foot position on the ground) and animation metadata, in a description file
      ([the rendered sprite](#rendered-sprites-the-contract));
-   - export of the model's **collision geometry** (planned, [issue #115](https://github.com/PolyFacto/Fresnel/issues/115)):
-     what is visible collides, except the `Decor` collection; the `Collision` collection collides without being
-     rendered; a face's surface is its material's name up to the first dot
+   - export of the model's **collision geometry** ([below](#collision)): what is visible collides, except the
+     `Decor` collection; the `Collision` collection collides without being rendered; a face's surface is its
+     material's name up to the first dot
      ([ADR 0056](decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md)).
 3. **Fresnel packing tool**, run by `fresnel_tools pack` ([below](#packing-sprites-into-atlases)):
    - frames **reduced to their packed size**, each layer filtered as what it means, silhouettes kept sharp;
    - assembly into **atlases**, frames trimmed to the model;
    - generation of a description file (animations, directions, anchors);
+   - the collision geometry carried next to the sprite, unchanged;
    - **mipmaps**, each layer filtered as what it means ([below](#mipmaps));
    - **GPU compression** suited to each layer ([below](#gpu-compression)): BC7 for colors, BC4 for depths,
      uncompressed octahedral normals, encoded by `intel_tex_2`
@@ -72,26 +73,32 @@ Implemented ([issue #58](https://github.com/PolyFacto/Fresnel/issues/58)), follo
 refuses any version other than 4.5.
 
 ```text
-fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--blender <executable>]
+fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--surfaces <surfaces.ron>]
+    [--blender <executable>]
 fresnel_tools test-model <model.blend> [--blender <executable>]
 fresnel_tools test-scene <directory> [--blender <executable>]
+fresnel_tools test-kit <directory> [--blender <executable>]
 ```
 
 - `render` reads the project settings (`project.ron` in the working directory unless `--project` names one),
   starts Blender in the background on the model, renders every layer of every frame of every animation from every
-  direction into the output directory, then checks that none is missing and logs a summary. The model's file is
-  never modified.
+  direction into the output directory, then checks that none is missing and logs a summary. It exports the model's
+  collision with it, checked against the game's surfaces ([Collision](#collision)). The model's file is never
+  modified.
 - `test-model` builds the **test model**: a small character made of primitives, with an armature, two animations
   (`idle`, 24 frames, and `walk`, 16 frames, at 24 fps), emissive eyes, a metallic belt and a nose showing where
   it faces. It exists so that the pipeline can be tried without a game's model; nothing from a game is committed
   here.
 - `test-scene` builds the **test scene** ([below](#the-test-scene)): static props to develop and judge lighting
   on, one Blender file per prop in the directory.
+- `test-kit` builds the **mini golf test kit** ([below](#the-test-kit)): pieces of a course with their collision,
+  one Blender file per piece in the directory.
 - **Blender** is the executable `--blender` names, else the one the `FRESNEL_BLENDER` environment variable names,
   else `blender` on the PATH. On Windows, Steam installs it in
   `C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe`.
 - The Python scripts live in `crates/fresnel_tools/blender/` and are embedded in the tool: nothing is installed in
-  Blender, and Blender starts from its factory settings, without the user's add-ons or preferences.
+  Blender, and Blender starts from its factory settings, without the user's add-ons or preferences. The shapes and
+  materials the test content shares are a module, `primitives.py`, written next to the script Blender runs.
 - Progress and problems reported by the script go to the log; Blender's own output shows with
   `FRESNEL_LOG=debug`.
 - Duration: 11 minutes for the test model at 128 pixels per meter (8 directions, 40 frames, on the CPU), 2.5 times
@@ -110,6 +117,8 @@ fresnel_tools test-scene <directory> [--blender <executable>]
 | Animation names: **lowercase letters, digits, `_`, `-`** | They become directory names, and the names games play them by; others are refused |
 | Materials use the **Principled BSDF** | Base color, roughness and metallic are read from it; other materials take defaults, with a warning |
 | Emission strength **up to 1** | The emission layer is clamped to 1: it gives the color, the game sets the brightness (`emission_nits`, [rendering.md](architecture/rendering.md#lighting)) |
+| What must not collide goes in a **`Decor`** collection; what collides unseen, in a **`Collision`** collection | Everything else rendered collides ([Collision](#collision)) |
+| A collided face's **material names its surface**, up to the first dot: `felt`, `felt.worn` | The game lists its surfaces; a material it does not list is refused |
 
 A model without armature or action (a crate, a tree) gives one animation, `static`, of one frame, seen from every
 direction: games play it as `PackedSprite::STATIC_ANIMATION`. Cameras and lights of the file are ignored. The frame rate is the file's (*Output Properties › Frame Rate*).
@@ -174,6 +183,91 @@ as the camera moved, [issue #91](https://github.com/PolyFacto/Fresnel/issues/91)
 - The commands that render and pack them are at the top of the demos using them (`examples/test_scene/main.rs`,
   `examples/showcase/main.rs` for the orb).
 
+### Collision
+
+Implemented ([issue #115](https://github.com/PolyFacto/Fresnel/issues/115)), following
+[ADR 0056](decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md) and
+[ADR 0057](decisions/0057-collision-file-and-turned-pieces.md). The geometry the ball rolls on comes from the same
+Blender file as the sprite, so that what the player sees is what the ball meets.
+
+- **What collides**: every object Blender renders (meshes, curves, surfaces, metaballs, text), except those of the
+  `Decor` collection (a torch's flame, a flag, the part of a tile reaching under its neighbor), plus the objects
+  of the `Collision` collection, which are hidden from the render (a simple box standing for a detailed post).
+  Collections inside them count as part of them; an object in both is refused. A model where nothing collides (a
+  character, the ball) exports nothing.
+- **Surfaces**: a collided face's surface is its material's name up to the first dot (`felt.tee` is felt), so that
+  several looks share a surface. The game lists its surfaces in `content/physics/surfaces.ron`, or the file
+  `--surfaces` names:
+
+  ```ron
+  Surfaces(["felt", "wood", "stone"])
+  ```
+
+  Names are lowercase letters, digits, `_` and `-`, each once. A face without material, or of a surface the list
+  does not hold, refuses the render, every such face named by its object and material. Without the default list
+  (content that is not a game's, such as the test scene), the render exports no collision, with a warning; a list
+  `--surfaces` names must exist.
+- **Export**: the render script writes each collided object's triangles as Blender evaluates them (modifiers and
+  transforms applied), in the model's space, before the render changes anything; the tool checks and fixes them:
+  corners closer than 0.1 mm welded, triangles of less than 0.01 mm² dropped (the slivers Blender's booleans leave
+  along the edges they split), each connected surface wound one way, outwards for a closed solid, upwards for an
+  open one. Slivers are dropped once the surfaces are wound: they are what links the faces on each side of a split
+  edge. It writes `collision.fcol` into the rendered directory, next to `sprite.ron`, and logs a summary: `collision:
+  164 triangles, 84 vertices, of stone, felt, wood; 16 degenerate triangle(s) dropped, 0 turned to agree with their
+  neighbors` (the test kit's cup). Above 1,000 triangles a warning suggests a simpler `Collision` stand-in.
+- **Pack** carries `collision.fcol` into the packed sprite, unchanged, and removes it from a packed sprite whose
+  model no longer collides. The engine loads it as a `CollisionMesh` asset, reloaded when it changes
+  ([assets.md](architecture/assets.md#collision)), placed by the `StaticCollider` component
+  ([physics.md](architecture/physics.md#collisions-v1)).
+- **Deterministic**: the same model gives the same bytes; vertices, triangles and surfaces keep the order Blender
+  gives them, objects sorted by name.
+
+#### The `.fcol` format
+
+A `CollisionMesh` (`fresnel_assets`), written by the tool and read by the engine through one definition, little
+endian:
+
+| Bytes | Content |
+|---|---|
+| 0–3 | `FCOL` |
+| 4–5 | Version, 1 |
+| 6–7 | Surfaces |
+| 8–11, 12–15 | Vertices, triangles |
+| 16– | Each surface's name: its length in bytes (1 byte), then its UTF-8 text |
+| then | Each vertex: x, y, z, three `f32`, in meters, in the model's space (Z up, the model's front towards −Y) |
+| then | Each triangle: its three corners (`u32` indices into the vertices), then its surface (`u16`, an index into the surfaces) |
+
+Surfaces are stored by name, not by their place in the game's list: reordering the list changes no file. A file of
+another version, or whose counts, names, numbers or indices do not hold together, is refused with the problem
+named.
+
+### The test kit
+
+Built by `fresnel_tools test-kit <directory>` ([issue #115](https://github.com/PolyFacto/Fresnel/issues/115)), from
+primitives, by `crates/fresnel_tools/blender/test_kit.py`: the pieces of a mini golf course with their collision,
+so that the engine's demos assemble holes without any art of a game. Each piece is a 1 m tile standing on its
+center: a 10 cm stone base with felt on top, its lane running from −Y to +Y between 8 cm wooden rails; pieces meet
+exactly at their tile's edges. Each reaches 5 cm under its neighbors, in `Decor`, falling 1 cm towards its end so
+that it stays under a neighbor sloping down: no gap shows between their sprites, and no seam.
+
+| Piece | Shows | Collision (triangles) |
+|---|---|---|
+| `straight` | A straight lane | 36 |
+| `start` | A straight lane with a blue tee mat, material `felt.tee`: felt for the ball | 52 |
+| `end` | A lane closed by a rail at +Y | 70 |
+| `turn` | A quarter turn, in from −Y, out to +X, its outer corner cut by a rail at 45° | 74 |
+| `slope` | A lane rising 10 cm from −Y to +Y | 36 |
+| `ramp` | A wooden kicker across the lane, rising to 4 cm then dropping: a jump | 46 |
+| `cup` | The cup, a 108 mm hole 8 cm deep, its walls stone, and its flag in `Decor` | 164 |
+| `post` | A stone lantern post in the middle of the lane, in `Decor`; a box around it in `Collision` | 48 |
+
+Surfaces: felt, wood and stone (`examples/minigolf_kit/content/physics/surfaces.ron`). Pieces turn by quarter turns
+in a scene (the `Turn` component, [scenes.md](architecture/scenes.md#the-engines-components)), their sprite and
+collision together. Rendering the eight pieces takes about a minute (128 px/m, 8 directions), packing them about
+30 s; the commands are at the top of the demo assembling a hole from them, `examples/minigolf_kit/main.rs`, which
+draws each piece's collision over its sprite, colored by surface. They are rendered in 8 directions where 4 would
+do: a count of directions per sprite is #73.
+
 ## Rendered sprites: the contract
 
 Whatever tool renders a sprite (the Blender script is the reference, other tools may follow), the packer reads
@@ -182,6 +276,7 @@ this. A rendered sprite is a directory holding a description file and the frames
 ```text
 <sprite>/sprite.ron
 <sprite>/<animation>/<layer>/<direction>_<frame>.png    e.g. walk/normal/03_012.png
+<sprite>/collision.fcol                                 if the model collides
 ```
 
 Directions and frames are numbered from 0, padded to 2 and 3 digits. Direction `d` of `N` faces the compass heading
@@ -247,6 +342,8 @@ fresnel_tools pack <rendered directory> --output <directory>
 - **Mipmaps**: each page of each layer gets two smaller levels ([Mipmaps](#mipmaps)).
 - **Compression**: each level of each page of each layer is stored as the GPU reads it, and what was lost is
   measured and logged ([GPU compression](#gpu-compression)).
+- **Collision**: the rendered sprite's `collision.fcol` is checked and copied as it is
+  ([Collision](#collision)); a former one is removed when the model no longer collides.
 - **Deterministic**: the same frames give the same bytes, and a file already holding them is not rewritten, so a
   running game reloads only what changed, and git shows only real changes. Pages of a former, larger pack are
   removed.
@@ -261,6 +358,7 @@ fresnel_tools pack <rendered directory> --output <directory>
 ```text
 <sprite>/sprite.ron
 <sprite>/<layer>_<page>.ftex   e.g. normal_0.ftex
+<sprite>/collision.fcol        if the model collides
 ```
 
 Pages are numbered from 0. Each is a `.ftex` file, stored as the GPU reads it, in its layer's

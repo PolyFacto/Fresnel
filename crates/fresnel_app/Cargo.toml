@@ -19,11 +19,12 @@ bench = false
 # Simulation side of the engine: never depends on rendering, audio, UI or the editor (docs/architecture/overview.md),
 # so that a dedicated server builds without them.
 [dependencies]
-# Positions are written in scene files (ADR 0040).
+# Positions and turns are written in scene files (ADR 0040).
 fresnel_assets.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
+serde.workspace = true
 
 [features]
 # Frame and tick zones, tick counters (docs/architecture/app.md), through fresnel_core's profiling.
@@ -31,6 +32,8 @@ profiling = ["fresnel_core/profiling"]
 
 [dev-dependencies]
 criterion.workspace = true
+# The turn's tests read and write it as scene files do.
+ron.workspace = true
 # The stress scene's spatial grid (examples, benchmarks and tests only: the app itself has no physics).
 fresnel_physics.workspace = true
 

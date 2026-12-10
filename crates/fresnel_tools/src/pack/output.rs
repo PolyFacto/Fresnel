@@ -1,4 +1,4 @@
-//! The packed sprite's directory: files written only when their bytes change, and pages of a former pack removed.
+//! The packed sprite's directory: files written only when their bytes change, and files of a former pack removed.
 
 use std::fs;
 use std::io;
@@ -44,6 +44,20 @@ impl<'a> Output<'a> {
         Ok(())
     }
 
+    /// Removes the file `name` a former pack left, if there is one; returns whether there was.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WriteOutput`] if it cannot be removed.
+    pub(super) fn remove(&self, name: &str) -> Result<bool, Error> {
+        let path = self.directory.join(name);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(Error::WriteOutput { path, source }),
+        }
+    }
+
     /// Removes the page files a former pack of more than `pages` pages left, so that no file the description
     /// does not name is shipped with the game. Returns how many were removed.
     ///
@@ -55,14 +69,9 @@ impl<'a> Output<'a> {
         for page in pages.. {
             let mut has_page = false;
             for layer in SpriteLayer::ALL {
-                let path = self.directory.join(layer.page_file(page));
-                match fs::remove_file(&path) {
-                    Ok(()) => {
-                        has_page = true;
-                        removed += 1;
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(source) => return Err(Error::WriteOutput { path, source }),
+                if self.remove(&layer.page_file(page))? {
+                    has_page = true;
+                    removed += 1;
                 }
             }
             if !has_page {

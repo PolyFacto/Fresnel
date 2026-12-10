@@ -3,7 +3,7 @@
 > Living document. Implemented in `fresnel_physics`, following [ADR 0021](../decisions/0021-physics-crate-and-parallel-spatial-grid.md).
 > For now the broadphase only ([issue #27](https://github.com/PolyFacto/Fresnel/issues/27)); collisions v1 come
 > with milestone M6, designed in [ADR 0056](../decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md)
-> ([below](#collisions-v1-planned)).
+> ([below](#collisions-v1)).
 
 ## Goals
 
@@ -74,21 +74,27 @@ points that hand-off is most of the cost. Called from a system (on a worker), as
 and both passes take 88 µs at 10,000 enemies and 301 µs at 100,000 on 16 workers (`spatial.bucket` in
 [performance.md](../performance.md)).
 
-## Collisions v1 (planned)
+## Collisions v1
 
-Designed in [ADR 0056](../decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md) for the first game,
+Being built. Designed in [ADR 0056](../decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md) for the first game,
 a mini golf ([ADR 0055](../decisions/0055-first-game-mini-golf-in-the-dark.md)): a rolling ball (a sphere) against
 the course's static triangles, exported from Blender. Built in three steps:
 
 | Step | Issue | Delivers |
 |---|---|---|
-| Collision geometry | [#115](https://github.com/PolyFacto/Fresnel/issues/115) | Each model's collision exported from Blender next to its sprite, loaded and hot reloaded; a mini golf test kit |
+| Collision geometry (done) | [#115](https://github.com/PolyFacto/Fresnel/issues/115) | Each model's collision exported from Blender next to its sprite, loaded and hot reloaded; a mini golf test kit |
 | Static world and queries | [#116](https://github.com/PolyFacto/Fresnel/issues/116) | Placed pieces baked into one set of triangles; sphere contacts, swept sphere, ray |
 | Rolling ball | [#117](https://github.com/PolyFacto/Fresnel/issues/117) | The ball's motion, surfaces, rest, the cup; tuning as data |
 
 - **From Blender**: what is visible collides; the `Decor` collection is rendered and not collided, the
   `Collision` collection collided and not rendered. A face's surface is its material's name up to the first dot
-  (`felt.dark` is felt), among the surfaces the game lists.
+  (`felt.dark` is felt), among the surfaces the game lists. Exported by `fresnel_tools render` next to the sprite
+  as `collision.fcol`, loaded as a `CollisionMesh` asset ([asset-pipeline.md](../asset-pipeline.md#collision),
+  [assets.md](assets.md#collision)).
+- **Placed pieces**: an entity with a `StaticCollider` (its model's `CollisionMesh`), a `Position` and a `Turn`
+  (0 to 3 quarter turns counterclockwise, `fresnel_app`, which turns its sprite too,
+  [ADR 0057](../decisions/0057-collision-file-and-turned-pieces.md)). The mini golf kit demo draws every piece's
+  collision over its sprite, colored by surface (`examples/minigolf_kit`).
 - **Static world**: placed pieces (position, 0 to 3 quarter turns) baked into one set of world-space triangles,
   welded across seams, edges split where a neighbor's vertex lies on them. Edges between triangles meeting at a
   few degrees or less are inactive: a contact there takes the triangle's normal, so seams cause no bump. Triangles

@@ -45,7 +45,7 @@ const PREPARE_STAGE: &str = "render.prepare";
 /// Without a [`Camera`], it adds the default one; without the [`ProjectSettings`] resource, the default
 /// settings; without an [`Assets<Texture>`], [`Assets<PackedSprite>`], [`Assets<Scene>`] or [`SceneSpawner`]
 /// resource, an empty one; and without a [`VirtualFileSystem`] resource, the game's content, an empty one too.
-/// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, [`Sprite`](crate::Sprite),
+/// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, `Turn`, [`Sprite`](crate::Sprite),
 /// [`AnimatedSprite`](crate::AnimatedSprite) and the lights), adding the registry if the game gave none: a game
 /// registers its own components in it.
 ///

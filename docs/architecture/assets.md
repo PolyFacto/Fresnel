@@ -181,6 +181,34 @@ unknown format, a number of levels out of range, a size or data that do not matc
 The game's `ProjectSettings` are also a resource of the world, inserted by the game once loaded: the renderer reads
 the sprites' pixels per meter from it.
 
+### Collision
+
+`CollisionMesh`, a model's collision geometry exported from Blender (`collision.fcol`, next to its packed sprite,
+[asset-pipeline.md](../asset-pipeline.md#collision)), is an asset: `Assets<CollisionMesh>` reads the binary file
+through the same definition the tool writes it with ([its format](../asset-pipeline.md#the-fcol-format)) and
+**checks** it, so that the physics can trust every index: its vertices, in the model's space, its triangles, each
+with its surface, and its surfaces by name. A file fails to load, with a `CollisionProblem` naming what is wrong,
+when:
+
+| Problem | Message |
+|---|---|
+| Not a collision file, another version | `` a `.fcol` file of version 2, where this build reads version 1: render the model again `` |
+| A length that does not match the counts of its header | `` 120 bytes, where the header announces 164 `` |
+| No triangle | `no triangle` |
+| A surface name that is not one, or named twice | `` surface `Felt`: names hold lowercase letters, digits, `_` and `-` only `` |
+| A vertex that is not a finite position | `vertex 12 is not a finite position` |
+| A triangle naming a vertex or a surface the mesh lacks, or a vertex twice | `` triangle 3 names vertex 40, past the mesh's `` |
+
+`Surfaces`, the game's list of surfaces (`content/physics/surfaces.ron`: `Surfaces(["felt", "wood", "stone"])`), is
+an asset too, read as RON and checked (at least one surface, valid names, each once, `SurfacesProblem`): the tool
+checks exported faces against it, and the physics will give each surface its values
+([#117](https://github.com/PolyFacto/Fresnel/issues/117)).
+
+The `StaticCollider` component (`fresnel_physics`) holds a collision mesh's handle; a game simulating collisions
+updates `Assets<CollisionMesh>` with `update_assets::<CollisionMesh>`, which reloads a mesh when its file changes
+with the `dev` feature. Until the physics adds its own systems ([#116](https://github.com/PolyFacto/Fresnel/issues/116)),
+the demo using it does (`examples/minigolf_kit`).
+
 ## Hot reload
 
 In development builds (`dev` feature of `fresnel_assets`, turned on by `fresnel_platform`'s and `fresnel_render`'s),

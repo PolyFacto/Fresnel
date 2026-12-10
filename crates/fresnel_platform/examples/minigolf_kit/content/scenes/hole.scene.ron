@@ -1,0 +1,82 @@
+// A mini golf hole assembled from the test kit's pieces (`fresnel_tools test-kit`): each piece's sprite and the
+// collision exported next to it, placed on a grid of 1 m tiles and turned by quarter turns: every piece has its
+// `Turn`, even 0, which shows its sprite as it was modeled, like its collision. From the tee, the lane runs north up
+// and down a hump, over a jump, turns east past a lantern post, to the cup.
+(
+    entities: {
+        // The light of a dusk: a low warm sun, a blue sky.
+        1: (
+            DirectionalLight: (
+                color: (red: 1.0, green: 0.7, blue: 0.45),
+                illuminance_lux: 60.0,
+                heading_deg: 240.0,
+                elevation_deg: 25.0,
+            ),
+            AmbientLight: (
+                sky: (red: 0.45, green: 0.55, blue: 0.85),
+                ground: (red: 0.35, green: 0.3, blue: 0.25),
+                illuminance_lux: 3.0,
+            ),
+        ),
+        2: (
+            Position: (0.0, -1.0, 0.0),
+            Turn: 2,
+            AnimatedSprite: (sprite: "sprites/end/sprite.ron", animation: "static"),
+            StaticCollider: "sprites/end/collision.fcol",
+        ),
+        3: (
+            Position: (0.0, 0.0, 0.0),
+            Turn: 0,
+            AnimatedSprite: (sprite: "sprites/start/sprite.ron", animation: "static"),
+            StaticCollider: "sprites/start/collision.fcol",
+        ),
+        4: (
+            Position: (0.0, 1.0, 0.0),
+            Turn: 0,
+            AnimatedSprite: (sprite: "sprites/straight/sprite.ron", animation: "static"),
+            StaticCollider: "sprites/straight/collision.fcol",
+        ),
+        5: (
+            Position: (0.0, 2.0, 0.0),
+            Turn: 0,
+            AnimatedSprite: (sprite: "sprites/slope/sprite.ron", animation: "static"),
+            StaticCollider: "sprites/slope/collision.fcol",
+        ),
+        6: (
+            Position: (0.0, 3.0, 0.0),
+            Turn: 2,
+            AnimatedSprite: (sprite: "sprites/slope/sprite.ron", animation: "static"),
+            StaticCollider: "sprites/slope/collision.fcol",
+        ),
+        7: (
+            Position: (0.0, 4.0, 0.0),
+            Turn: 0,
+            AnimatedSprite: (sprite: "sprites/ramp/sprite.ron", animation: "static"),
+            StaticCollider: "sprites/ramp/collision.fcol",
+        ),
+        8: (
+            Position: (0.0, 5.0, 0.0),
+            Turn: 0,
+            AnimatedSprite: (sprite: "sprites/turn/sprite.ron", animation: "static"),
+            StaticCollider: "sprites/turn/collision.fcol",
+        ),
+        9: (
+            Position: (1.0, 5.0, 0.0),
+            Turn: 1,
+            AnimatedSprite: (sprite: "sprites/post/sprite.ron", animation: "static"),
+            StaticCollider: "sprites/post/collision.fcol",
+        ),
+        10: (
+            Position: (2.0, 5.0, 0.0),
+            Turn: 1,
+            AnimatedSprite: (sprite: "sprites/cup/sprite.ron", animation: "static"),
+            StaticCollider: "sprites/cup/collision.fcol",
+        ),
+        11: (
+            Position: (3.0, 5.0, 0.0),
+            Turn: 3,
+            AnimatedSprite: (sprite: "sprites/end/sprite.ron", animation: "static"),
+            StaticCollider: "sprites/end/collision.fcol",
+        ),
+    },
+)

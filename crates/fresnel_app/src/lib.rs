@@ -11,7 +11,8 @@
 //!   commands of that tick;
 //! - the **presentation**, run once per frame, which reads the game state and [`FrameTime`] to draw between
 //!   two ticks: an entity's [`Position`] keeps where it stood at the previous tick, so that it can be drawn
-//!   moving smoothly at any frame rate.
+//!   moving smoothly at any frame rate. A placed entity may also be turned by quarter turns about Z
+//!   ([`Turn`]): a piece of a course, its collision and its sprite turned together.
 //!
 //! [`App::run_ticks`] runs the simulation alone, with no window, GPU or audio: tests, replays, a dedicated
 //! server. This crate depends on no presentation crate, so that such a server builds without them.
@@ -78,6 +79,7 @@ mod rng_stream;
 mod simulation;
 mod time;
 mod timestep;
+mod turn;
 
 pub use app::{App, AppSettings};
 pub use input::InputCommands;
@@ -86,3 +88,4 @@ pub use position::Position;
 pub use rng_stream::{RngStream, RngStreamName};
 pub use time::{FrameTime, SimulationTime};
 pub use timestep::{FixedTimestep, FrameSteps};
+pub use turn::{Turn, TurnOutOfRange};
