@@ -17,11 +17,19 @@ Progress is tracked on the [GitHub Project board](https://github.com/users/PolyF
 | M5 | **Shadows v1** | Shadow techniques for pre-rendered sprites compared on the lighting test scene, the chosen one implemented with its Low-tier path | Pillars and characters cast shadows under torches and the sun |
 | M6 | **First playable prototype** | Luau integration, collisions v1, audio v1 | A character fighting in a lit scene |
 | M7 | **Editor v1** | egui shell, scene view, placement, gizmos, Play mode, project settings (camera angle) | The founder builds scenes |
-| Later | — | GPU particles, volumes + post-processing, game UI + text + localization, reflections, radiance cascades, Steam integration, networking, modding | Order set by the first game |
+| M8 | **VFX v1** | How effects are made (ADR), GPU particles, deferred decals, particle editor | Fire, smoke, sparks and scorch marks in a lit scene, tuned in the editor |
+| Later | — | Volumes + post-processing, game UI + text + localization, reflections, radiance cascades, Steam integration, networking, modding | Order set by the first game |
 
 ## Rule
 
 From M6 on, **the first game drives priorities**: it must be chosen before M6 starts.
+
+## Why effects have their own milestone
+
+Effects (particles and decals) used to sit in "Later". The founder wants them in every game, with an editor to make
+them without code, so they get a milestone, broken down into issues early so that the needs are recorded. It comes
+after M7 because the particle editor lives in the editor. The particles and decals themselves need only M4: if the
+first game needs them sooner, they can move ahead of M6 or M7, the particle editor staying after M7.
 
 ## Why shadows have their own milestone
 

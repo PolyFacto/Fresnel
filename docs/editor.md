@@ -38,6 +38,17 @@ will edit. The editor lets the founder try angles live on greybox primitives bef
 The editor can **generate basic primitives** (cube, cylinder, sphere, ramp, plane), drawn directly into the G-buffer,
 to prototype a level before final assets exist.
 
+## Particle editor
+
+The founder makes effects without code ([issue #103](https://github.com/PolyFacto/Fresnel/issues/103), M8 VFX v1):
+- a panel editing an effect asset: emitters, spawn rate and bursts, lifetime, speed, gravity, size, color and
+  emission over life (curves and gradients), texture or flipbook, light emitted;
+- **live preview in the scene view**, in the real renderer: the effect replays as values change (play, pause,
+  restart, slow motion), with its cost (particles alive, GPU time);
+- effects placed in scenes with the gizmos; saved as a RON asset that games hot reload.
+
+Decals are placed like any entity, with a gizmo for their box.
+
 ## Game UI editor
 
 A visual editor for the **in-house game UI** (menus, HUD, inventory): placement, anchoring, styles, live preview.
