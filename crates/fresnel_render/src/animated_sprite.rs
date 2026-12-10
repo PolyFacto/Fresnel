@@ -23,6 +23,10 @@ use crate::sprite_sheet::{SheetAnimation, SpriteSheets};
 /// moving smoothly between two ticks, but with every layer it was rendered with: its normals, its material, its
 /// emission, and a depth for each pixel, so that it cuts into what it crosses.
 ///
+/// On an entity turned by a [`Turn`](fresnel_app::Turn) (a piece of a course), the sprite is drawn from the
+/// direction its turned model faces, whatever its [`heading`](Self::heading): the sprite and the piece's collision
+/// turn together. Its directions should then be a multiple of 4, or the nearest is drawn, with a warning.
+///
 /// While the packed sprite or its pages load, nothing is drawn; a page that failed to load shows a magenta and
 /// black checkerboard. An animation the sprite does not have is reported, and the sprite plays its first one.
 ///

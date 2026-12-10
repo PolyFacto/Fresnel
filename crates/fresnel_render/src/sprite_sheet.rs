@@ -4,6 +4,7 @@
 use std::f32::consts::TAU;
 use std::time::Duration;
 
+use fresnel_app::Turn;
 use fresnel_assets::{
     Assets, Handle, PackedFrame, PackedSprite, ProjectSettings, SpriteLayer, VirtualFileSystem,
 };
@@ -19,9 +20,12 @@ use crate::drawn_sprite::{DrawnSprite, SpriteMaterial};
 use crate::sprite::TextureRegion;
 use crate::texture::Texture;
 
-/// Least time between two reports of sprites playing an animation they do not have: they may be thousands, every
-/// frame.
-const MISSING_ANIMATION_REPORT_INTERVAL: Duration = Duration::from_secs(5);
+/// Least time between two reports of a problem of the sprites drawn (an animation they do not have, a turn their
+/// directions do not show): they may be thousands, every frame.
+const REPORT_INTERVAL: Duration = Duration::from_secs(5);
+/// Quarter turns in a whole turn: a sprite drawn turned ([`Turn`]) shows its turned model when its directions are
+/// a multiple of it.
+const QUARTERS: u32 = 4;
 
 /// An atlas page of packed sprites: its index in [`SpriteSheets::pages`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,7 +235,7 @@ impl SpriteSheets {
         sheet.animation(sprite.animation).or_else(|| {
             let first = sheet.animations.first()?;
             log_every!(
-                MISSING_ANIMATION_REPORT_INTERVAL,
+                REPORT_INTERVAL,
                 Level::Warn,
                 "{} has no animation `{}`: playing `{}`",
                 sheet.name,
@@ -242,11 +246,28 @@ impl SpriteSheets {
         })
     }
 
-    /// What `sprite` shows now: its frame, from its direction, tinted; `None` where nothing shows.
-    pub(crate) fn sprite_of(&self, sprite: &AnimatedSprite) -> Option<DrawnSprite> {
-        let frame = self
-            .animation(sprite)?
-            .sprite(sprite.time_secs, sprite.heading)?;
+    /// What `sprite` shows now, on an entity turned by `turn` if any: its frame, from its direction, tinted;
+    /// `None` where nothing shows. A turned sprite is seen from the direction its turned model faces
+    /// ([`Turn::heading`]), whatever its own heading.
+    pub(crate) fn sprite_of(
+        &self,
+        sprite: &AnimatedSprite,
+        turn: Option<&Turn>,
+    ) -> Option<DrawnSprite> {
+        let animation = self.animation(sprite)?;
+        let heading = turn.map_or(sprite.heading, |turn| {
+            if !animation.directions.is_multiple_of(QUARTERS) {
+                log_every!(
+                    REPORT_INTERVAL,
+                    Level::Warn,
+                    "a turned sprite is rendered from {} directions: it is drawn from the nearest to its turn; \
+                     render it from a multiple of {QUARTERS}",
+                    animation.directions
+                );
+            }
+            turn.heading()
+        });
+        let frame = animation.sprite(sprite.time_secs, heading)?;
         Some(DrawnSprite {
             tint: sprite.tint,
             emission_nits: sprite.emission_nits,
@@ -372,6 +393,19 @@ mod tests {
             (2.0 * TAU + FRAC_PI_2, 1),
         ] {
             assert_eq!(shown(&sheet, 0.0, heading).0, expected, "{heading}");
+        }
+    }
+
+    #[test]
+    fn a_turned_model_is_seen_from_the_direction_its_front_faces() {
+        let sheet = sheet();
+        // The model faces -Y in its file, direction 2 of 4; each quarter turn counterclockwise lowers it by one.
+        for (turns, expected) in [(0, 2), (1, 1), (2, 0), (3, 3)] {
+            assert_eq!(
+                shown(&sheet, 0.0, Turn::new(turns).heading()).0,
+                expected,
+                "{turns}"
+            );
         }
     }
 

@@ -61,6 +61,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0054](0054-shadows-of-hidden-casters.md) | Shadows of hidden casters: one hidden layer (the nearest surface behind what the screen shows), peeled by drawing the sprites again at the shadows' resolution, read by the march only behind the scene; in every preset | Accepted |
 | [0055](0055-first-game-mini-golf-in-the-dark.md) | First game: a mini golf in the dark, isometric with a fixed camera, light as a mechanic, holes assembled from a modular kit, single player | Accepted |
 | [0056](0056-collisions-v1-rolling-sphere-and-blender-collision.md) | Collisions v1: a rigid sphere swept against the course's baked triangles, seams welded and internal edges inactive; collision from Blender (visible by default, `Decor` and `Collision` collections, surface from the material's name); `f32` determinism rules | Accepted |
+| [0057](0057-collision-file-and-turned-pieces.md) | Collision as a binary `collision.fcol` per model, surfaces by name, processed in Rust; `Turn` (0 to 3 quarter turns, `fresnel_app`) turns a piece's sprite and collision together | Accepted |
 
 ## Template
 

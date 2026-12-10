@@ -7,6 +7,7 @@ use std::process::ExitStatus;
 
 use crate::blender::BLENDER_ENV_VAR;
 use crate::cli::USAGE;
+use crate::collision::CollisionError;
 
 /// Errors reported by the tools.
 #[derive(Debug)]
@@ -103,6 +104,8 @@ pub(crate) enum Error {
         /// Underlying I/O error.
         source: io::Error,
     },
+    /// A model's collision cannot be exported or carried.
+    Collision(CollisionError),
 }
 
 impl fmt::Display for Error {
@@ -176,6 +179,7 @@ impl fmt::Display for Error {
             Self::WriteOutput { path, source } => {
                 write!(f, "cannot write `{}`: {source}", path.display())
             }
+            Self::Collision(error) => write!(f, "{error}"),
         }
     }
 }
@@ -190,6 +194,7 @@ impl std::error::Error for Error {
             | Self::ReadDescription { source, .. }
             | Self::ReadFrame { source, .. }
             | Self::WriteOutput { source, .. } => Some(source),
+            Self::Collision(error) => error.source(),
             Self::Usage(_)
             | Self::ModelNotFound { .. }
             | Self::BlenderFailed { .. }
@@ -205,5 +210,11 @@ impl std::error::Error for Error {
 impl From<fresnel_assets::Error> for Error {
     fn from(error: fresnel_assets::Error) -> Self {
         Self::ProjectSettings(error)
+    }
+}
+
+impl From<CollisionError> for Error {
+    fn from(error: CollisionError) -> Self {
+        Self::Collision(error)
     }
 }

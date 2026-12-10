@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use fresnel_app::{FrameTime, Position, SimulationTime};
+use fresnel_app::{FrameTime, Position, SimulationTime, Turn};
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_core::profile_scope;
 use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
@@ -159,7 +159,7 @@ impl SpriteList {
     fn prepare(
         &mut self,
         still: &Query<'_, (Entity, &Sprite, &Position)>,
-        animated: &Query<'_, (Entity, &AnimatedSprite, &Position)>,
+        animated: &Query<'_, (Entity, &AnimatedSprite, &Position, Option<&Turn>)>,
         sheets: &SpriteSheets,
         time: FrameTicks,
         jobs: &JobSystem,
@@ -182,8 +182,8 @@ impl SpriteList {
             jobs,
             BATCH_LEN,
             &mut self.gathered_animated,
-            |(entity, animated, position)| {
-                let sprite = sheets.sprite_of(animated)?;
+            |(entity, animated, position, turn)| {
+                let sprite = sheets.sprite_of(animated, turn)?;
                 Some(gather(entity, &sprite, position, time))
             },
         );
@@ -292,7 +292,7 @@ fn gather(
 /// sprites as the frame shows them.
 pub(crate) fn prepare_sprites(
     still: Query<(Entity, &Sprite, &Position)>,
-    animated: Query<(Entity, &AnimatedSprite, &Position)>,
+    animated: Query<(Entity, &AnimatedSprite, &Position, Option<&Turn>)>,
     sheets: Res<SpriteSheets>,
     simulation: Res<SimulationTime>,
     time: Res<FrameTime>,

@@ -6,7 +6,7 @@ mod lights;
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
-use fresnel_app::Position;
+use fresnel_app::{Position, Turn};
 use fresnel_assets::{
     SaveProblem, SceneComponent, SceneLoadContext, SceneRegistry, SceneSaveContext, VirtualPath,
 };
@@ -26,11 +26,12 @@ const ANGLE_STEPS_PER_DEG: f32 = 1_000.0;
 /// animation with a `&'static str`. As many as the content has distinct names.
 static ANIMATION_NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
-/// Makes the engine's components known to scene files: `Position`, `Sprite`, `AnimatedSprite`, `PointLight`,
-/// `DirectionalLight` and `AmbientLight`.
+/// Makes the engine's components known to scene files: `Position`, `Turn`, `Sprite`, `AnimatedSprite`,
+/// `PointLight`, `DirectionalLight` and `AmbientLight`.
 pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
     registry
         .register::<Position>()
+        .register::<Turn>()
         .register::<Sprite>()
         .register::<AnimatedSprite>()
         .register::<PointLight>()

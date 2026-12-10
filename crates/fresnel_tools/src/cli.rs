@@ -8,9 +8,11 @@ use crate::error::Error;
 
 /// What the tools do and how to call them, shown by `help` and after a mistake on the command line.
 pub(crate) const USAGE: &str = "usage:
-  fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--blender <executable>]
+  fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--surfaces <surfaces.ron>]
+                       [--blender <executable>]
       Renders a Blender model into sprite layers, at the angle and scale of the project's settings
-      (`project.ron` in the working directory by default).
+      (`project.ron` in the working directory by default), and exports its collision, checked against the
+      game's surfaces (`content/physics/surfaces.ron` by default: without it, no collision is exported).
   fresnel_tools pack <rendered directory> --output <directory>
       Packs the frames of a rendered sprite into atlases, one image per layer, and a description of where
       each frame lies.
@@ -18,6 +20,9 @@ pub(crate) const USAGE: &str = "usage:
       Builds the test model, a small animated character, into a new Blender file.
   fresnel_tools test-scene <directory> [--blender <executable>]
       Builds the test scene, static props to judge lighting on, into a Blender file per prop in the directory.
+  fresnel_tools test-kit <directory> [--blender <executable>]
+      Builds the mini golf test kit, pieces of a course with their collision, into a Blender file per piece in
+      the directory.
   fresnel_tools help
       Shows this text.
 
@@ -35,7 +40,7 @@ pub(crate) enum Command {
     Render(RenderRequest),
     /// Pack a rendered sprite into atlases.
     Pack(PackRequest),
-    /// Build test content: the test model or the test scene.
+    /// Build test content: the test model, the test scene or the test kit.
     BuildTest {
         /// The script building it.
         script: Script,
@@ -57,6 +62,8 @@ pub(crate) struct RenderRequest {
     pub(crate) project: PathBuf,
     /// The directory the sprite is rendered into.
     pub(crate) output: PathBuf,
+    /// The game's list of surfaces, if the command line names one.
+    pub(crate) surfaces: Option<PathBuf>,
     /// Blender's executable, if the command line names one.
     pub(crate) blender: Option<PathBuf>,
 }
@@ -83,12 +90,14 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Com
         Some("render") => {
             let project = arguments.option("--project")?;
             let output = arguments.option("--output")?;
+            let surfaces = arguments.option("--surfaces")?;
             let blender = arguments.option("--blender")?;
             let model = arguments.finish("<model.blend>")?;
             Ok(Command::Render(RenderRequest {
                 model,
                 project: project.unwrap_or_else(|| DEFAULT_PROJECT_FILE.into()),
                 output: output.ok_or_else(|| usage("`render` needs `--output <directory>`"))?,
+                surfaces,
                 blender,
             }))
         }
@@ -102,6 +111,7 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Com
         }
         Some("test-model") => arguments.build_test(Script::TestModel, "<model.blend>"),
         Some("test-scene") => arguments.build_test(Script::TestScene, "<directory>"),
+        Some("test-kit") => arguments.build_test(Script::TestKit, "<directory>"),
         Some("help" | "--help" | "-h") => Ok(Command::Help),
         _ => Err(usage(format!("unknown command `{}`", command.display()))),
     }
@@ -198,14 +208,16 @@ mod tests {
 
     #[test]
     fn render_reads_every_option_in_any_order() {
-        let command =
-            parse_line("render --blender b.exe --output out hero.blend --project game/project.ron");
+        let command = parse_line(
+            "render --blender b.exe --output out hero.blend --surfaces s.ron --project game/project.ron",
+        );
         assert_eq!(
             command.expect("the line is valid"),
             Command::Render(RenderRequest {
                 model: "hero.blend".into(),
                 project: "game/project.ron".into(),
                 output: "out".into(),
+                surfaces: Some("s.ron".into()),
                 blender: Some("b.exe".into()),
             })
         );
@@ -217,6 +229,7 @@ mod tests {
             panic!("the line is valid");
         };
         assert_eq!(request.project, PathBuf::from(DEFAULT_PROJECT_FILE));
+        assert_eq!(request.surfaces, None);
         assert_eq!(request.blender, None);
     }
 
@@ -250,6 +263,18 @@ mod tests {
             Command::BuildTest {
                 script: Script::TestScene,
                 output: "target/test_scene".into(),
+                blender: None,
+            }
+        );
+    }
+
+    #[test]
+    fn test_kit_reads_its_directory() {
+        assert_eq!(
+            parse_line("test-kit target/test_kit").expect("the line is valid"),
+            Command::BuildTest {
+                script: Script::TestKit,
+                output: "target/test_kit".into(),
                 blender: None,
             }
         );

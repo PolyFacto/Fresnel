@@ -5,7 +5,8 @@
 //! the pixels its model covers, read from the albedo's alpha; every layer of the frame is cut the same way and
 //! placed at the same spot of its page. Layers are packed one after the other, so that a
 //! sprite of thousands of frames never holds more than one layer's pages in memory. Each page is given its mipmaps
-//! (ADR 0048) and compressed for the GPU (ADR 0041), and what compression lost is measured and logged.
+//! (ADR 0048) and compressed for the GPU (ADR 0041), and what compression lost is measured and logged. The model's
+//! collision, if it has one, is checked and carried next to the description (ADR 0057).
 
 mod description;
 mod layout;
@@ -18,6 +19,7 @@ use std::time::Instant;
 use fresnel_assets::SpriteLayer;
 
 use crate::cli::PackRequest;
+use crate::collision::{self, COLLISION_FILE};
 use crate::compress::{self, LayerEncoding, Loss};
 use crate::error::Error;
 use crate::image::{Image, LayerFormat, Rect};
@@ -127,11 +129,12 @@ fn whole_packed_pixels(rect: Rect, supersampling: u32) -> Rect {
 /// # Errors
 ///
 /// Any [`Error`] about the rendered sprite (its description, a missing or invalid frame, a frame larger than a
-/// page), or about the output directory.
+/// page, an invalid collision), or about the output directory.
 pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
     let started = Instant::now();
     let rendered = RenderedSprite::load(&request.input)?;
     rendered.check_frames(&request.input)?;
+    let collision = collision::rendered(&request.input)?;
     prepare_output(&request.input, &request.output)?;
 
     let frames = rendered
@@ -188,7 +191,11 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
         fresnel_core::info!("{}", report.describe(layer, rendered.depth_range_m));
     }
     let page_count = u32::try_from(layout.page_sizes_px.len()).expect("fewer pages than frames");
-    let removed = output.remove_former_pages(page_count)?;
+    let mut removed = output.remove_former_pages(page_count)?;
+    match collision {
+        Some(bytes) => output.write(COLLISION_FILE, &bytes)?,
+        None => removed += usize::from(output.remove(COLLISION_FILE)?),
+    }
     let packed = description::describe(&rendered, &frames, &layout);
     output.write(DESCRIPTION_FILE, description::to_text(&packed).as_bytes())?;
 
@@ -357,10 +364,13 @@ fn percent(part: u64, whole: u64) -> f64 {
 mod tests {
     use std::path::PathBuf;
 
-    use fresnel_assets::{Asset, GpuImage, PackedFrame, PackedSprite};
+    use fresnel_assets::{
+        Asset, CollisionMesh, CollisionTriangle, GpuImage, PackedFrame, PackedSprite,
+    };
     use fresnel_core::math::Vec3;
 
     use super::*;
+    use crate::collision::CollisionError;
     use crate::test_support::TemporaryDirectory;
 
     /// A rendered sprite of 6 frames of 24 × 24 pixels: 2 directions of `idle` (2 frames) and `walk` (1 frame).
@@ -582,6 +592,38 @@ mod tests {
             }
             other => panic!("the frame is too small, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_collision_is_carried_and_removed_once_gone() {
+        let rendered = TemporaryDirectory::new("pack_collision_rendered");
+        render(&rendered, 1);
+        let triangle = CollisionTriangle {
+            corners: [0, 1, 2],
+            surface: 0,
+        };
+        let mesh = CollisionMesh::new(
+            vec!["felt".to_owned()],
+            vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            vec![triangle],
+        )
+        .expect("the mesh is valid");
+        rendered.write(Path::new(COLLISION_FILE), &mesh.encode());
+        let packed = TemporaryDirectory::new("pack_collision_packed");
+        pack(&rendered, packed.path()).expect("the sprite packs");
+        let bytes = fs::read(packed.path().join(COLLISION_FILE)).expect("the collision is carried");
+        assert_eq!(CollisionMesh::decode(&bytes), Ok(mesh));
+
+        fs::remove_file(rendered.path().join(COLLISION_FILE))
+            .expect("the collision can be removed");
+        pack(&rendered, packed.path()).expect("the sprite packs again");
+        assert!(!packed.path().join(COLLISION_FILE).exists());
+
+        rendered.write(Path::new(COLLISION_FILE), b"FCOL");
+        assert!(matches!(
+            pack(&rendered, packed.path()),
+            Err(Error::Collision(CollisionError::Invalid { .. }))
+        ));
     }
 
     #[test]

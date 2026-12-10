@@ -751,6 +751,11 @@ Scene files write `Sprite` and `AnimatedSprite` with assets by path and the head
   the direction is the nearest of the `N` rendered, direction `d` facing `d × 360° / N`. Sprites are rendered at the
   project's camera angle, so the heading is taken in the world: it is the heading relative to the camera, as long
   as the camera keeps the project's angle (the only one the sprites are right at).
+- **Turned pieces**: an entity with a `Turn` (`fresnel_app`, 0 to 3 quarter turns counterclockwise) is seen from
+  the direction its model's front then faces, 180° − 90° × turns, its own heading ignored: `Turn(0)` shows it as
+  it was modeled, facing −Y, and its collision turns the same way
+  ([ADR 0057](../decisions/0057-collision-file-and-turned-pieces.md)). Its sprite needs a count of directions
+  that is a multiple of 4; another count shows the nearest, with a warning at most every 5 s.
 - **Drawing**: `render.sprites` gathers animated sprites with the others, as the sprite of their frame, tinted:
   they are sorted, batched and interpolated the same way ([Sprites](#sprites)), a draw call per page. The anchor
   (a character's feet, the model's origin in Blender) stands on the entity's position. Frames where nothing shows

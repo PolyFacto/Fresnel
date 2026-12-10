@@ -52,6 +52,13 @@
 //! animation and direction lies in them, with its anchor. It is an [`Asset`]: loading one reads its description
 //! and checks it, refusing it with a [`SpriteProblem`]; the renderer then loads its pages.
 //!
+//! # Collision
+//!
+//! [`CollisionMesh`] is a model's collision geometry, exported from Blender by `fresnel_tools render` next to its
+//! sprite: triangles in the model's space, each made of one of the game's [`Surfaces`]. It is an [`Asset`], read
+//! from its `.fcol` file and checked, refused with a [`CollisionProblem`]. The game's surfaces are listed in a
+//! data file of its content, which the tools check every model against.
+//!
 //! # Features
 //!
 //! - `dev`: hot reload, through `notify`. Release builds leave it off: shipped games never reload.
@@ -66,6 +73,7 @@ mod asset;
 mod assets;
 #[cfg(feature = "dev")]
 mod burst;
+mod collision;
 mod error;
 mod file;
 mod file_system;
@@ -80,11 +88,13 @@ mod report;
 mod ron_syntax;
 mod scene;
 mod sprite;
+mod surfaces;
 #[cfg(feature = "dev")]
 mod watch;
 
 pub use asset::Asset;
 pub use assets::{Assets, update_assets};
+pub use collision::{CollisionMesh, CollisionProblem, CollisionTriangle};
 pub use error::Error;
 pub use file::VirtualFile;
 pub use file_system::{DirEntry, EntryKind, VirtualFileSystem};
@@ -101,5 +111,6 @@ pub use scene::{
 pub use sprite::{
     FrameLocation, PackedAnimation, PackedFrame, PackedSprite, SpriteLayer, SpriteProblem,
 };
+pub use surfaces::{Surfaces, SurfacesProblem};
 #[cfg(feature = "dev")]
 pub use watch::{ContentWatcher, watch_content};

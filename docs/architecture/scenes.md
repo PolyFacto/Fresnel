@@ -82,6 +82,15 @@ Scene files end with **`.scene.ron`**: the type reads in the name, and every too
 | `PointLight` | `color`, `intensity_lm` (lumens), `range_m` | White |
 | `DirectionalLight` | `color`, `illuminance_lux`, `heading_deg` (where it stands, compass), `elevation_deg` (above the horizon) | White |
 | `AmbientLight` | `sky`, `ground` (colors), `illuminance_lux` (of a surface facing up) | |
+| `Turn` | Quarter turns counterclockwise seen from above, 0 to 3: `Turn: 1` | |
+| `StaticCollider` | The path of a model's collision: `StaticCollider: "sprites/straight/collision.fcol"` | |
+
+`Turn` (`fresnel_app`) turns a piece of the static world as it was modeled, by quarter turns
+([ADR 0057](../decisions/0057-collision-file-and-turned-pieces.md)): its animated sprite shows it from the direction
+its front then faces, its own `heading_deg` ignored, and its collision turns with it, exactly. A piece is placed with
+its `Turn`, even 0: without one, its sprite shows its `heading_deg`, 0 facing +Y, its back, while its collision stays
+as modeled. `StaticCollider` (`fresnel_physics`, [physics.md](physics.md#collisions-v1)) is registered by the
+game, with `fresnel_physics::register_scene_components`, before its scenes spawn.
 
 An animated sprite starts its animation when spawned: its time is not written. Lights are described in
 [rendering.md](rendering.md#lighting): a scene carries its sun and its ambient light on any entity.

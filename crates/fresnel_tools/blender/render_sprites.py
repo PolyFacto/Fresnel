@@ -4,8 +4,8 @@ Run by `fresnel_tools render` (docs/asset-pipeline.md), which reads the game's p
 as:
 
     blender --background --factory-startup <model.blend> --python render_sprites.py -- --output <dir>
-        --camera-elevation-rad <a> --camera-yaw-rad <a> --directions <n> --pixels-per-meter <p>
-        --supersampling <s>
+        --collision-source <file> --camera-elevation-rad <a> --camera-yaw-rad <a> --directions <n>
+        --pixels-per-meter <p> --supersampling <s>
 
 Frames are rendered `s` times larger than the sprite is packed, each rendered pixel one surface: the packer
 averages each square of `s` × `s` rendered pixels into one (ADR 0049).
@@ -16,7 +16,15 @@ view), has at most one armature, and each action of the file is one of its anima
 The output, documented in docs/asset-pipeline.md, is the contract with the packer, whatever tool made it:
 `<output>/sprite.ron` describes the sprite, and `<output>/<animation>/<layer>/<direction>_<frame>.png` holds each
 layer of each frame. The model's file is never saved: everything changed here only lives in this Blender session.
+
+The model's collided objects are exported into the collision source file (ADR 0056): what is rendered collides,
+except the objects of the `Decor` collection; the objects of the `Collision` collection collide and are not
+rendered; collections inside them count as part of them. Each collided object gives its triangles as Blender
+evaluates them (modifiers and transforms applied), in the model's space, with the material of each slot. The tool
+checks and fixes them, and writes the collision file; nothing is exported if nothing collides.
 """
+
+import json
 
 import argparse
 import math
@@ -66,6 +74,11 @@ STAGING_DIRECTORY = ".staging"
 
 # Object types that render geometry.
 GEOMETRY_TYPES = {"MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES", "POINTCLOUD", "VOLUME"}
+# Object types whose geometry collides: those Blender turns into faces. Hair, point clouds and volumes never do.
+COLLIDED_TYPES = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
+# The collections marking the exceptions to "what is rendered collides" (ADR 0056), named exactly.
+DECOR_COLLECTION = "Decor"
+COLLISION_COLLECTION = "Collision"
 # Object types that stay in place while the model turns: they are not part of it.
 SCENE_TYPES = {"CAMERA", "LIGHT", "LIGHT_PROBE", "SPEAKER"}
 
@@ -110,6 +123,7 @@ def check_blender_version():
 def parse_arguments():
     parser = argparse.ArgumentParser(prog="render_sprites.py")
     parser.add_argument("--output", required=True)
+    parser.add_argument("--collision-source", required=True)
     parser.add_argument("--camera-elevation-rad", type=float, required=True)
     parser.add_argument("--camera-yaw-rad", type=float, required=True)
     parser.add_argument("--directions", type=int, required=True)
@@ -118,6 +132,7 @@ def parse_arguments():
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
     # Blender reads relative paths from the model's directory, Python from the working directory: make them agree.
     args.output = os.path.abspath(args.output)
+    args.collision_source = os.path.abspath(args.collision_source)
     return args
 
 
@@ -126,6 +141,8 @@ def render(args):
         raise RenderError("no model is open: Blender must be given the model's file")
     scene = bpy.context.scene
     model = model_objects(scene)
+    # Before the materials are fixed for rendering: a face without material must be reported, not given one.
+    export_collision(model, args.collision_source)
     rig = find_rig(model)
     animations = list_animations(rig, scene)
     fix_materials(model, scene.view_layers[0])
@@ -149,6 +166,87 @@ def render(args):
 def model_objects(scene):
     """The objects that make the model: everything in the scene but cameras, lights and the like."""
     return [obj for obj in scene.objects if obj.type not in SCENE_TYPES]
+
+
+def export_collision(model, path):
+    """Writes the collided objects of `model` into the file at `path`, in RON, and hides the objects of the
+    `Collision` collection from the render. Writes nothing if nothing collides."""
+    decor = collection_members(DECOR_COLLECTION)
+    collision = collection_members(COLLISION_COLLECTION)
+    both = sorted(decor & collision)
+    if both:
+        names = ", ".join(f"`{name}`" for name in both)
+        raise RenderError(
+            f"{names}: in both `{DECOR_COLLECTION}` (rendered, not collided) and `{COLLISION_COLLECTION}` "
+            "(collided, not rendered): put each object in one of them at most"
+        )
+    collided = sorted(
+        (
+            obj
+            for obj in model
+            if obj.type in COLLIDED_TYPES
+            and obj.name not in decor
+            and (obj.name in collision or not obj.hide_render)
+        ),
+        key=lambda obj: obj.name,
+    )
+    for obj in model:
+        if obj.name in collision:
+            obj.hide_render = True
+    if not collided:
+        return
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    lines = [
+        "// The collided objects of the model, exported by Fresnel's Blender render script.",
+        "CollisionSource(",
+        "    objects: [",
+    ]
+    for obj in collided:
+        lines += collided_object(obj.evaluated_get(depsgraph))
+    lines += ["    ],", ")", ""]
+    with open(path, "w", encoding="utf-8", newline="\n") as file:
+        file.write("\n".join(lines))
+
+
+def collection_members(name):
+    """The names of the objects of the collection `name` and of the collections inside it: none if the file has
+    no such collection."""
+    found = bpy.data.collections.get(name)
+    return {obj.name for obj in found.all_objects} if found else set()
+
+
+def collided_object(evaluated):
+    """The lines of the collision source describing the object `evaluated`, as Blender evaluates it: its
+    triangles, in the model's space, and its materials by slot."""
+    mesh = evaluated.to_mesh()
+    mesh.calc_loop_triangles()
+    matrix = evaluated.matrix_world
+    positions = ", ".join(ron_tuple(matrix @ vertex.co) for vertex in mesh.vertices)
+    triangles = ", ".join(
+        ron_tuple((*triangle.vertices, triangle.material_index), as_float=False) for triangle in mesh.loop_triangles
+    )
+    materials = ", ".join(
+        f"Some({ron_text(slot.material.name)})" if slot.material else "None" for slot in evaluated.material_slots
+    )
+    evaluated.to_mesh_clear()
+    return [
+        "        (",
+        f"            name: {ron_text(evaluated.name)},",
+        f"            materials: [{materials}],",
+        f"            positions: [{positions}],",
+        f"            triangles: [{triangles}],",
+        "        ),",
+    ]
+
+
+def ron_tuple(values, as_float=True):
+    """`values` as a RON tuple: floats written exactly (the shortest text reading back as the same number)."""
+    return "(" + ", ".join(repr(float(value)) if as_float else str(value) for value in values) + ")"
+
+
+def ron_text(text):
+    """`text` as a RON string."""
+    return json.dumps(text, ensure_ascii=False)
 
 
 def find_rig(model):

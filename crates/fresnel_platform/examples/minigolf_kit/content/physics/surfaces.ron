@@ -1,0 +1,3 @@
+// The surfaces of the mini golf test kit's collision (docs/asset-pipeline.md#collision): a collided face's
+// material names its surface, up to its first dot (`felt.tee` is felt).
+Surfaces(["felt", "wood", "stone"])

@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_physics"
-description = "Physics of the Fresnel engine: spatial partitioning of the ground plane, rebuilt in parallel every tick."
+description = "Physics of the Fresnel engine: spatial partitioning of the ground plane, rebuilt in parallel every tick, and the static world's colliders."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,7 +18,10 @@ bench = false
 
 # Simulation side of the engine: never depends on rendering, audio, UI or the editor (docs/architecture/overview.md).
 [dependencies]
+# Static colliders are written in scene files, and name their model's collision mesh, an asset (ADR 0056).
+fresnel_assets.workspace = true
 fresnel_core.workspace = true
+fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
 
 [features]

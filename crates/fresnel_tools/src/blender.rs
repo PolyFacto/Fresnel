@@ -22,15 +22,22 @@ const SCRIPT_FAILURE_EXIT_CODE: &str = "1";
 /// `info`. Blender's own lines are logged at debug level.
 const REPORT_PREFIX: &str = "fresnel:";
 
+/// The Python modules scripts import, by file name, written next to every script: shapes and materials shared by
+/// the scripts building test content.
+const MODULES: [(&str, &str); 1] = [("primitives.py", include_str!("../blender/primitives.py"))];
+
 /// The Python scripts run in Blender, embedded in the tool so that nothing has to be installed in Blender.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Script {
-    /// Renders the open model into sprite layers (`blender/render_sprites.py`).
+    /// Renders the open model into sprite layers, and exports its collided objects
+    /// (`blender/render_sprites.py`).
     RenderSprites,
     /// Builds the test model (`blender/test_model.py`).
     TestModel,
     /// Builds the test scene (`blender/test_scene.py`).
     TestScene,
+    /// Builds the mini golf test kit (`blender/test_kit.py`).
+    TestKit,
 }
 
 impl Script {
@@ -39,6 +46,7 @@ impl Script {
             Self::RenderSprites => "render_sprites.py",
             Self::TestModel => "test_model.py",
             Self::TestScene => "test_scene.py",
+            Self::TestKit => "test_kit.py",
         }
     }
 
@@ -47,6 +55,7 @@ impl Script {
             Self::RenderSprites => include_str!("../blender/render_sprites.py"),
             Self::TestModel => include_str!("../blender/test_model.py"),
             Self::TestScene => include_str!("../blender/test_scene.py"),
+            Self::TestKit => include_str!("../blender/test_kit.py"),
         }
     }
 }
@@ -143,32 +152,40 @@ fn parse_report(line: &str) -> Option<(Level, &str)> {
     Some((level, message))
 }
 
-/// A script written to the system's temporary directory for Blender to run, removed when dropped.
+/// A script written for Blender to run, with the [`MODULES`] it may import beside it, in a directory of the
+/// system's temporary directory, removed when dropped.
 struct ScriptFile {
+    directory: PathBuf,
     path: PathBuf,
 }
 
 impl ScriptFile {
     fn write(script: Script) -> Result<Self, Error> {
-        // Named after the process too: two tools running at once each have their own.
-        let path = std::env::temp_dir().join(format!(
-            "fresnel_tools_{}_{}",
-            process::id(),
-            script.file_name()
-        ));
-        fs::write(&path, script.source()).map_err(|source| Error::WriteScript {
-            path: path.clone(),
-            source,
-        })?;
-        Ok(Self { path })
+        // Named after the process: two tools running at once each have their own.
+        let directory = std::env::temp_dir().join(format!("fresnel_tools_{}", process::id()));
+        let write = |name: &str, source: &str| {
+            let path = directory.join(name);
+            fs::create_dir_all(&directory)
+                .and_then(|()| fs::write(&path, source))
+                .map_err(|error| Error::WriteScript {
+                    path: path.clone(),
+                    source: error,
+                })
+                .map(|()| path)
+        };
+        for (name, source) in MODULES {
+            write(name, source)?;
+        }
+        let path = write(script.file_name(), script.source())?;
+        Ok(Self { directory, path })
     }
 }
 
 impl Drop for ScriptFile {
     fn drop(&mut self) {
-        // A script left behind in the temporary directory harms nothing: failing to remove it is not worth
+        // Scripts left behind in the temporary directory harm nothing: failing to remove them is not worth
         // reporting.
-        let _ = fs::remove_file(&self.path);
+        let _ = fs::remove_dir_all(&self.directory);
     }
 }
 
@@ -229,9 +246,30 @@ mod tests {
     }
 
     #[test]
-    fn scripts_are_embedded() {
-        for script in [Script::RenderSprites, Script::TestModel, Script::TestScene] {
-            assert!(script.source().contains("import bpy"), "{script:?}");
+    fn scripts_and_their_modules_are_embedded() {
+        let scripts = [
+            Script::RenderSprites,
+            Script::TestModel,
+            Script::TestScene,
+            Script::TestKit,
+        ];
+        for script in scripts {
+            assert!(script.source().contains("\nimport "), "{script:?}");
         }
+        for (name, source) in MODULES {
+            assert!(source.contains("\nimport "), "{name}");
+        }
+    }
+
+    #[test]
+    fn modules_are_written_beside_the_script() {
+        let file = ScriptFile::write(Script::TestKit).expect("the temporary directory is writable");
+        assert!(file.path.is_file());
+        for (name, _) in MODULES {
+            assert!(file.directory.join(name).is_file(), "{name}");
+        }
+        let directory = file.directory.clone();
+        drop(file);
+        assert!(!directory.exists());
     }
 }
