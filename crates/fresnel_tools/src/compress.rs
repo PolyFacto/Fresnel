@@ -148,7 +148,7 @@ pub(crate) fn decompress(image: &GpuImage, layer: SpriteLayer, level: u32) -> Ve
     }
 }
 
-/// What compression lost in a layer, over the covered pixels of every level of its pages.
+/// What compression lost in a layer, over the covered pixels of some levels of its pages.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Loss {
     /// Errors measured: one per channel of a color, one per pixel of a normal or a depth.
@@ -161,42 +161,28 @@ pub(crate) struct Loss {
 }
 
 impl Loss {
-    /// Adds what compressing `levels`, the levels of a page of `layer` whose coverage is `coverage`, into
+    /// Adds what compressing `level`, level `index` of a page of `layer` whose coverage is `coverage`, into
     /// `compressed` lost: color channels from 0 to 1, normals in degrees, depth in the layer's values from 0 to 1.
     /// A pixel is measured where at least half of it is covered.
     pub(crate) fn measure(
         &mut self,
         layer: SpriteLayer,
-        levels: &[Level],
+        (index, level): (u32, &Level),
         compressed: &GpuImage,
         coverage: &Coverage,
     ) {
-        for (index, level) in (0..).zip(levels) {
-            let decoded = decompress(compressed, layer, index);
-            let is_covered: Vec<bool> = coverage
-                .level(index as usize)
-                .iter()
-                .map(|&covered| covered >= COVERED_ALPHA)
-                .collect();
-            self.measure_level(layer, level, &decoded, &is_covered);
-        }
-    }
-
-    /// Adds what compressing `level`, a level of `layer` whose covered pixels are `coverage`, into `decoded`
-    /// lost.
-    fn measure_level(
-        &mut self,
-        layer: SpriteLayer,
-        level: &Level,
-        decoded: &[f32],
-        coverage: &[bool],
-    ) {
+        let decoded = decompress(compressed, layer, index);
+        let coverage: Vec<bool> = coverage
+            .level(index as usize)
+            .iter()
+            .map(|&covered| covered >= COVERED_ALPHA)
+            .collect();
         let channels = level.channels;
         let pixels = level
             .values
             .chunks_exact(channels)
             .zip(decoded.chunks_exact(channels))
-            .zip(coverage);
+            .zip(&coverage);
         match LayerEncoding::of(layer) {
             LayerEncoding::Bc7 { .. } => {
                 for ((original, decoded), &is_covered) in pixels {
@@ -335,7 +321,9 @@ mod tests {
             (SIDE_PX, SIDE_PX, LEVELS)
         );
         let mut loss = Loss::default();
-        loss.measure(layer, &levels, &compressed, &coverage);
+        for level in (0..).zip(&levels) {
+            loss.measure(layer, level, &compressed, &coverage);
+        }
         loss
     }
 

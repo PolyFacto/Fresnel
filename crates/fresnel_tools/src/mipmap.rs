@@ -6,11 +6,12 @@
 //! - **Colors, depth, material and emission** are averaged over the covered pixels only, so that the empty
 //!   space around the model never blends into its edges. sRGB-encoded colors are averaged as linear light.
 //! - **Normals** are averaged as directions over the covered pixels, then made unit again.
-//! - **Empty pixels** of every level and layer (the albedo's color, not its alpha) take the values of the nearest
-//!   covered pixel, so that filtering at the model's edges reads only its own values, and block compression
-//!   spends its few values on the model (ADR 0041).
+//! - **Empty pixels** of every level and layer near the model (the albedo's color, not its alpha) take the values
+//!   of the nearest covered pixel, so that filtering at the model's edges reads only its own values, and block
+//!   compression spends its few values on the model (ADR 0041). Farther pixels are left uniform, which block
+//!   compression encodes fast.
 
-use fresnel_assets::SpriteLayer;
+use fresnel_assets::{BLOCK_SIDE_PX, SpriteLayer};
 use fresnel_core::math::Vec3;
 
 use crate::compress::LayerEncoding;
@@ -21,7 +22,10 @@ const ALBEDO_CHANNELS: usize = 4;
 const ALBEDO_ALPHA_CHANNEL: usize = 3;
 /// Pixels of a level averaged into one pixel of the next: two by two.
 const SCALE: usize = 2;
-/// Steps from a pixel to its eight neighbors: the nearest covered pixel is searched by rings around it.
+/// How far from the model empty pixels are filled, in pixels, diagonal steps counting as one: every block holding
+/// a pixel next to the model, which filtering reads, is filled whole.
+const FILL_RADIUS_PX: u32 = BLOCK_SIDE_PX;
+/// Steps from a pixel to its eight neighbors: the nearest covered pixel is searched by rings around the model.
 const NEIGHBORS: [(isize, isize); 8] = [
     (-1, -1),
     (0, -1),
@@ -183,35 +187,38 @@ fn downsample(level: &Level, layer: SpriteLayer, coverage: &[f32]) -> Level {
     })
 }
 
-/// Gives each pixel of `level`, a level of `layer`, that `coverage` leaves empty the values of the nearest pixel
-/// it covers, counting diagonal steps as one: the filtered channels only, so that the albedo stays transparent.
-/// A level covering nothing is left.
+/// Gives each pixel of `level`, a level of `layer`, that `coverage` leaves empty within [`FILL_RADIUS_PX`] of
+/// the model the values of the nearest pixel it covers, counting diagonal steps as one: the filtered channels
+/// only, so that the albedo stays transparent.
 fn fill_uncovered(level: &mut Level, layer: SpriteLayer, coverage: &[f32]) {
-    /// No covered pixel reached yet.
+    /// No covered pixel reached.
     const NONE: usize = usize::MAX;
     let (width, height) = (level.width as usize, level.height as usize);
     let mut nearest = vec![NONE; width * height];
-    // Pixels in order of their distance to the model: the covered ones, then ring after ring around them.
-    let mut queue: Vec<usize> = (0..width * height)
+    // The covered pixels, then ring after ring around them.
+    let mut ring: Vec<usize> = (0..width * height)
         .filter(|&pixel| coverage[pixel] > 0.0)
         .collect();
-    for &pixel in &queue {
+    for &pixel in &ring {
         nearest[pixel] = pixel;
     }
-    let mut next = 0;
-    while let Some(&pixel) = queue.get(next) {
-        next += 1;
-        let (x, y) = (pixel % width, pixel / width);
-        for (dx, dy) in NEIGHBORS {
-            let (Some(x), Some(y)) = (x.checked_add_signed(dx), y.checked_add_signed(dy)) else {
-                continue;
-            };
-            let neighbor = y * width + x;
-            if x < width && y < height && nearest[neighbor] == NONE {
-                nearest[neighbor] = nearest[pixel];
-                queue.push(neighbor);
+    for _ in 0..FILL_RADIUS_PX {
+        let mut next_ring = Vec::new();
+        for &pixel in &ring {
+            let (x, y) = (pixel % width, pixel / width);
+            for (dx, dy) in NEIGHBORS {
+                let (Some(x), Some(y)) = (x.checked_add_signed(dx), y.checked_add_signed(dy))
+                else {
+                    continue;
+                };
+                let neighbor = y * width + x;
+                if x < width && y < height && nearest[neighbor] == NONE {
+                    nearest[neighbor] = nearest[pixel];
+                    next_ring.push(neighbor);
+                }
             }
         }
+        ring = next_ring;
     }
     let (channels, filled) = (level.channels, filtered_channels(layer, level.channels));
     for (pixel, &source) in nearest.iter().enumerate() {

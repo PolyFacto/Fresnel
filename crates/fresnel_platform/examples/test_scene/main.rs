@@ -6,11 +6,13 @@
 //! ambient light, a fire over each brazier, and a light following the cursor. L changes the time of day (dusk,
 //! night, day), the up and down arrows the exposure, T the tonemapper (AgX or ACES filmic), B the bloom's intensity
 //! (then off), R its resolution (half or a quarter of the screen's). A goes to the next anti-aliasing (SMAA, off,
-//! FXAA), C drifts the camera or stops it. Polished metal must shine, rough stone not; the fires must glow and roll
+//! FXAA), M to the next mipmap bias (0, steadier, sharper, then the full size alone), C drifts the camera or stops
+//! it. Polished metal must shine, rough stone not; the fires must glow and roll
 //! off toward white, a soft glow around them and around the model's eyes, without flickering as the model walks;
 //! nothing must go black where only the ambient light falls, and the dark gradients must show no bands. Sprites'
-//! silhouettes must be smooth with SMAA and FXAA, still and moving (fine detail inside them shimmers as the camera
-//! drifts, until sprites have mipmaps: issue #92).
+//! silhouettes must be smooth with SMAA and FXAA, still and moving, and the fine detail inside them (the pillars'
+//! flutes, the barrels' staves, the floor's joints) must not shimmer as the camera drifts, nor their edges show
+//! colored fringes.
 //!
 //! The floor must show no seam between its tiles, every prop must stand on it whole, and the walking model must
 //! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, the lights per
@@ -129,7 +131,7 @@ fn add_systems(app: &mut App) {
     schedule.add_system(world, stage, "demo.bloom", lighting::switch_bloom);
     schedule.add_system(world, stage, "demo.turn_sun", lighting::turn_sun);
     schedule.add_system(world, stage, "demo.follow_cursor", lighting::follow_cursor);
-    schedule.add_system(world, stage, "demo.anti_aliasing", smoothing::control);
+    schedule.add_system(world, stage, "demo.smoothing", smoothing::control);
     schedule.add_system(world, stage, "demo.drift_camera", smoothing::drift_camera);
 }
 

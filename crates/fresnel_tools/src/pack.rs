@@ -94,7 +94,14 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
         for ((page, image), coverage) in (0..).zip(&pages).zip(&coverage) {
             let levels = mipmap::levels(image, layer, coverage);
             let compressed = compress::compress(&levels, layer);
-            report.loss.measure(layer, &levels, &compressed, coverage);
+            for (index, level) in (0..).zip(&levels) {
+                let loss = if index == 0 {
+                    &mut report.full_size
+                } else {
+                    &mut report.mipmaps
+                };
+                loss.measure(layer, (index, level), &compressed, coverage);
+            }
             report.rendered_bytes += image.byte_count();
             report.compressed_bytes += compressed.data().len();
             output.write(&layer.page_file(page), &compressed.encode())?;
@@ -196,50 +203,62 @@ fn compose(
     Ok(pages)
 }
 
-/// What packing did to one layer: its size as rendered and compressed, and what compression lost.
+/// What packing did to one layer: its size as rendered and compressed, and what compression lost at the full size
+/// and on the mipmaps.
 #[derive(Debug, Default)]
 struct LayerReport {
-    /// Bytes of its pages' pixels as rendered (PNG's formats), and compressed.
+    /// Bytes of its pages' pixels as rendered (PNG's formats), and compressed with their mipmaps.
     rendered_bytes: usize,
     compressed_bytes: usize,
-    loss: Loss,
+    full_size: Loss,
+    mipmaps: Loss,
 }
 
 impl LayerReport {
     /// The log's line about `layer`, whose depth layer spans `depth_range_m`.
     fn describe(&self, layer: SpriteLayer, depth_range_m: (f32, f32)) -> String {
-        /// Bytes of a mebibyte, and centimeters of a meter.
+        /// Bytes of a mebibyte.
         const MIB: f64 = (1 << 20) as f64;
-        const CM_PER_M: f64 = 100.0;
         let encoding = LayerEncoding::of(layer);
-        let loss = &self.loss;
-        let lost = match encoding {
-            LayerEncoding::Bc7 { .. } if layer == SpriteLayer::Albedo => format!(
-                "PSNR {:.1} dB, {} pixel(s) changed coverage",
-                loss.psnr_db(),
-                loss.coverage_changes
-            ),
-            LayerEncoding::Bc7 { .. } => format!("PSNR {:.1} dB", loss.psnr_db()),
-            LayerEncoding::OctahedralRg8 => {
-                format!("mean {:.2}°, max {:.1}°", loss.mean(), loss.max())
-            }
-            LayerEncoding::Bc4 => {
-                let span_cm = f64::from(depth_range_m.1 - depth_range_m.0) * CM_PER_M;
-                format!(
-                    "mean {:.2} cm, max {:.1} cm",
-                    loss.mean() * span_cm,
-                    loss.max() * span_cm
-                )
-            }
-        };
+        let mut full_size = describe_loss(&self.full_size, encoding, depth_range_m);
+        // Coverage is 0 or 1 at the full size only: on the mipmaps, compression moves shares of a pixel.
+        if layer == SpriteLayer::Albedo {
+            full_size += &format!(
+                ", {} pixel(s) changed coverage",
+                self.full_size.coverage_changes
+            );
+        }
         format!(
-            "{} in {}: {:.2} MiB where rendered pixels take {:.2} MiB ({:.0}%); lost on the covered pixels: {lost}",
+            "{} in {}: {:.2} MiB where rendered pixels take {:.2} MiB ({:.0}%); lost on the covered pixels: \
+             {full_size}; on their mipmaps: {}",
             layer.name(),
             encoding.format().name(),
             self.compressed_bytes as f64 / MIB,
             self.rendered_bytes as f64 / MIB,
             percent(self.compressed_bytes as u64, self.rendered_bytes as u64),
+            describe_loss(&self.mipmaps, encoding, depth_range_m),
         )
+    }
+}
+
+/// `loss`, of a layer stored in `encoding` whose depth layer spans `depth_range_m`, as the log gives it.
+fn describe_loss(loss: &Loss, encoding: LayerEncoding, depth_range_m: (f32, f32)) -> String {
+    /// Centimeters of a meter.
+    const CM_PER_M: f64 = 100.0;
+    match encoding {
+        LayerEncoding::Bc7 { .. } if loss.psnr_db().is_infinite() => "nothing".to_owned(),
+        LayerEncoding::Bc7 { .. } => format!("PSNR {:.1} dB", loss.psnr_db()),
+        LayerEncoding::OctahedralRg8 => {
+            format!("mean {:.2}°, max {:.1}°", loss.mean(), loss.max())
+        }
+        LayerEncoding::Bc4 => {
+            let span_cm = f64::from(depth_range_m.1 - depth_range_m.0) * CM_PER_M;
+            format!(
+                "mean {:.2} cm, max {:.1} cm",
+                loss.mean() * span_cm,
+                loss.max() * span_cm
+            )
+        }
     }
 }
 
