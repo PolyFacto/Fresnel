@@ -5,24 +5,39 @@
 
 use fresnel_core::math::UVec2;
 use wgpu::{
-    BindGroup, Buffer, CommandEncoder, Device, LoadOp, Operations, RenderPassColorAttachment,
-    RenderPassDescriptor, StoreOp, TextureView,
+    BindGroup, Buffer, Color, CommandEncoder, Device, LoadOp, Operations, RenderPass,
+    RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp,
+    TextureView,
 };
 
 use super::{
-    DEPTHS, FILTERED, FOUND, GUIDE, HISTORY, ROWS, SHADOWS_ZONE, Stage, Stages, create_bind_group,
+    DEPTHS, FILTERED, FOUND, FrameReads, GUIDE, HIDDEN, HIDDEN_DEPTH, HISTORY, ROWS, SHADOW_GROUP,
+    SHADOWS_ZONE, Stage, Stages, create_bind_group,
 };
-use crate::gbuffer::GBuffer;
+use crate::gbuffer::FAR_DEPTH;
 use crate::gpu_timer::GpuTimer;
-use crate::view_uniform::ViewUniform;
 
 /// The passes of the shadows, timed together.
-const PASSES: usize = 5;
+const PASSES: usize = 6;
+/// The index of the `depth` pass among them, then the `hidden` pass's: the others draw a triangle covering their
+/// images.
+const DEPTH_PASS: usize = 0;
+const HIDDEN_PASS: usize = DEPTH_PASS + 1;
 /// Images a pass of the shadows draws into, at most.
 const MAX_ATTACHMENTS: usize = 2;
+/// What the images drawn by a triangle covering them start at, never read: every pixel is drawn.
+const CLEARED: Color = Color::BLACK;
+/// What the hidden layer starts at: no surface hidden, its front and back the farthest.
+const NOTHING_HIDDEN: Color = Color {
+    r: FAR_DEPTH as f64,
+    g: FAR_DEPTH as f64,
+    b: 0.0,
+    a: 0.0,
+};
 
 /// The bind groups of a frame writing the front and back and the history of one index of the pairs.
 struct Groups {
+    hidden: BindGroup,
     march: BindGroup,
     temporal: BindGroup,
     rows: BindGroup,
@@ -39,6 +54,8 @@ pub(super) struct Targets {
     pub(super) scale: u32,
     /// The front and the back of what the screen shows, this frame's and the previous one's.
     depths: [TextureView; 2],
+    hidden: TextureView,
+    hidden_depth: TextureView,
     guide: TextureView,
     found: TextureView,
     histories: [TextureView; 2],
@@ -67,6 +84,8 @@ impl Targets {
         let screen_size = screen.max(UVec2::ONE);
         let size = UVec2::new(screen_size.x.div_ceil(scale), screen_size.y.div_ceil(scale));
         let depths = [DEPTHS.create(device, size), DEPTHS.create(device, size)];
+        let hidden = HIDDEN.create(device, size);
+        let hidden_depth = HIDDEN_DEPTH.create(device, size);
         let guide = GUIDE.create(device, size);
         let found = FOUND.create(device, size);
         let histories = [HISTORY.create(device, size), HISTORY.create(device, size)];
@@ -77,7 +96,13 @@ impl Targets {
             let bind =
                 |stage: &Stage, textures: &[&TextureView]| stage.bind(device, settings, textures);
             Groups {
-                march: bind(&stages.march, &[&depths[written], &guide]),
+                hidden: create_bind_group(
+                    device,
+                    &stages.hidden.layout,
+                    settings,
+                    &[&depths[written]],
+                ),
+                march: bind(&stages.march, &[&depths[written], &guide, &hidden]),
                 temporal: bind(
                     &stages.temporal,
                     &[
@@ -106,6 +131,8 @@ impl Targets {
             scale,
             depth_group: stages.depth.bind(device, settings, &[]),
             depths,
+            hidden,
+            hidden_depth,
             guide,
             found,
             histories,
@@ -122,24 +149,23 @@ impl Targets {
         &self.groups[1 - self.written].mask
     }
 
-    /// Records into `encoder` the passes of `stages`, reading `view` and `gbuffer`, timed together by `timer`;
-    /// returns their draw calls.
+    /// Records into `encoder` the passes of the shadows, reading `reads`, timed together by `timer`; returns their
+    /// draw calls.
     pub(super) fn record(
         &mut self,
         encoder: &mut CommandEncoder,
         timer: &mut GpuTimer,
-        stages: &Stages,
-        view: &ViewUniform,
-        gbuffer: &GBuffer,
+        reads: &FrameReads<'_>,
     ) -> u32 {
         let written = self.written;
         let groups = &self.groups[written];
-        let passes: [(&Stage, &BindGroup, &[&TextureView]); PASSES] = [
-            (
-                &stages.depth,
-                &self.depth_group,
-                &[&self.depths[written], &self.guide],
-            ),
+        let stages = reads.stages;
+        let depth: Covering<'_> = (
+            &stages.depth,
+            &self.depth_group,
+            &[&self.depths[written], &self.guide],
+        );
+        let after_hidden: [Covering<'_>; PASSES - HIDDEN_PASS - 1] = [
             (&stages.march, &groups.march, &[&self.found]),
             (
                 &stages.temporal,
@@ -149,30 +175,92 @@ impl Targets {
             (&stages.rows, &groups.rows, &[&self.rows]),
             (&stages.columns, &groups.columns, &[&self.filtered]),
         ];
-        for (index, (stage, group, targets)) in passes.into_iter().enumerate() {
-            let mut attachments: [Option<RenderPassColorAttachment>; MAX_ATTACHMENTS] =
-                [None, None];
-            for (attachment, view) in attachments.iter_mut().zip(targets) {
-                *attachment = Some(RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(wgpu::Color::BLACK),
-                        store: StoreOp::Store,
-                    },
-                });
-            }
-            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some(SHADOWS_ZONE),
-                color_attachments: &attachments[..targets.len()],
-                timestamp_writes: timer.span_pass(SHADOWS_ZONE, index, PASSES),
-                ..RenderPassDescriptor::default()
-            });
-            stage.draw(&mut pass, view, gbuffer, group);
+        record_covering(encoder, timer, reads, DEPTH_PASS, depth);
+        let hidden_draws = self.record_hidden(encoder, timer, reads, groups);
+        for (index, covering) in (HIDDEN_PASS + 1..).zip(after_hidden) {
+            record_covering(encoder, timer, reads, index, covering);
         }
         self.written = 1 - written;
         self.has_history = true;
-        PASSES as u32
+        hidden_draws + (PASSES - 1) as u32
     }
+
+    /// Records the `hidden` pass, drawing the sprites again through `groups`; returns its draw calls.
+    fn record_hidden(
+        &self,
+        encoder: &mut CommandEncoder,
+        timer: &mut GpuTimer,
+        reads: &FrameReads<'_>,
+        groups: &Groups,
+    ) -> u32 {
+        let mut pass = begin_pass(
+            encoder,
+            timer,
+            HIDDEN_PASS,
+            &[&self.hidden],
+            NOTHING_HIDDEN,
+            Some(&self.hidden_depth),
+        );
+        // The screen's own size in pixels of the shadows: where the screen is odd, the images reach half a pixel
+        // beyond it, which the sprites must not be stretched over.
+        let viewport = self.screen.max(UVec2::ONE).as_vec2() / self.scale as f32;
+        pass.set_viewport(0.0, 0.0, viewport.x, viewport.y, 0.0, 1.0);
+        pass.set_bind_group(SHADOW_GROUP, &groups.hidden, &[]);
+        reads
+            .sprites
+            .draw(&mut pass, &reads.stages.hidden.pipelines, reads.view)
+    }
+}
+
+/// A pass of the shadows drawing a triangle covering its images: its stage, its bind group, the images.
+type Covering<'a> = (&'a Stage, &'a BindGroup, &'a [&'a TextureView]);
+
+/// Records `covering` as pass `index` of the shadows, reading `reads`.
+fn record_covering(
+    encoder: &mut CommandEncoder,
+    timer: &mut GpuTimer,
+    reads: &FrameReads<'_>,
+    index: usize,
+    (stage, group, targets): Covering<'_>,
+) {
+    let mut pass = begin_pass(encoder, timer, index, targets, CLEARED, None);
+    stage.draw(&mut pass, reads.view, reads.gbuffer, group);
+}
+
+/// Begins pass `index` of the shadows, drawing into `targets`, cleared to `clear`, testing against `depth` if
+/// given, cleared to the farthest.
+fn begin_pass<'a>(
+    encoder: &'a mut CommandEncoder,
+    timer: &mut GpuTimer,
+    index: usize,
+    targets: &[&TextureView],
+    clear: Color,
+    depth: Option<&TextureView>,
+) -> RenderPass<'a> {
+    let mut attachments: [Option<RenderPassColorAttachment>; MAX_ATTACHMENTS] = [None, None];
+    for (attachment, view) in attachments.iter_mut().zip(targets) {
+        *attachment = Some(RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations {
+                load: LoadOp::Clear(clear),
+                store: StoreOp::Store,
+            },
+        });
+    }
+    encoder.begin_render_pass(&RenderPassDescriptor {
+        label: Some(SHADOWS_ZONE),
+        color_attachments: &attachments[..targets.len()],
+        depth_stencil_attachment: depth.map(|view| RenderPassDepthStencilAttachment {
+            view,
+            depth_ops: Some(Operations {
+                load: LoadOp::Clear(FAR_DEPTH),
+                store: StoreOp::Discard,
+            }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: timer.span_pass(SHADOWS_ZONE, index, PASSES),
+        ..RenderPassDescriptor::default()
+    })
 }

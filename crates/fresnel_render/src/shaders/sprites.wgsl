@@ -3,8 +3,8 @@
 //
 // The world's sprites fill the G-buffer (`gbuffer.rs`), opaque, their coverage tested against a half: plain
 // sprites (`fragment_plain`) with the default material, packed sprites (`fragment_packed`) with every layer of
-// their page, their depth and their thickness per pixel. The profiling overlay blends its quads over the frame
-// (`fragment_blended`).
+// their page, their depth and their thickness per pixel. The shadows draw them again, for what the screen hides
+// (`shadow_hidden.wgsl`). The profiling overlay blends its quads over the frame (`fragment_blended`).
 
 // The batch's textures (`gpu_textures.rs`, `gpu_pages.rs`). Plain sprites and the overlay bind the first two;
 // packed sprites bind them all, a layer of their page each.
@@ -141,18 +141,42 @@ fn fragment_plain(fragment: Fragment) -> GBufferColors {
     );
 }
 
+// Where a pixel of a packed sprite lies along the view, from its depth layers.
+struct PackedDepth {
+    // The depth buffer's value.
+    depth: f32,
+    // Meters its model reaches behind it, at most `MAX_THICKNESS_M`.
+    thickness_m: f32,
+}
+
+// A layer of the page of a packed sprite at `fragment`'s point. The pages' mipmaps are read at the level the sprite's
+// size on screen asks for, biased by `MipmapBias`.
+fn sample_page(page_layer: texture_2d<f32>, fragment: Fragment) -> vec4<f32> {
+    return textureSampleBias(page_layer, sprite_sampler, fragment.uv, view.sprite_sampling.x);
+}
+
+// Where the pixel of a packed sprite at `fragment` lies along the view, from its depth layers.
+fn packed_depth(fragment: Fragment) -> PackedDepth {
+    let depth = sample_page(depth_texture, fragment).r;
+    let back_depth = sample_page(back_depth_texture, fragment).r;
+    let range_m = fragment.depth_range.y - fragment.depth_range.x;
+    // The quad stands at its anchor's depth; the depth layer tells how far behind or before it each pixel lies.
+    let offset_m = mix(fragment.depth_range.x, fragment.depth_range.y, depth);
+    return PackedDepth(
+        fragment.clip_position.z + offset_m * view.forward.w,
+        clamp((back_depth - depth) * range_m, 0.0, MAX_THICKNESS_M),
+    );
+}
+
 // A packed sprite: every layer of its page, each pixel at the depth its depth layer gives, as thick as its back
-// depth layer gives. The pages' mipmaps are read at the level the sprite's size on screen asks for, biased by
-// `MipmapBias`.
+// depth layer gives.
 @fragment
 fn fragment_packed(fragment: Fragment) -> GBufferPixel {
-    let bias = view.sprite_sampling.x;
-    let albedo = textureSampleBias(albedo_texture, sprite_sampler, fragment.uv, bias);
-    let normal = textureSampleBias(normal_texture, sprite_sampler, fragment.uv, bias).rg;
-    let depth = textureSampleBias(depth_texture, sprite_sampler, fragment.uv, bias).r;
-    let back_depth = textureSampleBias(back_depth_texture, sprite_sampler, fragment.uv, bias).r;
-    let orm = textureSampleBias(orm_texture, sprite_sampler, fragment.uv, bias).rgb;
-    let emission = textureSampleBias(emission_texture, sprite_sampler, fragment.uv, bias).rgb;
+    let albedo = sample_page(albedo_texture, fragment);
+    let normal = sample_page(normal_texture, fragment).rg;
+    let place = packed_depth(fragment);
+    let orm = sample_page(orm_texture, fragment).rgb;
+    let emission = sample_page(emission_texture, fragment).rgb;
     if albedo.a < COVERAGE_THRESHOLD {
         discard;
     }
@@ -162,17 +186,9 @@ fn fragment_packed(fragment: Fragment) -> GBufferPixel {
         octahedral_decode(normal),
         orm,
         emission * fragment.emission_nits,
-        encode_thickness((back_depth - depth) * (fragment.depth_range.y - fragment.depth_range.x)),
+        encode_thickness(place.thickness_m),
     );
-    // The quad stands at its anchor's depth; the depth layer tells how far behind or before it each pixel lies.
-    let offset_m = mix(fragment.depth_range.x, fragment.depth_range.y, depth);
-    return GBufferPixel(
-        colors.albedo,
-        colors.normal_motion,
-        colors.orm,
-        colors.emission,
-        fragment.clip_position.z + offset_m * view.forward.w,
-    );
+    return GBufferPixel(colors.albedo, colors.normal_motion, colors.orm, colors.emission, place.depth);
 }
 
 // The profiling overlay: its quads blended over the frame, alpha not premultiplied.

@@ -49,7 +49,7 @@ use crate::shadow_markers::mark_shadow_casters;
 use crate::shadow_pass::{ShadowFrame, ShadowPass};
 use crate::shadows::{ShadowQuality, Shadows};
 use crate::sprite_list::SpriteList;
-use crate::sprite_pass::SpritePass;
+use crate::sprite_pass::{FrameSprites, SpritePass};
 use crate::sprite_sheet::SpriteSheets;
 use crate::surface::{WindowSurface, WindowTarget, create_surface};
 use crate::taa_pass::TaaPass;
@@ -129,7 +129,7 @@ impl Renderer {
         let sprites = SpritePass::new(&gpu.device, &view, &textures, &pages);
         let lights = GpuLights::new(&gpu.device, gbuffer.size());
         let culling = LightCullingPass::new(&gpu.device, &view, &gbuffer, &lights);
-        let shadows = ShadowPass::new(&gpu.device, &view, &gbuffer);
+        let shadows = ShadowPass::new(&gpu.device, &view, &gbuffer, &textures, &pages);
         let lighting =
             LightingPass::new(&gpu.device, &view, &gbuffer, &lights, shadows.mask_layout());
         let taa = TaaPass::new(&gpu.device, &gbuffer);
@@ -427,9 +427,17 @@ impl Renderer {
             &self.gbuffer,
             &self.lights,
         );
-        let shadow_draws =
-            self.shadows
-                .record(&mut encoder, &mut self.timer, &self.view, &self.gbuffer);
+        let shadow_draws = self.shadows.record(
+            &mut encoder,
+            &mut self.timer,
+            &self.view,
+            &self.gbuffer,
+            &FrameSprites {
+                sprites: &self.sprites,
+                textures: &self.textures,
+                pages: &self.pages,
+            },
+        );
         let lighting_draws = self.light(&mut encoder);
         let taa_draws = self.taa.record(
             &mut encoder,
@@ -465,8 +473,12 @@ impl Renderer {
             timestamp_writes: self.timer.pass(GBUFFER_PASS),
             ..RenderPassDescriptor::default()
         });
-        self.sprites
-            .draw(&mut pass, &self.view, &self.textures, &self.pages)
+        FrameSprites {
+            sprites: &self.sprites,
+            textures: &self.textures,
+            pages: &self.pages,
+        }
+        .draw(&mut pass, self.sprites.gbuffer_pipelines(), &self.view)
     }
 
     /// Records the pass lighting the G-buffer into the light buffer, or into the temporal anti-aliasing's image

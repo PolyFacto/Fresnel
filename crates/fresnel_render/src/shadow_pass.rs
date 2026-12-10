@@ -1,13 +1,15 @@
-//! The shadows (ADR 0052, ADR 0053): after the G-buffer, before the lighting, five passes find how much of each light
-//! casting shadows reaches each pixel, at the shadows' resolution (half the screen's, or all of it), one channel per
-//! light:
+//! The shadows (ADR 0052, ADR 0053, ADR 0054): after the G-buffer, before the lighting, six passes find how much of
+//! each light casting shadows reaches each pixel, at the shadows' resolution (half the screen's, or all of it), one
+//! channel per light:
 //!
 //! 1. `depth`: what the screen shows, at the shadows' resolution: the front and the back of each pixel, in one
-//!    texture the next pass reads once per step, and its normal and motion (`shaders/shadow_depth.wgsl`).
-//! 2. `march`: from each pixel, a way towards each light, read at steps moved by a noise of the pixel and the frame
+//!    texture the march reads once per step, and its normal and motion (`shaders/shadow_depth.wgsl`).
+//! 2. `hidden`: the sprites drawn again, keeping at each pixel the nearest surface behind what the screen shows, its
+//!    front and its back (`shaders/shadow_hidden.wgsl`).
+//! 3. `march`: from each pixel, a way towards each light, read at steps moved by a noise of the pixel and the frame
 //!    (`shaders/shadow_march.wgsl`).
-//! 3. `temporal`: blended with the history, found through the motion (`shaders/shadow_temporal.wgsl`).
-//! 4. and 5. `rows`, `columns`: blurred within the surfaces' edges (`shaders/shadow_blur.wgsl`).
+//! 4. `temporal`: blended with the history, found through the motion (`shaders/shadow_temporal.wgsl`).
+//! 5. and 6. `rows`, `columns`: blurred within the surfaces' edges (`shaders/shadow_blur.wgsl`).
 //!
 //! The lighting and the output's debug view then bring them to each pixel of the screen, within the edges
 //! (`shaders/shadow_mask.wgsl`), through the [`ShadowPass::mask_group`]. Off, no pass runs and the mask holds no
@@ -23,17 +25,21 @@ use fresnel_core::math::{UVec2, Vec4};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
-    BufferDescriptor, BufferUsages, CommandEncoder, Device, Queue, RenderPass, RenderPipeline,
-    ShaderStages, TextureFormat, TextureSampleType, TextureView, TextureViewDimension,
+    BufferDescriptor, BufferUsages, ColorTargetState, CommandEncoder, Device, Queue, RenderPass,
+    RenderPipeline, ShaderStages, TextureFormat, TextureSampleType, TextureView,
+    TextureViewDimension,
 };
 
 use self::targets::Targets;
-use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
+use crate::gbuffer::{DEPTH_FORMAT, GBUFFER_GROUP, GBuffer, depth_stencil_state};
+use crate::gpu_pages::GpuPages;
+use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
 use crate::render_target::RenderTarget;
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::shadow_casters::{SHADOW_CHANNELS, ShadowCasters, ShadowLight};
 use crate::shadows::{ShadowQuality, Shadows};
+use crate::sprite_pass::{FrameSprites, SpriteEntry, SpritePipelines, SpritePipelinesShape};
 use crate::view_uniform::{ViewUniform, with_view};
 
 /// The passes of the shadows, timed together as one GPU zone.
@@ -53,6 +59,17 @@ const MASK_TEXTURES: u32 = 2;
 const DEPTHS: RenderTarget = RenderTarget {
     label: "render.shadows.depths",
     format: TextureFormat::Rg32Float,
+};
+/// The front and the back of the nearest surface behind what each pixel of the shadows shows, as depth buffer
+/// values: [`FAR_DEPTH`](crate::gbuffer::FAR_DEPTH) twice where there is none.
+const HIDDEN: RenderTarget = RenderTarget {
+    label: "render.shadows.hidden",
+    format: DEPTHS.format,
+};
+/// The depth buffer the `hidden` pass keeps the nearest of the surfaces hidden with.
+const HIDDEN_DEPTH: RenderTarget = RenderTarget {
+    label: "render.shadows.hidden_depth",
+    format: DEPTH_FORMAT,
 };
 /// The normal and the motion of each pixel of the shadows, as the G-buffer holds them.
 const GUIDE: RenderTarget = RenderTarget {
@@ -88,6 +105,15 @@ const DEPTH_SHADER: &str = with_view!(
     "shaders/shadow_settings.wgsl",
     "shaders/shadow_group.wgsl",
     "shaders/shadow_depth.wgsl"
+);
+/// The sprites' shader, with the `hidden` pass's fragment shaders, reading the settings and the front and back.
+const HIDDEN_SHADER: &str = with_view!(
+    "shaders/octahedral.wgsl",
+    "shaders/thickness.wgsl",
+    "shaders/sprites.wgsl",
+    "shaders/shadow_settings.wgsl",
+    "shaders/shadow_group.wgsl",
+    "shaders/shadow_hidden.wgsl"
 );
 const MARCH_SHADER: &str = with_view!(
     "shaders/octahedral.wgsl",
@@ -216,9 +242,44 @@ impl Stage {
     }
 }
 
-/// The five passes of the shadows, in order, and how the passes after them read the shadows.
+/// The `hidden` pass: the sprites' pipelines, and how its shader declares its settings and the front and back.
+struct HiddenStage {
+    pipelines: SpritePipelines,
+    layout: BindGroupLayout,
+}
+
+impl HiddenStage {
+    /// The pass reading `view`, and the sprites' textures as `textures` and `pages` bind them.
+    fn new(device: &Device, view: &ViewUniform, textures: &GpuTextures, pages: &GpuPages) -> Self {
+        let layout = create_layout(device, "render.shadows.hidden", 1);
+        let pipelines = SpritePipelines::new(
+            device,
+            view,
+            textures,
+            pages,
+            &SpritePipelinesShape {
+                shader: HIDDEN_SHADER,
+                plain: SpriteEntry {
+                    label: "render.shadows.hidden.plain",
+                    fragment: "fragment_hidden_plain",
+                },
+                packed: SpriteEntry {
+                    label: "render.shadows.hidden.packed",
+                    fragment: "fragment_hidden_packed",
+                },
+                groups: &[&layout],
+                targets: &[Some(ColorTargetState::from(HIDDEN.format))],
+                depth_stencil: depth_stencil_state(),
+            },
+        );
+        Self { pipelines, layout }
+    }
+}
+
+/// The six passes of the shadows, in order, and how the passes after them read the shadows.
 struct Stages {
     depth: Stage,
+    hidden: HiddenStage,
     march: Stage,
     temporal: Stage,
     rows: Stage,
@@ -228,7 +289,14 @@ struct Stages {
 }
 
 impl Stages {
-    fn new(device: &Device, view: &ViewUniform, gbuffer: &GBuffer) -> Self {
+    /// The passes reading `view` and `gbuffer`, and the sprites' textures as `textures` and `pages` bind them.
+    fn new(
+        device: &Device,
+        view: &ViewUniform,
+        gbuffer: &GBuffer,
+        textures: &GpuTextures,
+        pages: &GpuPages,
+    ) -> Self {
         let stage = |shape: StageShape<'_>| Stage::new(device, view, gbuffer, &shape);
         Self {
             depth: stage(StageShape {
@@ -238,11 +306,12 @@ impl Stages {
                 textures: 0,
                 formats: &[DEPTHS.format, GUIDE.format],
             }),
+            hidden: HiddenStage::new(device, view, textures, pages),
             march: stage(StageShape {
                 label: "render.shadows.march",
                 shader: MARCH_SHADER,
                 fragment: FRAGMENT_MAIN,
-                textures: 2,
+                textures: 3,
                 formats: &[FOUND.format],
             }),
             temporal: stage(StageShape {
@@ -284,6 +353,14 @@ pub(crate) struct ShadowFrame<'a> {
     pub(crate) casters: &'a ShadowCasters,
 }
 
+/// What the shadows' passes read to record a frame.
+struct FrameReads<'a> {
+    stages: &'a Stages,
+    view: &'a ViewUniform,
+    gbuffer: &'a GBuffer,
+    sprites: &'a FrameSprites<'a>,
+}
+
 /// The shadows' passes, their settings, and their images while they are on.
 pub(crate) struct ShadowPass {
     stages: Stages,
@@ -298,9 +375,16 @@ pub(crate) struct ShadowPass {
 }
 
 impl ShadowPass {
-    /// The passes, reading `view` and `gbuffer`; off until [`prepare`](Self::prepare) says otherwise.
-    pub(crate) fn new(device: &Device, view: &ViewUniform, gbuffer: &GBuffer) -> Self {
-        let stages = Stages::new(device, view, gbuffer);
+    /// The passes, reading `view` and `gbuffer`, and the sprites' textures as `textures` and `pages` bind them; off
+    /// until [`prepare`](Self::prepare) says otherwise.
+    pub(crate) fn new(
+        device: &Device,
+        view: &ViewUniform,
+        gbuffer: &GBuffer,
+        textures: &GpuTextures,
+        pages: &GpuPages,
+    ) -> Self {
+        let stages = Stages::new(device, view, gbuffer, textures, pages);
         let settings = device.create_buffer(&BufferDescriptor {
             label: Some(SHADOWS_ZONE),
             size: SETTINGS_SIZE,
@@ -389,19 +473,29 @@ impl ShadowPass {
             .map_or(&self.idle_mask_group, Targets::mask_group)
     }
 
-    /// Records into `encoder` the shadows' passes, reading `view` and `gbuffer`, timed together by `timer`; returns
-    /// their draw calls: none while the shadows are off.
+    /// Records into `encoder` the shadows' passes, reading `view`, `gbuffer` and `sprites`, timed together by
+    /// `timer`; returns their draw calls: none while the shadows are off.
     pub(crate) fn record(
         &mut self,
         encoder: &mut CommandEncoder,
         timer: &mut GpuTimer,
         view: &ViewUniform,
         gbuffer: &GBuffer,
+        sprites: &FrameSprites<'_>,
     ) -> u32 {
         let Some(targets) = self.targets.as_mut() else {
             return 0;
         };
-        targets.record(encoder, timer, &self.stages, view, gbuffer)
+        targets.record(
+            encoder,
+            timer,
+            &FrameReads {
+                stages: &self.stages,
+                view,
+                gbuffer,
+                sprites,
+            },
+        )
     }
 }
 
@@ -476,7 +570,13 @@ mod tests {
 
     #[test]
     fn shaders_compile() {
-        for shader in [DEPTH_SHADER, MARCH_SHADER, TEMPORAL_SHADER, BLUR_SHADER] {
+        for shader in [
+            DEPTH_SHADER,
+            HIDDEN_SHADER,
+            MARCH_SHADER,
+            TEMPORAL_SHADER,
+            BLUR_SHADER,
+        ] {
             assert_shader_is_valid(shader);
         }
     }

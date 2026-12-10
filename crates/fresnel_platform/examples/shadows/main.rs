@@ -12,9 +12,10 @@
 //! (docs/architecture/rendering.md#debug-view).
 //!
 //! Every caster must cast a shadow on the floor, away from the light, touching its foot; the walking model's
-//! shadow must follow its legs; pixels lit before must stay lit (no speckles, no dark lines along the floor's
-//! joints). Known limits, by design: what the camera does not see casts nothing (pan down with S until the near
-//! pillar leaves the view: its shadow vanishes), and what lies between a caster's front and its back counts as
+//! shadow must follow its legs, and the central pillar's shadow stay whole while the model passes in front of the
+//! pillar; pixels lit before must stay lit (no speckles, no dark lines along the floor's joints). Known limits, by
+//! design: what lies out of the screen casts nothing (pan down with S until the near pillar leaves the view: its
+//! shadow vanishes), and what lies between a caster's front and its back counts as
 //! filled (the hollow of the brazier's bowl). Shadow edges must be smooth, without grain, and thin casters (the
 //! brazier's legs) must not flicker as the sun moves or the camera pans.
 //!

@@ -35,7 +35,8 @@
 //! against the fires' orange; polished metal must catch every light. Each preset and each effect must switch at
 //! once, without a pause or a black frame. The figures recorded are in `docs/performance.md`.
 //!
-//! The fires' light must stop at the pillars, the walker's shadow must follow its steps, and the shadows must hold
+//! The fires' light must stop at the pillars, the walker's shadow must follow its steps, a brazier's ring of shadow
+//! must stay whole while the walker stands in front of it, and the shadows must hold
 //! still, without grain or flicker, while the camera follows. F4's shadows view tints each light's shadows with its
 //! channel's color and circles the lights casting them: as many as the preset allows (O changes it), the brightest
 //! where the camera looks; a fire giving its channel up to another fades its shadows out, never at once. The moon
