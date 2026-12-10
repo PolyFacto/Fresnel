@@ -308,7 +308,8 @@ Costs on the reference GPU ([performance.md](../performance.md#anti-aliasing-91-
   staves, the floor's joints) lands on a pixel's center or between two, and shimmers; edge anti-aliasing never
   sees it. Mipmaps will ([issue #92](https://github.com/PolyFacto/Fresnel/issues/92)). Specular anti-aliasing (widening GGX's lobe where the
   normal varies within a pixel) and snapping the camera to whole pixels were tried and turned down
-  ([ADR 0047](../decisions/0047-anti-aliasing.md)).
+  ([ADR 0047](../decisions/0047-anti-aliasing.md)); after the mipmaps, TAA will be tried ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)) and
+  specular anti-aliasing again, from mipmapped normals ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
 
 ### Debug view
 
@@ -787,7 +788,7 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026)); `
   Emission lights nothing around it. No spot or area lights: to add when a game needs them.
 - Bloom: a highlight of a pixel or two on polished metal glows about as much as a white pixel however bright it is,
   so that it never flickers ([ADR 0046](../decisions/0046-physically-based-bloom.md)); specular anti-aliasing,
-  which would have let it bloom, was turned down ([ADR 0047](../decisions/0047-anti-aliasing.md)). The glow spreads in screen space: what is out of view spreads nothing into it.
+  which would let it bloom, waits for mipmapped normals ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)). The glow spreads in screen space: what is out of view spreads nothing into it.
 - Animated sprites: animations always loop, without events or blending; names are `&'static str`, known when the
   game is built; a camera turning around the scene would need the yaw the sprites were rendered at. Re-exporting a
   sprite may show a frame or two of its new description over its previous atlas, while the atlas decodes

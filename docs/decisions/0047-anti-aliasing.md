@@ -11,7 +11,7 @@ metal flicker too, which is why the bloom holds them back ([ADR 0046](0046-physi
 
 Constraints: a deferred G-buffer cannot blend a sprite's edge with what lies behind it (normals, depth and
 materials would be averaged across objects), so MSAA would mean a G-buffer four times larger and lighting per
-sample; the founder will not use TAA (its blur and trails on animation); the quality presets (#81) need a cheaper
+sample; the founder is wary of TAA (its blur and trails on animation); the quality presets (#81) need a cheaper
 path for the Low tier ([ADR 0011](0011-hardware-targets.md)).
 
 The methods were compared in the test scene demo, still and with the camera drifting, the founder choosing by eye.
@@ -29,8 +29,10 @@ The methods were compared in the test scene demo, still and with the camera drif
   at 1080p, a little softer inside sprites.
 - **An `AntiAliasing` resource**: `Smaa` (default), `Fxaa` or `Off`. Off, no pass runs and no image is made. The
   profiling overlay shows the one in use.
-- **No specular anti-aliasing**, and **the camera keeps moving smoothly** ([ADR 0030](0030-smooth-camera-motion.md)
-  stands): both were tried and turned down (below).
+- **No specular anti-aliasing for now**, and **the camera keeps moving smoothly**
+  ([ADR 0030](0030-smooth-camera-motion.md) stands): both were tried and turned down (below). The founder does not
+  want the camera snapped to pixels; specular anti-aliasing will be tried again from mipmapped normals
+  ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
 - **The test content is rendered at 128 pixels per meter**: at 64, sprites were stretched 1.5 times at 1080p, the
   image soft and the brazier's legs a pixel wide, breaking up as the camera moved; at 128 they are drawn a little
   smaller than rendered (about 1.3 texels per pixel), sharp.
@@ -49,8 +51,9 @@ The methods were compared in the test scene demo, still and with the camera drif
 - Games pick the method per quality preset; post-processing volumes have nothing to set here.
 
 ## Rejected alternatives
-- **TAA**: smooths both edges and fine detail, but blurs and leaves trails on animated sprites; the founder will not
-  use it.
+- **TAA, for now**: smooths both edges and fine detail, but blurs and may leave trails on moving and animated
+  sprites. Left out of this choice; the founder will judge it in the demo after the mipmaps, wary of trails
+  ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)).
 - **MSAA**: a G-buffer several times larger, lit per sample where samples differ, and sprites' edges come from
   their image's alpha, not from geometry: MSAA would need alpha-to-coverage too. Far beyond the Low tier.
 - **Specular anti-aliasing** (Tokuyoshi and Kaplanyan, "Stable Geometric Specular Antialiasing with
@@ -58,7 +61,8 @@ The methods were compared in the test scene demo, still and with the camera drif
   the G-buffer pass): free to run, it turned a one-pixel highlight on the polished ball into a steady spot, but the
   normals' variation, measured between neighboring pixels, changes itself as the camera moves a fraction of a pixel;
   the founder saw the scene shimmer more with it. On a very polished surface under a close light, the widened lobe
-  also showed a broad bright wedge.
+  also showed a broad bright wedge. To try again once normals have mipmaps, whose averaged length measures their
+  variation steadily ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
 - **Edge anti-aliasing from coverage**: each sprite recorded in the G-buffer's spare alphas where its edge passes
   within the pixel, from its image's coverage, and a pass blended each pixel the edge cuts with its neighbor
   across it. Packed sprites' coverage is 0 or 1 per texel, so the edges it rebuilt kept the texels' stairs, and it
@@ -68,5 +72,5 @@ The methods were compared in the test scene demo, still and with the camera drif
   snapped), but slow pans stepped, which the founder rejected again. Snapping to the sprites' texels in an image
   of their density, resampled to the screen with the remaining fraction (what pixel-art engines do), would keep
   motion smooth, at the cost of rendering at the sprites' density instead of the screen's; mipmaps were preferred,
-  the usual answer for high-definition sprites.
+  the usual answer for high-definition sprites. The founder does not want the camera snapped to pixels in any form.
 - **FXAA by default**: half SMAA's cost, but it softens the inside of sprites, which SMAA keeps sharp.
