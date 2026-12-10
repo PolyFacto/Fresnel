@@ -27,12 +27,12 @@ pub enum AntiAliasing {
     Fxaa,
     /// SMAA 1x (Jimenez et al., 2012): finds the shape of each edge after tonemapping and blends only across it.
     /// Sharper than FXAA, in three passes.
-    #[default]
     Smaa,
     /// Temporal anti-aliasing: the camera moves by a fraction of a pixel at each frame, and each pixel blends the
     /// frame's light with what it showed before, followed through the camera's and the sprites' motion. Smooths
     /// edges and steadies the detail inside sprites and thin highlights, which the others cannot; softer, and what
     /// changes fast may trail for a few frames.
+    #[default]
     Taa,
 }
 

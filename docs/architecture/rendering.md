@@ -302,9 +302,9 @@ world.insert_resource(AntiAliasing::Fxaa);
 
 | `AntiAliasing` | Smooths | Cost at 1080p and 4K, memory at 1080p |
 |---|---|---|
-| `Smaa` (default) | SMAA 1x (Jimenez et al., "SMAA: Enhanced Subpixel Morphological Antialiasing", 2012), its High preset, ported from the reference implementation (MIT, `smaa/LICENSE.txt`), in three passes (`smaa_pass.rs`, `smaa.wgsl`): the edges found by luma, each edge's shape measured against the precomputed area and search textures (`smaa/area.bin`, `smaa/search.bin`), each pixel blended only across its edge. Silhouettes smooth, the inside of sprites sharp | 0.07 ms, 0.29 ms; 21 MB |
+| `Smaa` | SMAA 1x (Jimenez et al., "SMAA: Enhanced Subpixel Morphological Antialiasing", 2012), its High preset, ported from the reference implementation (MIT, `smaa/LICENSE.txt`), in three passes (`smaa_pass.rs`, `smaa.wgsl`): the edges found by luma, each edge's shape measured against the precomputed area and search textures (`smaa/area.bin`, `smaa/search.bin`), each pixel blended only across its edge. Silhouettes smooth, the inside of sprites sharp | 0.07 ms, 0.29 ms; 21 MB |
 | `Fxaa` | FXAA (Lottes, 2009), its quality algorithm, in one pass (`fxaa_pass.rs`, `fxaa.wgsl`): each pixel on an edge blended with its neighbor across it, by how far it lies from the edge's ends, searched up to 25 pixels each way. Half SMAA's cost; softens fine detail inside sprites a little. For the Low preset | 0.04 ms, 0.19 ms; 8 MB |
-| `Taa` | Temporal anti-aliasing, before the bloom ([below](#temporal-anti-aliasing)): smooths edges and steadies the detail inside sprites and the thin highlights; softer, and what changes fast may trail for a few frames | 0.09 ms, 0.49 ms; 41 MB, and the G-buffer's motion |
+| `Taa` (default) | Temporal anti-aliasing, before the bloom ([below](#temporal-anti-aliasing)): smooths edges and steadies the detail inside sprites and the thin highlights; softer, and what changes fast may trail for a few frames | 0.09 ms, 0.49 ms; 41 MB, and the G-buffer's motion |
 | `Off` | Nothing: the output draws into the surface, no pass runs | Nothing |
 
 Costs on the reference GPU ([performance.md](../performance.md#anti-aliasing-91-december-2026)).
@@ -327,8 +327,8 @@ Costs on the reference GPU ([performance.md](../performance.md#anti-aliasing-91-
 
 #### Temporal anti-aliasing
 
-A prototype, to be judged in the test scene demo ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)):
-`AntiAliasing::Taa` (`taa_pass.rs`, `taa.wgsl`; Karis, "High Quality Temporal Supersampling", 2014; Salvi, "An
+Implemented ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94),
+[ADR 0050](../decisions/0050-temporal-anti-aliasing.md)), the default: `AntiAliasing::Taa` (`taa_pass.rs`, `taa.wgsl`; Karis, "High Quality Temporal Supersampling", 2014; Salvi, "An
 Excursion in Temporal Supersampling", 2016). Each pixel shows an average of the last ten frames or so, each seen
 through the camera moved by a different fraction of a pixel: edges and detail thinner than a pixel are averaged
 over the pixel's area, as a still image rendered at many times the resolution would show them.
@@ -405,7 +405,7 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 | `Bloom` | How bright light glows around itself ([Bloom](#bloom)) | 0.08, 6 levels, `Half` |
 | `Exposure` | How bright the world shows ([Lighting](#lighting)) | EV100 0 |
 | `LightCulling` | How many point lights the frame and each tile of the screen take ([Lighting](#lighting)) | 4,096, 256 per tile |
-| `AntiAliasing` | What smooths sprites' edges: `Smaa`, `Fxaa` or `Off` ([Anti-aliasing](#anti-aliasing)) | `Smaa` |
+| `AntiAliasing` | What smooths sprites' edges and steadies their detail: `Taa`, `Smaa`, `Fxaa` or `Off` ([Anti-aliasing](#anti-aliasing)) | `Taa` |
 | `MipmapBias` | How many levels sharper (below 0) or steadier (above 0) packed sprites' mipmaps are read ([Animated sprites](#animated-sprites)) | 0 |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
 | `Assets<Texture>` | The images sprites are cut from, loaded from PNG or `.ftex` files or made in code ([Sprites](#sprites)) | Empty, added by the renderer's systems |
@@ -461,10 +461,12 @@ with the depth buffer's units per meter) to a uniform buffer (group 0, binding 0
 or reads it back), copies the textures that became ready, binds the pages of packed sprites whose layers are all
 there, copies the frame's sprites, lights and debug lines to the GPU, records the G-buffer's pass
 (`render.gbuffer`: clears it, draws the sprites), the light culling's (`render.light_culling`: each tile's lights
-from the depth), the lighting's (`render.lighting`: the light buffer from the G-buffer), the bloom's (`render.bloom`: its levels
+from the depth), the lighting's (`render.lighting`: the light buffer from the G-buffer, or the temporal anti-aliasing's image), the
+temporal anti-aliasing's (`render.taa`: that image blended with its history into the light buffer, when it is the
+method), the bloom's (`render.bloom`: its levels
 down then up, unless it is off), the output's (`render.output`: the image from the light buffer and its bloom,
-then the lines over it, unless the anti-aliasing draws them), the anti-aliasing's (`render.anti_aliasing`: the
-image smoothed into the surface, then the lines over it, unless it is off), then, in
+then the lines over it, unless the edge anti-aliasing draws them), the edge anti-aliasing's
+(`render.anti_aliasing`: the image smoothed into the surface, then the lines over it, with SMAA or FXAA), then, in
 profiled builds while it shows, the profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
 submits, presents. The G-buffer, the light buffer, the bloom's levels and the anti-aliasing's images are made again when the window's size changes. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
 that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
@@ -480,7 +482,7 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.sprites.fill` | Zone, in `render.sprites` | Copying them, in draw order, into the list the GPU reads |
 | `render.skipped_frames` | Counter | Frames skipped for want of an image |
 | `render.sprites` | Counter | Sprites drawn in the frame |
-| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the lighting, one per step of the bloom (2 × levels − 1), one for the output, one per pass of the anti-aliasing (FXAA 1, SMAA 3), one for the debug lines, one for the profiling overlay |
+| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the lighting, one per step of the bloom (2 × levels − 1), one for the output, one per pass of the anti-aliasing (FXAA 1, SMAA 3, TAA 1), one for the debug lines, one for the profiling overlay |
 | `render.lights` | Counter | Point lights lighting the frame: those in view, `max_point_lights` at most |
 | `render.light_tiles_full` | Counter | Tiles touched by more lights than they list, in the latest frame the GPU finished |
 | `render.lights_per_tile_max` | Counter | The most lights touching a tile, in the latest frame the GPU finished |
@@ -489,8 +491,9 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.light_culling` | GPU zone | Time the GPU spent listing each tile's lights (a compute pass) |
 | `render.lighting` | GPU zone | Time the GPU spent lighting the G-buffer into the light buffer |
 | `render.bloom` | GPU zone | Time the GPU spent on the bloom's levels, down then up: one zone from the start of the first step to the end of the last (`GpuTimer::span_pass`) |
-| `render.output` | GPU zone | Time the GPU spent making the image from the light buffer and its bloom, and drawing the debug lines when the anti-aliasing is off |
+| `render.output` | GPU zone | Time the GPU spent making the image from the light buffer and its bloom, and drawing the debug lines unless SMAA or FXAA draws them |
 | `render.anti_aliasing` | GPU zone | Time the GPU spent smoothing the image into the surface, and drawing the debug lines: SMAA's three passes as one zone (`GpuTimer::span_pass`) |
+| `render.taa` | GPU zone | Time the GPU spent blending the frame's light with its history, with the temporal anti-aliasing |
 | `render.overlay` | Zone, GPU zone | The profiling overlay, while it shows: recording a frame's profile and laying the overlay out (CPU), drawing it (GPU) |
 | `render.gpu_frame_ns` | Counter | GPU time of the latest measured frame, from the start of its first pass to the end of its last |
 
@@ -666,7 +669,7 @@ windowed runner ([profiling.md](profiling.md#overlay), [ADR 0031](../decisions/0
   `fragment_blended`) and a second view (`GpuView::screen`), in one instanced draw call, in its own pass
   (`render.overlay`) loading the frame's image. The atlas is sampled at the nearest pixel and drawn at a whole number of window pixels per font pixel.
 - **Buffers**: the quads (a few thousand) go to a growing vertex buffer kept from frame to frame, like the sprites.
-- **Rendering settings**: under the graph, the anti-aliasing in use (`Anti-aliasing: SMAA`), to compare methods
+- **Rendering settings**: under the graph, the anti-aliasing in use (`Anti-aliasing: TAA`), to compare methods
   in a demo.
 
 ### Debug lines
@@ -787,8 +790,8 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   and ground's ambient light, a fire's light over each brazier, and a 100 W bulb 1.2 m above the ground under the
   cursor. L changes the time of day (dusk, night, day; logged with the exposure), the up and down arrows the
   exposure by half a step, T the tonemapper (AgX or ACES filmic, logged), B the bloom's intensity (0.02, 0.04,
-  0.08, 0.16, then off; logged), R its resolution (half or a quarter of the screen's), A the anti-aliasing (SMAA,
-off, FXAA; logged, and shown by F3's overlay with `--features dev,profiling`), C drifts the camera slowly around
+  0.08, 0.16, then off; logged), R its resolution (half or a quarter of the screen's), A the anti-aliasing (TAA,
+off, FXAA, SMAA; logged, and shown by F3's overlay with `--features dev,profiling`), C drifts the camera slowly around
 the hall or stops it. Build, render and pack the props first (commands at the top of
   `examples/test_scene/main.rs`): they are read from `target/test_scene/content`. Polished metal must shine (the
   ball reflecting the sky above, the ground below, and a highlight for each light), rough stone not; the fires must
@@ -804,8 +807,9 @@ the hall or stops it. Build, render and pack the props first (commands at the to
   polished and metallic, the hoops of the barrels metallic, ambient occlusion in the flutes and under the props,
   the braziers' flames alone glowing, then the bloom alone, centered on what glows. Sprites' silhouettes must be
 smooth with SMAA and FXAA, the inside of sprites as sharp with SMAA as off; the drifting camera must move smoothly,
-the fine detail inside sprites steadier than rendered at the packed size (what still pulses waits for TAA,
-[issue #94](https://github.com/PolyFacto/Fresnel/issues/94)), their edges without colored fringe. M goes through the mipmap biases (0,
+the fine detail inside sprites steadier than rendered at the packed size, their edges without colored fringe; with
+TAA (the default), the fine detail and the ball's highlight steady, nothing trailing behind the walking model, its
+changing frames or the cursor's light ([Temporal anti-aliasing](#temporal-anti-aliasing)). M goes through the mipmap biases (0,
 0.25, 0.5, −0.5, −0.25, then the full size alone, as without mipmaps), to compare them with the camera drifting;
 only the highlights of polished metal still shimmer ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
 - `cargo run -p fresnel_platform --example light_stress --release --features profiling,dev [-- <content directory>]
@@ -814,8 +818,9 @@ only the highlights of polished metal still shimmer ([issue #95](https://github.
   1,024, 4,096, 16,384 or 65,536 sparks; U turns the culling off and on; V switches VSync; M runs the measurement
   series (each step 60 frames of warm-up then 300 measured, logged as a Markdown table, as in
   [performance.md](../performance.md#tiled-light-culling-78-december-2026); the bloom at `Half`, then once at
-  `Quarter` and once off, [performance.md](../performance.md#bloom-80-december-2026); SMAA, then once FXAA and
-once off, [performance.md](../performance.md#anti-aliasing-91-december-2026)); `--measure` runs it at
+  `Quarter` and once off, [performance.md](../performance.md#bloom-80-december-2026); SMAA, then once FXAA, once TAA and
+once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
+[performance.md](../performance.md#temporal-anti-aliasing-94-december-2026)); `--measure` runs it at
   start. Same
   content as `test_scene`. The floor must show pools of colored light moving with the sparks; turning the culling
   off must change nothing on screen but the frame time; F3's overlay counts the lights and the overflowing tiles;
@@ -827,16 +832,18 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026)); `
 ### Limits
 
 - Sprites' mipmaps stop at a quarter of their size: zoomed out beyond 4 texels per pixel, their textures alias.
-  Highlights of polished metal, thinner than a pixel, still shimmer as the camera moves
-  ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
-- Sprites are opaque with hard edges, smoothed after tonemapping ([Anti-aliasing](#anti-aliasing)): translucent
+  Highlights of polished metal, thinner than a pixel, still shimmer as the camera moves with SMAA and FXAA; the
+  temporal anti-aliasing steadies them ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
+- The temporal anti-aliasing softens the image a little, and what changes without moving faster than its history
+  follows (a light switched on, a flash) for a few frames; every draw into the G-buffer must write its motion.
+- Sprites are opaque with hard edges, smoothed by the anti-aliasing ([Anti-aliasing](#anti-aliasing)): translucent
   sprites wait for the forward pass.
 - Packed sprites write their own depth, so the GPU shades their hidden pixels before discarding them: overdraw of
   packed sprites costs their whole fragment shader.
 - Plain sprites are flat billboards: a plain sprite crossing another sprite is cut along a straight line, at its
   anchor's depth.
 - The camera does not keep what stands still on the same pixels: smooth, and steadied by the sprites' mipmaps;
-  pixel art would need the view snapped to whole pixels and the final
+  the temporal anti-aliasing steadies the rest; pixel art would need the view snapped to whole pixels and the final
   image shifted by the remaining fraction ([ADR 0030](../decisions/0030-smooth-camera-motion.md),
   [ADR 0047](../decisions/0047-anti-aliasing.md)).
 - Debug lines are not hidden by what stands in front of them, and have no thickness.

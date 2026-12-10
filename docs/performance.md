@@ -583,7 +583,8 @@ sprites are put in order and sent to the GPU.
 
 What it means for the games:
 
-- **TAA costs about 0.09 ms at 1080p and 0.5 ms at 4K**, a little more than SMAA (×1.3 at 1080p, ×1.5 at 4K),
+- **TAA, the default ([ADR 0050](decisions/0050-temporal-anti-aliasing.md)), costs about 0.09 ms at 1080p and
+  0.5 ms at 4K**, a little more than SMAA (×1.3 at 1080p, ×1.5 at 4K),
   plus the G-buffer's motion (a few hundredths of a millisecond at 1080p). On the GPUs of
   [ADR 0011](decisions/0011-hardware-targets.md), about a twentieth of this one, around 2 ms at 1080p, to confirm
   on the hardware.

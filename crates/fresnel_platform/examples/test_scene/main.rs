@@ -5,8 +5,8 @@
 //! The hall is lit (docs/architecture/rendering.md#lighting): a sun turning around it, the sky's and ground's
 //! ambient light, a fire over each brazier, and a light following the cursor. L changes the time of day (dusk,
 //! night, day), the up and down arrows the exposure, T the tonemapper (AgX or ACES filmic), B the bloom's intensity
-//! (then off), R its resolution (half or a quarter of the screen's). A goes to the next anti-aliasing (SMAA, TAA,
-//! off, FXAA), M to the next mipmap bias (0, steadier, sharper, then the full size alone), C drifts the camera or stops
+//! (then off), R its resolution (half or a quarter of the screen's). A goes to the next anti-aliasing (TAA, off,
+//! FXAA, SMAA), M to the next mipmap bias (0, steadier, sharper, then the full size alone), C drifts the camera or stops
 //! it. Polished metal must shine, rough stone not; the fires must glow and roll
 //! off toward white, a soft glow around them and around the model's eyes, without flickering as the model walks;
 //! nothing must go black where only the ambient light falls, and the dark gradients must show no bands. Sprites'
