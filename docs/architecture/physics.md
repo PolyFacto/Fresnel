@@ -2,12 +2,14 @@
 
 > Living document. Implemented in `fresnel_physics`, following [ADR 0021](../decisions/0021-physics-crate-and-parallel-spatial-grid.md).
 > For now the broadphase only ([issue #27](https://github.com/PolyFacto/Fresnel/issues/27)); collisions v1 come
-> with milestone M6.
+> with milestone M6, designed in [ADR 0056](../decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md)
+> ([below](#collisions-v1-planned)).
 
 ## Goals
 
 - Find the neighbours of thousands of moving entities every tick, on every core.
-- Same result on any number of threads, for multiplayer and replays ([ADR 0012](../decisions/0012-multiplayer-ready-architecture.md)).
+- Same result on any number of threads, for multiplayer and replays ([ADR 0012](../decisions/0012-multiplayer-ready-architecture.md)),
+  and on every machine for the ball ([determinism rules](#determinism-rules)).
 - No allocation per tick.
 
 ## Spatial grid
@@ -72,12 +74,49 @@ points that hand-off is most of the cost. Called from a system (on a worker), as
 and both passes take 88 µs at 10,000 enemies and 301 µs at 100,000 on 16 workers (`spatial.bucket` in
 [performance.md](../performance.md)).
 
+## Collisions v1 (planned)
+
+Designed in [ADR 0056](../decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md) for the first game,
+a mini golf ([ADR 0055](../decisions/0055-first-game-mini-golf-in-the-dark.md)): a rolling ball (a sphere) against
+the course's static triangles, exported from Blender. Built in three steps:
+
+| Step | Issue | Delivers |
+|---|---|---|
+| Collision geometry | [#115](https://github.com/PolyFacto/Fresnel/issues/115) | Each model's collision exported from Blender next to its sprite, loaded and hot reloaded; a mini golf test kit |
+| Static world and queries | [#116](https://github.com/PolyFacto/Fresnel/issues/116) | Placed pieces baked into one set of triangles; sphere contacts, swept sphere, ray |
+| Rolling ball | [#117](https://github.com/PolyFacto/Fresnel/issues/117) | The ball's motion, surfaces, rest, the cup; tuning as data |
+
+- **From Blender**: what is visible collides; the `Decor` collection is rendered and not collided, the
+  `Collision` collection collided and not rendered. A face's surface is its material's name up to the first dot
+  (`felt.dark` is felt), among the surfaces the game lists.
+- **Static world**: placed pieces (position, 0 to 3 quarter turns) baked into one set of world-space triangles,
+  welded across seams, edges split where a neighbor's vertex lies on them. Edges between triangles meeting at a
+  few degrees or less are inactive: a contact there takes the triangle's normal, so seams cause no bump. Triangles
+  collide on both sides. A fixed 2D grid lists each cell's triangles, sharing its cell geometry with
+  `SpatialGrid`.
+- **The ball**: a rigid sphere (velocity and angular velocity) that slides then rolls, with the surface's sliding
+  friction, rolling resistance and restitution; moved by sweeping at each substep of the tick, so that it never
+  goes through a surface; asleep, its velocities exactly zero, when at rest. The cup is geometry.
+- **Rust, data, Luau**: the physics in Rust; surfaces and the ball's values as hot-reloaded data; the shot, added
+  forces and reactions to contacts in Luau.
+
+### Determinism rules
+
+The ball must stop at the same point, bit for bit, on every machine. Simulation code, physics and everything
+feeding it:
+
+- computes in `f32` with `+`, `−`, `×`, `÷` and `sqrt` only, which IEEE 754 rounds the same on every x86-64 CPU;
+- never calls the standard library's transcendental functions (`sin`, `cos`, `exp`, `powf`, `atan2`…), nor `glam`
+  functions built on them (`Quat::from_rotation_z`): they come from each platform's C library and may differ in
+  the last bit; `fresnel_core` provides deterministic versions where needed;
+- never uses `mul_add` or approximate SIMD instructions (reciprocal square root), which differ between Intel and
+  AMD; `glam` 0.34 uses neither;
+- never lets the threads decide an order: sums in a fixed order, the static world baked in scene order.
+
 ## Not covered yet
 
-- Collisions v1 (M6), shaped by the first game, a mini golf ([ADR 0055](../decisions/0055-first-game-mini-golf-in-the-dark.md)):
-  a rolling ball (a sphere) against the course's static triangle meshes, exported from Blender, to be designed in
-  [issue #114](https://github.com/PolyFacto/Fresnel/issues/114).
 - Shapes for characters and crowds (circles, capsules, boxes) with height, entity handles in the grid, separation
-  and sliding: with the game that needs them.
+  and sliding: with the game that needs them. Capsules will reuse collisions v1's triangle routines.
+- Moving obstacles (a windmill, gates): kinematic triangle sets with a transform per tick, after collisions v1.
 - Grids whose cells hold very different numbers of points (a crowd in one corner of a large map): the bands
   are equal in rows, not in points, so one band can hold most of the work. To measure with a real level first.

@@ -60,6 +60,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0053](0053-shadow-pass.md) | Shadows in a pass of their own: half resolution, conservative front and back, smoothed in time (history clamped to the neighbors' range) and space, read by the lighting; four channels shared by the sun and the point lights, the brightest where the camera looks; cost options in `RenderQuality` | Accepted |
 | [0054](0054-shadows-of-hidden-casters.md) | Shadows of hidden casters: one hidden layer (the nearest surface behind what the screen shows), peeled by drawing the sprites again at the shadows' resolution, read by the march only behind the scene; in every preset | Accepted |
 | [0055](0055-first-game-mini-golf-in-the-dark.md) | First game: a mini golf in the dark, isometric with a fixed camera, light as a mechanic, holes assembled from a modular kit, single player | Accepted |
+| [0056](0056-collisions-v1-rolling-sphere-and-blender-collision.md) | Collisions v1: a rigid sphere swept against the course's baked triangles, seams welded and internal edges inactive; collision from Blender (visible by default, `Decor` and `Collision` collections, surface from the material's name); `f32` determinism rules | Accepted |
 
 ## Template
 

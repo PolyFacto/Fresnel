@@ -11,7 +11,7 @@
 | [architecture/ecs.md](architecture/ecs.md) | ECS: generational entities, archetype tables, queries, systems and their parallel schedule |
 | [architecture/app.md](architecture/app.md) | Application loop: fixed timestep, positions and interpolation, headless runs, input schedule and commands, random streams |
 | [architecture/platform.md](architecture/platform.md) | Platform: the window, its events, the windowed runner |
-| [architecture/physics.md](architecture/physics.md) | Physics: spatial grid broadphase, rebuilt in parallel (collisions to come) |
+| [architecture/physics.md](architecture/physics.md) | Physics: spatial grid broadphase, rebuilt in parallel; collisions v1 design and determinism rules |
 | [performance.md](performance.md) | Stress scene and reference measurements (baseline per milestone) |
 | [architecture/rendering.md](architecture/rendering.md) | Rendering pipeline: camera, batched sprites, G-buffer, PBR, deferred, shadows, reflections, GI, post-processing |
 | [architecture/volumes.md](architecture/volumes.md) | Generic volume system (post-processing, fog, audio, triggers) |
