@@ -88,7 +88,9 @@ pub use assets::{Assets, update_assets};
 pub use error::Error;
 pub use file::VirtualFile;
 pub use file_system::{DirEntry, EntryKind, VirtualFileSystem};
-pub use gpu_image::{BLOCK_SIDE_PX, GpuImage, GpuImageFormat, GpuImageProblem, Storage};
+pub use gpu_image::{
+    BLOCK_SIDE_PX, GpuImage, GpuImageFormat, GpuImageProblem, MAX_LEVELS, Storage,
+};
 pub use handle::{Handle, LoadState};
 pub use path::{PathRule, VirtualPath};
 pub use project::{ProjectSettings, SettingsProblem};

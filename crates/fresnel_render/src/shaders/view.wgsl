@@ -12,6 +12,8 @@ struct View {
     // Into the screen, where the camera looks, a unit direction of the world; `w`: how much the clip space's
     // depth grows per meter along it.
     forward: vec4<f32>,
+    // `x`: the bias of the mipmap level the pages of packed sprites are read at (`MipmapBias`); `yzw` unused.
+    sprite_sampling: vec4<f32>,
 }
 
 @group(0) @binding(0)

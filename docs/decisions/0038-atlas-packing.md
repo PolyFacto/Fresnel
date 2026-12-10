@@ -1,7 +1,7 @@
 # 0038 — Atlas packing: one atlas per sprite, trimmed frames in a skyline layout shared by every layer, a RON description in `fresnel_assets`
 
 - **Status**: Accepted; the pages' formats are superseded by [0041](0041-gpu-texture-compression.md): compressed
-  `.ftex` files in place of PNG
+  `.ftex` files in place of PNG; the 1-pixel gutter by [0048](0048-sprite-mipmaps.md): 8 pixels, for mipmaps
 - **Date**: 2026-12-09
 
 ## Context

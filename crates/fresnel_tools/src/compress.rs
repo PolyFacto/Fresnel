@@ -1,5 +1,5 @@
-//! Atlas pages stored in the formats the GPU reads as they are, most of them block-compressed (ADR 0041), and
-//! what compression lost, measured on the pixels the model covers.
+//! Atlas pages and their mipmaps stored in the formats the GPU reads as they are, most of them block-compressed
+//! (ADR 0041, ADR 0048), and what compression lost, measured on the pixels the model covers.
 //!
 //! How each layer is stored is decided in one place, [`LayerEncoding::of`]: per-asset pack settings
 //! ([issue #73](https://github.com/PolyFacto/Fresnel/issues/73)) will override it there.
@@ -7,11 +7,12 @@
 mod decode;
 mod octahedral;
 
-use fresnel_assets::{BLOCK_SIDE_PX, GpuImage, GpuImageFormat, SpriteLayer};
-use fresnel_core::math::{Vec2, Vec3};
+use fresnel_assets::{GpuImage, GpuImageFormat, SpriteLayer};
+use fresnel_core::math::Vec2;
 use intel_tex_2::{RSurface, RgbaSurface, bc4, bc7};
 
-use crate::image::{Image, LayerFormat};
+use crate::image::LayerFormat;
+use crate::mipmap::{Coverage, Level, from_normal, normal};
 
 /// Largest value of an 8-bit channel, the 1 of a normalized value.
 const CHANNEL_MAX: f32 = u8::MAX as f32;
@@ -20,8 +21,8 @@ const RGBA_CHANNELS: usize = 4;
 const ALPHA_CHANNEL: usize = 3;
 /// Channels of a rendered normal: X, Y and Z.
 const NORMAL_CHANNELS: usize = 3;
-/// A pixel is covered where its alpha is at least this, as the sprite shader decides.
-const COVERED_ALPHA: f32 = 0.5;
+/// A pixel is covered where its alpha, or its coverage, is at least this, as the sprite shader decides.
+pub(crate) const COVERED_ALPHA: f32 = 0.5;
 
 /// How a layer is stored on the GPU.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +51,11 @@ impl LayerEncoding {
         }
     }
 
+    /// Whether its values are sRGB-encoded colors.
+    pub(crate) fn is_srgb(self) -> bool {
+        self == Self::Bc7 { is_srgb: true }
+    }
+
     /// The format of the images it gives.
     pub(crate) fn format(self) -> GpuImageFormat {
         match self {
@@ -61,23 +67,35 @@ impl LayerEncoding {
     }
 }
 
-/// `page`, an atlas page of `layer` whose covered pixels are `coverage`, stored for the GPU, most layers
-/// block-compressed: its sides are whole blocks, as the packer lays pages out.
+/// `levels`, the levels of an atlas page of `layer` from the full size (their empty pixels filled, [`mipmap`]),
+/// stored for the GPU, most layers block-compressed: the sides of each are whole blocks, as the packer lays pages
+/// out.
 ///
-/// Outside the albedo, pixels the model does not cover hold no meaning: each takes the mean of the covered pixels
-/// of its block, so that the block's few values all go to the model (an empty pixel's normal or far depth next to
-/// the model would otherwise take most of them).
-pub(crate) fn compress(page: &Image, layer: SpriteLayer, coverage: &[bool]) -> GpuImage {
+/// [`mipmap`]: crate::mipmap
+pub(crate) fn compress(levels: &[Level], layer: SpriteLayer) -> GpuImage {
     let encoding = LayerEncoding::of(layer);
-    let (width, height) = page.size();
-    let mut values = page.values();
-    if layer != SpriteLayer::Albedo {
-        fill_uncovered(&mut values, page.channels(), width, coverage);
-    }
-    let data = match encoding {
+    let data = levels
+        .iter()
+        .flat_map(|level| compress_level(level, encoding))
+        .collect();
+    let level_count = u32::try_from(levels.len()).expect("a few levels");
+    GpuImage::new(
+        encoding.format(),
+        levels[0].width,
+        levels[0].height,
+        level_count,
+        data,
+    )
+    .expect("pages are whole blocks at every level, and every pixel or block is written")
+}
+
+/// The blocks, or pixels, of `level` stored in `encoding`.
+fn compress_level(level: &Level, encoding: LayerEncoding) -> Vec<u8> {
+    let (width, height, values) = (level.width, level.height, &level.values);
+    match encoding {
         LayerEncoding::Bc7 { .. } => {
-            let has_alpha = page.channels() == RGBA_CHANNELS;
-            let pixels = to_rgba(&values, page.channels());
+            let has_alpha = level.channels == RGBA_CHANNELS;
+            let pixels = to_rgba(values, level.channels);
             // The encoder's `basic` effort: its `slow` one gains at most 0.6 dB on the test model, in three
             // times the time (ADR 0041).
             let settings = if has_alpha {
@@ -95,8 +113,11 @@ pub(crate) fn compress(page: &Image, layer: SpriteLayer, coverage: &[bool]) -> G
                 },
             )
         }
-        LayerEncoding::OctahedralRg8 => normals(&values)
-            .flat_map(|normal| octahedral::encode(normal).to_array().map(to_byte))
+        LayerEncoding::OctahedralRg8 => values
+            .as_chunks::<NORMAL_CHANNELS>()
+            .0
+            .iter()
+            .flat_map(|values| octahedral::encode(normal(values)).to_array().map(to_byte))
             .collect(),
         LayerEncoding::Bc4 => {
             let pixels: Vec<u8> = values.iter().map(|&value| to_byte(value)).collect();
@@ -107,24 +128,19 @@ pub(crate) fn compress(page: &Image, layer: SpriteLayer, coverage: &[bool]) -> G
                 stride: width,
             })
         }
-    };
-    GpuImage::new(encoding.format(), width, height, data)
-        .expect("pages are whole blocks, and every pixel or block is written")
+    }
 }
 
-/// The pixels of `image`, a page of `layer`, as the GPU decodes them and in the values of the layer's rendered
-/// format: its channels, from 0 to 1, normals unfolded back into three values mapped from [-1, 1].
-pub(crate) fn decompress(image: &GpuImage, layer: SpriteLayer) -> Vec<f32> {
-    let decoded = decode::decode(image);
+/// The pixels of `level` of `image`, a page of `layer`, as the GPU decodes them and in the values of the layer's
+/// rendered format: its channels, from 0 to 1, normals unfolded back into three values mapped from [-1, 1].
+pub(crate) fn decompress(image: &GpuImage, layer: SpriteLayer, level: u32) -> Vec<f32> {
+    let decoded = decode::decode(image, level);
     let stored_channels = decode::channels(image.format());
     let channels = LayerFormat::of(layer).channels();
     let pixels = decoded.chunks_exact(stored_channels);
     match LayerEncoding::of(layer) {
         LayerEncoding::OctahedralRg8 => pixels
-            .flat_map(|values| {
-                let normal = octahedral::decode(Vec2::new(values[0], values[1]));
-                (normal * 0.5 + Vec3::splat(0.5)).to_array()
-            })
+            .flat_map(|values| from_normal(octahedral::decode(Vec2::new(values[0], values[1]))))
             .collect(),
         LayerEncoding::Bc7 { .. } | LayerEncoding::Bc4 => pixels
             .flat_map(|values| values[..channels].iter().copied())
@@ -132,19 +148,7 @@ pub(crate) fn decompress(image: &GpuImage, layer: SpriteLayer) -> Vec<f32> {
     }
 }
 
-/// Which pixels of an atlas page the model covers, read from its albedo page: the pixels the quality is
-/// measured on, since the others show nothing.
-pub(crate) fn coverage(albedo: &Image) -> Vec<bool> {
-    albedo
-        .values()
-        .as_chunks::<RGBA_CHANNELS>()
-        .0
-        .iter()
-        .map(|pixel| pixel[ALPHA_CHANNEL] >= COVERED_ALPHA)
-        .collect()
-}
-
-/// What compression lost in a layer, over the covered pixels of its pages.
+/// What compression lost in a layer, over the covered pixels of some levels of its pages.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Loss {
     /// Errors measured: one per channel of a color, one per pixel of a normal or a depth.
@@ -157,22 +161,28 @@ pub(crate) struct Loss {
 }
 
 impl Loss {
-    /// Adds what compressing `source`, a page of `layer` whose covered pixels are `coverage`, into `compressed`
-    /// lost: color channels from 0 to 1, normals in degrees, depth in the layer's values from 0 to 1.
+    /// Adds what compressing `level`, level `index` of a page of `layer` whose coverage is `coverage`, into
+    /// `compressed` lost: color channels from 0 to 1, normals in degrees, depth in the layer's values from 0 to 1.
+    /// A pixel is measured where at least half of it is covered.
     pub(crate) fn measure(
         &mut self,
         layer: SpriteLayer,
-        source: &Image,
+        (index, level): (u32, &Level),
         compressed: &GpuImage,
-        coverage: &[bool],
+        coverage: &Coverage,
     ) {
-        let channels = source.channels();
-        let original = source.values();
-        let decoded = decompress(compressed, layer);
-        let pixels = original
+        let decoded = decompress(compressed, layer, index);
+        let coverage: Vec<bool> = coverage
+            .level(index as usize)
+            .iter()
+            .map(|&covered| covered >= COVERED_ALPHA)
+            .collect();
+        let channels = level.channels;
+        let pixels = level
+            .values
             .chunks_exact(channels)
             .zip(decoded.chunks_exact(channels))
-            .zip(coverage);
+            .zip(&coverage);
         match LayerEncoding::of(layer) {
             LayerEncoding::Bc7 { .. } => {
                 for ((original, decoded), &is_covered) in pixels {
@@ -232,35 +242,6 @@ impl Loss {
     }
 }
 
-/// Gives each pixel of `values` (`channels` per pixel, `width` pixels per row) that `coverage` does not cover the
-/// mean of the covered pixels of its block; pixels of blocks covering nothing are left.
-fn fill_uncovered(values: &mut [f32], channels: usize, width: u32, coverage: &[bool]) {
-    let side = BLOCK_SIDE_PX as usize;
-    let width = width as usize;
-    let height = coverage.len() / width;
-    for top in (0..height).step_by(side) {
-        for left in (0..width).step_by(side) {
-            let pixels: Vec<usize> = (top..top + side)
-                .flat_map(|y| (left..left + side).map(move |x| y * width + x))
-                .collect();
-            let covered = pixels.iter().filter(|&&pixel| coverage[pixel]);
-            let count = covered.clone().count();
-            if count == 0 || count == pixels.len() {
-                continue;
-            }
-            let mut mean = vec![0.0; channels];
-            for &pixel in covered {
-                for (sum, value) in mean.iter_mut().zip(&values[pixel * channels..]) {
-                    *sum += value / count as f32;
-                }
-            }
-            for &pixel in pixels.iter().filter(|&&pixel| !coverage[pixel]) {
-                values[pixel * channels..(pixel + 1) * channels].copy_from_slice(&mean);
-            }
-        }
-    }
-}
-
 /// `values` of `channels` per pixel as RGBA bytes, opaque where they have no alpha.
 fn to_rgba(values: &[f32], channels: usize) -> Vec<u8> {
     values
@@ -273,22 +254,6 @@ fn to_rgba(values: &[f32], channels: usize) -> Vec<u8> {
         .collect()
 }
 
-/// The normals of a normal page's values: three per pixel, each mapped from [-1, 1] to [0, 1].
-fn normals(values: &[f32]) -> impl Iterator<Item = Vec3> {
-    values
-        .as_chunks::<NORMAL_CHANNELS>()
-        .0
-        .iter()
-        .map(|values| normal(values))
-}
-
-/// The normal of a pixel's three values, mapped from [-1, 1] to [0, 1]; straight up where the pixel holds none
-/// (between frames, where every value is 0).
-fn normal(values: &[f32]) -> Vec3 {
-    let normal = Vec3::new(values[0], values[1], values[2]) * 2.0 - Vec3::ONE;
-    normal.try_normalize().unwrap_or(Vec3::Z)
-}
-
 /// A value from 0 to 1 as the nearest byte.
 fn to_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * CHANNEL_MAX).round() as u8
@@ -297,9 +262,13 @@ fn to_byte(value: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::Image;
+    use crate::mipmap;
 
-    /// Side of the test pages, in pixels: several blocks.
+    /// Side of the test pages, in pixels: several blocks, at every level.
     const SIDE_PX: u32 = 32;
+    /// Levels of the test pages, as sprites are packed.
+    const LEVELS: u32 = 3;
 
     /// A page of `layer` whose pixels vary smoothly, with a few sharp edges: what renders give.
     fn page(layer: SpriteLayer) -> Image {
@@ -336,18 +305,25 @@ mod tests {
         })
     }
 
+    /// The levels of the test page of `layer`, and their coverage.
+    fn levels(layer: SpriteLayer) -> (Vec<Level>, Coverage) {
+        let coverage = Coverage::of(&page(SpriteLayer::Albedo), LEVELS);
+        (mipmap::levels(&page(layer), layer, &coverage), coverage)
+    }
+
     /// Compresses the test page of `layer` and measures what was lost, over the pixels the test albedo covers.
     fn loss(layer: SpriteLayer) -> Loss {
-        let source = page(layer);
-        let coverage = coverage(&page(SpriteLayer::Albedo));
-        let compressed = compress(&source, layer, &coverage);
+        let (levels, coverage) = levels(layer);
+        let compressed = compress(&levels, layer);
         assert_eq!(compressed.format(), LayerEncoding::of(layer).format());
         assert_eq!(
-            (compressed.width(), compressed.height()),
-            (SIDE_PX, SIDE_PX)
+            (compressed.width(), compressed.height(), compressed.levels()),
+            (SIDE_PX, SIDE_PX, LEVELS)
         );
         let mut loss = Loss::default();
-        loss.measure(layer, &source, &compressed, &coverage);
+        for level in (0..).zip(&levels) {
+            loss.measure(layer, level, &compressed, &coverage);
+        }
         loss
     }
 
@@ -386,22 +362,13 @@ mod tests {
 
     #[test]
     fn the_same_page_compresses_into_the_same_bytes() {
-        let coverage = coverage(&page(SpriteLayer::Albedo));
         for layer in SpriteLayer::ALL {
-            let source = page(layer);
+            let (levels, _) = levels(layer);
             assert_eq!(
-                compress(&source, layer, &coverage),
-                compress(&source, layer, &coverage),
+                compress(&levels, layer),
+                compress(&levels, layer),
                 "{layer:?}"
             );
         }
-    }
-
-    #[test]
-    fn coverage_is_read_from_alpha() {
-        let albedo = page(SpriteLayer::Albedo);
-        let coverage = coverage(&albedo);
-        assert!(!coverage[0]);
-        assert!(coverage[coverage.len() - 1]);
     }
 }

@@ -23,23 +23,24 @@ pub(crate) fn channels(format: GpuImageFormat) -> usize {
     }
 }
 
-/// The pixels of `image`, row after row from the top left corner, each its [`channels`] values from 0 to 1
-/// (sRGB-encoded colors stay encoded).
-pub(crate) fn decode(image: &GpuImage) -> Vec<f32> {
+/// The pixels of `level` of `image`, row after row from the top left corner, each its [`channels`] values from 0
+/// to 1 (sRGB-encoded colors stay encoded).
+pub(crate) fn decode(image: &GpuImage, level: u32) -> Vec<f32> {
     let format = image.format();
+    let data = image.level_data(level);
     let Storage::Blocks { bytes: block_bytes } = format.storage() else {
-        return image
-            .data()
+        return data
             .iter()
             .map(|&byte| f32::from(byte) / CHANNEL_MAX)
             .collect();
     };
     let channels = channels(format);
-    let width = image.width() as usize;
-    let mut pixels = vec![0.0; width * image.height() as usize * channels];
+    let (width, height) = image.level_size(level);
+    let width = width as usize;
+    let mut pixels = vec![0.0; width * height as usize * channels];
     let blocks_per_row = width / BLOCK_SIDE_PX as usize;
     let side = BLOCK_SIDE_PX as usize;
-    for (index, block) in image.data().chunks_exact(block_bytes).enumerate() {
+    for (index, block) in data.chunks_exact(block_bytes).enumerate() {
         let decoded = decode_block(format, block);
         let (left, top) = (
             (index % blocks_per_row) * side,
@@ -152,12 +153,22 @@ mod tests {
         // Two BC4 blocks side by side: the left one 0, the right one 1.
         let mut data = bc4_block(0, 0, 0).to_vec();
         data.extend(bc4_block(255, 255, 0));
-        let image = GpuImage::new(GpuImageFormat::Bc4, 8, 4, data).expect("two blocks");
-        let pixels = decode(&image);
+        let image = GpuImage::new(GpuImageFormat::Bc4, 8, 4, 1, data).expect("two blocks");
+        let pixels = decode(&image, 0);
         assert_eq!(pixels.len(), 32);
         for (pixel, value) in pixels.iter().enumerate() {
             let expected = if pixel % 8 < 4 { 0.0 } else { 1.0 };
             assert_eq!(*value, expected, "pixel {pixel}");
         }
+    }
+
+    #[test]
+    fn each_level_decodes_from_its_own_blocks() {
+        // 8 × 8 pixels then 4 × 4: four blocks of 0, then one of 1.
+        let mut data = bc4_block(0, 0, 0).repeat(4);
+        data.extend(bc4_block(255, 255, 0));
+        let image = GpuImage::new(GpuImageFormat::Bc4, 8, 8, 2, data).expect("five blocks");
+        assert_eq!(decode(&image, 0), [0.0; 64]);
+        assert_eq!(decode(&image, 1), [1.0; BLOCK_PIXELS]);
     }
 }

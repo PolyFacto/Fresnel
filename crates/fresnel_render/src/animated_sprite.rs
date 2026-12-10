@@ -180,7 +180,7 @@ mod tests {
     fn layer_page(width: u32, height: u32) -> Vec<u8> {
         let format = GpuImageFormat::Bc7Srgb;
         let data = vec![0; format.data_bytes(width, height)];
-        GpuImage::new(format, width, height, data)
+        GpuImage::new(format, width, height, 1, data)
             .expect("the data fits")
             .encode()
     }

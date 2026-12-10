@@ -21,7 +21,7 @@ pub(super) fn describe(
     frames: &[Frame<'_>],
     layout: &Layout,
 ) -> PackedSprite {
-    let (anchor_x, anchor_y) = rendered.anchor_px;
+    let (anchor_x, anchor_y) = rendered.packed_anchor_px();
     let mut packed = frames
         .iter()
         .zip(&layout.placements)
@@ -83,11 +83,13 @@ mod tests {
     use crate::pack::layout::Placement;
     use crate::sprite::RenderedAnimation;
 
-    /// A sprite of 1 animation of 2 frames, from 2 directions, 32 × 32 pixels anchored at (16, 30).
+    /// A sprite of 1 animation of 2 frames, from 2 directions, 32 × 32 pixels anchored at (16, 30) once packed,
+    /// rendered twice as large.
     fn rendered() -> RenderedSprite {
         RenderedSprite {
-            size_px: (32, 32),
-            anchor_px: (16, 30),
+            size_px: (64, 64),
+            anchor_px: (32, 60),
+            supersampling: 2,
             depth_range_m: (-1.0, 1.0),
             directions: 2,
             animations: vec![RenderedAnimation {
@@ -126,7 +128,11 @@ mod tests {
         let frames: Vec<_> = ids
             .iter()
             .zip(bounds)
-            .map(|(&id, bounds)| Frame { id, bounds })
+            .map(|(&id, bounds)| Frame {
+                id,
+                rendered: None,
+                bounds,
+            })
             .collect();
         let layout = Layout {
             page_sizes_px: vec![(64, 64)],
@@ -175,6 +181,7 @@ mod tests {
             .frames()
             .map(|id| Frame {
                 id,
+                rendered: None,
                 bounds: Some(Rect {
                     x: 0,
                     y: 0,

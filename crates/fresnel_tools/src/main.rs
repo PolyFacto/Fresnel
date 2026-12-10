@@ -17,6 +17,7 @@ mod cli;
 mod compress;
 mod error;
 mod image;
+mod mipmap;
 mod pack;
 mod render;
 mod sprite;

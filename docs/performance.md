@@ -477,3 +477,77 @@ What it means for the games:
 - **FXAA costs about 60 % of SMAA at 1080p**, around 0.9 ms on those GPUs: the Low preset's choice (#81), for a
   slightly softer image.
 - Off, the anti-aliasing costs nothing: no pass runs, no image is made.
+
+### Sprite mipmaps ([#92](https://github.com/PolyFacto/Fresnel/issues/92), December 2026)
+
+Same machine and series as the anti-aliasing's (light stress demo, `--measure`, 300 frames per step), which times
+`render.gbuffer` at every step: the G-buffer pass does not depend on the lights, so each figure is the range over
+the twelve steps. Before: `main` with the test content packed without mipmaps; after: packed with three levels
+([ADR 0048](decisions/0048-sprite-mipmaps.md)), at the default `MipmapBias` (0). The test content is rendered at 128
+pixels per meter.
+
+| Window | `render.gbuffer`, before | `render.gbuffer`, with mipmaps |
+|---|---|---|
+| 1280×800 | 0.020 to 0.022 ms | 0.021 to 0.023 ms |
+| 1920×1080 | 0.043 to 0.051 ms | 0.044 to 0.054 ms |
+| 3840×2160 | 0.164 to 0.205 ms | 0.163 to 0.201 ms |
+
+GPU memory of the packed sprites (every layer of their pages, as the `.ftex` files hold them):
+
+| Sprite | Before | With mipmaps |
+|---|---|---|
+| `ground` | 2.81 MiB | 3.92 MiB (+40%) |
+| `pillar` | 2.38 MiB | 3.35 MiB (+40%) |
+| `brazier` | 0.69 MiB | 1.02 MiB (+48%) |
+| `ball` | 0.59 MiB | 0.87 MiB (+47%) |
+| `barrel` | 0.48 MiB | 0.70 MiB (+46%) |
+| `test_model` (320 frames) | 28.82 MiB | 42.84 MiB (+49%) |
+| All | 35.77 MiB | 52.70 MiB (+47%) |
+
+The levels add 31% (a quarter, then a sixteenth); the rest is the wider gutters (8 pixels between frames instead of
+1) and pages rounded to 16 pixels. Packing the test model takes 28 s instead of 18 s (release build, 45 s from frames
+rendered twice as large, below); filling the
+whole page's empty space instead of 4 pixels around the model took 36 s, BC7 encoding the empty space.
+
+What it means for the games:
+
+- **Mipmaps cost the GPU nothing measurable**: trilinear filtering reads two levels, but the smaller one is small
+  and stays in the caches.
+- **Sprites take about half more GPU memory.** A game whose sprites would not fit the Steam Deck's budget can give
+  fewer levels to sprites always seen up close, through per-asset pack settings
+  ([issue #73](https://github.com/PolyFacto/Fresnel/issues/73)); fewer directions remain the larger lever.
+
+### Supersampled sprite renders ([#92](https://github.com/PolyFacto/Fresnel/issues/92), December 2026)
+
+Sprites rendered twice as large and reduced by the packer ([ADR 0049](decisions/0049-supersampled-sprite-renders.md)),
+on the same machine (Blender 4.5, Cycles on the CPU, i9-9900K), at 128 pixels per meter:
+
+| Step | At the packed size | Twice as large |
+|---|---|---|
+| Rendering the ball (8 frames) | 4 s | 10 s |
+| Rendering the pillar (8 frames) | 17 s | 44 s |
+| Rendering the test model (320 frames) | 262 s | 661 s |
+| Packing the test model (release build) | 28 s | 45 s |
+
+Rendering takes about 2.5 times longer: four times the pixels at a quarter of the samples each, the rest spent
+writing and reading images four times larger (which take four times the disk). The packed sprites are the same size:
+GPU memory and `render.gbuffer` do not change. Packing quality is kept (the test model's albedo 52.3 dB, no pixel
+changing coverage).
+
+How much a texel-wide detail pulses as the camera moves less than a pixel: the variation of the lit floor's fine
+detail over eight sub-pixel offsets, at one texel per pixel (the 1440p case, where mipmaps are not read), simulated
+from the floor's normals:
+
+| Floor's normals | Pulse | Fine detail kept |
+|---|---|---|
+| Rendered at the packed size | 100% | 100% |
+| Rendered twice as large, averaged 2 × 2 (chosen) | 75% | 66% |
+| Rendered twice as large, a softer 4 × 4 filter | 58% | 51% |
+
+What it means for the games:
+
+- **Sprites shimmer a quarter less, at no cost in the game**: only rendering and packing take longer.
+- **No filter of the sprites alone stops the pulse** of detail drawn at a texel per pixel with a camera moving less
+  than a pixel: a softer one blurs the still image for little gain. Modern engines hide it with temporal
+  anti-aliasing ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)), the next step; polished metal's
+  highlights wait for specular anti-aliasing ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).

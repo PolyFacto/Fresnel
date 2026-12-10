@@ -110,14 +110,16 @@ fn fragment_plain(fragment: Fragment) -> GBufferColors {
     return gbuffer_colors(albedo.rgb * fragment.tint, -view.forward.xyz, PLAIN_ORM, vec3<f32>(0.0));
 }
 
-// A packed sprite: every layer of its page, each pixel at the depth its depth layer gives.
+// A packed sprite: every layer of its page, each pixel at the depth its depth layer gives. The pages' mipmaps are
+// read at the level the sprite's size on screen asks for, biased by `MipmapBias`.
 @fragment
 fn fragment_packed(fragment: Fragment) -> GBufferPixel {
-    let albedo = textureSample(albedo_texture, sprite_sampler, fragment.uv);
-    let normal = textureSample(normal_texture, sprite_sampler, fragment.uv).rg;
-    let depth = textureSample(depth_texture, sprite_sampler, fragment.uv).r;
-    let orm = textureSample(orm_texture, sprite_sampler, fragment.uv).rgb;
-    let emission = textureSample(emission_texture, sprite_sampler, fragment.uv).rgb;
+    let bias = view.sprite_sampling.x;
+    let albedo = textureSampleBias(albedo_texture, sprite_sampler, fragment.uv, bias);
+    let normal = textureSampleBias(normal_texture, sprite_sampler, fragment.uv, bias).rg;
+    let depth = textureSampleBias(depth_texture, sprite_sampler, fragment.uv, bias).r;
+    let orm = textureSampleBias(orm_texture, sprite_sampler, fragment.uv, bias).rgb;
+    let emission = textureSampleBias(emission_texture, sprite_sampler, fragment.uv, bias).rgb;
     if albedo.a < COVERAGE_THRESHOLD {
         discard;
     }

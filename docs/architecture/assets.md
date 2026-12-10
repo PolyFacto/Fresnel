@@ -172,9 +172,10 @@ when none is left: `` `Texture` assets: 2 loaded, 0 failed, in 1.6 ms ``. Failur
 | A frame on a page the sprite lacks, or reaching beyond its page | `` frame 2 of direction 1 of animation `walk` reaches beyond its page `` |
 
 Its pages are textures, loaded by the renderer ([rendering.md](rendering.md#animated-sprites)), from `.ftex` files:
-`GpuImage`s, stored as the GPU reads them ([asset-pipeline.md](../asset-pipeline.md#the-ftex-format),
-[ADR 0041](../decisions/0041-gpu-texture-compression.md)). `GpuImage::decode` checks the file and refuses it with a
-`GpuImageProblem` (not a `.ftex` file, another version, an unknown format, a size that does not match its data).
+`GpuImage`s, stored as the GPU reads them with their mipmaps ([asset-pipeline.md](../asset-pipeline.md#the-ftex-format),
+[ADR 0041](../decisions/0041-gpu-texture-compression.md), [ADR 0048](../decisions/0048-sprite-mipmaps.md)).
+`GpuImage::decode` checks the file and refuses it with a `GpuImageProblem` (not a `.ftex` file, another version, an
+unknown format, a number of levels out of range, a size or data that do not match its levels).
 `fresnel_tools`' tests load the descriptions and pages it writes the same way.
 
 The game's `ProjectSettings` are also a resource of the world, inserted by the game once loaded: the renderer reads

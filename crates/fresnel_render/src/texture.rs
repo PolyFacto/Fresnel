@@ -23,7 +23,10 @@ pub struct Texture {
     width: u32,
     height: u32,
     format: PixelFormat,
-    /// As the GPU takes them: row after row from the top-left corner, of pixels or of blocks.
+    /// Levels: the full size, then its mipmaps, each half the previous one's width and height.
+    levels: u32,
+    /// As the GPU takes them: level after level, each row after row from the top-left corner, of pixels or of
+    /// blocks.
     data: Vec<u8>,
 }
 
@@ -68,6 +71,7 @@ impl Texture {
             width,
             height,
             format: PixelFormat::Rgba8Srgb,
+            levels: 1,
             data,
         })
     }
@@ -89,7 +93,12 @@ impl Texture {
         self.format
     }
 
-    /// The pixels, row after row from the top-left corner, as the GPU takes them.
+    /// Levels: 1 for the full size alone, more with mipmaps (the pages of packed sprites).
+    pub(crate) fn levels(&self) -> u32 {
+        self.levels
+    }
+
+    /// The pixels of every level, each row after row from the top-left corner, as the GPU takes them.
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.data
     }

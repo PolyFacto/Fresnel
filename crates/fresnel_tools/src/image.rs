@@ -152,6 +152,43 @@ impl Image {
         bytes
     }
 
+    /// An image of `format` of `width` × `height` pixels holding `values`: every channel of every pixel, row
+    /// after row from the top left corner, from 0 to 1, as [`Self::values`] gives them. Values are rounded to the
+    /// nearest the format holds.
+    ///
+    /// # Panics
+    ///
+    /// If there are not as many values as the image has channels.
+    pub(crate) fn from_values(
+        format: LayerFormat,
+        width: u32,
+        height: u32,
+        values: &[f32],
+    ) -> Self {
+        let mut image = Self::empty(format, width, height);
+        assert_eq!(
+            values.len(),
+            format.channels() * width as usize * height as usize,
+            "one value per channel of every pixel"
+        );
+        image.pixels = match format.depth {
+            BitDepth::Sixteen => values
+                .iter()
+                .flat_map(|&value| (quantize(value, f32::from(u16::MAX)) as u16).to_be_bytes())
+                .collect(),
+            _ => values
+                .iter()
+                .map(|&value| quantize(value, f32::from(u8::MAX)) as u8)
+                .collect(),
+        };
+        image
+    }
+
+    /// Its format.
+    pub(crate) fn format(&self) -> LayerFormat {
+        self.format
+    }
+
     /// Width and height, in pixels.
     pub(crate) fn size(&self) -> (u32, u32) {
         (self.width, self.height)
@@ -183,6 +220,31 @@ impl Image {
                 .map(|&byte| f32::from(byte) / f32::from(u8::MAX))
                 .collect(),
         }
+    }
+
+    /// The alpha of every pixel, row after row from the top left corner: this must be an albedo image, whose alpha
+    /// is the coverage.
+    ///
+    /// # Panics
+    ///
+    /// If the image is not of the albedo layer's format.
+    pub(crate) fn alpha(&self) -> Vec<u8> {
+        assert_eq!(self.format, LayerFormat::of(SpriteLayer::Albedo));
+        self.pixels
+            .chunks_exact(self.format.bytes_per_pixel())
+            .map(|pixel| pixel[ALBEDO_ALPHA_CHANNEL])
+            .collect()
+    }
+
+    /// The pixels of `region`, as an image of their own.
+    ///
+    /// # Panics
+    ///
+    /// If the region does not fit in the image.
+    pub(crate) fn crop(&self, region: Rect) -> Self {
+        let mut cropped = Self::empty(self.format, region.width, region.height);
+        cropped.copy(self, region, 0, 0);
+        cropped
     }
 
     /// Copies the pixels of `source` in `region` to this image, with the region's top left corner at `(x, y)`.
@@ -265,6 +327,11 @@ impl Image {
     }
 }
 
+/// The whole number nearest to `value` × `max`, `value` from 0 to 1 (clamped beyond): a channel's stored value.
+fn quantize(value: f32, max: f32) -> f32 {
+    (value.clamp(0.0, 1.0) * max).round()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,6 +390,43 @@ mod tests {
         let albedo = albedo(1, 1, |_, _| true);
         assert_eq!(albedo.values(), [0.0, 0.0, 7.0 / 255.0, 1.0]);
         assert_eq!(albedo.channels(), 4);
+    }
+
+    #[test]
+    fn values_come_back_as_they_were_stored() {
+        for layer in SpriteLayer::ALL {
+            let format = LayerFormat::of(layer);
+            let mut image = Image::empty(format, 3, 2);
+            for (byte, value) in image.pixels.iter_mut().zip(0_u8..) {
+                *byte = value.wrapping_mul(37);
+            }
+            let (width, height) = image.size();
+            let values = image.values();
+            assert_eq!(
+                Image::from_values(format, width, height, &values),
+                image,
+                "{layer:?}"
+            );
+        }
+        let depth = Image::from_values(LayerFormat::of(SpriteLayer::Depth), 2, 1, &[-0.5, 2.0]);
+        assert_eq!(depth.pixels, [0, 0, u8::MAX, u8::MAX]);
+    }
+
+    #[test]
+    fn a_crop_keeps_the_regions_pixels_and_their_alpha() {
+        let image = albedo(4, 3, |x, y| x == 2 && y == 1);
+        let crop = image.crop(Rect {
+            x: 1,
+            y: 1,
+            width: 3,
+            height: 2,
+        });
+        assert_eq!(crop.size(), (3, 2));
+        assert_eq!(crop.alpha(), [0, u8::MAX, 0, 0, 0, 0]);
+        assert_eq!(
+            crop.values()[4..8],
+            image.values()[(4 + 2) * 4..(4 + 2) * 4 + 4]
+        );
     }
 
     #[test]

@@ -5,10 +5,10 @@ use fresnel_core::debug;
 use wgpu::util::{DeviceExt, TextureDataOrder};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingResource, BindingType, Device, Extent3d, FilterMode, Queue,
-    Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, TextureDescriptor,
-    TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
-    TextureViewDescriptor, TextureViewDimension,
+    BindGroupLayoutEntry, BindingResource, BindingType, Device, Extent3d, FilterMode,
+    MipmapFilterMode, Queue, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+    TextureView, TextureViewDescriptor, TextureViewDimension,
 };
 
 use crate::asset_mirror::{AssetMirror, Mirrored};
@@ -25,7 +25,7 @@ const MISSING_COLORS: [[u8; 4]; 2] = [[255, 0, 255, 255], [0, 0, 0, 255]];
 /// they show. A texture reloaded after its file changed replaces its copy, under the same handle.
 pub(crate) struct GpuTextures {
     layout: BindGroupLayout,
-    /// Blends the four nearest pixels, and stretches the edges beyond the texture.
+    /// Blends the four nearest pixels of the two nearest levels, and stretches the edges beyond the texture.
     sampler: Sampler,
     copies: AssetMirror<Texture, GpuTexture>,
     /// Copies made so far: numbers each copy, so that what binds a texture knows when it was replaced.
@@ -94,7 +94,7 @@ impl GpuTextures {
         &self.layout
     }
 
-    /// The sampler textures are read through: it blends the four nearest pixels.
+    /// The sampler textures are read through: it blends the four nearest pixels of the two nearest levels.
     pub(crate) fn sampler(&self) -> &Sampler {
         &self.sampler
     }
@@ -110,10 +110,11 @@ impl GpuTextures {
         let (layout, sampler, uploads) = (&self.layout, &self.sampler, &mut self.uploads);
         self.copies.update(textures, |handle, texture| {
             debug!(
-                "texture {} copied to the GPU: {}×{} px, {:?}, {} bytes",
+                "texture {} copied to the GPU: {}×{} px in {} level(s), {:?}, {} bytes",
                 handle.index(),
                 texture.width(),
                 texture.height(),
+                texture.levels(),
                 gpu_format(texture.format()),
                 texture.bytes().len()
             );
@@ -206,12 +207,18 @@ fn missing_texture() -> Result<Texture, Error> {
 }
 
 /// A sampler that stretches the edges beyond the texture, and fills the gaps between pixels with `filter`:
-/// [`FilterMode::Linear`] blends the four nearest pixels, [`FilterMode::Nearest`] takes the nearest one.
+/// [`FilterMode::Linear`] blends the four nearest pixels of the two nearest mipmap levels (trilinear filtering),
+/// [`FilterMode::Nearest`] takes the nearest pixel of the nearest level.
 pub(crate) fn create_sampler(device: &Device, filter: FilterMode) -> Sampler {
+    let mipmap_filter = match filter {
+        FilterMode::Linear => MipmapFilterMode::Linear,
+        FilterMode::Nearest => MipmapFilterMode::Nearest,
+    };
     device.create_sampler(&SamplerDescriptor {
         label: Some("render.texture"),
         mag_filter: filter,
         min_filter: filter,
+        mipmap_filter,
         ..SamplerDescriptor::default()
     })
 }
@@ -244,7 +251,7 @@ fn create_texture(device: &Device, queue: &Queue, texture: &Texture) -> TextureV
                 height: texture.height(),
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count: texture.levels(),
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: gpu_format(texture.format()),

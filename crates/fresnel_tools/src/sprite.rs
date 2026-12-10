@@ -16,15 +16,20 @@ pub(crate) const DESCRIPTION_FILE: &str = "sprite.ron";
 /// The description of a rendered sprite, read from its [`DESCRIPTION_FILE`].
 ///
 /// Each frame of each layer is a PNG file at [`FrameId::path`], all of them [`RenderedSprite::size_px`] wide and
-/// high.
+/// high, [`RenderedSprite::supersampling`] times larger than packed.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RenderedSprite {
-    /// Width and height of every frame, in pixels.
+    /// Width and height of every frame, in pixels: multiples of `supersampling`.
     pub(crate) size_px: (u32, u32),
     /// Where the anchor, the model's foot on the ground, lies in every frame: in pixels from the top left corner,
-    /// at the corner between pixels.
+    /// at the corner between pixels; multiples of `supersampling`.
     pub(crate) anchor_px: (u32, u32),
+    /// Rendered pixels of a packed pixel, along each side: a power of two. The packer averages them into one,
+    /// which smooths the edges inside the model (ADR 0049). 1, frames rendered at their packed size, if left
+    /// out.
+    #[serde(default = "RenderedSprite::no_supersampling")]
+    pub(crate) supersampling: u32,
     /// Depths the depth layer spans, in meters along the camera's view from the anchor's: the layer's 0 is the
     /// first, nearer the camera, its 1 the second.
     pub(crate) depth_range_m: (f32, f32),
@@ -98,7 +103,43 @@ impl RenderedSprite {
         if sprite.animations.is_empty() {
             return Err("no animation".to_owned());
         }
+        let supersampling = sprite.supersampling;
+        if !supersampling.is_power_of_two() {
+            return Err(format!(
+                "supersampling {supersampling} is not a power of two"
+            ));
+        }
+        let is_whole = |(x, y): (u32, u32)| x % supersampling == 0 && y % supersampling == 0;
+        if !is_whole(sprite.size_px) || !is_whole(sprite.anchor_px) {
+            return Err(format!(
+                "the size {:?} and the anchor {:?} must be whole packed pixels, multiples of the supersampling \
+                 {supersampling}",
+                sprite.size_px, sprite.anchor_px
+            ));
+        }
         Ok(sprite)
+    }
+
+    /// The supersampling of frames rendered at their packed size.
+    fn no_supersampling() -> u32 {
+        1
+    }
+
+    /// Width and height of every frame once packed, in pixels.
+    pub(crate) fn packed_size_px(&self) -> (u32, u32) {
+        let (width, height) = self.size_px;
+        (width / self.supersampling, height / self.supersampling)
+    }
+
+    /// Where the anchor lies in every frame once packed, in pixels from the top left corner.
+    pub(crate) fn packed_anchor_px(&self) -> (u32, u32) {
+        let (x, y) = self.anchor_px;
+        (x / self.supersampling, y / self.supersampling)
+    }
+
+    /// How many times frames are halved to their packed size.
+    pub(crate) fn halvings(&self) -> u32 {
+        self.supersampling.trailing_zeros()
     }
 
     /// Every frame the description promises: animation by animation, direction by direction, in order.
@@ -149,9 +190,9 @@ impl Display for RenderedSprite {
         let (nearest, farthest) = self.depth_range_m;
         write!(
             f,
-            "{width}×{height} px, anchor at ({anchor_x}, {anchor_y}), {} directions, depth from {nearest:.2} to \
-             {farthest:.2} m; animations:",
-            self.directions
+            "{width}×{height} px ({}× supersampled), anchor at ({anchor_x}, {anchor_y}), {} directions, depth \
+             from {nearest:.2} to {farthest:.2} m; animations:",
+            self.supersampling, self.directions
         )?;
         for animation in &self.animations {
             write!(
@@ -172,8 +213,9 @@ mod tests {
     /// A description as the render script writes it.
     const DESCRIPTION: &str = r#"// Rendered from `hero.blend` by Fresnel's Blender render script.
 RenderedSprite(
-    size_px: (236, 236),
-    anchor_px: (118, 118),
+    size_px: (472, 472),
+    anchor_px: (236, 236),
+    supersampling: 2,
     depth_range_m: (-1.8244137399393638, 1.8244137399393638),
     directions: 2,
     animations: [
@@ -190,8 +232,11 @@ RenderedSprite(
     #[test]
     fn the_render_scripts_description_is_read() {
         let sprite = description();
-        assert_eq!(sprite.size_px, (236, 236));
-        assert_eq!(sprite.anchor_px, (118, 118));
+        assert_eq!(sprite.size_px, (472, 472));
+        assert_eq!(sprite.anchor_px, (236, 236));
+        assert_eq!(sprite.packed_size_px(), (236, 236));
+        assert_eq!(sprite.packed_anchor_px(), (118, 118));
+        assert_eq!(sprite.halvings(), 1);
         assert_eq!(sprite.directions, 2);
         assert_eq!(
             sprite.animations[1],
@@ -207,8 +252,31 @@ RenderedSprite(
     fn an_unknown_field_is_refused_with_its_place() {
         let text = DESCRIPTION.replace("directions: 2", "directons: 2");
         let problem = RenderedSprite::parse(&text).expect_err("the field is misspelled");
-        assert!(problem.starts_with("line 6, column "), "{problem}");
+        assert!(problem.starts_with("line 7, column "), "{problem}");
         assert!(problem.contains("directons"), "{problem}");
+    }
+
+    #[test]
+    fn frames_without_supersampling_are_packed_as_they_are() {
+        let text = DESCRIPTION.replace("    supersampling: 2,\n", "");
+        let sprite = RenderedSprite::parse(&text).expect("the supersampling may be left out");
+        assert_eq!((sprite.supersampling, sprite.halvings()), (1, 0));
+        assert_eq!(sprite.packed_size_px(), sprite.size_px);
+    }
+
+    #[test]
+    fn supersampling_must_halve_into_whole_packed_pixels() {
+        let text = DESCRIPTION.replace("supersampling: 2", "supersampling: 3");
+        assert_eq!(
+            RenderedSprite::parse(&text),
+            Err("supersampling 3 is not a power of two".to_owned())
+        );
+        let text = DESCRIPTION.replace("supersampling: 2", "supersampling: 16");
+        let problem = RenderedSprite::parse(&text).expect_err("472 is not a multiple of 16");
+        assert!(
+            problem.contains("multiples of the supersampling 16"),
+            "{problem}"
+        );
     }
 
     #[test]

@@ -126,6 +126,7 @@ fn write_packed_sprite(root: &Path) {
         format,
         page_width,
         FRAME_SIDE_PX,
+        1,
         vec![0; format.data_bytes(page_width, FRAME_SIDE_PX)],
     )
     .expect("the page is whole blocks");
