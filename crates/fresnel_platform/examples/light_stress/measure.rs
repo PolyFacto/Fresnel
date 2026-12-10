@@ -5,9 +5,9 @@
 //! table to paste into `docs/performance.md`.
 //!
 //! The figures come from the profile of each frame (`LastFrameProfile`): the frame's real duration, the GPU's
-//! time for the G-buffer, the culling, the lighting, the bloom, the output and the anti-aliasing passes and for the
-//! whole frame (measured a few frames late), the CPU's time gathering the lights (the system `render.lights`), the lights lighting the frame
-//! and what the culling found.
+//! time for the G-buffer, the culling, the lighting, the bloom, the output and the anti-aliasing passes (edge or
+//! temporal) and for the whole frame (measured a few frames late), the CPU's time gathering the lights (the system
+//! `render.lights`), the lights lighting the frame and what the culling found.
 
 use fresnel_core::info;
 use fresnel_core::profile::FrameProfile;
@@ -48,8 +48,8 @@ impl Step {
 }
 
 /// The steps measured, in turn. Every light at every pixel costs too much beyond a few thousand to be worth
-/// measuring; the bloom at a quarter resolution and off, FXAA and no anti-aliasing are measured once.
-const STEPS: [Step; 12] = [
+/// measuring; the bloom at a quarter resolution and off, FXAA, TAA and no anti-aliasing are measured once.
+const STEPS: [Step; 13] = [
     Step::new(256, true),
     Step::new(256, false),
     Step::new(1_024, true),
@@ -67,6 +67,7 @@ const STEPS: [Step; 12] = [
         ..Step::new(1_024, true)
     },
     Step::anti_aliased(AntiAliasing::Fxaa),
+    Step::anti_aliased(AntiAliasing::Taa),
     Step::anti_aliased(AntiAliasing::Off),
 ];
 /// Frames each step waits before measuring: the sparks spawn at the next tick, the GPU's timings arrive a few
@@ -83,6 +84,8 @@ const LIGHTING_PASS: &str = "render.lighting";
 const BLOOM_PASS: &str = "render.bloom";
 const OUTPUT_PASS: &str = "render.output";
 const ANTI_ALIASING_PASS: &str = "render.anti_aliasing";
+/// The temporal anti-aliasing's pass, before the bloom: counted as the anti-aliasing.
+const TAA_PASS: &str = "render.taa";
 const GATHER_ZONE: &str = "render.lights";
 const GPU_FRAME_COUNTER: &str = "render.gpu_frame_ns";
 const LIGHTS_COUNTER: &str = "render.lights";
@@ -212,7 +215,7 @@ impl Series {
     fn log_table(&self) {
         info!("measurement done:");
         info!(
-            "| Resolution | Lights | Culling | Bloom | Anti-aliasing | Frame (ms) | `render.gbuffer` (ms) | `render.light_culling` (ms) | `render.lighting` (ms) | `render.bloom` (ms) | `render.output` (ms) | `render.anti_aliasing` (ms) | GPU frame (ms) | Most lights in a tile | Gathering, CPU (ms) |"
+            "| Resolution | Lights | Culling | Bloom | Anti-aliasing | Frame (ms) | `render.gbuffer` (ms) | `render.light_culling` (ms) | `render.lighting` (ms) | `render.bloom` (ms) | `render.output` (ms) | `render.anti_aliasing` or `render.taa` (ms) | GPU frame (ms) | Most lights in a tile | Gathering, CPU (ms) |"
         );
         info!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         for figures in &self.figures {
@@ -281,7 +284,7 @@ impl Samples {
         self.lighting += pass(LIGHTING_PASS);
         self.bloom += pass(BLOOM_PASS);
         self.output += pass(OUTPUT_PASS);
-        self.anti_aliasing += pass(ANTI_ALIASING_PASS);
+        self.anti_aliasing += pass(ANTI_ALIASING_PASS) + pass(TAA_PASS);
         self.gathering += profile.zone_nanos(GATHER_ZONE);
         if let Some(nanos) = profile.counter(GPU_FRAME_COUNTER) {
             self.gpu_frame += nanos;

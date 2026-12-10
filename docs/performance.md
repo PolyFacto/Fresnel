@@ -551,3 +551,43 @@ What it means for the games:
   than a pixel: a softer one blurs the still image for little gain. Modern engines hide it with temporal
   anti-aliasing ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)), the next step; polished metal's
   highlights wait for specular anti-aliasing ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
+
+### Temporal anti-aliasing ([#94](https://github.com/PolyFacto/Fresnel/issues/94), December 2026)
+
+Same machine and series as the anti-aliasing's (light stress demo, `--measure`, 300 frames per step), which now
+also measures TAA once (1,024 sparks, bloom at `Half`), timing `render.taa`. `render.gbuffer` is the range over the
+thirteen steps: the G-buffer's normal target, widened to half floats to hold the motion, is written with every
+anti-aliasing, TAA or not. The test content is rendered at 128 pixels per meter.
+
+| Window | `render.taa` | `render.anti_aliasing`, SMAA | `render.gbuffer`, before ([#92](#sprite-mipmaps-92-december-2026)) | `render.gbuffer`, with the motion | Memory, TAA |
+|---|---|---|---|---|---|
+| 1280×800 | 0.047 ms | 0.040 to 0.044 ms | 0.021 to 0.023 ms | 0.024 to 0.026 ms | 20 MB |
+| 1920×1080 | 0.094 ms | 0.072 to 0.102 ms | 0.044 to 0.054 ms | 0.049 to 0.055 ms | 41 MB |
+| 3840×2160 | 0.49 ms | 0.31 to 0.35 ms | 0.163 to 0.201 ms | 0.196 to 0.247 ms | 166 MB |
+
+Memory: the frame's light (4 bytes a pixel) and two histories (8 bytes a pixel each); the G-buffer's 4 more bytes a
+pixel (8 MB at 1080p) are paid with every anti-aliasing. The lighting, the bloom and the output cost the same with
+TAA as without: the lighting draws into the TAA's image instead of the light buffer.
+
+Preparing the sprites, each now carrying its motion since the previous frame (76 bytes instead of 64 for the GPU),
+with every anti-aliasing: `cargo bench -p fresnel_render --bench sprite_prepare` against `main` (`--baseline main`),
+same machine as M1.
+
+| Sprites | Still, 1 worker | Still, 16 workers | Animated, 1 worker | Animated, 16 workers |
+|---|---|---|---|---|
+| 10,000 | 0.407 → 0.478 ms (+15 %) | 0.304 → 0.318 ms (+5 %) | 0.694 → 0.746 ms (+8 %) | 0.368 → 0.427 ms (+17 %) |
+| 100,000 | 5.58 → 6.31 ms (+13 %) | 3.61 → 3.69 ms (within the noise) | 8.41 → 9.01 ms (+7 %) | 5.00 → 5.25 ms (+5 %) |
+
+The motion costs a subtraction and a multiplication a sprite; the rest is copying a fifth more bytes when the
+sprites are put in order and sent to the GPU.
+
+What it means for the games:
+
+- **TAA, the default ([ADR 0050](decisions/0050-temporal-anti-aliasing.md)), costs about 0.09 ms at 1080p and
+  0.5 ms at 4K**, a little more than SMAA (×1.3 at 1080p, ×1.5 at 4K),
+  plus the G-buffer's motion (a few hundredths of a millisecond at 1080p). On the GPUs of
+  [ADR 0011](decisions/0011-hardware-targets.md), about a twentieth of this one, around 2 ms at 1080p, to confirm
+  on the hardware.
+- **Its memory matters more than its time**: 41 MB at 1080p, 166 MB at 4K, where SMAA takes 21 MB and 83 MB.
+- **The Low preset keeps FXAA** (#81): TAA costs about twice as much, in time and memory.
+- **Sprites cost 5 to 15 % more to prepare**, TAA or not: a few hundredths of a millisecond at 10,000 sprites.

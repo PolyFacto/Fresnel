@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use fresnel_app::{FrameTime, Position};
+use fresnel_app::{FrameTime, Position, SimulationTime};
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_core::profile_scope;
 use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
@@ -40,10 +40,13 @@ pub(crate) struct SpriteInstance {
     pub(crate) depth_range_m: Vec2,
     /// Luminance of the emission layer's white, candelas per square meter.
     pub(crate) emission_nits: f32,
+    /// How far the anchor moved since the previous frame, in meters: where the temporal anti-aliasing finds what
+    /// the sprite's pixels showed then.
+    pub(crate) motion: Vec3,
 }
 
 /// A sprite's tint as the GPU reads it: red, green and blue from 0 to 1 in 65,535 steps, linear, and a fourth
-/// value unused. 8 bytes instead of 12 keep a sprite in 64 bytes, a cache line.
+/// value unused: 8 bytes instead of 12.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub(crate) struct GpuTint([u16; 4]);
@@ -133,6 +136,8 @@ pub(crate) struct SpriteList {
     sort_scratch: Vec<DrawOrder>,
     instances: Vec<SpriteInstance>,
     batches: Vec<SpriteBatch>,
+    /// When the previous frame was drawn, in ticks of the simulation; `None` before the first.
+    previous_frame_ticks: Option<f64>,
 }
 
 impl Resource for SpriteList {}
@@ -149,23 +154,29 @@ impl SpriteList {
         &self.batches
     }
 
-    /// Sets the list to the sprites of `still` and `animated`, cut from `sheets`, at `interpolation` of the way
-    /// from the previous tick to the current one; in parallel on `jobs`.
+    /// Sets the list to the sprites of `still` and `animated`, cut from `sheets`, as the frame drawn at `time`
+    /// shows them; in parallel on `jobs`.
     fn prepare(
         &mut self,
         still: &Query<'_, (Entity, &Sprite, &Position)>,
         animated: &Query<'_, (Entity, &AnimatedSprite, &Position)>,
         sheets: &SpriteSheets,
-        interpolation: f32,
+        time: FrameTicks,
         jobs: &JobSystem,
     ) {
+        let now = time.ticks();
+        let time = GatherTime {
+            interpolation: time.interpolation,
+            ticks_since_previous_frame: self
+                .previous_frame_ticks
+                .map_or(0.0, |previous| (now - previous) as f32),
+        };
+        self.previous_frame_ticks = Some(now);
         still.par_map_into(
             jobs,
             BATCH_LEN,
             &mut self.gathered,
-            |(entity, sprite, position)| {
-                gather(entity, &DrawnSprite::from(sprite), position, interpolation)
-            },
+            |(entity, sprite, position)| gather(entity, &DrawnSprite::from(sprite), position, time),
         );
         animated.par_map_into(
             jobs,
@@ -173,7 +184,7 @@ impl SpriteList {
             &mut self.gathered_animated,
             |(entity, animated, position)| {
                 let sprite = sheets.sprite_of(animated)?;
-                Some(gather(entity, &sprite, position, interpolation))
+                Some(gather(entity, &sprite, position, time))
             },
         );
         self.gathered
@@ -225,18 +236,46 @@ impl SpriteList {
     }
 }
 
-/// `sprite`, of `entity`, at `position`, as the frame draws it at `interpolation` of the way from the previous
-/// tick to the current one.
+/// When a frame is drawn: the last tick simulated, and how far the frame stands from it towards the next.
+#[derive(Clone, Copy, Debug)]
+struct FrameTicks {
+    tick: u64,
+    /// From 0 to 1.
+    interpolation: f32,
+}
+
+impl FrameTicks {
+    /// The time of the frame, in ticks since the first.
+    fn ticks(self) -> f64 {
+        // A `u64` of ticks as an `f64` stays exact for 285,000 years at 1,000 ticks a second.
+        self.tick as f64 + f64::from(self.interpolation)
+    }
+}
+
+/// What gathering a sprite needs of the frame's time.
+#[derive(Clone, Copy, Debug)]
+struct GatherTime {
+    /// How far the frame stands from the previous tick towards the current one, from 0 to 1.
+    interpolation: f32,
+    /// Ticks since the previous frame: how much of its motion over a tick a sprite made since then.
+    ticks_since_previous_frame: f32,
+}
+
+/// `sprite`, of `entity`, at `position`, as the frame drawn at `time` shows it.
+///
+/// Its motion since the previous frame assumes it moved over the previous tick as over the current one: exact for
+/// steady motion, which is what a frame shows between two ticks.
 fn gather(
     entity: Entity,
     sprite: &DrawnSprite,
     position: &Position,
-    interpolation: f32,
+    time: GatherTime,
 ) -> GatheredSprite {
+    let tick_motion = position.current - position.previous();
     GatheredSprite {
         order: DrawOrder::new(sprite.material, entity.index()),
         instance: SpriteInstance {
-            position: position.interpolated(interpolation),
+            position: position.interpolated(time.interpolation),
             tint: sprite.tint.into(),
             size: sprite.size,
             anchor: sprite.anchor,
@@ -244,6 +283,7 @@ fn gather(
             region_max: sprite.region.max,
             depth_range_m: sprite.depth_range_m,
             emission_nits: sprite.emission_nits,
+            motion: tick_motion * time.ticks_since_previous_frame,
         },
     }
 }
@@ -254,15 +294,22 @@ pub(crate) fn prepare_sprites(
     still: Query<(Entity, &Sprite, &Position)>,
     animated: Query<(Entity, &AnimatedSprite, &Position)>,
     sheets: Res<SpriteSheets>,
+    simulation: Res<SimulationTime>,
     time: Res<FrameTime>,
     mut list: ResMut<SpriteList>,
     jobs: &JobSystem,
 ) {
-    list.prepare(&still, &animated, &sheets, time.interpolation(), jobs);
+    let time = FrameTicks {
+        tick: simulation.tick(),
+        interpolation: time.interpolation(),
+    };
+    list.prepare(&still, &animated, &sheets, time, jobs);
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use fresnel_app::App;
     use fresnel_assets::Handle;
 
@@ -422,9 +469,28 @@ mod tests {
                 region_max: sprite.region.max,
                 depth_range_m: Vec2::ZERO,
                 emission_nits: 0.0,
+                motion: Vec3::ZERO,
             }]
         );
         assert_eq!(batches(list), [(SpriteMaterial::Plain(GRASS), 0..1)]);
+    }
+
+    #[test]
+    fn a_sprite_carries_its_motion_since_the_previous_frame() {
+        let (mut app, jobs) = (app(CameraAngle::DIMETRIC), jobs());
+        let entity = spawn(&mut app, Vec3::ZERO, STONE);
+        assert_eq!(
+            frame(&mut app, Duration::ZERO, &jobs).instances()[0].motion,
+            Vec3::ZERO,
+            "the first frame has no previous one"
+        );
+        // Moving 2 meters a tick, drawn half a tick later: a meter further.
+        app.world_mut()
+            .get_mut::<Position>(entity)
+            .expect("spawned with a position")
+            .current = Vec3::new(2.0, 0.0, 0.0);
+        let list = prepare(&mut app, &jobs);
+        assert_eq!(list.instances()[0].motion, Vec3::new(1.0, 0.0, 0.0));
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! The test scene's smoothing (docs/architecture/rendering.md#anti-aliasing): keys to compare the edge
-//! anti-aliasing methods and the mipmap biases of packed sprites, and to drift the camera, so that they are judged
+//! The test scene's smoothing (docs/architecture/rendering.md#anti-aliasing): keys to compare the anti-aliasing
+//! methods and the mipmap biases of packed sprites, and to drift the camera, so that they are judged
 //! still and moving.
 
 use std::f32::consts::TAU;
@@ -75,7 +75,8 @@ pub fn control(
         *anti_aliasing = match *anti_aliasing {
             AntiAliasing::Off => AntiAliasing::Fxaa,
             AntiAliasing::Fxaa => AntiAliasing::Smaa,
-            AntiAliasing::Smaa => AntiAliasing::Off,
+            AntiAliasing::Smaa => AntiAliasing::Taa,
+            AntiAliasing::Taa => AntiAliasing::Off,
         };
         info!("anti-aliasing: {}", *anti_aliasing);
     }

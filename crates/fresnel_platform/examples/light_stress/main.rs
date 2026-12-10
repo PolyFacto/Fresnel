@@ -12,7 +12,7 @@
 //! | 1 to 5 | Replaces the sparks with 256, 1,024, 4,096, 16,384 or 65,536 |
 //! | U | Switches light culling off (every pixel pays for every spark) and on: the picture must not change |
 //! | F4 | Shows the lights per tile (the debug view after the light alone), then the G-buffer's layers |
-//! | M | Measures 256 to 65,536 sparks, culled and not, then the bloom at a quarter resolution and off, and logs the figures (about a minute and a half) |
+//! | M | Measures 256 to 65,536 sparks, culled and not, then the bloom at a quarter resolution and off, FXAA, TAA and no anti-aliasing, and logs the figures (about a minute and a half) |
 //! | V | Switches VSync: off at startup, to measure how fast frames can go |
 //! | F3 | Shows the profiling overlay |
 //!

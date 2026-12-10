@@ -5,18 +5,20 @@
 //! The hall is lit (docs/architecture/rendering.md#lighting): a sun turning around it, the sky's and ground's
 //! ambient light, a fire over each brazier, and a light following the cursor. L changes the time of day (dusk,
 //! night, day), the up and down arrows the exposure, T the tonemapper (AgX or ACES filmic), B the bloom's intensity
-//! (then off), R its resolution (half or a quarter of the screen's). A goes to the next anti-aliasing (SMAA, off,
-//! FXAA), M to the next mipmap bias (0, steadier, sharper, then the full size alone), C drifts the camera or stops
+//! (then off), R its resolution (half or a quarter of the screen's). A goes to the next anti-aliasing (TAA, off,
+//! FXAA, SMAA), M to the next mipmap bias (0, steadier, sharper, then the full size alone), C drifts the camera or stops
 //! it. Polished metal must shine, rough stone not; the fires must glow and roll
 //! off toward white, a soft glow around them and around the model's eyes, without flickering as the model walks;
 //! nothing must go black where only the ambient light falls, and the dark gradients must show no bands. Sprites'
 //! silhouettes must be smooth with SMAA and FXAA, still and moving, and the fine detail inside them (the pillars'
 //! flutes, the barrels' staves, the floor's joints) must not shimmer as the camera drifts, nor their edges show
-//! colored fringes.
+//! colored fringes. With TAA the fine detail and the ball's highlight must also hold steady, and nothing may trail
+//! behind the walking model, its changing frames or the cursor's light.
 //!
 //! The floor must show no seam between its tiles, every prop must stand on it whole, and the walking model must
 //! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, the lights per
-//! tile, each layer of the G-buffer, then the bloom alone, in turn (docs/architecture/rendering.md#debug-view).
+//! tile, each layer of the G-buffer, the bloom alone, then each pixel's motion, in turn
+//! (docs/architecture/rendering.md#debug-view).
 //!
 //! The props and the model are not in the repository: build, render and pack them first, from the workspace's
 //! root, with Blender 4.5 (docs/asset-pipeline.md):

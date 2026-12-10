@@ -35,7 +35,7 @@ impl FxaaPass {
             shader: SHADER,
             fragment: FRAGMENT_MAIN,
             bind_groups: &[&layout],
-            format,
+            formats: &[format],
             blend: None,
         }
         .create(device);

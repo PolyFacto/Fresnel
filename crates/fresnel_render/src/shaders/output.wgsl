@@ -51,6 +51,10 @@ const SHOW_ROUGHNESS: u32 = 6u;
 const SHOW_METALLIC: u32 = 7u;
 const SHOW_AMBIENT_OCCLUSION: u32 = 8u;
 const SHOW_BLOOM: u32 = 10u;
+const SHOW_MOTION: u32 = 11u;
+
+// Pixels of motion a frame that the motion view shows at full color, from grey for none.
+const MOTION_VIEW_PIXELS: f32 = 4.0;
 
 // The heat map's colors, from a tile listing one light to one listing the most a tile takes, on a logarithmic
 // scale: blue, green, yellow, red.
@@ -165,6 +169,11 @@ fn layer(pixel: vec2<i32>) -> vec3<f32> {
         }
         case SHOW_AMBIENT_OCCLUSION: {
             return vec3<f32>(surface.ambient_occlusion);
+        }
+        case SHOW_MOTION: {
+            let pixels = load_motion(pixel) * vec2<f32>(textureDimensions(normal_target));
+            let shade = clamp(pixels / MOTION_VIEW_PIXELS, vec2<f32>(-1.0), vec2<f32>(1.0)) * 0.5 + 0.5;
+            return vec3<f32>(shade, 0.5);
         }
         default: {
             return tonemap(surface.emission * settings.exposure, settings.tonemapping);

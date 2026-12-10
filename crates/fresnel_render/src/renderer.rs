@@ -49,6 +49,7 @@ use crate::sprite_list::SpriteList;
 use crate::sprite_pass::SpritePass;
 use crate::sprite_sheet::SpriteSheets;
 use crate::surface::{WindowSurface, WindowTarget, create_surface};
+use crate::taa_pass::TaaPass;
 use crate::texture::Texture;
 use crate::tonemapping::Tonemapping;
 use crate::view_uniform::{GpuView, ViewUniform};
@@ -82,6 +83,7 @@ pub struct Renderer {
     lights: GpuLights,
     culling: LightCullingPass,
     lighting: LightingPass,
+    taa: TaaPass,
     bloom: BloomPass,
     output: OutputPass,
     anti_aliasing: AntiAliasingPass,
@@ -121,6 +123,7 @@ impl Renderer {
         let lights = GpuLights::new(&gpu.device, gbuffer.size());
         let culling = LightCullingPass::new(&gpu.device, &view, &gbuffer, &lights);
         let lighting = LightingPass::new(&gpu.device, &view, &gbuffer, &lights);
+        let taa = TaaPass::new(&gpu.device, &gbuffer);
         let bloom = BloomPass::new(&gpu.device, &gpu.queue, lighting.target(), gbuffer.size());
         let output = OutputPass::new(
             &gpu.device,
@@ -148,6 +151,7 @@ impl Renderer {
             lights,
             culling,
             lighting,
+            taa,
             bloom,
             output,
             anti_aliasing,
@@ -171,8 +175,8 @@ impl Renderer {
 
     /// Shows the next view of the frame: its picture, the light alone (white base colors, no emission), the lights
     /// each tile of the screen pays for, then each layer of the G-buffer in turn (albedo, normals, depth, roughness,
-    /// metallic, ambient occlusion, emission), the bloom alone, then the picture again; logs it. With the `dev`
-    /// feature: the windowed runner calls it when the developer presses its key.
+    /// metallic, ambient occlusion, emission), the bloom alone, the motion of each pixel, then the picture again;
+    /// logs it. With the `dev` feature: the windowed runner calls it when the developer presses its key.
     #[cfg(feature = "dev")]
     pub fn show_next_debug_view(&mut self) {
         let shown = self.output.show_next();
@@ -198,9 +202,10 @@ impl Renderer {
     /// Draws a frame of `world` and presents it: fills the G-buffer with the sprites the presentation prepared
     /// (see [`add_render_systems`](crate::add_render_systems)), lists the lights reaching each tile of the screen
     /// within the limits of [`LightCulling`], lights it with them under the [`Exposure`], the [`ClearColor`] where
-    /// nothing was drawn, blooms it as [`Bloom`] says, makes the image from it through the [`Tonemapping`],
-    /// smooths it as [`AntiAliasing`] says, then draws the [`DebugLines`] over it, through the [`Camera`] (each
-    /// resource's default when the world lacks it). With VSync on, waits for the display when frames come faster than it shows them.
+    /// nothing was drawn, blends it with the previous frames if [`AntiAliasing`] says to, blooms it as [`Bloom`]
+    /// says, makes the image from it through the [`Tonemapping`], smooths its edges as [`AntiAliasing`] says, then
+    /// draws the [`DebugLines`] over it, through the [`Camera`] (each resource's default when the world lacks it).
+    /// With VSync on, waits for the display when frames come faster than it shows them.
     ///
     /// The frame is skipped, without error, when there is nothing to draw into: the window has no area, the
     /// display is not ready, or the surface had to be configured again.
@@ -242,8 +247,21 @@ impl Renderer {
         let camera = world.resource::<Camera>().copied().unwrap_or_default();
         let camera_view = camera.view(self.surface.size());
         let mipmap_bias = world.resource::<MipmapBias>().copied().unwrap_or_default();
-        self.view
-            .write(queue, &GpuView::of_camera(&camera_view, mipmap_bias));
+        let anti_aliasing = world
+            .resource::<AntiAliasing>()
+            .copied()
+            .unwrap_or_default();
+        let temporal = self.taa.prepare(
+            device,
+            queue,
+            anti_aliasing == AntiAliasing::Taa,
+            self.gbuffer.size(),
+            &camera_view,
+        );
+        self.view.write(
+            queue,
+            &GpuView::of_camera(&camera_view, mipmap_bias, &temporal),
+        );
         let exposure = world.resource::<Exposure>().copied().unwrap_or_default();
         let clear_color = world.resource::<ClearColor>().copied().unwrap_or_default();
         let no_lights = LightList::default();
@@ -299,10 +317,6 @@ impl Renderer {
         if let Some(sheets) = world.resource::<SpriteSheets>() {
             self.pages.update(device, &self.textures, sheets.pages());
         }
-        let anti_aliasing = world
-            .resource::<AntiAliasing>()
-            .copied()
-            .unwrap_or_default();
         self.anti_aliasing
             .prepare(device, anti_aliasing, self.gbuffer.size());
         let empty = SpriteList::default();
@@ -329,7 +343,8 @@ impl Renderer {
     }
 
     /// Records the frame's GPU work into `frame` and submits it: the G-buffer's pass, the light culling's, the
-    /// lighting's, the bloom's, the output's, the anti-aliasing's, then the profiling overlay's if it shows.
+    /// lighting's, the temporal anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, then the
+    /// profiling overlay's if it shows.
     fn submit(&mut self, frame: &SurfaceTexture) {
         profile_scope!("render.submit");
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
@@ -348,12 +363,25 @@ impl Renderer {
             &self.lights,
         );
         let lighting_draws = self.light(&mut encoder);
+        let taa_draws = self.taa.record(
+            &mut encoder,
+            &mut self.timer,
+            self.lighting.target(),
+            &self.gbuffer,
+        );
         let bloom_draws = self.bloom.record(&mut encoder, &mut self.timer);
         let output_draws = self.draw_image(&mut encoder, &view);
         let overlay_draws = self.overlay.draw(&mut encoder, &view, &mut self.timer);
         profile_set!(
             "render.draw_calls",
-            u64::from(sprite_draws + lighting_draws + bloom_draws + output_draws + overlay_draws)
+            u64::from(
+                sprite_draws
+                    + lighting_draws
+                    + taa_draws
+                    + bloom_draws
+                    + output_draws
+                    + overlay_draws
+            )
         );
         self.timer.resolve(&mut encoder);
         self.gpu.queue.submit([encoder.finish()]);
@@ -372,12 +400,14 @@ impl Renderer {
             .draw(&mut pass, &self.view, &self.textures, &self.pages)
     }
 
-    /// Records the pass lighting the G-buffer into the light buffer; returns its draw calls.
+    /// Records the pass lighting the G-buffer into the light buffer, or into the temporal anti-aliasing's image
+    /// for it to blend into the light buffer; returns its draw calls.
     fn light(&mut self, encoder: &mut CommandEncoder) -> u32 {
+        let target = self.taa.lit_image().unwrap_or(self.lighting.target());
         let mut pass = begin_screen_pass(
             encoder,
             LIGHTING_PASS,
-            self.lighting.target(),
+            target,
             self.timer.pass(LIGHTING_PASS),
         );
         self.lighting.draw(&mut pass, &self.view, &self.gbuffer);

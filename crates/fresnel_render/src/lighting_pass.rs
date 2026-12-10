@@ -59,7 +59,7 @@ impl LightingPass {
             shader: SHADER,
             fragment: FRAGMENT_MAIN,
             bind_groups: &[view.layout(), gbuffer.layout(), &layout],
-            format: LIGHT_BUFFER.format,
+            formats: &[LIGHT_BUFFER.format],
             blend: None,
         }
         .create(device);

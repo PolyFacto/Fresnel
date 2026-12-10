@@ -9,7 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use fresnel_core::math::UVec2;
 #[cfg(feature = "profiling")]
 use fresnel_core::math::camera::rh::proj::directx::orthographic;
-use fresnel_core::math::{Mat4, Vec4};
+use fresnel_core::math::{Mat4, Vec2, Vec4};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages,
@@ -29,14 +29,26 @@ macro_rules! with_view {
 }
 pub(crate) use with_view;
 
+/// Where the frame's view stands in time, for the temporal anti-aliasing: how far it moves the camera within a
+/// pixel, and the camera of the previous frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TemporalView {
+    /// What the frame moves the clip space by, within a pixel: zero without the temporal anti-aliasing.
+    pub(crate) jitter: Vec2,
+    /// World to clip space at the previous frame, not moved within a pixel.
+    pub(crate) previous_view_projection: Mat4,
+}
+
 /// The view as the shaders read it (`View` in `shaders/view.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuView {
-    /// World to clip space.
+    /// World to clip space, moved by the jitter.
     view_projection: Mat4,
-    /// Clip space to world: what rebuilds a pixel's position from its depth.
+    /// Clip space to world, the jitter included: what rebuilds a pixel's position from its depth.
     inverse_view_projection: Mat4,
+    /// World to clip space at the previous frame, without its jitter.
+    previous_view_projection: Mat4,
     /// Right on the screen, in the world; `w` is unused.
     right: Vec4,
     /// Up the screen, in the world; `w` is unused.
@@ -45,19 +57,30 @@ pub(crate) struct GpuView {
     forward: Vec4,
     /// `x` is the bias of the mipmap level packed sprites are read at; `yzw` are unused.
     sprite_sampling: Vec4,
+    /// `xy` is what the jitter moves the clip space by; `zw` are unused.
+    jitter: Vec4,
 }
 
 impl GpuView {
-    /// The view of `camera`: the world through it, packed sprites read with `mipmap_bias`.
-    pub(crate) fn of_camera(camera: &CameraView, mipmap_bias: MipmapBias) -> Self {
+    /// The view of `camera` at `temporal`: the world through it, moved by the jitter, packed sprites read with
+    /// `mipmap_bias`.
+    pub(crate) fn of_camera(
+        camera: &CameraView,
+        mipmap_bias: MipmapBias,
+        temporal: &TemporalView,
+    ) -> Self {
         let axes = camera.axes();
+        let jitter = temporal.jitter.extend(0.0);
         Self {
-            view_projection: camera.view_projection(),
-            inverse_view_projection: camera.inverse_view_projection(),
+            view_projection: Mat4::from_translation(jitter) * camera.view_projection(),
+            inverse_view_projection: camera.inverse_view_projection()
+                * Mat4::from_translation(-jitter),
+            previous_view_projection: temporal.previous_view_projection,
             right: axes.right.extend(0.0),
             up: axes.up.extend(0.0),
             forward: axes.forward.extend(camera.clip_depth_per_meter()),
             sprite_sampling: Vec4::new(mipmap_bias.0, 0.0, 0.0, 0.0),
+            jitter: temporal.jitter.extend(0.0).extend(0.0),
         }
     }
 
@@ -71,12 +94,15 @@ impl GpuView {
         Self {
             view_projection,
             inverse_view_projection: view_projection.inverse(),
+            // Still on the screen.
+            previous_view_projection: view_projection,
             right: Vec4::X,
             up: Vec4::NEG_Y,
             // Nothing drawn through it has depth.
             forward: Vec4::Z,
             // Nor packed sprites.
             sprite_sampling: Vec4::ZERO,
+            jitter: Vec4::ZERO,
         }
     }
 }
@@ -167,8 +193,8 @@ mod tests {
 
     #[test]
     fn view_layout_matches_the_shader() {
-        // Two 4×4 matrices, then four `vec4<f32>`, tightly packed.
-        assert_eq!(VIEW_SIZE, 192);
+        // Three 4×4 matrices, then five `vec4<f32>`, tightly packed.
+        assert_eq!(VIEW_SIZE, 272);
     }
 
     #[cfg(feature = "profiling")]
