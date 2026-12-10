@@ -4,25 +4,26 @@
 //!
 //! By day the sun casts the shadows; by night the brazier's fire and the lamp do, under a faint moon. L switches
 //! between them, the left and right arrows turn the sun by 15°, the up and down arrows raise or lower it by 5°;
-//! H turns the shadows off or on, K goes to the next count of depths read along each way; W A S D (Z Q S D) pan
-//! the camera; M measures what the shadows cost (or `--measure`, at start), VSync off, and logs a
-//! Markdown table (docs/performance.md). Each change is logged. With the `dev` feature,
-//! F4 shows the light alone, where shadows show best, and the thickness of what casts them
+//! H turns the shadows off or on, K goes to the next count of depths read along each way, O to the next count of
+//! lights casting shadows at once, J to the other resolution; W A S D (Z Q S D) pan the camera; M measures what the
+//! shadows cost at each preset's settings (or `--measure`, at start), VSync off, and logs a Markdown table
+//! (docs/performance.md). Each change is logged. With the `dev` feature, F4 shows the light alone, then the
+//! shadows of each light in its own color, then the thickness of what casts them, among the other debug views
 //! (docs/architecture/rendering.md#debug-view).
 //!
 //! Every caster must cast a shadow on the floor, away from the light, touching its foot; the walking model's
 //! shadow must follow its legs; pixels lit before must stay lit (no speckles, no dark lines along the floor's
 //! joints). Known limits, by design: what the camera does not see casts nothing (pan down with S until the near
 //! pillar leaves the view: its shadow vanishes), and what lies between a caster's front and its back counts as
-//! filled (the hollow of the brazier's bowl). Shadow edges are grainy, and thin casters (the brazier's legs) may
-//! flicker as the sun moves.
+//! filled (the hollow of the brazier's bowl). Shadow edges must be smooth, without grain, and thin casters (the
+//! brazier's legs) must not flicker as the sun moves or the camera pans.
 //!
 //! Content as the test scene's (commands at the top of `examples/test_scene/main.rs`). Run
 //! `cargo run -p fresnel_platform --example shadows --release --features dev,profiling -- [<content directory>]
 //! [--size=<width>x<height>] [--night] [--sun=<heading>,<elevation>] [--steps=<count>]
 //! [--measure]`:
 //! the sun's heading and elevation in degrees (135 and 30 by default: from the right of the view, shadows falling
-//! to the left), the shadows' settings as [`Shadows`] has them.
+//! to the left), the steps as [`ShadowQuality`] has them (the High preset's by default).
 
 mod bench;
 #[path = "../test_content/content.rs"]
@@ -49,7 +50,7 @@ use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
-use fresnel_render::{Camera, ClearColor, Color, Shadows};
+use fresnel_render::{Camera, ClearColor, Color, RenderQuality, ShadowQuality};
 
 use crate::sky::{Mood, SunPlace};
 
@@ -83,7 +84,7 @@ struct Options {
     size: (u32, u32),
     mood: Mood,
     sun: SunPlace,
-    shadows: Shadows,
+    quality: RenderQuality,
     is_measuring: bool,
 }
 
@@ -96,7 +97,7 @@ impl Options {
             ),
             mood: Mood::default(),
             sun: DEFAULT_SUN,
-            shadows: Shadows::default(),
+            quality: RenderQuality::default(),
             is_measuring: false,
         };
         for arg in std::env::args().skip(1) {
@@ -113,7 +114,11 @@ impl Options {
                     elevation_deg: elevation.parse()?,
                 };
             } else if let Some(steps) = arg.strip_prefix(STEPS_FLAG) {
-                options.shadows.steps = steps.parse()?;
+                let shadows = options
+                    .quality
+                    .shadows
+                    .get_or_insert_with(ShadowQuality::default);
+                shadows.steps = steps.parse()?;
             } else if arg == MEASURE_FLAG {
                 options.is_measuring = true;
             }
@@ -158,7 +163,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     add_systems(&mut app);
     let world = app.world_mut();
     sky::spawn(world, options.mood, options.sun);
-    shadows::insert(world, options.shadows);
+    world.insert_resource(options.quality);
+    shadows::insert(world);
     world.insert_resource(if options.is_measuring {
         measure::Series::starting()
     } else {

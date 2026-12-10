@@ -56,7 +56,8 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0049](0049-supersampled-sprite-renders.md) | Supersampled sprite renders: frames rendered twice as large, reduced by the packer layer by layer | Accepted |
 | [0050](0050-temporal-anti-aliasing.md) | Temporal anti-aliasing by default: jittered camera, motion in the G-buffer, history clipped to the neighborhood, before the bloom | Accepted |
 | [0051](0051-quality-presets.md) | Quality presets: the player's settings in one resource (`RenderQuality`), apart from the scene's look; presets as values, custom profiles saved as RON; no HDR precision option | Accepted |
-| [0052](0052-screen-space-shadows.md) | Screen-space shadows, each sprite's thickness from a back depth layer rendered by Blender; no 3D proxy shapes for now | Accepted |
+| [0052](0052-screen-space-shadows.md) | Screen-space shadows, each sprite's thickness from a back depth layer rendered by Blender; no 3D proxy shapes for now | Accepted; the placement in the lighting pass and the cost options superseded by [0053](0053-shadow-pass.md) |
+| [0053](0053-shadow-pass.md) | Shadows in a pass of their own: half resolution, conservative front and back, smoothed in time (history clamped to the neighbors' range) and space, read by the lighting; four channels shared by the sun and the point lights, the brightest where the camera looks; cost options in `RenderQuality` | Accepted |
 
 ## Template
 

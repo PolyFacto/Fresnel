@@ -1,6 +1,6 @@
 //! Makes the frame's image: the light buffer blended with its bloom (ADR 0046), through the [`Tonemapping`]
-//! (ADR 0045); or, as the debug view shows,
-//! the lights per tile of the light culling or a layer of the G-buffer. Dithered, against bands in the 8-bit
+//! (ADR 0045); or, as the debug view shows, the shadows of each light casting them, the lights per tile of the
+//! light culling or a layer of the G-buffer. Dithered, against bands in the 8-bit
 //! surface's gradients; or sRGB-encoded into the image the edge anti-aliasing smooths, which dithers it.
 
 use std::mem::size_of;
@@ -18,14 +18,16 @@ use wgpu::{
 use crate::anti_aliasing_pass::ENCODED_IMAGE;
 use crate::bloom_pass::{BloomBlend, BloomPass};
 use crate::camera::CameraView;
+use crate::color::Color;
 use crate::exposure::Exposure;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_lights::{GpuLights, lights_entries, lights_layout_entries};
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
+use crate::shadow_casters::SHADOW_CHANNELS;
 use crate::tonemapping::Tonemapping;
 
-/// The output shader: a triangle covering the screen, reading the light buffer and its bloom, the tiles' lights or
-/// the G-buffer.
+/// The output shader: a triangle covering the screen, reading the light buffer and its bloom, the shadow mask, the
+/// tiles' lights or the G-buffer.
 const SHADER: &str = concat!(
     include_str!("shaders/octahedral.wgsl"),
     include_str!("shaders/screen_triangle.wgsl"),
@@ -35,6 +37,9 @@ const SHADER: &str = concat!(
     include_str!("shaders/filters.wgsl"),
     include_str!("shaders/dither.wgsl"),
     include_str!("shaders/thickness.wgsl"),
+    include_str!("shaders/shadow_settings.wgsl"),
+    include_str!("shaders/shadow_edges.wgsl"),
+    include_str!("shaders/shadow_mask.wgsl"),
     include_str!("shaders/output.wgsl")
 );
 
@@ -46,6 +51,17 @@ const SETTINGS_BINDING: u32 = 1;
 const LIGHTS_BINDING: u32 = 2;
 const BLOOM_BINDING: u32 = 5;
 const BLOOM_SAMPLER_BINDING: u32 = 6;
+/// Where the output binds the shadows (`SHADOW_MASK_GROUP` in `shaders/output.wgsl`), after the G-buffer.
+const SHADOW_MASK_GROUP: u32 = GBUFFER_GROUP + 1;
+
+/// The color each channel of the shadow mask shows its light's shadows in, in the [`OutputView::Shadows`] view
+/// (`CHANNEL_COLORS` in `shaders/output.wgsl`), and the color of the markers around the point lights casting them.
+pub(crate) const SHADOW_CHANNEL_COLORS: [Color; SHADOW_CHANNELS] = [
+    Color::new(1.0, 0.3, 0.3),
+    Color::new(0.3, 1.0, 0.3),
+    Color::new(0.3, 0.5, 1.0),
+    Color::new(1.0, 0.9, 0.2),
+];
 
 /// What the frame's image shows: the picture, the light alone, or a layer of the G-buffer, to check what sprites
 /// fill it with.
@@ -56,6 +72,9 @@ pub(crate) enum OutputView {
     Picture,
     /// The light alone: the picture with white base colors and no emission.
     LightAlone,
+    /// The shadows of each light casting them, each tinting the picture in grey in its channel's color; the
+    /// renderer marks the point lights casting them in the same color.
+    Shadows,
     /// The lights each tile of the light culling lists, as a heat map over the picture in grey.
     LightsPerTile,
     /// The base color, unlit.
@@ -84,9 +103,10 @@ pub(crate) enum OutputView {
 
 impl OutputView {
     /// Every view, in the order the debug key cycles through them (`SHOW_*` in `shaders/output.wgsl`).
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Picture,
         Self::LightAlone,
+        Self::Shadows,
         Self::LightsPerTile,
         Self::Albedo,
         Self::Normal,
@@ -163,12 +183,15 @@ pub(crate) struct OutputPass {
 }
 
 impl OutputPass {
-    /// The pass drawing into the surface, of `format`, or into the edge anti-aliasing's image, from `light_buffer`, `lights`, `bloom` and `gbuffer`.
+    /// The pass drawing into the surface, of `format`, or into the edge anti-aliasing's image, from `reads`,
+    /// `gbuffer` and the shadows read through `shadow_mask` (a
+    /// [`ShadowPass::mask_layout`](crate::shadow_pass::ShadowPass::mask_layout)).
     pub(crate) fn new(
         device: &Device,
         format: TextureFormat,
         reads: &OutputReads<'_>,
         gbuffer: &GBuffer,
+        shadow_mask: &BindGroupLayout,
     ) -> Self {
         let layout = create_layout(device);
         let settings = device.create_buffer(&BufferDescriptor {
@@ -183,7 +206,7 @@ impl OutputPass {
                 label: "render.output",
                 shader: SHADER,
                 fragment,
-                bind_groups: &[&layout, gbuffer.layout()],
+                bind_groups: &[&layout, gbuffer.layout(), shadow_mask],
                 formats: &[format],
                 blend: None,
             }
@@ -239,15 +262,23 @@ impl OutputPass {
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
     }
 
-    /// Draws the frame's image into `pass`, which draws into `target`, from the light buffer or `gbuffer`: one
+    /// Draws the frame's image into `pass`, which draws into `target`, from the light buffer, `gbuffer` or the
+    /// shadows of `shadow_mask` (a [`ShadowPass::mask_group`](crate::shadow_pass::ShadowPass::mask_group)): one
     /// draw call.
-    pub(crate) fn draw(&self, pass: &mut RenderPass<'_>, gbuffer: &GBuffer, target: OutputTarget) {
+    pub(crate) fn draw(
+        &self,
+        pass: &mut RenderPass<'_>,
+        gbuffer: &GBuffer,
+        shadow_mask: &BindGroup,
+        target: OutputTarget,
+    ) {
         pass.set_pipeline(match target {
             OutputTarget::Surface => &self.surface_pipeline,
             OutputTarget::EncodedImage => &self.encoded_pipeline,
         });
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_bind_group(GBUFFER_GROUP, gbuffer.bind_group(), &[]);
+        pass.set_bind_group(SHADOW_MASK_GROUP, shadow_mask, &[]);
         draw_screen_triangle(pass);
     }
 }
@@ -366,14 +397,35 @@ mod tests {
     #[test]
     fn the_views_are_numbered_as_the_shader_reads_them() {
         let shader = include_str!("shaders/output.wgsl");
-        assert_eq!(OutputView::Thickness.code(), 6);
-        assert!(shader.contains("const SHOW_THICKNESS: u32 = 6u;"));
-        assert_eq!(OutputView::Emission.code(), 10);
-        assert_eq!(OutputView::Bloom.code(), 11);
-        assert!(shader.contains("const SHOW_AMBIENT_OCCLUSION: u32 = 9u;"));
-        assert!(shader.contains("const SHOW_BLOOM: u32 = 11u;"));
-        assert_eq!(OutputView::Motion.code(), 12);
-        assert!(shader.contains("const SHOW_MOTION: u32 = 12u;"));
+        assert_eq!(OutputView::Shadows.code(), 2);
+        assert!(shader.contains("const SHOW_SHADOWS: u32 = 2u;"));
+        assert_eq!(OutputView::Thickness.code(), 7);
+        assert!(shader.contains("const SHOW_THICKNESS: u32 = 7u;"));
+        assert_eq!(OutputView::Emission.code(), 11);
+        assert_eq!(OutputView::Bloom.code(), 12);
+        assert!(shader.contains("const SHOW_AMBIENT_OCCLUSION: u32 = 10u;"));
+        assert!(shader.contains("const SHOW_BLOOM: u32 = 12u;"));
+        assert_eq!(OutputView::Motion.code(), 13);
+        assert!(shader.contains("const SHOW_MOTION: u32 = 13u;"));
+    }
+
+    #[test]
+    fn the_shadows_are_bound_where_the_shader_reads_them() {
+        assert!(include_str!("shaders/output.wgsl").contains(&format!(
+            "const SHADOW_MASK_GROUP: u32 = {SHADOW_MASK_GROUP}u;"
+        )));
+    }
+
+    #[test]
+    fn the_shadow_view_colors_match_the_markers() {
+        let shader = include_str!("shaders/output.wgsl");
+        for color in SHADOW_CHANNEL_COLORS {
+            let declared = format!(
+                "vec3<f32>({:?}, {:?}, {:?})",
+                color.red, color.green, color.blue
+            );
+            assert!(shader.contains(&declared), "{declared}");
+        }
     }
 
     #[test]

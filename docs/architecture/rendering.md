@@ -145,8 +145,8 @@ world.insert_resource(Exposure { ev100: 1.5 });
 
 | Component | Fields | Meaning |
 |---|---|---|
-| `PointLight` | `color`, `intensity_lm`, `range_m` | A light at its entity's `Position`, moving smoothly between ticks; luminous power in lumens (a candle 12, a 60 W bulb 800, a 100 W one 1,500); lights nothing beyond its range, fading out smoothly before. `casts_shadows` (`with_shadows()`), off by default: whether it casts [shadows](#shadows) |
-| `DirectionalLight` | `color`, `illuminance_lux`, `heading`, `elevation` | The sun or the moon: illuminance of a surface facing it, in lux (noon sun 100,000, sunset 400, full moon 0.3); where it stands, in radians, heading like the camera's yaw (0 towards +Y, π/2 towards +X), elevation above the horizon. `direction()` gives the unit vector towards it. It always casts [shadows](#shadows) |
+| `PointLight` | `color`, `intensity_lm`, `range_m` | A light at its entity's `Position`, moving smoothly between ticks; luminous power in lumens (a candle 12, a 60 W bulb 800, a 100 W one 1,500); lights nothing beyond its range, fading out smoothly before. `casts_shadows` (`with_shadows()`), off by default: whether it may cast [shadows](#shadows), when it brings enough light where the camera looks to take one of the four channels |
+| `DirectionalLight` | `color`, `illuminance_lux`, `heading`, `elevation` | The sun or the moon: illuminance of a surface facing it, in lux (noon sun 100,000, sunset 400, full moon 0.3); where it stands, in radians, heading like the camera's yaw (0 towards +Y, π/2 towards +X), elevation above the horizon. `direction()` gives the unit vector towards it. It casts [shadows](#shadows) when it brings enough light where the camera looks to take one of the four channels, as the point lights do |
 | `AmbientLight` | `sky`, `ground`, `illuminance_lux` | Light from all around: a surface facing up receives `illuminance_lux` of the sky's color, one facing down of the ground's, one facing sideways half of each; darkened by the sprites' ambient occlusion |
 
 | Resource | Meaning | Default |
@@ -154,8 +154,8 @@ world.insert_resource(Exposure { ev100: 1.5 });
 | `Exposure` | `ev100`, the exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night | 0: 1.2 cd/m² gives 1, the light buffer's white, which the tonemapper shows light grey (0.18 cd/m² gives middle grey, shown as it is) |
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)): `AgX` or `AcesFilmic` | `AgX` |
 | `Bloom` | How bright light glows around itself ([Bloom](#bloom)): `intensity`, `levels` | 0.08, 6 levels |
-| `Shadows` | How sprites cast shadows ([Shadows](#shadows)): `is_enabled`, `thickness_m` (plain sprites), `sun_reach_m`, `steps` | Enabled, 0.5 m, 6 m, 24 steps |
-| `RenderQuality` | The player's settings ([Quality presets](#quality-presets)); for the lights, `light_culling` (a `LightCulling`): `max_point_lights`, point lights in view lighting the frame, at most; `max_lights_per_tile`, lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`, off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)) | High: 4,096 lights, 256 per tile, enabled |
+| `Shadows` | How shadows look ([Shadows](#shadows)): `thickness_m`, how far behind their front plain sprites reach; `sun_reach_m`, how long the directional light's shadows may be. What they cost is `RenderQuality::shadows` | 0.5 m, 6 m |
+| `RenderQuality` | The player's settings ([Quality presets](#quality-presets)); for the lights, `light_culling` (a `LightCulling`): `max_point_lights`, point lights in view lighting the frame, at most; `max_lights_per_tile`, lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`, off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)). `shadows` (an `Option<ShadowQuality>`, `None` off): `resolution` (`Half`, `Full`), `steps`, `max_lights` (1 to 4) ([Shadows](#shadows)) | High: 4,096 lights, 256 per tile, enabled; shadows at half resolution, 16 steps, 4 lights |
 
 - **One directional light and one ambient light** are used: those of the entity of the smallest index, with a
   warning (every 5 s) if there are several. Without a directional light, there is none (a night inside). Without
@@ -230,19 +230,43 @@ tonemaps it with the rest).
 
 ### Shadows
 
-Prototyped ([issue #82](https://github.com/PolyFacto/Fresnel/issues/82),
-[ADR 0052](../decisions/0052-screen-space-shadows.md)); made stable, smooth and cheap enough for every preset by
-[issue #83](https://github.com/PolyFacto/Fresnel/issues/83). Sprites exist only as seen from the camera, so shadows
-are found **in screen space**: in the lighting pass, each pixel looks towards each light that casts shadows
-through the depth of what the frame shows (`shaders/shadows.wgsl`).
+Implemented ([issue #82](https://github.com/PolyFacto/Fresnel/issues/82),
+[ADR 0052](../decisions/0052-screen-space-shadows.md); made stable, smooth and cheap by
+[issue #83](https://github.com/PolyFacto/Fresnel/issues/83), [ADR 0053](../decisions/0053-shadow-pass.md)).
+Sprites exist only as seen from the camera, so shadows are found **in screen space**: each pixel looks towards
+each light casting shadows through the depth of what the frame shows. A pass of its own (`shadow_pass.rs`), between
+the G-buffer and the lighting, at the shadows' resolution (half the screen's by default), in five steps:
 
-1. From the pixel's position in the world, nudged 3 cm along its normal, a way towards the light: the directional
-   light's `sun_reach_m` long; a point light's up to 30 cm before it, so that the lamp's own sprite never hides it.
-2. Both ends are projected onto the screen; `steps` points are read evenly between them, each moved along the way
-   by a noise of the pixel (a hash of its position) and of the frame (the golden ratio added at each frame, under
-   the temporal anti-aliasing only, which averages them).
-3. A point is **in shadow** when it lies behind what the screen shows there by more than 3 cm (against the depth's
-   own rounding) and less than that thing's **thickness**: it is inside it. The way stops at the screen's edge.
+1. **Depth** (`shaders/shadow_depth.wgsl`): for each pixel of the shadows, the front and the back of what its
+   screen pixels show, in one texture: the front, the nearest; the back, the nearest's, extended by the others
+   whose interval overlaps it (never the farthest of all, which would join a leg to the floor behind it into a
+   wall); and the normal and motion of the nearest.
+2. **March** (`shaders/shadow_march.wgsl`): from the pixel's position, nudged 3 cm along its normal, a way towards
+   the light: the directional light's `sun_reach_m` long; a point light's up to 30 cm before it, so that its own
+   flames never hide it. Both ends are projected onto the screen and `steps` points read along it, crowded near
+   the pixel towards the directional light (contact shadows), at both ends towards a point light (what holds it, a
+   brazier's bowl), each moved by an interleaved gradient noise of the pixel and the frame. A point is **in
+   shadow** when it lies behind what the screen shows there by more than 3 cm and before its back: inside it. The
+   way stops at the screen's edge. A surface facing away from the light is in its own shadow.
+3. **Temporal** (`shaders/shadow_temporal.wgsl`): blended with the shadows' own history (a twentieth of the frame),
+   found through the motion where the depth agrees, and kept within the least and the most visibility of the
+   5 × 5 pixels around: no trail behind a moving shadow.
+4. and 5. **Blur** (`shaders/shadow_blur.wgsl`): along the rows, then the columns, stopping where the depth jumps
+   or the normal turns (`shaders/shadow_edges.wgsl`).
+
+The lighting, and the shadows' debug view, then bring them to each pixel of the screen
+(`shaders/shadow_mask.wgsl`): the four nearest pixels of the shadows, weighed by how near they stand and how near
+their depth is to the pixel's.
+
+**Which lights.** The four channels of the shadows' images hold one light each, a **pool shared by the directional
+light and the point lights** whose `casts_shadows` is set (`ShadowQuality::max_lights` of them at most). Each frame
+they go to the lights bringing the most light where the camera looks: the directional light by its illuminance,
+a point light by its intensity over the square of its distance to the camera's target. A faint moon leaves its
+channel to the torches of a cave; the sun outdoors keeps one. A light keeps its channel until another brings twice
+as much; a light giving its channel up while still in view fades its shadows out (0.25 s), then the next fades
+its own in. Lights without a channel light without shadows: give `with_shadows` to the lights that hold the scene
+(fires, lamps), not to those passing quickly near the camera (a projectile), which would take the fires' channels
+for their flight.
 
 **Thickness.** Packed sprites know theirs: the Blender render script renders, from the far side, the farthest
 surface of the model along the view at each pixel, the **back depth** layer
@@ -252,18 +276,39 @@ front to their back (a bowl, a cart), which their shadows show only from below. 
 `Shadows::thickness_m` stands for it (0.5 m by default). A single thickness for every sprite was tried and refused:
 none suited both a pillar under a low sun (0.5 m broke its shadow) and a brazier's legs (2 m made them walls).
 
+```rust
+// The player's settings: the shadows at Low, one more light casting them.
+let quality = RenderQuality {
+    shadows: Some(ShadowQuality { max_lights: 3, ..QualityPreset::Low.quality().shadows.unwrap() }),
+    ..QualityPreset::Low.quality()
+};
+world.insert_resource(quality);
+// The scene's look: plain sprites half a meter thick, the sun's shadows up to 6 m long.
+world.insert_resource(Shadows { thickness_m: 0.5, sun_reach_m: 6.0 });
+```
+
+| Image | Format | Per pixel of the shadows |
+|---|---|---|
+| Front and back, this frame's and the previous one's | `Rg32Float` | 16 bytes |
+| Normal and motion of the nearest | `Rgba16Float` | 8 bytes |
+| Visibility found, blurred along the rows, then the columns | `Rgba8Unorm` | 12 bytes |
+| History, this frame's and the previous one's | `Rgba16Float` | 16 bytes |
+
+52 bytes per pixel of the shadows: 27 MB at 1080p at half resolution, 108 MB at 4K (four times as much at full
+resolution), made again with the window's size and the resolution, freed while the shadows are off.
+
 | Debug | Shows |
 |---|---|
-| `LightAlone` | The shadows best: the picture with white base colors |
+| `Shadows` | The picture in grey, each channel's shadows tinted with its color (red, green, blue, yellow), and a circle of that color around each point light holding a channel |
+| `LightAlone` | The picture with white base colors |
 | `Thickness` | The thickness each pixel holds: black none, white 2 m or more, magenta unknown |
 
-**Limits, by design**: what the camera does not see casts nothing, neither a caster out of the screen (pan until a
-pillar leaves the view: its shadow vanishes) nor one hidden behind another; a shadow is at most `sun_reach_m` long
-under the directional light. **Limits of the prototype**, for [issue #83](https://github.com/PolyFacto/Fresnel/issues/83):
-grainy shadow edges (the noise, which the temporal anti-aliasing's clipping does not wholly average), thin casters
-flickering as they move (a leg falling between two points read), and the cost: 0.6 ms at 1080p and 4.4 ms at 4K
-on the reference GPU for 24 steps ([performance.md](../performance.md#screen-space-shadows-82-december-2026)),
-about 12 ms at 1080p on the minimum tier: too much for the Low preset.
+**Limits, by design** ([ADR 0052](../decisions/0052-screen-space-shadows.md)): what the camera does not see casts
+nothing, neither a caster out of the screen (pan until a pillar leaves the view: its shadow vanishes) nor one
+hidden behind another (a pillar behind a character passing in front of it, for as long as it is hidden:
+[issue #108](https://github.com/PolyFacto/Fresnel/issues/108)); a shadow is at most `sun_reach_m` long under the
+directional light; at most four lights cast shadows at once; at half resolution, details thinner than two pixels
+cast soft shadows. Costs: [performance.md](../performance.md#shadow-pass-83-december-2026).
 
 ### Bloom
 
@@ -403,14 +448,15 @@ over the pixel's area, as a still image rendered at many times the resolution wo
 ### Debug view
 
 With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
-picture, the light alone, the lights per tile, then each layer of the G-buffer in turn, the bloom alone, the motion,
-then the picture again; the view shown is logged (`debug view: Normal`) and written in the
+picture, the light alone, the shadows, the lights per tile, then each layer of the G-buffer in turn, the bloom
+alone, the motion, then the picture again; the view shown is logged (`debug view: Normal`) and written in the
 [profiling overlay](#profiling-overlay) (`View: Normal`). Where nothing was drawn, the layers show black.
 
 | View | Shows |
 |---|---|
 | `Picture` | The lit picture |
 | `LightAlone` | The light: the picture with white base colors and no emission |
+| `Shadows` | The picture in grey, each channel's shadows tinted with its color, a circle of that color around each point light holding a channel ([Shadows](#shadows)) |
 | `LightsPerTile` | The heat map of the light culling: the picture in grey under the color of how many lights each tile lists, from blue (one) through green and yellow to red (`max_lights_per_tile`), on a logarithmic scale (with 256: green about 6, yellow about 40); magenta where a tile is touched by more than it lists; the tiles' edges darker; nothing over tiles listing no light |
 | `Albedo` | The base color, unlit |
 | `Normal` | World-space normals: X, Y and Z as red, green and blue, 0.5 for 0 (a floor is lavender) |
@@ -431,8 +477,9 @@ then the picture again; the view shown is logged (`debug view: Normal`) and writ
    emission), so that a scorch mark wraps over the ground and the walls of pre-rendered sprites and is lit like
    them. A mask keeps them off characters.
 2. **Shadows**: in screen space, from each pixel towards each light through the depth and the thickness the
-   G-buffer holds ([Shadows](#shadows), [ADR 0052](../decisions/0052-screen-space-shadows.md)); inside the lighting
-   pass for the prototype, in a pass of its own from [issue #83](https://github.com/PolyFacto/Fresnel/issues/83).
+   G-buffer holds, in a pass of its own at half resolution, smoothed in time and space ([Shadows](#shadows),
+   [ADR 0052](../decisions/0052-screen-space-shadows.md), [ADR 0053](../decisions/0053-shadow-pass.md)).
+   Implemented.
 3. **Direct lighting** in deferred, PBR (GGX / Cook-Torrance), with **tiled light culling** to support thousands
    of lights. Implemented ([Lighting](#lighting), [Light culling](#light-culling)).
 4. **Global illumination** with **radiance cascades** (dedicated milestone, after direct lighting).
@@ -924,11 +971,11 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
   image shifted by the remaining fraction ([ADR 0030](../decisions/0030-smooth-camera-motion.md),
   [ADR 0047](../decisions/0047-anti-aliasing.md)).
 - Debug lines are not hidden by what stands in front of them, and have no thickness.
-- Quality presets: the bloom turned off keeps its levels in memory (a few MB) for when it comes back; Ultra differs
-  from High only by its light limits until shadows, global illumination and reflections bring their options. The
-  presets' costs on GPUs of the minimum tier are estimates until measured on such hardware.
-- Shadows: what the camera does not see casts nothing; grain, thin casters flickering and their cost until
-  [issue #83](https://github.com/PolyFacto/Fresnel/issues/83) ([Shadows](#shadows)).
+- Quality presets: the bloom turned off keeps its levels in memory (a few MB) for when it comes back. The presets'
+  costs on GPUs of the minimum tier are estimates until measured on such hardware.
+- Shadows: what the camera does not see casts nothing, out of the screen or hidden behind another sprite
+  ([issue #108](https://github.com/PolyFacto/Fresnel/issues/108)); at most four lights cast shadows at once
+  ([Shadows](#shadows)).
 - Lighting: tiles over silhouettes list every
   light between the prop and what lies behind it: splitting their depth (2.5D culling) would help if games show
   it matters.
@@ -961,28 +1008,31 @@ world.insert_resource(quality);
 | `anti_aliasing` | `Fxaa` | `Smaa` | `Taa` | `Taa` |
 | `bloom` | `Some(Quarter)` | `Some(Half)` | `Some(Half)` | `Some(Half)` |
 | `light_culling`: point lights / per tile | 1,024 / 64 | 2,048 / 128 | 4,096 / 256 | 8,192 / 512 |
-| GPU memory of these options at 1080p, 4K | 9 MB, 38 MB | 25 MB, 98 MB | 46 MB, 185 MB | 48 MB, 194 MB |
-| GPU frame of the showcase, reference GPU, 1080p and 4K | 0.39 ms, 1.74 ms | 0.48 ms, 2.03 ms | 0.44 ms, 2.27 ms | 0.41 ms, 2.28 ms |
+| `shadows`: resolution, steps, lights | half, 8, 2 | half, 12, 3 | half, 16, 4 | full, 24, 4 |
+| GPU memory of these options at 1080p, 4K | 36 MB, 146 MB | 52 MB, 206 MB | 73 MB, 293 MB | 156 MB, 625 MB |
+| GPU frame of the showcase, reference GPU, 1080p and 4K | 0.68 ms, 2.29 ms | 0.82 ms, 2.58 ms | 0.88 ms, 2.92 ms | 1.49 ms, 5.44 ms |
 
 - **Presets are values**: `QualityPreset::quality()` gives every option; any can then be changed.
   `RenderQuality::preset()` recognizes a preset, `None` for a custom profile. `Display` writes it as the profiling
-  overlay shows it: `High (TAA, bloom 1/2, lights 4096/256)`, `Custom (FXAA, bloom off, lights 1024/64)`.
+  overlay shows it: `High (TAA, bloom 1/2, lights 4096/256)`, `Custom (FXAA, bloom off, lights 1024/64)`; the
+  overlay shows the shadows on a line of their own: `Shadows: 1/2, 16 steps, 4 lights`.
 - **Switching** takes effect at the next frame: the renderer makes again what an option needs (the anti-aliasing's
-  images, the bloom's levels, the tiles' lists), with no pause; switching the anti-aliasing to TAA starts its
+  images, the bloom's levels, the tiles' lists, the shadows' images), with no pause; switching the anti-aliasing to TAA starts its
   history empty, a frame's light alone.
 - **Saving**: `RenderQuality` and its options read and write as RON (serde), options a saved profile lacks taking
   their default. A game keeps the preset's name when `preset()` gives one, a custom profile whole.
 - **Memory**: what the options make besides what every preset pays (the G-buffer, 50 MB at 1080p, and the light
-  buffer, 8 MB): the anti-aliasing's images, the bloom's levels and the tiles' lists.
-- **Costs**: [performance.md](../performance.md#quality-presets-81-december-2026). On the reference GPU, every
-  preset takes under 0.5 ms at 1080p; Low saves a tenth at 1080p, a quarter at 4K, and most of the memory. GPUs of
-  GTX 1050 Ti class (about a twentieth of the reference) would take around 8 ms at 1080p at Low, and the Steam Deck
-  around 3.5 ms at 1280×800: well within 60 FPS, to confirm on the hardware
+  buffer, 8 MB): the anti-aliasing's images, the bloom's levels, the tiles' lists and the shadows' images.
+- **Costs**: [performance.md](../performance.md#quality-presets-81-december-2026), shadows included
+  [there](../performance.md#shadow-pass-83-december-2026). On the reference GPU, Low to High take 0.7 to 0.9 ms at
+  1080p (a run whose clocks were low: a quarter less in others), Ultra 1.5 ms (its shadows at full resolution);
+  Low saves a fifth at 1080p and at 4K against High. GPUs of GTX 1050 Ti class (about a twentieth of the reference)
+  would take around 11 ms at 1080p at Low: well within 60 FPS, to confirm on the hardware
   ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
 - **No HDR precision option**: the light buffer stays 11- and 10-bit floats; half floats changed nothing visible
   ([ADR 0051](../decisions/0051-quality-presets.md)).
-- **Effects to come** each bring their option, from their own milestone: shadows, global illumination, reflections,
-  particles' density. Ultra differs from High only by its light limits until then.
+- **Effects to come** each bring their option, from their own milestone: global illumination, reflections,
+  particles' density.
 
 ## Rendering milestones (indicative order)
 

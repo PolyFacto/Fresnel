@@ -14,6 +14,7 @@ const NANOS_PER_MILLI: f64 = 1e6;
 pub enum Pass {
     GBuffer,
     LightCulling,
+    Shadows,
     Lighting,
     /// The temporal anti-aliasing (before the bloom) or the edge anti-aliasing (after the output): one or the other
     /// runs.
@@ -23,9 +24,10 @@ pub enum Pass {
 }
 
 impl Pass {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::GBuffer,
         Self::LightCulling,
+        Self::Shadows,
         Self::Lighting,
         Self::AntiAliasing,
         Self::Bloom,
@@ -37,6 +39,7 @@ impl Pass {
         match self {
             Self::GBuffer => &["render.gbuffer"],
             Self::LightCulling => &["render.light_culling"],
+            Self::Shadows => &["render.shadows"],
             Self::Lighting => &["render.lighting"],
             Self::AntiAliasing => &["render.taa", "render.anti_aliasing"],
             Self::Bloom => &["render.bloom"],
@@ -49,6 +52,7 @@ impl Pass {
         match self {
             Self::GBuffer => "`render.gbuffer` (ms)",
             Self::LightCulling => "`render.light_culling` (ms)",
+            Self::Shadows => "`render.shadows` (ms)",
             Self::Lighting => "`render.lighting` (ms)",
             Self::AntiAliasing => "`render.taa` or `render.anti_aliasing` (ms)",
             Self::Bloom => "`render.bloom` (ms)",

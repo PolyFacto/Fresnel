@@ -1,5 +1,6 @@
 //! Lights the G-buffer (ADR 0043): each pixel under the frame's lights, those its tile lists (ADR 0044),
-//! physically based, into the light buffer, an HDR image multiplied by the exposure.
+//! physically based, kept off what the shadows say hides them (ADR 0053), into the light buffer, an HDR image
+//! multiplied by the exposure.
 
 use fresnel_core::math::UVec2;
 use wgpu::{
@@ -13,15 +14,15 @@ use crate::render_target::RenderTarget;
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::view_uniform::{ViewUniform, with_view};
 
-/// The lighting shader: a triangle covering the screen, reading the G-buffer and the tiles' lights.
+/// The lighting shader: a triangle covering the screen, reading the G-buffer, the tiles' lights and the shadows.
 const SHADER: &str = with_view!(
     "shaders/octahedral.wgsl",
     "shaders/screen_triangle.wgsl",
     "shaders/gbuffer.wgsl",
-    "shaders/dither.wgsl",
     "shaders/light_tiles.wgsl",
-    "shaders/thickness.wgsl",
-    "shaders/shadows.wgsl",
+    "shaders/shadow_settings.wgsl",
+    "shaders/shadow_edges.wgsl",
+    "shaders/shadow_mask.wgsl",
     "shaders/lighting.wgsl"
 );
 
@@ -35,6 +36,8 @@ pub(crate) const LIGHT_BUFFER: RenderTarget = RenderTarget {
 /// Where the shaders reading the frame's lights bind them (`shaders/lighting.wgsl`,
 /// `shaders/light_culling.wgsl`), after the view and the G-buffer.
 pub(crate) const LIGHTS_GROUP: u32 = GBUFFER_GROUP + 1;
+/// Where the lighting binds the shadows (`SHADOW_MASK_GROUP` in `shaders/lighting.wgsl`), after the lights.
+const SHADOW_MASK_GROUP: u32 = LIGHTS_GROUP + 1;
 
 /// The lighting pipeline, the light buffer it draws into, and the bind group of the frame's lights.
 pub(crate) struct LightingPass {
@@ -48,20 +51,22 @@ pub(crate) struct LightingPass {
 }
 
 impl LightingPass {
-    /// The pass lighting `gbuffer` with `lights` through the camera of `view`, into a light buffer of the
-    /// G-buffer's size.
+    /// The pass lighting `gbuffer` with `lights` through the camera of `view`, kept off what the shadows hide,
+    /// read through `shadow_mask` (a [`ShadowPass::mask_layout`](crate::shadow_pass::ShadowPass::mask_layout)),
+    /// into a light buffer of the G-buffer's size.
     pub(crate) fn new(
         device: &Device,
         view: &ViewUniform,
         gbuffer: &GBuffer,
         lights: &GpuLights,
+        shadow_mask: &BindGroupLayout,
     ) -> Self {
         let layout = create_layout(device);
         let pipeline = ScreenPipeline {
             label: "render.lighting",
             shader: SHADER,
             fragment: FRAGMENT_MAIN,
-            bind_groups: &[view.layout(), gbuffer.layout(), &layout],
+            bind_groups: &[view.layout(), gbuffer.layout(), &layout, shadow_mask],
             formats: &[LIGHT_BUFFER.format],
             blend: None,
         }
@@ -89,12 +94,21 @@ impl LightingPass {
         &self.target
     }
 
-    /// Lights `gbuffer` into `pass`, which draws into the light buffer: one draw call.
-    pub(crate) fn draw(&self, pass: &mut RenderPass<'_>, view: &ViewUniform, gbuffer: &GBuffer) {
+    /// Lights `gbuffer` into `pass`, which draws into the light buffer, kept off what the shadows of
+    /// `shadow_mask` (a [`ShadowPass::mask_group`](crate::shadow_pass::ShadowPass::mask_group)) hide: one draw
+    /// call.
+    pub(crate) fn draw(
+        &self,
+        pass: &mut RenderPass<'_>,
+        view: &ViewUniform,
+        gbuffer: &GBuffer,
+        shadow_mask: &BindGroup,
+    ) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, view.bind_group(), &[]);
         pass.set_bind_group(GBUFFER_GROUP, gbuffer.bind_group(), &[]);
         pass.set_bind_group(LIGHTS_GROUP, &self.bind_group, &[]);
+        pass.set_bind_group(SHADOW_MASK_GROUP, shadow_mask, &[]);
         draw_screen_triangle(pass);
     }
 }
@@ -128,6 +142,13 @@ mod tests {
     #[test]
     fn shader_compiles() {
         assert_shader_is_valid(SHADER);
+    }
+
+    #[test]
+    fn the_shadows_are_bound_where_the_shader_reads_them() {
+        assert!(include_str!("shaders/lighting.wgsl").contains(&format!(
+            "const SHADOW_MASK_GROUP: u32 = {SHADOW_MASK_GROUP}u;"
+        )));
     }
 
     #[test]

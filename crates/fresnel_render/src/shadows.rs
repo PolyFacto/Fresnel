@@ -1,16 +1,27 @@
-//! Shadows found in screen space: each pixel looks towards each light through the depth of what the camera sees,
-//! and is in shadow when something stands in front of the way.
+//! Shadows found in screen space: each pixel looks towards the lights casting shadows through the depth of what the
+//! camera sees, and is in shadow when something stands in front of the way (ADR 0052, ADR 0053).
+
+use std::fmt;
 
 use fresnel_ecs::Resource;
+use serde::{Deserialize, Serialize};
 
-/// How sprites cast shadows, a resource of the game: the directional light's and those of the
+/// The most lights casting shadows at once, the directional light included: one channel each of the shadow pass's
+/// images (`shadow_pass.rs`).
+pub const MAX_SHADOWED_LIGHTS: u32 = 4;
+
+/// How sprites cast shadows, a resource of the game: the look of the shadows of the directional light and of the
 /// [`PointLight`](crate::PointLight)s that [cast shadows](crate::PointLight::casts_shadows).
 ///
 /// Sprites exist only as seen from the camera: each pixel looks towards the light through the depth of what the
 /// frame shows, and is in shadow when something stands in front of the way, between its front and its back. Packed
 /// sprites know where their back is (their back depth layer); for plain sprites it is taken to be
 /// [`thickness_m`](Self::thickness_m) behind their front. What the camera does not see casts nothing: something
-/// out of the screen, or hidden behind something else. Without the resource, [`Shadows::default`].
+/// out of the screen, or hidden behind something else.
+///
+/// What the shadows cost, how many lights cast them at once, and whether the player turned them off, are the
+/// player's settings: [`RenderQuality`](crate::RenderQuality)'s `shadows`. Without the resource,
+/// [`Shadows::default`].
 ///
 /// ```
 /// use fresnel_ecs::World;
@@ -25,17 +36,13 @@ use fresnel_ecs::Resource;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shadows {
-    /// Whether lights cast shadows at all.
-    pub is_enabled: bool,
     /// Meters behind the front of what the camera sees that it is taken to fill, where its back is unknown (plain
-    /// sprites): what a way passing further behind it misses. Too thin, light leaks behind thick props; too thick, thin ones (a post, a
-    /// leg) cast shadows as long as walls behind them.
+    /// sprites): what a way passing further behind it misses. Too thin, light leaks behind thick props; too thick,
+    /// thin ones (a post, a leg) cast shadows as long as walls behind them.
     pub thickness_m: f32,
     /// Meters a pixel looks towards the directional light: the longest shadow it casts. A caster of height `h`
     /// under a light at elevation `e` needs `h / sin(e)`.
     pub sun_reach_m: f32,
-    /// Depths read along each way towards a light, at least 1: more finds thinner casters, and costs more.
-    pub steps: u32,
 }
 
 impl Shadows {
@@ -43,21 +50,100 @@ impl Shadows {
     pub const DEFAULT_THICKNESS_M: f32 = 0.5;
     /// Default [`sun_reach_m`](Self::sun_reach_m): a 3 m pillar's whole shadow under a sun 30° high.
     pub const DEFAULT_SUN_REACH_M: f32 = 6.0;
-    /// Default [`steps`](Self::steps).
-    pub const DEFAULT_STEPS: u32 = 24;
 }
 
 impl Default for Shadows {
-    /// Enabled, [`DEFAULT_THICKNESS_M`](Self::DEFAULT_THICKNESS_M) where the sprites do not say,
-    /// [`DEFAULT_SUN_REACH_M`](Self::DEFAULT_SUN_REACH_M), [`DEFAULT_STEPS`](Self::DEFAULT_STEPS).
+    /// [`DEFAULT_THICKNESS_M`](Self::DEFAULT_THICKNESS_M) where the sprites do not say,
+    /// [`DEFAULT_SUN_REACH_M`](Self::DEFAULT_SUN_REACH_M).
     fn default() -> Self {
         Self {
-            is_enabled: true,
             thickness_m: Self::DEFAULT_THICKNESS_M,
             sun_reach_m: Self::DEFAULT_SUN_REACH_M,
-            steps: Self::DEFAULT_STEPS,
         }
     }
 }
 
 impl Resource for Shadows {}
+
+/// What the shadows may cost, a setting of [`RenderQuality`](crate::RenderQuality): `None` there turns them off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShadowQuality {
+    /// The resolution the shadows are found at, then brought to the screen's.
+    pub resolution: ShadowResolution,
+    /// Depths read along each way towards a light, at least 1: more finds thinner casters far from what they
+    /// shadow, and costs more.
+    pub steps: u32,
+    /// Lights casting shadows at once, from 1 to [`MAX_SHADOWED_LIGHTS`], the directional light included: those
+    /// lighting most where the camera looks. Each costs as much as the others; the others' light passes through
+    /// what stands in its way.
+    pub max_lights: u32,
+}
+
+impl ShadowQuality {
+    /// Default [`steps`](Self::steps): High's.
+    pub const DEFAULT_STEPS: u32 = 16;
+}
+
+impl Default for ShadowQuality {
+    /// Half the resolution, [`DEFAULT_STEPS`](Self::DEFAULT_STEPS), [`MAX_SHADOWED_LIGHTS`]: High's.
+    fn default() -> Self {
+        Self {
+            resolution: ShadowResolution::default(),
+            steps: Self::DEFAULT_STEPS,
+            max_lights: MAX_SHADOWED_LIGHTS,
+        }
+    }
+}
+
+impl fmt::Display for ShadowQuality {
+    /// As the profiling overlay and the logs show it: the resolution, the steps and the lights.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let resolution = match self.resolution {
+            ShadowResolution::Half => "1/2",
+            ShadowResolution::Full => "full",
+        };
+        write!(
+            formatter,
+            "{resolution}, {} steps, {} lights",
+            self.steps, self.max_lights
+        )
+    }
+}
+
+/// The resolution the shadows are found at, which sets most of what they cost: a setting of [`ShadowQuality`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShadowResolution {
+    /// Half of the screen's width and height: a quarter of the cost; the casters thinner than two pixels count
+    /// as two pixels wide.
+    #[default]
+    Half,
+    /// The screen's: every pixel looks towards the lights.
+    Full,
+}
+
+impl ShadowResolution {
+    /// Pixels of the screen along each side of a pixel of the shadows.
+    pub(crate) fn scale(self) -> u32 {
+        match self {
+            Self::Half => 2,
+            Self::Full => 1,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_the_resolution_is_a_pixel_of_the_shadows_per_two_of_the_screen() {
+        assert_eq!(ShadowResolution::Half.scale(), 2);
+        assert_eq!(ShadowResolution::Full.scale(), 1);
+    }
+
+    #[test]
+    fn the_default_casts_every_shadow_it_can() {
+        assert_eq!(ShadowQuality::default().max_lights, MAX_SHADOWED_LIGHTS);
+    }
+}

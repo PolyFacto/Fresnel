@@ -1,9 +1,9 @@
 // Deferred lighting (`lighting_pass.rs`, ADR 0043): each pixel of the G-buffer lit by the ambient light, the
 // directional light and the point lights its tile lists (ADR 0044), physically based (metallic and roughness: GGX,
 // Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer, multiplied by the exposure; the
-// directional light and the point lights casting shadows are kept off what is hidden from them (`shadows.wgsl`).
-// Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`, `gbuffer.wgsl`, `dither.wgsl`,
-// `light_tiles.wgsl` and `shadows.wgsl`.
+// directional light and the point lights casting shadows are kept off what is hidden from them, as the shadow mask
+// says (`shadow_mask.wgsl`). Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`, `gbuffer.wgsl`,
+// `light_tiles.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl` and `shadow_mask.wgsl`.
 //
 // Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
 
@@ -13,6 +13,8 @@ var<uniform> lighting: Lighting;
 var<storage, read> point_lights: array<PointLight>;
 @group(2) @binding(2)
 var<storage, read> tile_lights: array<u32>;
+// Where the shadows are bound (`shadow_mask.wgsl`), after the frame's lights.
+const SHADOW_MASK_GROUP: u32 = 3u;
 
 const PI: f32 = 3.14159265358979;
 
@@ -112,9 +114,17 @@ fn direct_light(surface: Shading, to_light: vec3<f32>, illuminance: vec3<f32>) -
     return (diffuse + specular) * illuminance * normal_dot_light;
 }
 
-// Luminance sent to the camera by `surface`, at `position` on a screen of `size` pixels, under `light`; `noise`
-// spreads the depths its shadow reads.
-fn point_light(surface: Shading, position: vec3<f32>, light: PointLight, size: vec2<f32>, noise: f32) -> vec3<f32> {
+// How much of the light casting shadows in `channel` reaches a pixel of shadow mask `mask`: all of it for
+// `NO_SHADOW`.
+fn shadow_visibility(mask: vec4<f32>, channel: u32) -> f32 {
+    if channel == NO_SHADOW {
+        return 1.0;
+    }
+    return mask[channel];
+}
+
+// Luminance sent to the camera by `surface`, at `position`, under `light`, `mask` being the pixel's shadow mask.
+fn point_light(surface: Shading, position: vec3<f32>, light: PointLight, mask: vec4<f32>) -> vec3<f32> {
     let to_light = light.position - position;
     let distance_squared = dot(to_light, to_light);
     let range_squared = light.range_m * light.range_m;
@@ -129,19 +139,18 @@ fn point_light(surface: Shading, position: vec3<f32>, light: PointLight, size: v
     if !faces(surface, direction) {
         return vec3<f32>(0.0);
     }
-    let visibility = point_light_visibility(light, position, surface.normal, size, noise);
+    let visibility = shadow_visibility(mask, light.shadow_channel);
     let illuminance = light.intensity_cd * (fade * fade * visibility) / near_squared;
     return direct_light(surface, direction, illuminance);
 }
 
-// Luminance sent to the camera by `surface`, at `position` on a screen of `size` pixels, under the directional
-// light; `noise` spreads the depths its shadow reads.
-fn sun_light(surface: Shading, position: vec3<f32>, size: vec2<f32>, noise: f32) -> vec3<f32> {
+// Luminance sent to the camera by `surface` under the directional light, `mask` being the pixel's shadow mask.
+fn sun_light(surface: Shading, mask: vec4<f32>) -> vec3<f32> {
     let direction = lighting.sun_direction.xyz;
     if !faces(surface, direction) || all(lighting.sun_illuminance.rgb == vec3<f32>(0.0)) {
         return vec3<f32>(0.0);
     }
-    let visibility = sun_visibility(position, surface.normal, size, noise);
+    let visibility = shadow_visibility(mask, lighting.sun_shadow_channel);
     return direct_light(surface, direction, lighting.sun_illuminance.rgb * visibility);
 }
 
@@ -180,19 +189,19 @@ fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
     let shaded = shading(surface);
     let size = vec2<f32>(textureDimensions(depth_target));
     let at = world_position(position.xy, size, depth);
-    let noise = shadow_noise(pixel);
+    let mask = shadow_mask(pixel, depth);
     var luminance = surface.emission + ambient_light(shaded, surface.ambient_occlusion);
-    luminance += sun_light(shaded, at, size, noise);
+    luminance += sun_light(shaded, mask);
     if lighting.culls_lights != 0u {
         // The lights the tile lists, in the order of `point_lights`: the sum is the same as over every light.
         let list = tile_list(vec2<u32>(pixel));
         let count = min(tile_light_count(list), lighting.max_lights_per_tile);
         for (var rank = 0u; rank < count; rank += 1u) {
-            luminance += point_light(shaded, at, point_lights[tile_light(list, rank)], size, noise);
+            luminance += point_light(shaded, at, point_lights[tile_light(list, rank)], mask);
         }
     } else {
         for (var index = 0u; index < lighting.point_light_count; index += 1u) {
-            luminance += point_light(shaded, at, point_lights[index], size, noise);
+            luminance += point_light(shaded, at, point_lights[index], mask);
         }
     }
     return vec4<f32>(luminance * lighting.exposure, 1.0);

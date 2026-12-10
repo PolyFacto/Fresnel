@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::anti_aliasing::AntiAliasing;
 use crate::bloom::BloomResolution;
 use crate::light_culling::LightCulling;
+use crate::shadows::{MAX_SHADOWED_LIGHTS, ShadowQuality, ShadowResolution};
 
 /// One of the four quality tiers of ADR 0011, from the minimum PC and the Steam Deck (`Low`) to where the full
 /// visual ambition lives (`Ultra`): a starting point for [`RenderQuality`], which the player may then adjust effect
@@ -27,13 +28,15 @@ use crate::light_culling::LightCulling;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QualityPreset {
     /// The minimum PC (GTX 1050 Ti class) and the Steam Deck, at 60 frames per second: the cheapest edge smoothing,
-    /// the bloom from a quarter of the screen, a thousand lights.
+    /// the bloom from a quarter of the screen, a thousand lights, two of them casting shadows.
     Low,
-    /// Sharper edges (SMAA), the bloom's tightest glow, two thousand lights.
+    /// Sharper edges (SMAA), the bloom's tightest glow, two thousand lights, three casting shadows.
     Medium,
-    /// The default: the temporal anti-aliasing, which steadies the detail inside sprites, four thousand lights.
+    /// The default: the temporal anti-aliasing, which steadies the detail inside sprites, four thousand lights,
+    /// four casting shadows.
     High,
-    /// Everything at its finest: twice High's lights, and the costliest options of the effects to come.
+    /// Everything at its finest: twice High's lights, shadows found at the screen's resolution, and the costliest
+    /// options of the effects to come.
     Ultra,
 }
 
@@ -57,6 +60,16 @@ impl QualityPreset {
             ),
             Self::Ultra => (AntiAliasing::Taa, BloomResolution::Half, 8_192, 512),
         };
+        let (shadow_resolution, shadow_steps, shadowed_lights) = match self {
+            Self::Low => (ShadowResolution::Half, 8, 2),
+            Self::Medium => (ShadowResolution::Half, 12, 3),
+            Self::High => (
+                ShadowResolution::Half,
+                ShadowQuality::DEFAULT_STEPS,
+                MAX_SHADOWED_LIGHTS,
+            ),
+            Self::Ultra => (ShadowResolution::Full, 24, MAX_SHADOWED_LIGHTS),
+        };
         RenderQuality {
             anti_aliasing,
             bloom: Some(bloom),
@@ -65,6 +78,11 @@ impl QualityPreset {
                 max_lights_per_tile,
                 is_enabled: true,
             },
+            shadows: Some(ShadowQuality {
+                resolution: shadow_resolution,
+                steps: shadow_steps,
+                max_lights: shadowed_lights,
+            }),
         }
     }
 }
@@ -83,12 +101,13 @@ impl fmt::Display for QualityPreset {
 
 /// The player's graphics settings, a resource the game sets from its settings menu: what each costly effect may
 /// cost. They change how much the frame costs, never what the scene looks like: the look is the game's
-/// ([`Bloom`](crate::Bloom)'s intensity, [`Exposure`](crate::Exposure), [`Tonemapping`](crate::Tonemapping)).
+/// ([`Bloom`](crate::Bloom)'s intensity, [`Shadows`](crate::Shadows), [`Exposure`](crate::Exposure),
+/// [`Tonemapping`](crate::Tonemapping)).
 ///
 /// A [`QualityPreset`] gives every effect at once; the player may then change any of them, which makes a custom
 /// profile ([`preset`](Self::preset) gives `None`). Every change takes effect at the next frame, the renderer
-/// making again what it must (the anti-aliasing's images, the bloom's levels, the tiles' lists). Without the
-/// resource, [`QualityPreset::DEFAULT`]'s.
+/// making again what it must (the anti-aliasing's images, the bloom's levels, the tiles' lists, the shadows'
+/// images). Without the resource, [`QualityPreset::DEFAULT`]'s.
 ///
 /// It reads and writes as RON, for the game to keep the player's choice in its settings file. A game keeps the
 /// preset's name when [`preset`](Self::preset) gives one, so that the player follows the preset as later versions
@@ -117,6 +136,9 @@ pub struct RenderQuality {
     pub bloom: Option<BloomResolution>,
     /// How many point lights the frame and each tile of the screen take.
     pub light_culling: LightCulling,
+    /// What the shadows may cost, or `None` for no shadows at all: no pass runs, every light passes through what
+    /// stands in its way.
+    pub shadows: Option<ShadowQuality>,
 }
 
 impl RenderQuality {
@@ -139,8 +161,8 @@ impl Default for RenderQuality {
 impl Resource for RenderQuality {}
 
 impl fmt::Display for RenderQuality {
-    /// As the profiling overlay and the logs show it: the preset or `Custom`, then each effect, in a line of at most
-    /// 50 characters.
+    /// As the profiling overlay and the logs show it: the preset or `Custom`, then each effect but the shadows, which
+    /// show on a line of their own ([`ShadowQuality`]'s), in a line of at most 50 characters.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.preset() {
             Some(preset) => write!(formatter, "{preset}")?,
@@ -181,6 +203,7 @@ mod tests {
         assert_eq!(quality.anti_aliasing, AntiAliasing::default());
         assert_eq!(quality.bloom, Some(BloomResolution::default()));
         assert_eq!(quality.light_culling, LightCulling::default());
+        assert_eq!(quality.shadows, Some(ShadowQuality::default()));
     }
 
     #[test]
@@ -190,7 +213,50 @@ mod tests {
             let (cheaper, finer) = (lights(pair[0]), lights(pair[1]));
             assert!(cheaper.max_point_lights <= finer.max_point_lights);
             assert!(cheaper.max_lights_per_tile <= finer.max_lights_per_tile);
+            let shadows = |preset: QualityPreset| {
+                preset
+                    .quality()
+                    .shadows
+                    .expect("every preset casts shadows")
+            };
+            let (cheaper, finer) = (shadows(pair[0]), shadows(pair[1]));
+            assert!(cheaper.steps <= finer.steps);
+            assert!(cheaper.max_lights <= finer.max_lights);
+            assert!(cheaper.resolution.scale() >= finer.resolution.scale());
         }
+    }
+
+    #[test]
+    fn every_preset_casts_shadows_within_the_channels() {
+        for preset in QualityPreset::ALL {
+            let shadows = preset
+                .quality()
+                .shadows
+                .expect("every preset casts shadows");
+            assert!(
+                (1..=MAX_SHADOWED_LIGHTS).contains(&shadows.max_lights),
+                "{preset}"
+            );
+            assert!(shadows.steps >= 1, "{preset}");
+        }
+    }
+
+    #[test]
+    fn the_shadows_describe_themselves_in_a_line() {
+        let shadows = |preset: QualityPreset| {
+            preset
+                .quality()
+                .shadows
+                .expect("every preset casts shadows")
+        };
+        assert_eq!(
+            shadows(QualityPreset::High).to_string(),
+            "1/2, 16 steps, 4 lights"
+        );
+        assert_eq!(
+            shadows(QualityPreset::Ultra).to_string(),
+            "full, 24 steps, 4 lights"
+        );
     }
 
     #[test]

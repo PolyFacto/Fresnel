@@ -703,3 +703,72 @@ What it means for the games:
   ([issue #83](https://github.com/PolyFacto/Fresnel/issues/83)).
 - **Sprite renders take 3 to 5 % longer** for the back depth layer (the pillar 45.3 s then 46.7 s), and packed
   sprites half a byte more per pixel (9 %).
+
+### Shadow pass ([#83](https://github.com/PolyFacto/Fresnel/issues/83), December 2026)
+
+Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, Windows 11, release profile with
+`profiling` and `dev`). The shadow pass of [ADR 0053](decisions/0053-shadow-pass.md), each preset's shadows; the
+rest of the frame at High (TAA) in the shadows bench, at each preset in the showcase. Times per frame, in
+milliseconds; `render.shadows` is the five passes together, the lighting reads their result.
+
+The shadows bench, `cargo run -p fresnel_platform --example shadows --release --features dev,profiling --
+--size=<width>x<height> --measure` (the scene of [#82](#screen-space-shadows-82-december-2026): a sun and two point
+lights casting shadows, 3 channels used), 600 frames per case after 120 of warm-up:
+
+| Resolution | Shadows | Frame | FPS | `render.gbuffer` | `render.light_culling` | `render.shadows` | `render.lighting` | `render.taa` | `render.bloom` | `render.output` | GPU frame |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1920×1080 | off | 0.62 | 1,616 | 0.098 | 0.013 | 0 | 0.051 | 0.101 | 0.060 | 0.033 | 0.380 |
+| 1920×1080 | Low: half, 8 steps, 2 lights | 0.80 | 1,243 | 0.098 | 0.014 | 0.141 | 0.062 | 0.114 | 0.151 | 0.034 | 0.658 |
+| 1920×1080 | Medium: half, 12 steps, 3 lights | 0.82 | 1,223 | 0.098 | 0.014 | 0.155 | 0.062 | 0.119 | 0.101 | 0.034 | 0.676 |
+| 1920×1080 | High: half, 16 steps, 4 lights | 0.84 | 1,197 | 0.098 | 0.014 | 0.163 | 0.073 | 0.098 | 0.062 | 0.034 | 0.684 |
+| 1920×1080 | Ultra: full, 24 steps, 4 lights | 1.52 | 659 | 0.098 | 0.014 | 0.803 | 0.089 | 0.103 | 0.069 | 0.034 | 1.385 |
+| 3840×2160 | off | 1.76 | 567 | 0.646 | 0.122 | 0 | 0.367 | 0.229 | 0.118 | 0.182 | 1.725 |
+| 3840×2160 | Low | 2.58 | 388 | 0.719 | 0.067 | 0.870 | 0.393 | 0.270 | 0.077 | 0.112 | 2.553 |
+| 3840×2160 | Medium | 2.67 | 374 | 0.694 | 0.082 | 0.982 | 0.402 | 0.251 | 0.070 | 0.120 | 2.644 |
+| 3840×2160 | High | 2.76 | 363 | 0.653 | 0.068 | 1.016 | 0.452 | 0.254 | 0.073 | 0.141 | 2.731 |
+| 3840×2160 | Ultra | 6.30 | 159 | 0.551 | 0.121 | 4.786 | 0.338 | 0.194 | 0.076 | 0.120 | 6.252 |
+
+The showcase, as for [#81](#quality-presets-81-december-2026) (the nave lit by 4 flickering braziers casting
+shadows and a faint moon, about 8 point lights in view, each preset over a lap of the autopilot's round); its orbs
+cast no shadows:
+
+| Resolution | Preset | Frame | FPS | `render.gbuffer` | `render.light_culling` | `render.shadows` | `render.lighting` | `render.taa` or `render.anti_aliasing` | `render.bloom` | `render.output` | GPU frame |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1920×1080 | Low | 0.79 | 1,261 | 0.121 | 0.015 | 0.158 | 0.125 | 0.069 | 0.049 | 0.039 | 0.676 |
+| 1920×1080 | Medium | 0.91 | 1,101 | 0.132 | 0.027 | 0.186 | 0.090 | 0.126 | 0.120 | 0.037 | 0.817 |
+| 1920×1080 | High | 0.96 | 1,044 | 0.156 | 0.017 | 0.220 | 0.112 | 0.132 | 0.099 | 0.040 | 0.884 |
+| 1920×1080 | Ultra | 1.57 | 637 | 0.119 | 0.017 | 0.856 | 0.103 | 0.147 | 0.079 | 0.037 | 1.485 |
+| 3840×2160 | Low | 2.39 | 419 | 0.534 | 0.075 | 0.705 | 0.449 | 0.233 | 0.088 | 0.136 | 2.294 |
+| 3840×2160 | Medium | 2.62 | 381 | 0.521 | 0.102 | 0.746 | 0.422 | 0.346 | 0.229 | 0.140 | 2.584 |
+| 3840×2160 | High | 2.94 | 340 | 0.465 | 0.069 | 1.048 | 0.358 | 0.519 | 0.257 | 0.139 | 2.915 |
+| 3840×2160 | Ultra | 5.47 | 183 | 0.484 | 0.073 | 3.629 | 0.425 | 0.461 | 0.190 | 0.129 | 5.442 |
+
+The GPU, barely loaded, changes its clocks between runs: in the showcase's 1080p run the G-buffer pass, which the
+shadows do not change, took 0.12 to 0.16 ms, against 0.10 to 0.12 ms for [#81](#quality-presets-81-december-2026);
+its shadows' times are high by as much. Each pass at High, 1080p, in the bench, timed one by one for this measure:
+depth 0.030, march 0.071, temporal 0.041, blur along the rows 0.015, along the columns 0.014 (0.171 in all).
+Variants measured on the way, at High, 1080p, in the bench:
+
+| Variant | `render.shadows` + what the lighting adds |
+|---|---|
+| A sixth pass bringing the shadows to the screen's resolution, the lighting reading its image | 0.183 + 0.044 |
+| Brought to the screen by the lighting itself, weighing the depth and the normal | 0.151 + 0.033 |
+| By the depth alone | 0.151 + 0.013 |
+| Besides, the history clamped over 5 × 5 pixels instead of 3 × 3, and the steps towards point lights crowded at both ends (against mottled shadows) | temporal 0.028 → 0.041 |
+| As kept: besides, the blur reaching 3 pixels instead of 2, and a twentieth of the frame in the history instead of a tenth (against flickering soft edges without TAA) | blur 0.022 → 0.029 |
+
+GPU memory: 52 bytes per pixel of the shadows, 27 MB at 1080p and 108 MB at 4K at half resolution (Low to High),
+108 MB and 431 MB at full resolution (Ultra).
+
+What it means for the games:
+
+- **The shadows cost a quarter of what the prototype did** at 1080p, for 4 lights instead of 3 and without grain:
+  0.14 to 0.17 ms from Low to High (0.6 ms for 24 steps in the prototype), 0.7 to 1 ms at 4K (4.4 ms).
+- **The steps and the lights cost little at half resolution**: Low and High differ by 0.02 ms at 1080p. What costs
+  is fixed: the depth, the temporal and the blur passes are about two thirds of Low.
+- **The minimum tier misses the target**: at Low, about 3 ms of shadows at 1080p on GPUs of GTX 1050 Ti class (a
+  twentieth of this one), for the 2 ms aimed at, the price of steady soft edges without TAA; the whole frame
+  around 11 ms (8 ms before the shadows): well within 60 FPS. To confirm on the hardware
+  ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+- **Full resolution (Ultra) costs four to five times as much** (0.6 to 0.8 ms at 1080p, 3.7 to 4.7 ms at 4K) and
+  four times the memory, for shadows sharper on details thinner than two pixels.

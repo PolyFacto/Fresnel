@@ -15,12 +15,14 @@
 //! colored fringes. With TAA the fine detail and the ball's highlight must also hold steady, and nothing may trail
 //! behind the walking model, its changing frames or the cursor's light.
 //!
-//! The sun, the braziers' fires and the cursor's light cast shadows: H turns them off or on, K goes to the next
-//! count of depths read along each way.
+//! The sun, the braziers' fires and the cursor's light cast shadows, at most four at once, those lighting most
+//! where the camera looks: H turns them off or on, K goes to the next count of depths read along each way, O to the
+//! next count of lights casting shadows at once, J to the other resolution.
 //!
 //! The floor must show no seam between its tiles, every prop must stand on it whole, and the walking model must
-//! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, the lights per
-//! tile, each layer of the G-buffer, the bloom alone, then each pixel's motion, in turn
+//! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, the shadows of
+//! each light in its own color, the lights per tile, each layer of the G-buffer, the bloom alone, then each pixel's
+//! motion, in turn
 //! (docs/architecture/rendering.md#debug-view).
 //!
 //! The props and the model are not in the repository: build, render and pack them first, from the workspace's
@@ -70,7 +72,7 @@ use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::Vec2;
 use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
-use fresnel_render::{Camera, ClearColor, Shadows};
+use fresnel_render::{Camera, ClearColor};
 
 use crate::hall::{BACKGROUND, VIEW_HEIGHT_M, tile_center};
 use crate::patrol::Line;
@@ -157,7 +159,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(sprites);
     world.insert_resource(settings);
     smoothing::insert(world, &camera);
-    shadows::insert(world, Shadows::default());
+    shadows::insert(world);
     world.insert_resource(camera);
     world.insert_resource(ClearColor(BACKGROUND));
 

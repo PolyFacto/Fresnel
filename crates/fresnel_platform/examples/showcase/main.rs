@@ -22,16 +22,24 @@
 //! | Left mouse button | Fires an orb towards the cursor |
 //! | 1 to 4 | Quality preset: Low, Medium, High, Ultra |
 //! | X, B, L | The anti-aliasing, the bloom, the lights' limits: one effect changed makes a custom profile |
+//! | H, K, O, J | The shadows: off or on, the next steps, the next count of lights casting shadows at once (1 to 4), the other resolution |
+//! | U | Opens or closes the roof: a bright moon, or the faint one |
 //! | T | The other tonemapper (AgX, ACES filmic) |
 //! | V | VSync on or off |
 //! | M | Measures every preset, over a lap of the autopilot's round each (about a minute and a half), and logs the figures; the autopilot walks and fires meanwhile. M again stops it |
 //! | F3 | The profiling overlay, which shows the quality in use |
-//! | F4 | The debug views: the light alone, the lights per tile, each layer of the G-buffer, the bloom, the motion |
+//! | F4 | The debug views: the light alone, the shadows, the lights per tile, each layer of the G-buffer, the bloom, the motion |
 //!
 //! The fires must flicker, their light with their flames; the orbs must glow white at their heart and blue at
 //! their rim, a soft glow around them, and light the floor, the pillars and the metal they pass in cold blue
 //! against the fires' orange; polished metal must catch every light. Each preset and each effect must switch at
 //! once, without a pause or a black frame. The figures recorded are in `docs/performance.md`.
+//!
+//! The fires' light must stop at the pillars, the walker's shadow must follow its steps, and the shadows must hold
+//! still, without grain or flicker, while the camera follows. F4's shadows view tints each light's shadows with its
+//! channel's color and circles the lights casting them: as many as the preset allows (O changes it), the brightest
+//! where the camera looks; a fire giving its channel up to another fades its shadows out, never at once. The moon
+//! takes a channel from the fires only through the open roof (U).
 
 #[path = "../test_content/content.rs"]
 mod content;
@@ -46,6 +54,8 @@ mod props;
 #[path = "../test_content/series.rs"]
 mod series;
 mod settings;
+#[path = "../test_content/shadows.rs"]
+mod shadows;
 
 use std::error::Error;
 
@@ -119,6 +129,8 @@ fn add_systems(app: &mut App) {
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage("demo.presentation");
     schedule.add_system(world, stage, "demo.settings", settings::control);
+    schedule.add_system(world, stage, "demo.shadows", shadows::control);
+    schedule.add_system(world, stage, "demo.switch_moon", nave::switch_moon);
     schedule.add_system(world, stage, "demo.measure", measure::measure);
     schedule.add_system(world, stage, "demo.show_walker", player::show_walker);
     schedule.add_system(world, stage, "demo.follow_walker", player::follow_walker);
@@ -143,6 +155,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut bindings = fresnel_input::Bindings::new();
     player::bind(&mut bindings);
     settings::bind(&mut bindings);
+    shadows::bind(&mut bindings);
+    nave::bind(&mut bindings);
     measure::bind(&mut bindings);
     fresnel_input::add_actions(&mut app, bindings);
     add_systems(&mut app);
@@ -159,6 +173,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(ClearColor(nave::BACKGROUND));
     let quality = RenderQuality::default();
     world.insert_resource(quality);
+    shadows::insert(world);
     world.insert_resource(Tonemapping::default());
     world.insert_resource(Bloom::default());
     let mut series = Series::default();
@@ -171,8 +186,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(settings);
 
     info!(
-        "the showcase: quality {quality}; 1 to 4 for the presets, X B L for one effect, T for the tonemapper, M to \
-         measure"
+        "the showcase: quality {quality}; 1 to 4 for the presets, X B L for one effect, T for the tonemapper, U for \
+         the roof, M to measure"
     );
     let window = WindowSettings {
         width: options.size.0,

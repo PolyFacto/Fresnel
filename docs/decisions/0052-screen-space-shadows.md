@@ -1,6 +1,7 @@
 # 0052 — Screen-space shadows, each sprite's thickness from a back depth layer
 
-- **Status**: Accepted
+- **Status**: Accepted; the placement in the lighting pass, `Shadows::is_enabled` and `Shadows::steps`, and the
+  directional light always casting shadows, superseded by [ADR 0053](0053-shadow-pass.md)
 - **Date**: 2026-12-10
 
 ## Context
