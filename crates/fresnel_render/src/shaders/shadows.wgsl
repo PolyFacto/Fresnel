@@ -1,7 +1,7 @@
 // Shadows found in screen space (`shadows.rs`): from a pixel, a way towards a light, drawn across the screen,
 // reading the depth of what the camera sees at steps along it; the pixel is in shadow when what shows at a step
-// stands in front of the way, no more than the assumed thickness. Follows `view.wgsl`, `gbuffer.wgsl`,
-// `dither.wgsl` (its hash) and `light_tiles.wgsl`.
+// stands in front of the way, no more than its thickness: the sprite's own, else the assumed one. Follows
+// `view.wgsl`, `gbuffer.wgsl`, `dither.wgsl` (its hash), `light_tiles.wgsl` and `thickness.wgsl`.
 
 // Meters the way starts off the surface, along its normal: what the depth of a sprite's own pixels holds of its
 // relief (2 × 2 rendered pixels averaged, a joint between flags) does not shadow it.
@@ -44,7 +44,6 @@ fn light_visibility(
     let near = screen_point(start, size);
     let far = screen_point(start + to_light * reach_m, size);
     let depth_per_meter = view.forward.w;
-    let thickness = lighting.shadows.x * depth_per_meter;
     let bias = SHADOW_DEPTH_BIAS_M * depth_per_meter;
     for (var step = 0u; step < steps; step += 1u) {
         let along = mix(near, far, (f32(step) + noise) / f32(steps));
@@ -52,7 +51,9 @@ fn light_visibility(
             // Out of the screen: nothing more the camera sees can hide the light.
             break;
         }
-        let in_front = along.z - load_depth(vec2<i32>(along.xy));
+        let pixel = vec2<i32>(along.xy);
+        let in_front = along.z - load_depth(pixel);
+        let thickness = decode_thickness(load_thickness(pixel), lighting.shadows.x) * depth_per_meter;
         if in_front > bias && in_front < thickness {
             return 0.0;
         }

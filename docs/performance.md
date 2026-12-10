@@ -654,3 +654,52 @@ What it means for the games:
   left.
 - **Medium can cost more than High at 1080p** in these figures: SMAA and TAA cost about the same, and the noise of
   the G-buffer pass is larger than the difference.
+
+### Screen-space shadows ([#82](https://github.com/PolyFacto/Fresnel/issues/82), December 2026)
+
+Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, Windows 11, release profile with
+`profiling` and `dev`). The prototype of [ADR 0052](decisions/0052-screen-space-shadows.md), inside the lighting
+pass, in the shadows demo, `cargo run -p fresnel_platform --example shadows --release --features dev,profiling --
+--size=<width>x<height> --measure`: a floor of 64 tiles, 7 casters, the test model walking, a sun 30° high casting
+6 m shadows, and the lamp and the brazier's fire, point lights casting shadows; High preset (TAA). After 3 s of
+settling, each count of steps is measured over 600 frames (after 120 of warm-up); VSync off. Times per frame, in
+milliseconds.
+
+| Resolution | Shadows | Frame | FPS | `render.gbuffer` | `render.light_culling` | `render.lighting` | `render.taa` | `render.bloom` | `render.output` | GPU frame |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1920×1080 | off | 0.65 | 1,538 | 0.098 | 0.013 | 0.051 | 0.111 | 0.060 | 0.033 | 0.390 |
+| 1920×1080 | 8 steps | 1.15 | 869 | 0.097 | 0.013 | 0.543 | 0.099 | 0.111 | 0.033 | 0.930 |
+| 1920×1080 | 16 steps | 1.24 | 809 | 0.101 | 0.029 | 0.613 | 0.120 | 0.105 | 0.035 | 1.096 |
+| 1920×1080 | 24 steps | 1.29 | 774 | 0.151 | 0.014 | 0.652 | 0.108 | 0.061 | 0.037 | 1.161 |
+| 1920×1080 | 32 steps | 1.35 | 743 | 0.157 | 0.022 | 0.683 | 0.130 | 0.078 | 0.033 | 1.176 |
+| 1920×1080 | 64 steps | 1.61 | 619 | 0.098 | 0.013 | 0.840 | 0.175 | 0.061 | 0.033 | 1.473 |
+| 3840×2160 | off | 2.08 | 480 | 0.488 | 0.076 | 0.336 | 0.585 | 0.235 | 0.151 | 1.929 |
+| 3840×2160 | 8 steps | 4.55 | 220 | 0.582 | 0.058 | 2.975 | 0.424 | 0.191 | 0.149 | 4.412 |
+| 3840×2160 | 16 steps | 5.58 | 179 | 0.460 | 0.084 | 4.090 | 0.453 | 0.186 | 0.126 | 5.447 |
+| 3840×2160 | 24 steps | 6.18 | 162 | 0.399 | 0.058 | 4.773 | 0.438 | 0.182 | 0.135 | 6.023 |
+| 3840×2160 | 32 steps | 6.49 | 154 | 0.367 | 0.056 | 5.198 | 0.441 | 0.183 | 0.197 | 6.468 |
+| 3840×2160 | 64 steps | 7.18 | 139 | 0.511 | 0.066 | 5.741 | 0.463 | 0.200 | 0.134 | 7.160 |
+
+Variants measured once, in the same series, at 24 steps:
+
+| Variant | `render.lighting`, 1080p | 4K |
+|---|---|---|
+| As above: each sprite's own thickness, a noise per pixel | 0.65 | 4.77 |
+| One thickness for every sprite (no read of the ORM target) | 0.44 | 2.34 |
+| The same noise for every pixel, changing each frame | 0.43 | — |
+
+What it means for the games:
+
+- **The shadows cost far more than the rest of the lighting**: 0.6 ms at 1080p and 4.4 ms at 4K for 24 steps, the
+  GPU frame tripled. On GPUs of GTX 1050 Ti class, about a twentieth of this one, that would be around 12 ms at
+  1080p: **too much for the Low preset as it is**.
+- **The steps are not what costs**: 8 steps already cost most of 64. What costs is where they read: the noise sends
+  neighboring pixels tens of pixels apart, and the GPU's texture caches miss. Without a noise per pixel, 8 steps
+  cost 0.10 ms instead of 0.49 ms at 1080p, but the shadows show as rows of copies, which the temporal
+  anti-aliasing does not blend: the noise per pixel stays.
+- **Reading each sprite's thickness doubles the cost at 4K** (a second texture read at every point): a single
+  texture holding the depth and the thickness, at half the resolution, read once per point, and the shadows found
+  at half the resolution, should bring the Low preset near 2 ms on the minimum tier, to measure
+  ([issue #83](https://github.com/PolyFacto/Fresnel/issues/83)).
+- **Sprite renders take 3 to 5 % longer** for the back depth layer (the pillar 45.3 s then 46.7 s), and packed
+  sprites half a byte more per pixel (9 %).

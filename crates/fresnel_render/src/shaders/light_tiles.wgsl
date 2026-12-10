@@ -30,7 +30,7 @@ struct Lighting {
     // What shows where nothing was drawn, linear, as shown: not lit, not exposed.
     clear_color: vec4<f32>,
     // `x`: meters behind the front of what the camera sees taken as filled; `y`: meters a pixel looks towards the
-    // directional light; `z`: the frame's offset of the noise spreading the depths read, from 0 to 1.
+    // directional light; `z`: the frame's offset of the noise spreading the depths read, from 0 to 1; `w` unused.
     shadows: vec4<f32>,
     // Multiplies luminance into the value shown (`Exposure::scale`).
     exposure: f32,

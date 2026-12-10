@@ -4,30 +4,39 @@
 //!
 //! By day the sun casts the shadows; by night the brazier's fire and the lamp do, under a faint moon. L switches
 //! between them, the left and right arrows turn the sun by 15°, the up and down arrows raise or lower it by 5°;
-//! H turns the shadows off or on, J goes to the next assumed thickness of what casts them, K to the next count of
-//! depths read along each way; W A S D (Z Q S D) pan the camera. Each change is logged. With the `dev` feature,
-//! F4 shows the light alone, where shadows show best (docs/architecture/rendering.md#debug-view).
+//! H turns the shadows off or on, K goes to the next count of depths read along each way; W A S D (Z Q S D) pan
+//! the camera; M measures what the shadows cost (or `--measure`, at start), VSync off, and logs a
+//! Markdown table (docs/performance.md). Each change is logged. With the `dev` feature,
+//! F4 shows the light alone, where shadows show best, and the thickness of what casts them
+//! (docs/architecture/rendering.md#debug-view).
 //!
 //! Every caster must cast a shadow on the floor, away from the light, touching its foot; the walking model's
 //! shadow must follow its legs; pixels lit before must stay lit (no speckles, no dark lines along the floor's
 //! joints). Known limits, by design: what the camera does not see casts nothing (pan down with S until the near
-//! pillar leaves the view: its shadow vanishes), and the hidden back of a caster is assumed (too thin, the
-//! shadow of a pillar under a low sun breaks up; too thick, a brazier's leg casts a wall's shadow).
+//! pillar leaves the view: its shadow vanishes), and what lies between a caster's front and its back counts as
+//! filled (the hollow of the brazier's bowl). Shadow edges are grainy, and thin casters (the brazier's legs) may
+//! flicker as the sun moves.
 //!
 //! Content as the test scene's (commands at the top of `examples/test_scene/main.rs`). Run
 //! `cargo run -p fresnel_platform --example shadows --release --features dev,profiling -- [<content directory>]
-//! [--size=<width>x<height>] [--night] [--sun=<heading>,<elevation>] [--thickness=<meters>] [--steps=<count>]`:
+//! [--size=<width>x<height>] [--night] [--sun=<heading>,<elevation>] [--steps=<count>]
+//! [--measure]`:
 //! the sun's heading and elevation in degrees (135 and 30 by default: from the right of the view, shadows falling
 //! to the left), the shadows' settings as [`Shadows`] has them.
 
 mod bench;
 #[path = "../test_content/content.rs"]
 mod content;
+#[path = "../test_content/frame_samples.rs"]
+mod frame_samples;
+mod measure;
 mod pan;
 #[path = "../test_content/patrol.rs"]
 mod patrol;
 #[path = "../test_content/props.rs"]
 mod props;
+#[path = "../test_content/series.rs"]
+mod series;
 #[path = "../test_content/shadows.rs"]
 mod shadows;
 mod sky;
@@ -65,8 +74,8 @@ const DEFAULT_SUN: SunPlace = SunPlace {
 const SIZE_FLAG: &str = "--size=";
 const NIGHT_FLAG: &str = "--night";
 const SUN_FLAG: &str = "--sun=";
-const THICKNESS_FLAG: &str = "--thickness=";
 const STEPS_FLAG: &str = "--steps=";
+const MEASURE_FLAG: &str = "--measure";
 
 /// What the command line asks for.
 struct Options {
@@ -75,6 +84,7 @@ struct Options {
     mood: Mood,
     sun: SunPlace,
     shadows: Shadows,
+    is_measuring: bool,
 }
 
 impl Options {
@@ -87,6 +97,7 @@ impl Options {
             mood: Mood::default(),
             sun: DEFAULT_SUN,
             shadows: Shadows::default(),
+            is_measuring: false,
         };
         for arg in std::env::args().skip(1) {
             if let Some(size) = arg.strip_prefix(SIZE_FLAG) {
@@ -101,10 +112,10 @@ impl Options {
                     heading_deg: heading.parse()?,
                     elevation_deg: elevation.parse()?,
                 };
-            } else if let Some(thickness) = arg.strip_prefix(THICKNESS_FLAG) {
-                options.shadows.thickness_m = thickness.parse()?;
             } else if let Some(steps) = arg.strip_prefix(STEPS_FLAG) {
                 options.shadows.steps = steps.parse()?;
+            } else if arg == MEASURE_FLAG {
+                options.is_measuring = true;
             }
         }
         Ok(options)
@@ -118,6 +129,7 @@ fn add_systems(app: &mut App) {
     schedule.add_system(world, stage, "demo.sky", sky::control);
     schedule.add_system(world, stage, "demo.shadows", shadows::control);
     schedule.add_system(world, stage, "demo.pan", pan::pan);
+    schedule.add_system(world, stage, "demo.measure", measure::measure);
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -141,11 +153,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     sky::bind(&mut bindings);
     shadows::bind(&mut bindings);
     pan::bind(&mut bindings);
+    measure::bind(&mut bindings);
     fresnel_input::add_actions(&mut app, bindings);
     add_systems(&mut app);
     let world = app.world_mut();
     sky::spawn(world, options.mood, options.sun);
     shadows::insert(world, options.shadows);
+    world.insert_resource(if options.is_measuring {
+        measure::Series::starting()
+    } else {
+        measure::Series::default()
+    });
     world.insert_resource(content);
     world.insert_resource(sprites);
     world.insert_resource(settings);

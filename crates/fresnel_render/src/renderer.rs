@@ -176,8 +176,8 @@ impl Renderer {
     }
 
     /// Shows the next view of the frame: its picture, the light alone (white base colors, no emission), the lights
-    /// each tile of the screen pays for, then each layer of the G-buffer in turn (albedo, normals, depth, roughness,
-    /// metallic, ambient occlusion, emission), the bloom alone, the motion of each pixel, then the picture again;
+    /// each tile of the screen pays for, then each layer of the G-buffer in turn (albedo, normals, depth, thickness,
+    /// roughness, metallic, ambient occlusion, emission), the bloom alone, the motion of each pixel, then the picture again;
     /// logs it. With the `dev` feature: the windowed runner calls it when the developer presses its key.
     #[cfg(feature = "dev")]
     pub fn show_next_debug_view(&mut self) {
@@ -332,8 +332,13 @@ impl Renderer {
             .resource::<DebugLines>()
             .map_or(&[][..], DebugLines::vertices);
         self.lines.prepare(device, queue, vertices);
-        self.overlay
-            .prepare(device, queue, self.surface.size(), &quality);
+        self.overlay.prepare(
+            device,
+            queue,
+            self.surface.size(),
+            &quality,
+            self.output.shown(),
+        );
     }
 
     /// Makes the G-buffer and the light buffer again when the window's size changed; returns whether it did.

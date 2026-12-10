@@ -34,6 +34,7 @@ const SHADER: &str = concat!(
     include_str!("shaders/tonemapping.wgsl"),
     include_str!("shaders/filters.wgsl"),
     include_str!("shaders/dither.wgsl"),
+    include_str!("shaders/thickness.wgsl"),
     include_str!("shaders/output.wgsl")
 );
 
@@ -63,6 +64,9 @@ pub(crate) enum OutputView {
     Normal,
     /// The depth along the view: lighter is nearer, a contour line every meter.
     Depth,
+    /// How far what each pixel shows reaches behind it, for the shadows: black for nothing, white for 2 m or more,
+    /// magenta where it is unknown (plain sprites).
+    Thickness,
     /// Roughness: black is polished, white is matte.
     Roughness,
     /// Metallic: white is metal.
@@ -80,13 +84,14 @@ pub(crate) enum OutputView {
 
 impl OutputView {
     /// Every view, in the order the debug key cycles through them (`SHOW_*` in `shaders/output.wgsl`).
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Picture,
         Self::LightAlone,
         Self::LightsPerTile,
         Self::Albedo,
         Self::Normal,
         Self::Depth,
+        Self::Thickness,
         Self::Roughness,
         Self::Metallic,
         Self::AmbientOcclusion,
@@ -197,6 +202,11 @@ impl OutputPass {
     /// Reads `reads`, one of them made again.
     pub(crate) fn bind(&mut self, device: &Device, reads: &OutputReads<'_>) {
         self.bind_group = create_bind_group(device, &self.layout, reads, &self.settings);
+    }
+
+    /// The view the frame's image shows.
+    pub(crate) fn shown(&self) -> OutputView {
+        self.shown
     }
 
     /// Shows the next view of [`OutputView`]; returns it.
@@ -356,12 +366,14 @@ mod tests {
     #[test]
     fn the_views_are_numbered_as_the_shader_reads_them() {
         let shader = include_str!("shaders/output.wgsl");
-        assert_eq!(OutputView::Emission.code(), 9);
-        assert_eq!(OutputView::Bloom.code(), 10);
-        assert!(shader.contains("const SHOW_AMBIENT_OCCLUSION: u32 = 8u;"));
-        assert!(shader.contains("const SHOW_BLOOM: u32 = 10u;"));
-        assert_eq!(OutputView::Motion.code(), 11);
-        assert!(shader.contains("const SHOW_MOTION: u32 = 11u;"));
+        assert_eq!(OutputView::Thickness.code(), 6);
+        assert!(shader.contains("const SHOW_THICKNESS: u32 = 6u;"));
+        assert_eq!(OutputView::Emission.code(), 10);
+        assert_eq!(OutputView::Bloom.code(), 11);
+        assert!(shader.contains("const SHOW_AMBIENT_OCCLUSION: u32 = 9u;"));
+        assert!(shader.contains("const SHOW_BLOOM: u32 = 11u;"));
+        assert_eq!(OutputView::Motion.code(), 12);
+        assert!(shader.contains("const SHOW_MOTION: u32 = 12u;"));
     }
 
     #[test]

@@ -15,8 +15,8 @@
 //! colored fringes. With TAA the fine detail and the ball's highlight must also hold steady, and nothing may trail
 //! behind the walking model, its changing frames or the cursor's light.
 //!
-//! The sun, the braziers' fires and the cursor's light cast shadows: H turns them off or on, J goes to the next
-//! assumed thickness of what casts them, K to the next count of depths read along each way.
+//! The sun, the braziers' fires and the cursor's light cast shadows: H turns them off or on, K goes to the next
+//! count of depths read along each way.
 //!
 //! The floor must show no seam between its tiles, every prop must stand on it whole, and the walking model must
 //! cut into the pillar it crosses pixel by pixel. With the `dev` feature, F4 shows the light alone, the lights per

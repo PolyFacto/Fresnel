@@ -23,6 +23,7 @@ use wgpu::{CommandEncoder, Device, Queue, TextureFormat, TextureView};
 
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
+use crate::output_pass::OutputView;
 use crate::quality::RenderQuality;
 use history::{FrameHistory, FrameSample};
 use hud::{Hud, scale_for};
@@ -99,14 +100,15 @@ impl ProfilingOverlay {
         }
     }
 
-    /// Lays the overlay out for a window of `viewport` physical pixels, the frame drawn at `quality`, and copies it
-    /// to the GPU, if it shows.
+    /// Lays the overlay out for a window of `viewport` physical pixels, the frame drawn at `quality` and showing
+    /// `view`, and copies it to the GPU, if it shows.
     pub(crate) fn prepare(
         &mut self,
         device: &Device,
         queue: &Queue,
         viewport: UVec2,
         quality: &RenderQuality,
+        view: OutputView,
     ) {
         if !self.is_visible {
             return;
@@ -118,6 +120,7 @@ impl ProfilingOverlay {
             self.summary.report(),
             &self.history,
             quality,
+            view,
             &mut self.text,
         );
         self.pass

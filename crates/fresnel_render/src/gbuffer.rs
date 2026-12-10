@@ -31,7 +31,8 @@ pub(crate) const COLOR_TARGETS: [RenderTarget; COLOR_TARGET_COUNT] = [
         label: "render.gbuffer.normal_motion",
         format: TextureFormat::Rgba16Float,
     },
-    // Ambient occlusion, roughness, metallic; alpha unused.
+    // Ambient occlusion, roughness, metallic; the thickness of what the pixel shows in alpha, for the shadows
+    // (`shaders/thickness.wgsl`).
     RenderTarget {
         label: "render.gbuffer.orm",
         format: TextureFormat::Rgba8Unorm,

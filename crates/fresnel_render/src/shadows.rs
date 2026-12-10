@@ -7,18 +7,18 @@ use fresnel_ecs::Resource;
 /// [`PointLight`](crate::PointLight)s that [cast shadows](crate::PointLight::casts_shadows).
 ///
 /// Sprites exist only as seen from the camera: each pixel looks towards the light through the depth of what the
-/// frame shows, and is in shadow when something stands in front of the way. What the camera does not see casts
-/// nothing: something out of the screen, or the hidden back of what shows, whose depth is taken to be
-/// [`thickness_m`](Self::thickness_m) behind its front. Without the resource, [`Shadows::default`].
+/// frame shows, and is in shadow when something stands in front of the way, between its front and its back. Packed
+/// sprites know where their back is (their back depth layer); for plain sprites it is taken to be
+/// [`thickness_m`](Self::thickness_m) behind their front. What the camera does not see casts nothing: something
+/// out of the screen, or hidden behind something else. Without the resource, [`Shadows::default`].
 ///
 /// ```
 /// use fresnel_ecs::World;
 /// use fresnel_render::Shadows;
 ///
 /// let mut world = World::new();
-/// // A scene of slender columns: thinner casters, longer shadows from a low sun.
+/// // A sunset: longer shadows.
 /// world.insert_resource(Shadows {
-///     thickness_m: 0.3,
 ///     sun_reach_m: 10.0,
 ///     ..Shadows::default()
 /// });
@@ -27,9 +27,9 @@ use fresnel_ecs::Resource;
 pub struct Shadows {
     /// Whether lights cast shadows at all.
     pub is_enabled: bool,
-    /// Meters behind the front of what the camera sees that it is taken to fill: what a way passing further
-    /// behind it misses. Too thin, light leaks behind thick props; too thick, thin ones (a post, a leg) cast
-    /// shadows as long as walls behind them.
+    /// Meters behind the front of what the camera sees that it is taken to fill, where its back is unknown (plain
+    /// sprites): what a way passing further behind it misses. Too thin, light leaks behind thick props; too thick, thin ones (a post, a
+    /// leg) cast shadows as long as walls behind them.
     pub thickness_m: f32,
     /// Meters a pixel looks towards the directional light: the longest shadow it casts. A caster of height `h`
     /// under a light at elevation `e` needs `h / sin(e)`.
@@ -48,8 +48,8 @@ impl Shadows {
 }
 
 impl Default for Shadows {
-    /// Enabled, [`DEFAULT_THICKNESS_M`](Self::DEFAULT_THICKNESS_M), [`DEFAULT_SUN_REACH_M`](Self::DEFAULT_SUN_REACH_M),
-    /// [`DEFAULT_STEPS`](Self::DEFAULT_STEPS).
+    /// Enabled, [`DEFAULT_THICKNESS_M`](Self::DEFAULT_THICKNESS_M) where the sprites do not say,
+    /// [`DEFAULT_SUN_REACH_M`](Self::DEFAULT_SUN_REACH_M), [`DEFAULT_STEPS`](Self::DEFAULT_STEPS).
     fn default() -> Self {
         Self {
             is_enabled: true,

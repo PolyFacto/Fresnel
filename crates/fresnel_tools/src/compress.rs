@@ -47,7 +47,7 @@ impl LayerEncoding {
             SpriteLayer::Albedo | SpriteLayer::Emission => Self::Bc7 { is_srgb: true },
             SpriteLayer::Orm => Self::Bc7 { is_srgb: false },
             SpriteLayer::Normal => Self::OctahedralRg8,
-            SpriteLayer::Depth => Self::Bc4,
+            SpriteLayer::Depth | SpriteLayer::BackDepth => Self::Bc4,
         }
     }
 

@@ -96,7 +96,7 @@ size: 24 bytes per pixel, 50 MB at 1080p.
 |---|---|---|---|
 | Albedo | `Rgba8UnormSrgb` | Base color; alpha unused | As packed sprites hold it (BC7 sRGB) |
 | Normal and motion | `Rgba16Float` | World-space normal (Z up), octahedral mapping in red and green ([asset-pipeline.md](../asset-pipeline.md#gpu-compression)); in blue and alpha, how far the pixel moved on the screen since the previous frame, in fractions of the screen, y down, for the [temporal anti-aliasing](#temporal-anti-aliasing) | Normal: finer than 10 bits a value. Motion: 11 significant bits |
-| ORM | `Rgba8Unorm` | Ambient occlusion (1 = open), roughness, metallic; alpha unused | As packed (BC7) |
+| ORM | `Rgba8Unorm` | Ambient occlusion (1 = open), roughness, metallic; in alpha, how far what the pixel shows reaches behind it, for the [shadows](#shadows): the square root of its share of 8 m, 0 where it is unknown (plain sprites) | As packed (BC7). Thickness: under a millimeter near none, 2 cm at 1 m, 6 cm at 8 m |
 | Emission | `Rg11b10Ufloat` | Emitted light, linear, in candelas per square meter: the layer × the sprite's `emission_nits` | 2 to 3 % of the value |
 | Depth | `Depth32Float` | Depth along the view, 0 nearest, 1 where nothing was drawn | 0.12 mm or better |
 
@@ -112,7 +112,8 @@ the device requires it, like block-compressed textures ([GPU choice](#gpu-choice
 - **Plain sprites** (`Sprite`, from a PNG or made in code) have the **default material**: their texture as base
   color, the normal facing the camera, flat at their anchor's depth, ambient occlusion 1, roughness 1 (matte),
   metallic 0, no emission. They look as before, edges aside.
-- **Packed sprites** bring every layer of their page: normals, depth, ORM and emission, sampled at the same place.
+- **Packed sprites** bring every layer of their page: normals, depth, back depth, ORM and emission, sampled at the
+  same place. The back depth, less the depth, gives the thickness the ORM target's alpha holds.
 - **Motion.** Every sprite writes how far its pixels moved on the screen since the previous frame: the camera's
   motion (the view holds the previous frame's matrix) and the sprite's own, the distance it moves over a tick times
   the ticks since the previous frame (`SpriteInstance::motion`). The camera is orthographic: a depth offset along
@@ -137,14 +138,15 @@ world.spawn((
     DirectionalLight { color: Color::new(0.6, 0.7, 1.0), illuminance_lux: 1.0, ..DirectionalLight::default() },
     AmbientLight { sky: Color::new(0.3, 0.4, 0.7), ground: Color::new(0.2, 0.2, 0.2), illuminance_lux: 1.5 },
 ));
-world.spawn((Position::new(Vec3::new(2.0, 1.0, 1.5)), PointLight::new(Color::new(1.0, 0.6, 0.3), 800.0, 8.0)));
+let torch = PointLight::new(Color::new(1.0, 0.6, 0.3), 800.0, 8.0).with_shadows();
+world.spawn((Position::new(Vec3::new(2.0, 1.0, 1.5)), torch));
 world.insert_resource(Exposure { ev100: 1.5 });
 ```
 
 | Component | Fields | Meaning |
 |---|---|---|
-| `PointLight` | `color`, `intensity_lm`, `range_m` | A light at its entity's `Position`, moving smoothly between ticks; luminous power in lumens (a candle 12, a 60 W bulb 800, a 100 W one 1,500); lights nothing beyond its range, fading out smoothly before |
-| `DirectionalLight` | `color`, `illuminance_lux`, `heading`, `elevation` | The sun or the moon: illuminance of a surface facing it, in lux (noon sun 100,000, sunset 400, full moon 0.3); where it stands, in radians, heading like the camera's yaw (0 towards +Y, π/2 towards +X), elevation above the horizon. `direction()` gives the unit vector towards it |
+| `PointLight` | `color`, `intensity_lm`, `range_m` | A light at its entity's `Position`, moving smoothly between ticks; luminous power in lumens (a candle 12, a 60 W bulb 800, a 100 W one 1,500); lights nothing beyond its range, fading out smoothly before. `casts_shadows` (`with_shadows()`), off by default: whether it casts [shadows](#shadows) |
+| `DirectionalLight` | `color`, `illuminance_lux`, `heading`, `elevation` | The sun or the moon: illuminance of a surface facing it, in lux (noon sun 100,000, sunset 400, full moon 0.3); where it stands, in radians, heading like the camera's yaw (0 towards +Y, π/2 towards +X), elevation above the horizon. `direction()` gives the unit vector towards it. It always casts [shadows](#shadows) |
 | `AmbientLight` | `sky`, `ground`, `illuminance_lux` | Light from all around: a surface facing up receives `illuminance_lux` of the sky's color, one facing down of the ground's, one facing sideways half of each; darkened by the sprites' ambient occlusion |
 
 | Resource | Meaning | Default |
@@ -152,6 +154,7 @@ world.insert_resource(Exposure { ev100: 1.5 });
 | `Exposure` | `ev100`, the exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night | 0: 1.2 cd/m² gives 1, the light buffer's white, which the tonemapper shows light grey (0.18 cd/m² gives middle grey, shown as it is) |
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)): `AgX` or `AcesFilmic` | `AgX` |
 | `Bloom` | How bright light glows around itself ([Bloom](#bloom)): `intensity`, `levels` | 0.08, 6 levels |
+| `Shadows` | How sprites cast shadows ([Shadows](#shadows)): `is_enabled`, `thickness_m` (plain sprites), `sun_reach_m`, `steps` | Enabled, 0.5 m, 6 m, 24 steps |
 | `RenderQuality` | The player's settings ([Quality presets](#quality-presets)); for the lights, `light_culling` (a `LightCulling`): `max_point_lights`, point lights in view lighting the frame, at most; `max_lights_per_tile`, lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`, off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)) | High: 4,096 lights, 256 per tile, enabled |
 
 - **One directional light and one ambient light** are used: those of the entity of the smallest index, with a
@@ -214,7 +217,8 @@ drawn:
    reflected direction (a sharp horizon on polished surfaces, blurred on rough ones, weighted by Karis's fit of
    the environment's reflection), so that metal never goes black; both times the ambient occlusion.
 4. The **directional light**, then **the point lights its tile lists** ([Light culling](#light-culling)): inverse
-   square of the distance, faded to nothing at the range (`(1 − (d/r)⁴)²`), never closer than 1 cm.
+   square of the distance, faded to nothing at the range (`(1 − (d/r)⁴)²`), never closer than 1 cm; each times
+   how much of it reaches the pixel ([Shadows](#shadows)).
 5. Plus the **emission**, times the **exposure** (`1 / (1.2 × 2^ev100)`), into the light buffer.
 
 Where nothing was drawn, the light buffer holds the `ClearColor`, as it is: not lit, not exposed (the output
@@ -223,6 +227,43 @@ tonemaps it with the rest).
 | Target | Format | Content |
 |---|---|---|
 | Light buffer | `Rg11b10Ufloat` | The lit image, linear, times the exposure: 1 is white, above is brighter (HDR). 2 to 3 % of each value; 4 bytes per pixel, made again with the G-buffer at each window size |
+
+### Shadows
+
+Prototyped ([issue #82](https://github.com/PolyFacto/Fresnel/issues/82),
+[ADR 0052](../decisions/0052-screen-space-shadows.md)); made stable, smooth and cheap enough for every preset by
+[issue #83](https://github.com/PolyFacto/Fresnel/issues/83). Sprites exist only as seen from the camera, so shadows
+are found **in screen space**: in the lighting pass, each pixel looks towards each light that casts shadows
+through the depth of what the frame shows (`shaders/shadows.wgsl`).
+
+1. From the pixel's position in the world, nudged 3 cm along its normal, a way towards the light: the directional
+   light's `sun_reach_m` long; a point light's up to 30 cm before it, so that the lamp's own sprite never hides it.
+2. Both ends are projected onto the screen; `steps` points are read evenly between them, each moved along the way
+   by a noise of the pixel (a hash of its position) and of the frame (the golden ratio added at each frame, under
+   the temporal anti-aliasing only, which averages them).
+3. A point is **in shadow** when it lies behind what the screen shows there by more than 3 cm (against the depth's
+   own rounding) and less than that thing's **thickness**: it is inside it. The way stops at the screen's edge.
+
+**Thickness.** Packed sprites know theirs: the Blender render script renders, from the far side, the farthest
+surface of the model along the view at each pixel, the **back depth** layer
+([asset-pipeline.md](../asset-pipeline.md#rendering-sprites-from-blender)), with no work for the artist. The sprite
+pass writes the back depth less the depth into the ORM target's alpha. Hollow shapes count as filled from their
+front to their back (a bowl, a cart), which their shadows show only from below. Plain sprites have no back:
+`Shadows::thickness_m` stands for it (0.5 m by default). A single thickness for every sprite was tried and refused:
+none suited both a pillar under a low sun (0.5 m broke its shadow) and a brazier's legs (2 m made them walls).
+
+| Debug | Shows |
+|---|---|
+| `LightAlone` | The shadows best: the picture with white base colors |
+| `Thickness` | The thickness each pixel holds: black none, white 2 m or more, magenta unknown |
+
+**Limits, by design**: what the camera does not see casts nothing, neither a caster out of the screen (pan until a
+pillar leaves the view: its shadow vanishes) nor one hidden behind another; a shadow is at most `sun_reach_m` long
+under the directional light. **Limits of the prototype**, for [issue #83](https://github.com/PolyFacto/Fresnel/issues/83):
+grainy shadow edges (the noise, which the temporal anti-aliasing's clipping does not wholly average), thin casters
+flickering as they move (a leg falling between two points read), and the cost: 0.6 ms at 1080p and 4.4 ms at 4K
+on the reference GPU for 24 steps ([performance.md](../performance.md#screen-space-shadows-82-december-2026)),
+about 12 ms at 1080p on the minimum tier: too much for the Low preset.
 
 ### Bloom
 
@@ -363,8 +404,8 @@ over the pixel's area, as a still image rendered at many times the resolution wo
 
 With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
 picture, the light alone, the lights per tile, then each layer of the G-buffer in turn, the bloom alone, the motion,
-then the picture again; the view shown is logged
-(`debug view: Normal`). Where nothing was drawn, the layers show black.
+then the picture again; the view shown is logged (`debug view: Normal`) and written in the
+[profiling overlay](#profiling-overlay) (`View: Normal`). Where nothing was drawn, the layers show black.
 
 | View | Shows |
 |---|---|
@@ -374,6 +415,7 @@ then the picture again; the view shown is logged
 | `Albedo` | The base color, unlit |
 | `Normal` | World-space normals: X, Y and Z as red, green and blue, 0.5 for 0 (a floor is lavender) |
 | `Depth` | Depth along the view: white 10 m before the camera's target, black 10 m behind it, a darker contour line every meter |
+| `Thickness` | How far what each pixel shows reaches behind it ([Shadows](#shadows)): black none, white 2 m or more, magenta where it is unknown (plain sprites) |
 | `Roughness` | Black polished, white matte |
 | `Metallic` | White metal |
 | `AmbientOcclusion` | Black fully occluded, white open |
@@ -388,7 +430,9 @@ then the picture again; the view shown is logged
    world; each pixel inside it, from the depth, changes the G-buffer's layers (albedo, normal, roughness, metallic,
    emission), so that a scorch mark wraps over the ground and the walls of pre-rendered sprites and is lit like
    them. A mask keeps them off characters.
-2. **Shadows**: reconstruct world positions from depth, then compute shadows against that geometry. Exact technique to be prototyped.
+2. **Shadows**: in screen space, from each pixel towards each light through the depth and the thickness the
+   G-buffer holds ([Shadows](#shadows), [ADR 0052](../decisions/0052-screen-space-shadows.md)); inside the lighting
+   pass for the prototype, in a pass of its own from [issue #83](https://github.com/PolyFacto/Fresnel/issues/83).
 3. **Direct lighting** in deferred, PBR (GGX / Cook-Torrance), with **tiled light culling** to support thousands
    of lights. Implemented ([Lighting](#lighting), [Light culling](#light-culling)).
 4. **Global illumination** with **radiance cascades** (dedicated milestone, after direct lighting).
@@ -636,7 +680,7 @@ Scene files write `Sprite` and `AnimatedSprite` with assets by path and the head
   layer of its pages (`<layer>_<page>.ftex`, next to the description, in the formats they were packed in,
   [asset-pipeline.md](../asset-pipeline.md#gpu-compression)) as textures, and turns each frame into the sprite it
   shows, once: its page, its region of the page, its size (pixels ÷ the project's `pixels_per_meter`), its
-  anchor, its depth range. The renderer binds the five layers of a page together once they are all on the GPU.
+  anchor, its depth range. The renderer binds the six layers of a page together once they are all on the GPU.
 - **Mipmaps**: each page has three levels, made by the packer ([asset-pipeline.md](../asset-pipeline.md#mipmaps),
   [ADR 0048](../decisions/0048-sprite-mipmaps.md)). The G-buffer pass reads every layer with trilinear filtering:
   the two levels nearest to the sprite's size on screen, blended, then biased by the `MipmapBias` resource (0 by
@@ -686,7 +730,7 @@ windowed runner ([profiling.md](profiling.md#overlay), [ADR 0031](../decisions/0
 - **Buffers**: the quads (a few thousand) go to a growing vertex buffer kept from frame to frame, like the sprites.
 - **Rendering settings**: under the graph, the quality in use, its preset or `Custom` then each effect
   (`Quality: High (TAA, bloom 1/2, lights 4096/256)`, [Quality presets](#quality-presets)), to compare them in a
-  demo.
+  demo; then the view shown (`View: Picture`, or the [debug view](#debug-view) F4 chose).
 
 ### Debug lines
 
@@ -743,7 +787,7 @@ range; empty frames and frames without a page left out; a page listed once; play
 from files on disk: a packed sprite drawn on its anchor with its page and depth range, every layer of its page
 loaded, the frame and direction following time and heading, a missing animation playing the first, a failed
 description drawing nothing, a re-exported description showing its new frames), the G-buffer (its targets
-within what every GPU draws into at once, 24 bytes per pixel), a page ready once its five layers are and failed
+within what every GPU draws into at once, 24 bytes per pixel), a page ready once its six layers are and failed
 with any, the debug views' cycle, lighting (lumens spread over the sphere into candelas, the directional light's
 direction from its heading and elevation, the default ambient light showing base colors as they are at the default
 exposure, each exposure step halving the brightness, point lights interpolated between ticks, left out without a
@@ -883,7 +927,9 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
 - Quality presets: the bloom turned off keeps its levels in memory (a few MB) for when it comes back; Ultra differs
   from High only by its light limits until shadows, global illumination and reflections bring their options. The
   presets' costs on GPUs of the minimum tier are estimates until measured on such hardware.
-- Lighting: no shadows yet (M5): every light passes through walls and roofs. Tiles over silhouettes list every
+- Shadows: what the camera does not see casts nothing; grain, thin casters flickering and their cost until
+  [issue #83](https://github.com/PolyFacto/Fresnel/issues/83) ([Shadows](#shadows)).
+- Lighting: tiles over silhouettes list every
   light between the prop and what lies behind it: splitting their depth (2.5D culling) would help if games show
   it matters.
   Emission lights nothing around it. No spot or area lights: to add when a game needs them.
