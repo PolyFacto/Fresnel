@@ -152,7 +152,10 @@ as the camera moved, [issue #91](https://github.com/PolyFacto/Fresnel/issues/91)
   tiles placed on a 2 m grid continue each other. Each tile reaches 5 cm under its neighbors (about 6 pixels), so
   that no gap shows between tiles drawn at positions between pixels: what overlaps is the same stone in both. The
   tile's edges cut through flags, never along a joint, whose ambient occlusion would change where its other side
-  is missing. A floor tiled from it shows no seam (checked on the albedo, normal and ORM layers).
+  is missing. A floor tiled from it shows no seam (checked on the albedo, normal and ORM layers). The faces its cut
+  leaves on its sides are flat: at the floor's outer edge, two tiles' sides overlap at the same depth and must agree,
+  or they show a speckled notch at each joint ([issue #96](https://github.com/PolyFacto/Fresnel/issues/96)). Every
+  boolean cut of the test scene's props leaves flat faces, the pillar's chipped plinth included.
 - **Worn metal** turns to rust in patches: no longer metal there, and rougher. Fire is emissive only (black albedo).
 - Rendering the five props takes about 40 s, packing them about 10 s. Their ORM layer compresses less well than
   the test model's: PSNR 39.6 dB for the barrel and 41.6 dB for the brazier (fine grain of roughness, thin parts),

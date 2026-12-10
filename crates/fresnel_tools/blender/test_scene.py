@@ -243,8 +243,7 @@ def build_ground(rng):
     ground = add_object("ground", mesh, flagstone_material(), smooth=False)
     # Only what lies within the tile and its bleed: a box as high as the flags, and more.
     cutter_height = 4 * FLAG_THICKNESS_M
-    cutter = add_object("cutter", box_mesh((2 * reach, 2 * reach, cutter_height), Matrix(), 0.0), None)
-    boolean(ground, cutter, "INTERSECT")
+    boolean(ground, box_mesh((2 * reach, 2 * reach, cutter_height), Matrix(), 0.0), "INTERSECT")
 
 
 def build_pillar(rng):
@@ -263,8 +262,7 @@ def build_pillar(rng):
     corner = Vector((PLINTH_SIZE_M / 2, -PLINTH_SIZE_M / 2, PLINTH_HEIGHT_M))
     tilt = [math.radians(rng.uniform(*PLINTH_CHIP_TILT_DEG)) for _ in "xy"]
     chip_turn = Euler(tilt + [rng.uniform(0, math.pi / 2)]).to_matrix().to_4x4()
-    chip = add_object("chip", box_mesh((PLINTH_CHIP_M,) * 3, Matrix.Translation(corner) @ chip_turn, 0.0), None)
-    boolean(plinth, chip, "DIFFERENCE")
+    boolean(plinth, box_mesh((PLINTH_CHIP_M,) * 3, Matrix.Translation(corner) @ chip_turn, 0.0), "DIFFERENCE")
 
     base_bottom = PLINTH_HEIGHT_M
     shaft_bottom = base_bottom + BASE_HEIGHT_M
@@ -569,8 +567,11 @@ def add_object(name, mesh, material, smooth=True):
     return obj
 
 
-def boolean(obj, cutter, operation):
-    """Applies a boolean operation of `cutter` on `obj`, then removes the cutter."""
+def boolean(obj, cutter_mesh, operation):
+    """Applies a boolean operation of a cutter made of `cutter_mesh` on `obj`. The faces the cut leaves on `obj`
+    take the cutter's shading: the cutter is flat, or they would bend towards each other near their shared edges,
+    unlike the flat cut through a solid they stand for."""
+    cutter = add_object("cutter", cutter_mesh, None, smooth=False)
     modifier = obj.modifiers.new("boolean", "BOOLEAN")
     modifier.operation = operation
     modifier.solver = "EXACT"
