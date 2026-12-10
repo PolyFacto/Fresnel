@@ -306,10 +306,12 @@ Costs on the reference GPU ([performance.md](../performance.md#anti-aliasing-91-
 - **Made again** with the window's size and when the method changes; freed when it is off.
 - **What it does not fix**: as the camera moves, detail a texel wide inside sprites (a pillar's flutes, a barrel's
   staves, the floor's joints) lands on a pixel's center or between two, and shimmers; edge anti-aliasing never
-  sees it. Mipmaps will ([issue #92](https://github.com/PolyFacto/Fresnel/issues/92)). Specular anti-aliasing (widening GGX's lobe where the
-  normal varies within a pixel) and snapping the camera to whole pixels were tried and turned down
-  ([ADR 0047](../decisions/0047-anti-aliasing.md)); after the mipmaps, TAA will be tried ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)) and
-  specular anti-aliasing again, from mipmapped normals ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
+  sees it. The pages' mipmaps steady it ([Animated sprites](#animated-sprites),
+  [ADR 0048](../decisions/0048-sprite-mipmaps.md)), except the highlights of polished metal, thinner than a pixel.
+  Specular anti-aliasing (widening GGX's lobe where the normal varies within a pixel) and snapping the camera to
+  whole pixels were tried and turned down ([ADR 0047](../decisions/0047-anti-aliasing.md)); TAA will be tried
+  ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)) and specular anti-aliasing again, from mipmapped
+  normals ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
 
 ### Debug view
 
@@ -364,6 +366,7 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 | `Exposure` | How bright the world shows ([Lighting](#lighting)) | EV100 0 |
 | `LightCulling` | How many point lights the frame and each tile of the screen take ([Lighting](#lighting)) | 4,096, 256 per tile |
 | `AntiAliasing` | What smooths sprites' edges: `Smaa`, `Fxaa` or `Off` ([Anti-aliasing](#anti-aliasing)) | `Smaa` |
+| `MipmapBias` | How many levels sharper (below 0) or steadier (above 0) packed sprites' mipmaps are read ([Animated sprites](#animated-sprites)) | 0 |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
 | `Assets<Texture>` | The images sprites are cut from, loaded from PNG or `.ftex` files or made in code ([Sprites](#sprites)) | Empty, added by the renderer's systems |
 | `Assets<PackedSprite>` | The packed sprites animated sprites play ([Animated sprites](#animated-sprites)) | Empty, added by the renderer's systems |
@@ -494,7 +497,8 @@ otherwise), in the `Assets<Texture>` resource, named by `Handle<Texture>`. The f
   byte. Colors are read as sRGB, the color space of image files and of Blender's color exports. The size is checked
   before the pixels are decoded. A file that is no valid PNG fails with `Error::Image`.
 - **From `.ftex` files**, the pages of packed sprites ([ADR 0041](../decisions/0041-gpu-texture-compression.md)):
-  their pixels go to the GPU as they are, block-compressed (BC7, BC4) or not (RG8), without decoding. An invalid
+  their pixels and their mipmaps go to the GPU as they are, block-compressed (BC7, BC4) or not (RG8), without
+  decoding. An invalid
   file fails with `Error::Image`, naming the `GpuImageProblem`.
 - **In code**: `Texture::from_fn(width, height, |x, y| [r, g, b, a])`, then `Assets::add`.
 
@@ -575,6 +579,12 @@ Scene files write `Sprite` and `AnimatedSprite` with assets by path and the head
   [asset-pipeline.md](../asset-pipeline.md#gpu-compression)) as textures, and turns each frame into the sprite it
   shows, once: its page, its region of the page, its size (pixels ÷ the project's `pixels_per_meter`), its
   anchor, its depth range. The renderer binds the five layers of a page together once they are all on the GPU.
+- **Mipmaps**: each page has three levels, made by the packer ([asset-pipeline.md](../asset-pipeline.md#mipmaps),
+  [ADR 0048](../decisions/0048-sprite-mipmaps.md)). The G-buffer pass reads every layer with trilinear filtering:
+  the two levels nearest to the sprite's size on screen, blended, then biased by the `MipmapBias` resource (0 by
+  default, chosen by eye with the camera moving; below 0 sharper, above 0 steadier; −16 reads the full size alone).
+  At the default zoom, sprites are drawn at about 1.3 texels per pixel at 1080p: between the full size and the
+  half, which steadies their fine detail as the camera moves.
 - **Time**: the presentation system `render.animate` advances `time_secs` by the frame's duration, on every
   core, looping over the animation: animations play smoothly at any frame rate. Every animation loops.
 - **Frame and direction**: the frame shown is `⌊time × frames per second⌋`, wrapped over the animation's frames;
@@ -749,8 +759,10 @@ the hall or stops it. Build, render and pack the props first (commands at the to
   ball), the depth growing darker away from the camera with straight contour lines across the floor, the ball
   polished and metallic, the hoops of the barrels metallic, ambient occlusion in the flutes and under the props,
   the braziers' flames alone glowing, then the bloom alone, centered on what glows. Sprites' silhouettes must be
-smooth with SMAA and FXAA, the inside of sprites as sharp with SMAA as off; the drifting camera must move smoothly
-(fine detail inside sprites shimmers until [issue #92](https://github.com/PolyFacto/Fresnel/issues/92)).
+smooth with SMAA and FXAA, the inside of sprites as sharp with SMAA as off; the drifting camera must move smoothly,
+the fine detail inside sprites steady, their edges without colored fringe. M goes through the mipmap biases (0,
+0.25, 0.5, −0.5, −0.25, then the full size alone, as without mipmaps), to compare them with the camera drifting;
+only the highlights of polished metal still shimmer ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
 - `cargo run -p fresnel_platform --example light_stress --release --features profiling,dev [-- <content directory>]
   [--sparks=N] [--size=WxH] [--measure]`: the test scene's hall at night ([Light culling](#light-culling)), filled
   with colored sparks of 1 m range flying and bouncing between its walls (1,024 at first). Keys 1 to 5 set 256,
@@ -769,16 +781,17 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026)); `
 
 ### Limits
 
-- Sprites have no mipmaps: as the camera moves, detail a texel wide inside them shimmers, and zoomed far out
-  their textures alias ([issue #92](https://github.com/PolyFacto/Fresnel/issues/92)).
+- Sprites' mipmaps stop at a quarter of their size: zoomed out beyond 4 texels per pixel, their textures alias.
+  Highlights of polished metal, thinner than a pixel, still shimmer as the camera moves
+  ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
 - Sprites are opaque with hard edges, smoothed after tonemapping ([Anti-aliasing](#anti-aliasing)): translucent
   sprites wait for the forward pass.
 - Packed sprites write their own depth, so the GPU shades their hidden pixels before discarding them: overdraw of
   packed sprites costs their whole fragment shader.
 - Plain sprites are flat billboards: a plain sprite crossing another sprite is cut along a straight line, at its
   anchor's depth.
-- The camera does not keep what stands still on the same pixels: smooth, but what is a texel wide shimmers as it
-  moves (until mipmaps, [issue #92](https://github.com/PolyFacto/Fresnel/issues/92)); pixel art would need the view snapped to whole pixels and the final
+- The camera does not keep what stands still on the same pixels: smooth, and steadied by the sprites' mipmaps;
+  pixel art would need the view snapped to whole pixels and the final
   image shifted by the remaining fraction ([ADR 0030](../decisions/0030-smooth-camera-motion.md),
   [ADR 0047](../decisions/0047-anti-aliasing.md)).
 - Debug lines are not hidden by what stands in front of them, and have no thickness.

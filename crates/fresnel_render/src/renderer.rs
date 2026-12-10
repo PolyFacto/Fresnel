@@ -69,7 +69,7 @@ pub(crate) const ACQUIRE_ZONE: &str = "render.acquire";
 /// The windowed runner of `fresnel_platform` creates it with the window, keeps it the window's size, and calls
 /// [`render`](Self::render) after the presentation of each visible frame. Games do not call it: they describe
 /// what to draw through components ([`Sprite`](crate::Sprite)) and resources ([`ClearColor`], [`Camera`],
-/// [`Bloom`], [`AntiAliasing`], [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`]).
+/// [`Bloom`], [`AntiAliasing`], [`MipmapBias`], [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`]).
 pub struct Renderer {
     instance: Instance,
     gpu: Gpu,

@@ -25,7 +25,8 @@
 //! [`Assets<PackedSprite>`](fresnel_assets::Assets) resource): the frame of its animation at its time, seen from
 //! the direction nearest the one it faces, its anchor on the entity's position, at the project's pixels per
 //! meter, with every layer of its page: normals, a depth for each pixel, its material and its emission. Sprites
-//! sharing a page are drawn together.
+//! sharing a page are drawn together. Pages have mipmaps, read at the level the sprite's size on screen asks for,
+//! biased by the [`MipmapBias`] resource (ADR 0048), so that their fine detail stays steady as the camera moves.
 //!
 //! Lights are components too, in physical units: a [`PointLight`] at an entity's `Position` (lumens), one
 //! [`DirectionalLight`] for the sun or the moon (lux), one [`AmbientLight`] for the sky and the ground (lux). Every

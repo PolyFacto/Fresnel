@@ -26,8 +26,8 @@ Topics to discuss. Once settled, a topic moves to `decisions/` or to the relevan
   the camera, mid roughness, no metal), would let such sprites into the same pipeline. To settle when a game or
   modders need it.
 - [ ] **Installed size of compressed sprites** ([ADR 0041](decisions/0041-gpu-texture-compression.md)): `.ftex`
-  pages are stored as the GPU reads them, larger on disk than PNG (7.8 MB against 2.1 MB for the test model), though
-  Steam's download compresses them below the PNGs (0.5 MB). A content archive compressed at shipping time (0.8 MB
+  pages are stored as the GPU reads them, larger on disk than PNG (7.8 MB against 2.1 MB for the test model, before
+  mipmaps added about half, [ADR 0048](decisions/0048-sprite-mipmaps.md)), though Steam's download compresses them below the PNGs (0.5 MB). A content archive compressed at shipping time (0.8 MB
   with deflate) would shrink the installed game; to settle with the first game's packaging, if its size matters.
 
 ## Game

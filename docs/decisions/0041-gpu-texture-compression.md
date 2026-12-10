@@ -1,6 +1,7 @@
 # 0041 — GPU texture compression: BC7 colors, BC4 depth, octahedral RG8 normals, in `.ftex` files, no mipmaps
 
-- **Status**: Accepted
+- **Status**: Accepted; "no mipmaps", the fill of empty pixels and the `.ftex` version are superseded by
+  [0048](0048-sprite-mipmaps.md): three levels, filled from the nearest covered pixel, version 2
 - **Date**: 2026-12-09
 
 ## Context
