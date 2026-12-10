@@ -16,8 +16,9 @@ pub const MAX_SHADOWED_LIGHTS: u32 = 4;
 /// Sprites exist only as seen from the camera: each pixel looks towards the light through the depth of what the
 /// frame shows, and is in shadow when something stands in front of the way, between its front and its back. Packed
 /// sprites know where their back is (their back depth layer); for plain sprites it is taken to be
-/// [`thickness_m`](Self::thickness_m) behind their front. What the camera does not see casts nothing: something
-/// out of the screen, or hidden behind something else.
+/// [`thickness_m`](Self::thickness_m) behind their front. Something hidden behind one nearer sprite (a pillar behind
+/// a character passing in front of it) still casts its shadow; what the camera does not see further casts nothing:
+/// something out of the screen, or behind two nearer surfaces.
 ///
 /// What the shadows cost, how many lights cast them at once, and whether the player turned them off, are the
 /// player's settings: [`RenderQuality`](crate::RenderQuality)'s `shadows`. Without the resource,

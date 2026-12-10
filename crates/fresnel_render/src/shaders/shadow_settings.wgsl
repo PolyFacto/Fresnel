@@ -37,6 +37,11 @@ const POINT: u32 = 2u;
 // Channels: one light each.
 const SHADOW_CHANNELS: u32 = 4u;
 
+// Meters between two depths that tell nothing apart: the depth's own roughness, from pixel to pixel. Something must
+// stand in front of a way by more to hide it (`shadow_march.wgsl`), and behind the back of what the screen shows
+// by more to be another surface, hidden (`shadow_hidden.wgsl`).
+const SHADOW_DEPTH_BIAS_M: f32 = 0.03;
+
 // The weight of the texel at `corner` (0 or 1 along each axis) of the four whose centers surround a point
 // `fraction` of the way from the first: bilinear filtering's.
 fn bilinear_weight(corner: vec2<i32>, fraction: vec2<f32>) -> f32 {

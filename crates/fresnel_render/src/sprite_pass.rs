@@ -1,5 +1,5 @@
 //! Draws the frame's sprites into the G-buffer: instanced quads, one draw call per batch of sprites sharing a
-//! material.
+//! material. Other passes draw them again with pipelines of their own (the shadows' hidden layer).
 
 use std::mem::size_of;
 use std::time::Duration;
@@ -23,7 +23,7 @@ use crate::sprite_list::{SpriteBatch, SpriteInstance, SpriteList};
 use crate::view_uniform::{ViewUniform, with_view};
 
 /// The sprite shader: textured quads facing the camera.
-const SHADER: &str = with_view!(
+pub(crate) const SPRITE_SHADER: &str = with_view!(
     "shaders/octahedral.wgsl",
     "shaders/thickness.wgsl",
     "shaders/sprites.wgsl"
@@ -51,21 +51,82 @@ const UNKNOWN_TEXTURE_REPORT_INTERVAL: Duration = Duration::from_secs(1);
 pub(crate) struct SpriteOutput<'a> {
     /// Its name in graphics debuggers and GPU errors.
     pub(crate) label: &'a str,
-    /// The fragment shader's entry point in `shaders/sprites.wgsl`.
+    /// Its shader: [`SPRITE_SHADER`], or one following it with fragment shaders of its own.
+    pub(crate) shader: &'a str,
+    /// The fragment shader's entry point.
     pub(crate) fragment_entry: &'a str,
     /// How the textures it reads are bound: group 1.
     pub(crate) textures: &'a BindGroupLayout,
+    /// How the shader's own groups are bound, if it has any: group 2 on.
+    pub(crate) groups: &'a [&'a BindGroupLayout],
     pub(crate) targets: &'a [Option<ColorTargetState>],
     pub(crate) depth_stencil: Option<DepthStencilState>,
+}
+
+/// A pipeline of [`SpritePipelines`]: its name in graphics debuggers and GPU errors, its fragment shader's entry
+/// point.
+pub(crate) struct SpriteEntry<'a> {
+    pub(crate) label: &'a str,
+    pub(crate) fragment: &'a str,
+}
+
+/// What [`SpritePipelines`] draw, and into what.
+pub(crate) struct SpritePipelinesShape<'a> {
+    /// Their shader: [`SPRITE_SHADER`], or one following it with fragment shaders of its own.
+    pub(crate) shader: &'a str,
+    pub(crate) plain: SpriteEntry<'a>,
+    pub(crate) packed: SpriteEntry<'a>,
+    /// How the shader's own groups are bound, if it has any: group 2 on.
+    pub(crate) groups: &'a [&'a BindGroupLayout],
+    pub(crate) targets: &'a [Option<ColorTargetState>],
+    pub(crate) depth_stencil: DepthStencilState,
+}
+
+/// The pipelines a pass draws the frame's sprites with: plain sprites, packed sprites.
+pub(crate) struct SpritePipelines {
+    /// Plain sprites: their texture.
+    plain: RenderPipeline,
+    /// Packed sprites: every layer of their page.
+    packed: RenderPipeline,
+}
+
+impl SpritePipelines {
+    /// The pipelines of `shape`, reading the camera from `view`, plain sprites' textures as `textures` binds them
+    /// and packed sprites' pages as `pages` binds them.
+    pub(crate) fn new(
+        device: &Device,
+        view: &ViewUniform,
+        textures: &GpuTextures,
+        pages: &GpuPages,
+        shape: &SpritePipelinesShape<'_>,
+    ) -> Self {
+        let pipeline = |entry: &SpriteEntry<'_>, layout| {
+            create_sprite_pipeline(
+                device,
+                view.layout(),
+                &SpriteOutput {
+                    label: entry.label,
+                    shader: shape.shader,
+                    fragment_entry: entry.fragment,
+                    textures: layout,
+                    groups: shape.groups,
+                    targets: shape.targets,
+                    depth_stencil: Some(shape.depth_stencil.clone()),
+                },
+            )
+        };
+        Self {
+            plain: pipeline(&shape.plain, textures.layout()),
+            packed: pipeline(&shape.packed, pages.layout()),
+        }
+    }
 }
 
 /// The sprite pipelines filling the G-buffer, the GPU buffer the frame's sprites are copied into, and the frame's
 /// batches.
 pub(crate) struct SpritePass {
-    /// Plain sprites: their texture, the default material.
-    plain: RenderPipeline,
-    /// Packed sprites: every layer of their page.
-    packed: RenderPipeline,
+    /// Plain sprites with the default material, packed sprites with every layer of their page.
+    gbuffer: SpritePipelines,
     instances: FrameVertexBuffer<SpriteInstance>,
     /// The frame's batches, copied from the [`SpriteList`]: drawing reads no resource of the world.
     batches: Vec<SpriteBatch>,
@@ -80,23 +141,28 @@ impl SpritePass {
         textures: &GpuTextures,
         pages: &GpuPages,
     ) -> Self {
-        let targets = color_target_states();
-        let gbuffer_pipeline = |label, fragment_entry, layout| {
-            create_sprite_pipeline(
-                device,
-                view.layout(),
-                &SpriteOutput {
-                    label,
-                    fragment_entry,
-                    textures: layout,
-                    targets: &targets,
-                    depth_stencil: Some(depth_stencil_state()),
+        let gbuffer = SpritePipelines::new(
+            device,
+            view,
+            textures,
+            pages,
+            &SpritePipelinesShape {
+                shader: SPRITE_SHADER,
+                plain: SpriteEntry {
+                    label: "render.sprites.plain",
+                    fragment: "fragment_plain",
                 },
-            )
-        };
+                packed: SpriteEntry {
+                    label: "render.sprites.packed",
+                    fragment: "fragment_packed",
+                },
+                groups: &[],
+                targets: &color_target_states(),
+                depth_stencil: depth_stencil_state(),
+            },
+        );
         Self {
-            plain: gbuffer_pipeline("render.sprites.plain", "fragment_plain", textures.layout()),
-            packed: gbuffer_pipeline("render.sprites.packed", "fragment_packed", pages.layout()),
+            gbuffer,
             instances: FrameVertexBuffer::new(device, INSTANCES),
             batches: Vec::new(),
         }
@@ -119,26 +185,39 @@ impl SpritePass {
         );
     }
 
-    /// Draws the sprites [`prepare`](Self::prepare)d for the frame into `pass`, which fills the G-buffer;
-    /// returns the draw calls made. Batches whose textures are still loading are left out; so are, with a
-    /// warning, those naming a texture the renderer does not have. Pages a layer of which failed show the
-    /// checkerboard.
+    /// The pipelines filling the G-buffer.
+    pub(crate) fn gbuffer_pipelines(&self) -> &SpritePipelines {
+        &self.gbuffer
+    }
+}
+
+/// The frame's sprites, [`prepare`](SpritePass::prepare)d, and the textures they read: what a pass draws them from.
+pub(crate) struct FrameSprites<'a> {
+    pub(crate) sprites: &'a SpritePass,
+    pub(crate) textures: &'a GpuTextures,
+    pub(crate) pages: &'a GpuPages,
+}
+
+impl FrameSprites<'_> {
+    /// Draws the sprites into `pass` with `pipelines`, reading the camera from `view`; returns the draw calls made.
+    /// The groups of the pipelines' shader after the textures, if any, are bound by the caller. Batches whose
+    /// textures are still loading are left out; so are, with a warning, those naming a texture the renderer does
+    /// not have. Pages a layer of which failed show the checkerboard, as plain sprites.
     pub(crate) fn draw(
         &self,
         pass: &mut RenderPass<'_>,
+        pipelines: &SpritePipelines,
         view: &ViewUniform,
-        textures: &GpuTextures,
-        pages: &GpuPages,
     ) -> u32 {
-        if self.batches.is_empty() {
+        if self.sprites.batches.is_empty() {
             return 0;
         }
         pass.set_bind_group(0, view.bind_group(), &[]);
-        pass.set_vertex_buffer(0, self.instances.slice());
+        pass.set_vertex_buffer(0, self.sprites.instances.slice());
         let mut bound: Option<&RenderPipeline> = None;
         let mut draw_calls = 0;
-        for batch in &self.batches {
-            let Some((pipeline, bind_group)) = self.binding(batch.material, textures, pages) else {
+        for batch in &self.sprites.batches {
+            let Some((pipeline, bind_group)) = self.binding(pipelines, batch.material) else {
                 continue;
             };
             if !bound.is_some_and(|bound| std::ptr::eq(bound, pipeline)) {
@@ -152,17 +231,17 @@ impl SpritePass {
         draw_calls
     }
 
-    /// The pipeline and the textures sprites of `material` are drawn with; `None` while they load, or if the
-    /// renderer does not have them (reported).
+    /// The pipeline of `pipelines` and the textures sprites of `material` are drawn with; `None` while they load,
+    /// or if the renderer does not have them (reported).
     fn binding<'a>(
         &'a self,
+        pipelines: &'a SpritePipelines,
         material: SpriteMaterial,
-        textures: &'a GpuTextures,
-        pages: &'a GpuPages,
     ) -> Option<(&'a RenderPipeline, &'a BindGroup)> {
+        let (textures, pages) = (self.textures, self.pages);
         match material {
             SpriteMaterial::Plain(texture) => match textures.binding(texture) {
-                TextureBinding::Ready(bind_group) => Some((&self.plain, bind_group)),
+                TextureBinding::Ready(bind_group) => Some((&pipelines.plain, bind_group)),
                 TextureBinding::Loading => None,
                 TextureBinding::Unknown => {
                     log_every!(
@@ -174,8 +253,8 @@ impl SpritePass {
                 }
             },
             SpriteMaterial::Packed(page) => match pages.binding(page) {
-                PageBinding::Ready(bind_group) => Some((&self.packed, bind_group)),
-                PageBinding::Failed => Some((&self.plain, textures.missing())),
+                PageBinding::Ready(bind_group) => Some((&pipelines.packed, bind_group)),
+                PageBinding::Failed => Some((&pipelines.plain, textures.missing())),
                 PageBinding::Loading => None,
             },
         }
@@ -191,11 +270,16 @@ pub(crate) fn create_sprite_pipeline(
 ) -> RenderPipeline {
     let shader = device.create_shader_module(ShaderModuleDescriptor {
         label: Some(output.label),
-        source: ShaderSource::Wgsl(SHADER.into()),
+        source: ShaderSource::Wgsl(output.shader.into()),
     });
+    let bind_group_layouts: Vec<Option<&BindGroupLayout>> = [view_layout, output.textures]
+        .into_iter()
+        .chain(output.groups.iter().copied())
+        .map(Some)
+        .collect();
     let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         label: Some(output.label),
-        bind_group_layouts: &[Some(view_layout), Some(output.textures)],
+        bind_group_layouts: &bind_group_layouts,
         immediate_size: 0,
     });
     device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -245,7 +329,7 @@ mod tests {
 
     #[test]
     fn shader_compiles() {
-        assert_shader_is_valid(SHADER);
+        assert_shader_is_valid(SPRITE_SHADER);
     }
 
     #[test]

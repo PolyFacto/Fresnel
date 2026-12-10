@@ -232,26 +232,33 @@ tonemaps it with the rest).
 
 Implemented ([issue #82](https://github.com/PolyFacto/Fresnel/issues/82),
 [ADR 0052](../decisions/0052-screen-space-shadows.md); made stable, smooth and cheap by
-[issue #83](https://github.com/PolyFacto/Fresnel/issues/83), [ADR 0053](../decisions/0053-shadow-pass.md)).
+[issue #83](https://github.com/PolyFacto/Fresnel/issues/83), [ADR 0053](../decisions/0053-shadow-pass.md); casters
+hidden behind nearer sprites by [issue #108](https://github.com/PolyFacto/Fresnel/issues/108),
+[ADR 0054](../decisions/0054-shadows-of-hidden-casters.md)).
 Sprites exist only as seen from the camera, so shadows are found **in screen space**: each pixel looks towards
 each light casting shadows through the depth of what the frame shows. A pass of its own (`shadow_pass.rs`), between
-the G-buffer and the lighting, at the shadows' resolution (half the screen's by default), in five steps:
+the G-buffer and the lighting, at the shadows' resolution (half the screen's by default), in six steps:
 
 1. **Depth** (`shaders/shadow_depth.wgsl`): for each pixel of the shadows, the front and the back of what its
    screen pixels show, in one texture: the front, the nearest; the back, the nearest's, extended by the others
    whose interval overlaps it (never the farthest of all, which would join a leg to the floor behind it into a
    wall); and the normal and motion of the nearest.
-2. **March** (`shaders/shadow_march.wgsl`): from the pixel's position, nudged 3 cm along its normal, a way towards
+2. **Hidden** (`shaders/shadow_hidden.wgsl`): the frame's sprites drawn again, at the shadows' resolution, against a
+   depth buffer of their own; a sprite's pixel is kept only behind the back of what the screen shows there by more
+   than 3 cm. What remains, the nearest, is the **hidden layer**: the front and the back of the nearest surface
+   the screen hides there (a pillar behind a character passing in front of it).
+3. **March** (`shaders/shadow_march.wgsl`): from the pixel's position, nudged 3 cm along its normal, a way towards
    the light: the directional light's `sun_reach_m` long; a point light's up to 30 cm before it, so that its own
    flames never hide it. Both ends are projected onto the screen and `steps` points read along it, crowded near
    the pixel towards the directional light (contact shadows), at both ends towards a point light (what holds it, a
    brazier's bowl), each moved by an interleaved gradient noise of the pixel and the frame. A point is **in
-   shadow** when it lies behind what the screen shows there by more than 3 cm and before its back: inside it. The
-   way stops at the screen's edge. A surface facing away from the light is in its own shadow.
-3. **Temporal** (`shaders/shadow_temporal.wgsl`): blended with the shadows' own history (a twentieth of the frame),
+   shadow** when it lies behind what the screen shows there by more than 3 cm and before its back: inside it; or,
+   behind it, inside the hidden layer, which only those points read. The way stops at the screen's edge. A surface
+   facing away from the light is in its own shadow.
+4. **Temporal** (`shaders/shadow_temporal.wgsl`): blended with the shadows' own history (a twentieth of the frame),
    found through the motion where the depth agrees, and kept within the least and the most visibility of the
    5 × 5 pixels around: no trail behind a moving shadow.
-4. and 5. **Blur** (`shaders/shadow_blur.wgsl`): along the rows, then the columns, stopping where the depth jumps
+5. and 6. **Blur** (`shaders/shadow_blur.wgsl`): along the rows, then the columns, stopping where the depth jumps
    or the normal turns (`shaders/shadow_edges.wgsl`).
 
 The lighting, and the shadows' debug view, then bring them to each pixel of the screen
@@ -290,11 +297,13 @@ world.insert_resource(Shadows { thickness_m: 0.5, sun_reach_m: 6.0 });
 | Image | Format | Per pixel of the shadows |
 |---|---|---|
 | Front and back, this frame's and the previous one's | `Rg32Float` | 16 bytes |
+| Hidden layer: front and back | `Rg32Float` | 8 bytes |
+| The hidden pass's depth buffer | `Depth32Float` | 4 bytes |
 | Normal and motion of the nearest | `Rgba16Float` | 8 bytes |
 | Visibility found, blurred along the rows, then the columns | `Rgba8Unorm` | 12 bytes |
 | History, this frame's and the previous one's | `Rgba16Float` | 16 bytes |
 
-52 bytes per pixel of the shadows: 27 MB at 1080p at half resolution, 108 MB at 4K (four times as much at full
+64 bytes per pixel of the shadows: 33 MB at 1080p at half resolution, 133 MB at 4K (four times as much at full
 resolution), made again with the window's size and the resolution, freed while the shadows are off.
 
 | Debug | Shows |
@@ -303,12 +312,14 @@ resolution), made again with the window's size and the resolution, freed while t
 | `LightAlone` | The picture with white base colors |
 | `Thickness` | The thickness each pixel holds: black none, white 2 m or more, magenta unknown |
 
-**Limits, by design** ([ADR 0052](../decisions/0052-screen-space-shadows.md)): what the camera does not see casts
-nothing, neither a caster out of the screen (pan until a pillar leaves the view: its shadow vanishes) nor one
-hidden behind another (a pillar behind a character passing in front of it, for as long as it is hidden:
-[issue #108](https://github.com/PolyFacto/Fresnel/issues/108)); a shadow is at most `sun_reach_m` long under the
-directional light; at most four lights cast shadows at once; at half resolution, details thinner than two pixels
-cast soft shadows. Costs: [performance.md](../performance.md#shadow-pass-83-december-2026).
+**Limits, by design** ([ADR 0052](../decisions/0052-screen-space-shadows.md),
+[ADR 0054](../decisions/0054-shadows-of-hidden-casters.md)): what the camera does not see casts nothing, neither a
+caster out of the screen (pan until a pillar leaves the view: its shadow vanishes) nor one behind two nearer
+surfaces (a character in front of a barrel in front of a pillar: the hidden layer keeps the barrel); a shadow is at
+most `sun_reach_m` long under the directional light; at most four lights cast shadows at once; at half resolution,
+details thinner than two pixels cast soft shadows. Costs:
+[performance.md](../performance.md#shadow-pass-83-december-2026), and for the hidden layer
+[performance.md](../performance.md#hidden-layer-108-december-2026).
 
 ### Bloom
 
@@ -973,8 +984,8 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
 - Debug lines are not hidden by what stands in front of them, and have no thickness.
 - Quality presets: the bloom turned off keeps its levels in memory (a few MB) for when it comes back. The presets'
   costs on GPUs of the minimum tier are estimates until measured on such hardware.
-- Shadows: what the camera does not see casts nothing, out of the screen or hidden behind another sprite
-  ([issue #108](https://github.com/PolyFacto/Fresnel/issues/108)); at most four lights cast shadows at once
+- Shadows: what the camera does not see casts nothing, out of the screen or behind two nearer surfaces (one hidden
+  layer, [ADR 0054](../decisions/0054-shadows-of-hidden-casters.md)); at most four lights cast shadows at once
   ([Shadows](#shadows)).
 - Lighting: tiles over silhouettes list every
   light between the prop and what lies behind it: splitting their depth (2.5D culling) would help if games show

@@ -1,7 +1,7 @@
 // The shadows found (`shadow_pass.rs`, ADR 0052, ADR 0053): from each pixel of the shadows, a way towards each
 // light of a channel, drawn across the screen, reading at steps along it the front and the back of what the
-// screen shows there (`shadow_depth.wgsl`); the pixel is in shadow when a step lies inside something: behind its
-// front, before its back. Steps crowd near the pixel, where contact shadows need them, and spread towards the
+// screen shows there (`shadow_depth.wgsl`), and of the nearest surface it hides (`shadow_hidden.wgsl`); the pixel
+// is in shadow when a step lies inside either: behind its front, before its back. Steps crowd near the pixel, where contact shadows need them, and spread towards the
 // light; a noise of the pixel and the frame moves them along the way, which the history then averages. Into the
 // raw visibility of each channel: 0 in shadow, 1 lit. Follows `view.wgsl`, `octahedral.wgsl`,
 // `screen_triangle.wgsl`, `gbuffer.wgsl`, `shadow_settings.wgsl` and `shadow_group.wgsl`.
@@ -12,13 +12,13 @@ var depths: texture_2d<f32>;
 // The normal and the motion of each pixel of the shadows (`shadow_depth.wgsl`).
 @group(2) @binding(2)
 var guide: texture_2d<f32>;
+// The front and the back of the nearest surface behind what the screen shows (`shadow_hidden.wgsl`).
+@group(2) @binding(3)
+var hidden: texture_2d<f32>;
 
 // Meters the way starts off the surface, along its normal: what the depth of a sprite's own pixels holds of its
 // relief (2 × 2 rendered pixels averaged, a joint between flags) does not shadow it.
 const SHADOW_NORMAL_OFFSET_M: f32 = 0.03;
-// Meters something must stand in front of the way to hide it: the depth's own roughness, from pixel to pixel,
-// hides nothing.
-const SHADOW_DEPTH_BIAS_M: f32 = 0.03;
 // Meters before a point light the way stops: what glows around the light (a brazier's flames) does not hide it.
 const SHADOW_LIGHT_CLEARANCE_M: f32 = 0.3;
 // How the steps spread along a way towards the directional light: the `n`-th of `N` at
@@ -46,6 +46,12 @@ fn screen_point(world: vec3<f32>, size: vec2<f32>) -> vec3<f32> {
     let clip = view.view_projection * vec4<f32>(world, 1.0);
     let device = clip.xyz / clip.w;
     return vec3<f32>((device.x * 0.5 + 0.5) * size.x, (0.5 - device.y * 0.5) * size.y, device.z);
+}
+
+// Whether `depth`, a depth buffer value, lies inside a surface of `front_back`: behind its front by more than
+// `bias`, before its back.
+fn is_inside(depth: f32, front_back: vec2<f32>, bias: f32) -> bool {
+    return depth > front_back.x + bias && depth < front_back.y;
 }
 
 // Where the step at `share` of the steps (from 0 to 1) stands along the way, as a share of it. Towards the
@@ -92,8 +98,14 @@ fn light_visibility(
             // Out of the screen: nothing more the camera sees can hide the light.
             break;
         }
-        let front_back = textureLoad(depths, vec2<i32>(along.xy / scale), 0).rg;
-        if along.z > front_back.x + bias && along.z < front_back.y {
+        let cell = vec2<i32>(along.xy / scale);
+        let front_back = textureLoad(depths, cell, 0).rg;
+        if is_inside(along.z, front_back, bias) {
+            return 0.0;
+        }
+        // Behind what the screen shows: inside what it hides there, if anything. Most steps stand in front of it,
+        // and do not read the hidden layer.
+        if along.z >= front_back.y && is_inside(along.z, textureLoad(hidden, cell, 0).rg, bias) {
             return 0.0;
         }
     }

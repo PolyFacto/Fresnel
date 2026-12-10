@@ -709,7 +709,8 @@ What it means for the games:
 Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, Windows 11, release profile with
 `profiling` and `dev`). The shadow pass of [ADR 0053](decisions/0053-shadow-pass.md), each preset's shadows; the
 rest of the frame at High (TAA) in the shadows bench, at each preset in the showcase. Times per frame, in
-milliseconds; `render.shadows` is the five passes together, the lighting reads their result.
+milliseconds; `render.shadows` is the five passes together (six since
+[#108](#hidden-layer-108-december-2026)), the lighting reads their result.
 
 The shadows bench, `cargo run -p fresnel_platform --example shadows --release --features dev,profiling --
 --size=<width>x<height> --measure` (the scene of [#82](#screen-space-shadows-82-december-2026): a sun and two point
@@ -772,3 +773,48 @@ What it means for the games:
   ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
 - **Full resolution (Ultra) costs four to five times as much** (0.6 to 0.8 ms at 1080p, 3.7 to 4.7 ms at 4K) and
   four times the memory, for shadows sharper on details thinner than two pixels.
+
+### Hidden layer ([#108](https://github.com/PolyFacto/Fresnel/issues/108), December 2026)
+
+Same machine and builds as [#83](#shadow-pass-83-december-2026). The hidden layer of
+[ADR 0054](decisions/0054-shadows-of-hidden-casters.md): a sixth pass of the shadows drawing the sprites again at
+their resolution, and the march reading it behind what the screen shows. Measured against the code before it
+(`main` at #109), each in the same series. `render.shadows` is now the six passes together.
+
+The shadows bench, as for #83, 1080p: the runs where the G-buffer pass took its usual 0.098 ms (two before, three
+after, which agreed within 0.003 ms; the GPU, barely loaded, lowers its clocks in some runs, where every pass takes
+up to half as long again):
+
+| Shadows | `render.shadows` before | after | Added |
+|---|---|---|---|
+| Low: half, 8 steps, 2 lights | 0.140 | 0.154 | +0.014 |
+| Medium: half, 12 steps, 3 lights | 0.156 | 0.170 | +0.014 |
+| High: half, 16 steps, 4 lights | 0.162 | 0.180 | +0.018 |
+| Ultra: full, 24 steps, 4 lights | 0.79 to 0.84 | 0.89 to 1.0 | +0.1 to 0.15 |
+
+At 4K, one run each: Low 1.06 → 1.16, Medium 1.16 → 1.27, High 1.22 → 1.28, Ultra 4.74 → 5.01 ms.
+
+The showcase, as for #81 (one lap per preset, one run each, the clocks moving between them: the G-buffer pass took
+0.11 to 0.15 ms):
+
+| Resolution | Preset | `render.shadows` before | after |
+|---|---|---|---|
+| 1920×1080 | Low | 0.125 | 0.174 |
+| 1920×1080 | Medium | 0.144 | 0.212 |
+| 1920×1080 | High | 0.211 | 0.245 |
+| 1920×1080 | Ultra | 0.847 | 0.919 |
+| 3840×2160 | Low | 0.702 | 0.747 |
+| 3840×2160 | Medium | 0.713 | 0.744 |
+| 3840×2160 | High | 1.034 | 1.030 |
+| 3840×2160 | Ultra | 3.553 | 3.850 |
+
+GPU memory: 12 bytes more per pixel of the shadows, 64 in all: 33 MB at 1080p and 133 MB at 4K at half resolution.
+
+What it means for the games:
+
+- **The hidden layer costs about a tenth of the shadows at half resolution**: +0.015 ms at 1080p in the bench, up
+  to +0.03 to 0.05 ms in the showcase, whose figures the clocks blur. On the minimum tier, by estimate, +0.3 to
+  0.6 ms at 1080p at Low: kept in every preset ([ADR 0054](decisions/0054-shadows-of-hidden-casters.md)).
+- **It grows with the sprites on screen**, which it draws all again, not with the steps or the lights.
+- **At full resolution (Ultra) it costs seven to ten times as much** (+0.1 to 0.15 ms at 1080p, +0.3 ms at 4K): why
+  the layer is peeled at the shadows' resolution rather than the screen's.
