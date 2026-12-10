@@ -29,7 +29,3 @@ Topics to discuss. Once settled, a topic moves to `decisions/` or to the relevan
   pages are stored as the GPU reads them, larger on disk than PNG (7.8 MB against 2.1 MB for the test model, before
   mipmaps added about half, [ADR 0048](decisions/0048-sprite-mipmaps.md)), though Steam's download compresses them below the PNGs (0.5 MB). A content archive compressed at shipping time (0.8 MB
   with deflate) would shrink the installed game; to settle with the first game's packaging, if its size matters.
-
-## Game
-
-- [ ] **First target game** (Vampire Survivors-like dark fantasy isometric proposed).
