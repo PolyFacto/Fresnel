@@ -1,9 +1,9 @@
-// Sprites (docs/architecture/rendering.md): textured quads of the world, facing the camera. Follows `view.wgsl`
-// and `octahedral.wgsl`.
+// Sprites (docs/architecture/rendering.md): textured quads of the world, facing the camera. Follows `view.wgsl`,
+// `octahedral.wgsl` and `thickness.wgsl`.
 //
 // The world's sprites fill the G-buffer (`gbuffer.rs`), opaque, their coverage tested against a half: plain
 // sprites (`fragment_plain`) with the default material, packed sprites (`fragment_packed`) with every layer of
-// their page and their depth per pixel. The profiling overlay blends its quads over the frame
+// their page, their depth and their thickness per pixel. The profiling overlay blends its quads over the frame
 // (`fragment_blended`).
 
 // The batch's textures (`gpu_textures.rs`, `gpu_pages.rs`). Plain sprites and the overlay bind the first two;
@@ -17,8 +17,10 @@ var normal_texture: texture_2d<f32>;
 @group(1) @binding(3)
 var depth_texture: texture_2d<f32>;
 @group(1) @binding(4)
-var orm_texture: texture_2d<f32>;
+var back_depth_texture: texture_2d<f32>;
 @group(1) @binding(5)
+var orm_texture: texture_2d<f32>;
+@group(1) @binding(6)
 var emission_texture: texture_2d<f32>;
 
 // Coverage below which a pixel shows nothing: albedo's alpha is 0 or 1, blended between pixels by sampling.
@@ -66,7 +68,7 @@ struct GBufferColors {
     // The world-space normal in the octahedral mapping; then how far the point moved on the screen since the
     // previous frame, in fractions of the screen, y going down.
     @location(1) normal_motion: vec4<f32>,
-    // Ambient occlusion, roughness, metallic; alpha unused.
+    // Ambient occlusion, roughness, metallic; the thickness in alpha (`thickness.wgsl`).
     @location(2) orm: vec4<f32>,
     // Emitted light, linear, candelas per square meter; alpha unused.
     @location(3) emission: vec4<f32>,
@@ -102,42 +104,53 @@ fn vertex_main(@builtin(vertex_index) corner_index: u32, sprite: Instance) -> Fr
 }
 
 // The G-buffer's colors of a pixel of `fragment`, of base color `albedo`, facing `normal`, of material `orm`,
-// glowing `emission`.
+// glowing `emission`, of the stored `thickness` (`thickness.wgsl`).
 fn gbuffer_colors(
     fragment: Fragment,
     albedo: vec3<f32>,
     normal: vec3<f32>,
     orm: vec3<f32>,
     emission: vec3<f32>,
+    thickness: f32,
 ) -> GBufferColors {
     var colors: GBufferColors;
     colors.albedo = vec4<f32>(albedo, 1.0);
     // Clip space spans 2 across the screen, y going up.
     let motion = (fragment.steady_position - fragment.previous_position) * vec2<f32>(0.5, -0.5);
     colors.normal_motion = vec4<f32>(octahedral_encode(normal), motion);
-    colors.orm = vec4<f32>(orm, 0.0);
+    colors.orm = vec4<f32>(orm, thickness);
     colors.emission = vec4<f32>(emission, 0.0);
     return colors;
 }
 
-// A plain sprite: its image as the base color, the default material, facing the camera, flat at its anchor's depth.
+// A plain sprite: its image as the base color, the default material, facing the camera, flat at its anchor's depth,
+// of an unknown thickness.
 @fragment
 fn fragment_plain(fragment: Fragment) -> GBufferColors {
     let albedo = textureSample(albedo_texture, sprite_sampler, fragment.uv);
     if albedo.a < COVERAGE_THRESHOLD {
         discard;
     }
-    return gbuffer_colors(fragment, albedo.rgb * fragment.tint, -view.forward.xyz, PLAIN_ORM, vec3<f32>(0.0));
+    return gbuffer_colors(
+        fragment,
+        albedo.rgb * fragment.tint,
+        -view.forward.xyz,
+        PLAIN_ORM,
+        vec3<f32>(0.0),
+        UNKNOWN_THICKNESS,
+    );
 }
 
-// A packed sprite: every layer of its page, each pixel at the depth its depth layer gives. The pages' mipmaps are
-// read at the level the sprite's size on screen asks for, biased by `MipmapBias`.
+// A packed sprite: every layer of its page, each pixel at the depth its depth layer gives, as thick as its back
+// depth layer gives. The pages' mipmaps are read at the level the sprite's size on screen asks for, biased by
+// `MipmapBias`.
 @fragment
 fn fragment_packed(fragment: Fragment) -> GBufferPixel {
     let bias = view.sprite_sampling.x;
     let albedo = textureSampleBias(albedo_texture, sprite_sampler, fragment.uv, bias);
     let normal = textureSampleBias(normal_texture, sprite_sampler, fragment.uv, bias).rg;
     let depth = textureSampleBias(depth_texture, sprite_sampler, fragment.uv, bias).r;
+    let back_depth = textureSampleBias(back_depth_texture, sprite_sampler, fragment.uv, bias).r;
     let orm = textureSampleBias(orm_texture, sprite_sampler, fragment.uv, bias).rgb;
     let emission = textureSampleBias(emission_texture, sprite_sampler, fragment.uv, bias).rgb;
     if albedo.a < COVERAGE_THRESHOLD {
@@ -149,6 +162,7 @@ fn fragment_packed(fragment: Fragment) -> GBufferPixel {
         octahedral_decode(normal),
         orm,
         emission * fragment.emission_nits,
+        encode_thickness((back_depth - depth) * (fragment.depth_range.y - fragment.depth_range.x)),
     );
     // The quad stands at its anchor's depth; the depth layer tells how far behind or before it each pixel lies.
     let offset_m = mix(fragment.depth_range.x, fragment.depth_range.y, depth);

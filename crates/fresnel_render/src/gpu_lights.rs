@@ -22,6 +22,7 @@ use crate::exposure::Exposure;
 use crate::light::AmbientLight;
 use crate::light_culling::LightCulling;
 use crate::light_list::{GpuPointLight, LightList};
+use crate::shadows::Shadows;
 
 /// Pixels along each side of a tile of the light culling, a multiple of the 16 invocations along each side of its
 /// workgroup (`WORKGROUP_SIDE` in `shaders/light_culling.wgsl`). Measured in
@@ -30,6 +31,10 @@ pub(crate) const LIGHT_TILE_SIZE: u32 = 32;
 
 /// Interval between two warnings about the frame's lights, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The golden ratio's fractional part: added to the shadows' noise each frame, it moves the depths read evenly
+/// over every offset as frames pass, for the temporal anti-aliasing to average.
+const NOISE_STEP: f32 = 0.618_034;
 
 /// The frame's lighting as the shaders read it (`Lighting` in `shaders/light_tiles.wgsl`).
 #[repr(C)]
@@ -45,6 +50,9 @@ struct GpuLighting {
     ground_illuminance: Vec4,
     /// Where nothing was drawn, linear, as shown.
     clear_color: Vec4,
+    /// `x`: [`Shadows::thickness_m`]; `y`: [`Shadows::sun_reach_m`]; `z`: the frame's offset of the noise
+    /// spreading the depths read along each way, from 0 to 1; `w` unused.
+    shadows: Vec4,
     /// [`Exposure::scale`].
     exposure: f32,
     point_light_count: u32,
@@ -55,8 +63,8 @@ struct GpuLighting {
     tile_columns: u32,
     tile_size: u32,
     max_lights_per_tile: u32,
-    /// Pads the lighting to whole `vec4`s.
-    padding: u32,
+    /// Depths read along each way towards a light; 0: no shadows.
+    shadow_steps: u32,
 }
 
 impl GpuLighting {
@@ -150,6 +158,8 @@ pub(crate) struct GpuLights {
     in_view: Vec<GpuPointLight>,
     /// Whether base colors are taken as white and emission left out.
     shows_light_alone: bool,
+    /// The offset of the shadows' noise, moved each frame while the temporal anti-aliasing averages frames.
+    noise_offset: f32,
 }
 
 impl GpuLights {
@@ -170,6 +180,7 @@ impl GpuLights {
             grid,
             in_view: Vec::new(),
             shows_light_alone: false,
+            noise_offset: 0.0,
         }
     }
 
@@ -222,7 +233,22 @@ impl GpuLights {
         if !self.in_view.is_empty() {
             queue.write_buffer(&self.point_lights, 0, bytemuck::cast_slice(&self.in_view));
         }
+        if frame.is_noise_averaged {
+            self.noise_offset = (self.noise_offset + NOISE_STEP).fract();
+        }
+        let shadows = frame.shadows;
         let lighting = GpuLighting {
+            shadows: Vec4::new(
+                shadows.thickness_m,
+                shadows.sun_reach_m,
+                self.noise_offset,
+                0.0,
+            ),
+            shadow_steps: if shadows.is_enabled {
+                shadows.steps.max(1)
+            } else {
+                0
+            },
             point_light_count: u32::try_from(self.in_view.len()).expect("at most `capacity`"),
             shows_light_alone: u32::from(self.shows_light_alone),
             culls_lights: u32::from(frame.culling.is_enabled),
@@ -294,6 +320,9 @@ pub(crate) struct LightFrame<'a> {
     pub(crate) size: UVec2,
     pub(crate) exposure: Exposure,
     pub(crate) clear_color: ClearColor,
+    pub(crate) shadows: Shadows,
+    /// Whether frames are averaged (the temporal anti-aliasing): the shadows' noise then changes each frame.
+    pub(crate) is_noise_averaged: bool,
 }
 
 /// A buffer binding of a layout, seen by `visibility`, of `ty`, of `size` bytes at least.
@@ -392,9 +421,9 @@ mod tests {
 
     #[test]
     fn layouts_match_the_shader() {
-        // Five `vec4<f32>`, an `f32` and six `u32`, padded to a whole `vec4`.
-        assert_eq!(LIGHTING_SIZE, 112);
-        // A `vec3<f32>` and an `f32`, then a `vec3<f32>` padded to a whole `vec4`.
+        // Six `vec4<f32>`, an `f32` and seven `u32`.
+        assert_eq!(LIGHTING_SIZE, 128);
+        // A `vec3<f32>` and an `f32`, then a `vec3<f32>` and a `u32`.
         assert_eq!(POINT_LIGHT_SIZE, 32);
     }
 

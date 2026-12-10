@@ -39,6 +39,11 @@ fn load_motion(pixel: vec2<i32>) -> vec2<f32> {
     return textureLoad(normal_target, pixel, 0).ba;
 }
 
+// The stored thickness of what `pixel` shows (`thickness.wgsl`).
+fn load_thickness(pixel: vec2<i32>) -> f32 {
+    return textureLoad(orm_target, pixel, 0).a;
+}
+
 // The surface seen at `pixel`.
 fn load_surface(pixel: vec2<i32>) -> Surface {
     let orm = textureLoad(orm_target, pixel, 0).rgb;

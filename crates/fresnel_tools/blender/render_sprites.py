@@ -49,6 +49,11 @@ PADDING_PX = 1
 # Room between the camera and the model's farthest reach, in meters, so that nothing is clipped.
 CLIP_MARGIN_M = 1.0
 
+# The scene rendering the back of the model, from the opposite side: its depth pass gives the back depth layer. One
+# sample is exact: every sample of a rendered pixel lands at its center, on one surface.
+BACK_SCENE = "fresnel_back"
+BACK_SAMPLES = 1
+
 # Name of the single animation of a model without one: one frame, at the file's current frame. The engine knows it
 # as `PackedSprite::STATIC_ANIMATION` (fresnel_assets).
 STATIC_ANIMATION = "static"
@@ -130,11 +135,13 @@ def render(args):
     setup_render(scene, size_px, args.supersampling)
     camera_distance_m = reach_m + CLIP_MARGIN_M
     place_camera(scene, args, size_px, camera_distance_m, reach_m)
-    staging = os.path.join(args.output, STAGING_DIRECTORY)
-    build_compositor(scene, staging, camera_distance_m, reach_m)
     turntable = make_turntable(scene, model)
+    back = setup_back_scene(scene, [turntable, *model])
+    place_back_camera(back, args, size_px, camera_distance_m, reach_m)
+    staging = os.path.join(args.output, STAGING_DIRECTORY)
+    build_compositor(scene, back, staging, camera_distance_m, reach_m)
     for animation in animations:
-        render_animation(scene, rig, turntable, animation, args, staging)
+        render_animation((scene, back), rig, turntable, animation, args, staging)
     os.rmdir(staging)
     write_description(args, size_px, reach_m, animations, scene)
 
@@ -300,13 +307,49 @@ def setup_render(scene, size_px, supersampling):
     view_layer.use_pass_ambient_occlusion = True
 
 
+def setup_back_scene(scene, objects):
+    """A scene showing `objects` (the model and its turntable, shared with `scene`: posed and turned with it), whose
+    depth pass gives the back of the model. Rendered with `scene`, since `scene`'s compositor reads it."""
+    back = bpy.data.scenes.new(BACK_SCENE)
+    for obj in objects:
+        back.collection.objects.link(obj)
+    back.render.engine = "CYCLES"
+    back.cycles.device = "CPU"
+    back.cycles.samples = BACK_SAMPLES
+    back.cycles.use_adaptive_sampling = False
+    back.cycles.use_denoising = False
+    back.cycles.pixel_filter_type = "GAUSSIAN"
+    back.cycles.filter_width = PIXEL_FILTER_WIDTH_PX
+    back.cycles.max_bounces = 0
+    back.render.film_transparent = True
+    back.render.resolution_x = scene.render.resolution_x
+    back.render.resolution_y = scene.render.resolution_y
+    back.render.resolution_percentage = 100
+    view_layer = back.view_layers[0]
+    view_layer.use_pass_z = True
+    # Every surface opaque, whatever its material: only where it stands matters.
+    view_layer.material_override = bpy.data.materials.new("fresnel_back_surface")
+    return back
+
+
 def place_camera(scene, args, size_px, distance_m, reach_m):
     """An orthographic camera at the project's angle, looking at the anchor from `distance_m` away, framing
     `size_px` packed pixels at the project's pixels per meter, however many pixels render them. Its axes are the
     engine's (fresnel_render's `CameraAngle`): yaw is a compass heading, 0 facing +Y and π/2 facing +X."""
-    elevation = args.camera_elevation_rad
-    yaw = args.camera_yaw_rad
-    camera = bpy.data.objects.new("fresnel_camera", bpy.data.cameras.new("fresnel_camera"))
+    add_camera(scene, args.camera_elevation_rad, args.camera_yaw_rad, args, size_px, distance_m, reach_m)
+
+
+def place_back_camera(back, args, size_px, distance_m, reach_m):
+    """The camera of the back scene: as the main one, on the other side of the anchor, facing it. It sees the same
+    up as the main camera, and the right turned to the left: its image is the main one's mirrored left to right.
+    The first surface it sees at a pixel is the farthest one along the main camera's view there."""
+    add_camera(back, -args.camera_elevation_rad, args.camera_yaw_rad + math.pi, args, size_px, distance_m, reach_m)
+
+
+def add_camera(scene, elevation, yaw, args, size_px, distance_m, reach_m):
+    """The camera of `scene`, looking at the anchor from `distance_m` away, `elevation` above the horizon, towards
+    the compass heading `yaw`, framing `size_px` packed pixels."""
+    camera = bpy.data.objects.new(f"{scene.name}_camera", bpy.data.cameras.new(f"{scene.name}_camera"))
     scene.collection.objects.link(camera)
     camera.data.type = "ORTHO"
     camera.data.ortho_scale = size_px / args.pixels_per_meter
@@ -320,9 +363,9 @@ def place_camera(scene, args, size_px, distance_m, reach_m):
     scene.camera = camera
 
 
-def build_compositor(scene, staging, camera_distance_m, reach_m):
-    """Turns the render passes into the layers, written by one file output into `staging`, one file per layer
-    named `<layer>_<frame>.png`."""
+def build_compositor(scene, back, staging, camera_distance_m, reach_m):
+    """Turns the render passes, those of `scene` and the depth of `back`, into the layers, written by one file
+    output into `staging`, one file per layer named `<layer>_<frame>.png`."""
     scene.use_nodes = True
     tree = scene.node_tree
     tree.nodes.clear()
@@ -345,14 +388,20 @@ def build_compositor(scene, staging, camera_distance_m, reach_m):
 
     # Depth along the view, from the anchor's: 0 is `reach_m` nearer the camera, 1 is `reach_m` farther. Cycles
     # takes it from a pixel's first sample, not their average: it needs no division by the coverage.
-    depth = tree.nodes.new("CompositorNodeMapRange")
-    depth.use_clamp = True
-    tree.links.new(passes.outputs["Depth"], depth.inputs["Value"])
-    depth.inputs["From Min"].default_value = camera_distance_m - reach_m
-    depth.inputs["From Max"].default_value = camera_distance_m + reach_m
-    depth.inputs["To Min"].default_value = 0.0
-    depth.inputs["To Max"].default_value = 1.0
-    layers.write("depth", depth.outputs[0], "BW", "16", is_color=False)
+    near_m, far_m = camera_distance_m - reach_m, camera_distance_m + reach_m
+    depth = layers.depth_range(passes.outputs["Depth"], near_m, far_m)
+    layers.write("depth", depth, "BW", "16", is_color=False)
+
+    # The farthest surface of the model along the view at each pixel, mapped as the depth: the back camera stands
+    # as far on the other side, so the nearest it sees is the farthest the main one would. Hollow things (a bowl,
+    # a cart) count as filled from their front to their back. The back camera's image is mirrored. Where it sees
+    # nothing, the back is the front: no thickness.
+    back_passes = tree.nodes.new("CompositorNodeRLayers")
+    back_passes.scene = back
+    back_depth = layers.depth_range(layers.mirror(back_passes.outputs["Depth"]), far_m, near_m)
+    has_back = layers.math("GREATER_THAN", layers.mirror(back_passes.outputs["Alpha"]), COVERAGE_THRESHOLD)
+    behind = layers.math("MULTIPLY", layers.math("SUBTRACT", back_depth, depth), has_back)
+    layers.write("back_depth", layers.math("ADD", depth, behind), "BW", "16", is_color=False)
 
     # glTF's packing: occlusion, roughness, metallic.
     orm = tree.nodes.new("CompositorNodeCombineColor")
@@ -382,6 +431,24 @@ class Compositor:
         if socket.type == "VALUE":
             return self.math("DIVIDE", socket, alpha)
         return self.mix("DIVIDE", socket, alpha)
+
+    def depth_range(self, distance, zero_m, one_m):
+        """A depth pass's distance from its camera, mapped from `zero_m` (0) to `one_m` (1)."""
+        node = self.tree.nodes.new("CompositorNodeMapRange")
+        node.use_clamp = True
+        self.tree.links.new(distance, node.inputs["Value"])
+        node.inputs["From Min"].default_value = zero_m
+        node.inputs["From Max"].default_value = one_m
+        node.inputs["To Min"].default_value = 0.0
+        node.inputs["To Max"].default_value = 1.0
+        return node.outputs[0]
+
+    def mirror(self, socket):
+        """`socket`'s image mirrored left to right."""
+        node = self.tree.nodes.new("CompositorNodeFlip")
+        node.axis = "X"
+        self.tree.links.new(socket, node.inputs["Image"])
+        return node.outputs[0]
 
     def math(self, operation, value, operand):
         """A math operation on values: `operand` is a socket or a number."""
@@ -441,13 +508,17 @@ def face(turntable, direction, directions):
     turntable.rotation_euler = (0.0, 0.0, math.pi - heading)
 
 
-def render_animation(scene, rig, turntable, animation, args, staging):
+def render_animation(scenes, rig, turntable, animation, args, staging):
+    """Renders every frame of `animation` from every direction. `scenes` are the main scene and the back one, set
+    to each frame together."""
+    scene, back = scenes
     play(rig, animation)
     for direction in range(args.directions):
         report("info", f"{animation.name}: direction {direction + 1}/{args.directions}, {animation.frames} frame(s)")
         face(turntable, direction, args.directions)
         for frame in range(animation.frames):
             scene.frame_set(animation.first_frame + frame)
+            back.frame_set(animation.first_frame + frame)
             bpy.ops.render.render()
             move_layers(staging, args.output, animation.name, direction, frame)
 

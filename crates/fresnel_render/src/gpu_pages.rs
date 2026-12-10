@@ -17,7 +17,7 @@ const LAYERS: usize = SpriteLayer::ALL.len();
 
 /// Where each layer of a page is bound in group 1, in the order of [`SpriteLayer::ALL`]
 /// (`shaders/sprites.wgsl`): the albedo where plain sprites bind their texture, the others after the sampler.
-const LAYER_BINDINGS: [u32; LAYERS] = [TEXTURE_BINDING, 2, 3, 4, 5];
+const LAYER_BINDINGS: [u32; LAYERS] = [TEXTURE_BINDING, 2, 3, 4, 5, 6];
 
 /// Every page of the sprite sheets on the GPU, by [`SpritePage`] index. A page is ready once each of its layers
 /// is; a layer that reloads makes it bind the new copy.
@@ -165,11 +165,11 @@ mod tests {
     #[test]
     fn a_page_is_ready_once_every_layer_is() {
         assert_eq!(
-            page_loaded([Ready(1), Ready(2), Ready(3), Ready(4), Ready(5)]),
-            Ready([1, 2, 3, 4, 5])
+            page_loaded([Ready(1), Ready(2), Ready(3), Ready(4), Ready(5), Ready(6)]),
+            Ready([1, 2, 3, 4, 5, 6])
         );
         assert_eq!(
-            page_loaded([Ready(1), Ready(2), Waiting, Ready(4), Ready(5)]),
+            page_loaded([Ready(1), Ready(2), Waiting, Ready(4), Ready(5), Ready(6)]),
             Waiting
         );
     }
@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn a_page_fails_with_any_layer() {
         assert_eq!(
-            page_loaded([Waiting, Ready(2), Ready(3), Ready(4), Failed]),
+            page_loaded([Waiting, Ready(2), Ready(3), Ready(4), Ready(5), Failed]),
             Failed
         );
     }

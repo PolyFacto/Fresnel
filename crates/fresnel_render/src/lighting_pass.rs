@@ -18,7 +18,10 @@ const SHADER: &str = with_view!(
     "shaders/octahedral.wgsl",
     "shaders/screen_triangle.wgsl",
     "shaders/gbuffer.wgsl",
+    "shaders/dither.wgsl",
     "shaders/light_tiles.wgsl",
+    "shaders/thickness.wgsl",
+    "shaders/shadows.wgsl",
     "shaders/lighting.wgsl"
 );
 

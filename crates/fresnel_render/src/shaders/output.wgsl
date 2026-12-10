@@ -1,7 +1,7 @@
 // The frame's image (`output_pass.rs`): the light buffer blended with its bloom, through the tonemapper, or for the
 // debug view, the lights per tile, a layer of the G-buffer or the bloom alone; dithered for the 8-bit surface, or
 // sRGB-encoded for the edge anti-aliasing. Follows `octahedral.wgsl`, `screen_triangle.wgsl`, `gbuffer.wgsl`,
-// `light_tiles.wgsl`, `tonemapping.wgsl`, `filters.wgsl` and `dither.wgsl`.
+// `light_tiles.wgsl`, `tonemapping.wgsl`, `filters.wgsl`, `dither.wgsl` and `thickness.wgsl`.
 
 // The lit image, multiplied by the exposure (`lighting_pass.rs`).
 @group(0) @binding(0)
@@ -40,18 +40,24 @@ var bloom: texture_2d<f32>;
 var bloom_sampler: sampler;
 
 // `OutputView` in `output_pass.rs`: the picture, the light alone and the lights per tile come from the light
-// buffer and its bloom; 9, the emission, is the layer shown when no other is.
+// buffer and its bloom; 10, the emission, is the layer shown when no other is.
 const SHOW_PICTURE: u32 = 0u;
 const SHOW_LIGHT_ALONE: u32 = 1u;
 const SHOW_LIGHTS_PER_TILE: u32 = 2u;
 const SHOW_ALBEDO: u32 = 3u;
 const SHOW_NORMAL: u32 = 4u;
 const SHOW_DEPTH: u32 = 5u;
-const SHOW_ROUGHNESS: u32 = 6u;
-const SHOW_METALLIC: u32 = 7u;
-const SHOW_AMBIENT_OCCLUSION: u32 = 8u;
-const SHOW_BLOOM: u32 = 10u;
-const SHOW_MOTION: u32 = 11u;
+const SHOW_THICKNESS: u32 = 6u;
+const SHOW_ROUGHNESS: u32 = 7u;
+const SHOW_METALLIC: u32 = 8u;
+const SHOW_AMBIENT_OCCLUSION: u32 = 9u;
+const SHOW_BLOOM: u32 = 11u;
+const SHOW_MOTION: u32 = 12u;
+
+// Meters of thickness the thickness view shows as white, from black for none.
+const THICKNESS_VIEW_M: f32 = 2.0;
+// What the thickness view shows where the thickness is unknown.
+const UNKNOWN_THICKNESS_COLOR: vec3<f32> = vec3<f32>(1.0, 0.0, 1.0);
 
 // Pixels of motion a frame that the motion view shows at full color, from grey for none.
 const MOTION_VIEW_PIXELS: f32 = 4.0;
@@ -160,6 +166,13 @@ fn layer(pixel: vec2<i32>) -> vec3<f32> {
         }
         case SHOW_DEPTH: {
             return depth_shade(depth);
+        }
+        case SHOW_THICKNESS: {
+            let stored = load_thickness(pixel);
+            if stored == UNKNOWN_THICKNESS {
+                return UNKNOWN_THICKNESS_COLOR;
+            }
+            return vec3<f32>(decode_thickness(stored, 0.0) / THICKNESS_VIEW_M);
         }
         case SHOW_ROUGHNESS: {
             return vec3<f32>(surface.roughness);

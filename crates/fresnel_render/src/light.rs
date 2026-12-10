@@ -14,7 +14,8 @@ use crate::exposure::Exposure;
 ///
 /// It moves smoothly between two ticks, like sprites. Its light falls off with the square of the distance, and
 /// fades out smoothly to nothing at [`range_m`](Self::range_m): beyond it, it lights nothing, which keeps lights
-/// cheap.
+/// cheap. It passes through what stands in its way unless it [casts shadows](Self::casts_shadows), which costs
+/// more: keep that for the lights the scene is lit by (torches, braziers), not for projectiles and sparks.
 ///
 /// ```
 /// use fresnel_app::Position;
@@ -25,7 +26,7 @@ use crate::exposure::Exposure;
 /// let mut world = World::new();
 /// // A torch: 1.5 m up, warm, as bright as a 60 W bulb, reaching 8 m.
 /// let flame = Color::new(1.0, 0.6, 0.3);
-/// world.spawn((Position::new(Vec3::new(2.0, 1.0, 1.5)), PointLight::new(flame, 800.0, 8.0)));
+/// world.spawn((Position::new(Vec3::new(2.0, 1.0, 1.5)), PointLight::new(flame, 800.0, 8.0).with_shadows()));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointLight {
@@ -36,18 +37,31 @@ pub struct PointLight {
     pub intensity_lm: f32,
     /// Meters beyond which the light lights nothing, above 0: its light fades out smoothly before.
     pub range_m: f32,
+    /// Whether what stands between the light and a surface keeps its light off the surface, as
+    /// [`Shadows`](crate::Shadows) says. Off by default.
+    pub casts_shadows: bool,
 }
 
 impl Component for PointLight {}
 
 impl PointLight {
-    /// A light of `color`, giving `intensity_lm` lumens, reaching `range_m` meters.
+    /// A light of `color`, giving `intensity_lm` lumens, reaching `range_m` meters, without shadows.
     #[must_use]
     pub const fn new(color: Color, intensity_lm: f32, range_m: f32) -> Self {
         Self {
             color,
             intensity_lm,
             range_m,
+            casts_shadows: false,
+        }
+    }
+
+    /// The same light, casting shadows.
+    #[must_use]
+    pub const fn with_shadows(self) -> Self {
+        Self {
+            casts_shadows: true,
+            ..self
         }
     }
 
@@ -61,8 +75,7 @@ impl PointLight {
 /// Light coming from far away in one direction, the same everywhere: the sun or the moon. The renderer uses one;
 /// the world may have none (a night inside).
 ///
-/// Light falls on surfaces facing it whatever their position: until shadows come, it lights through walls and
-/// roofs.
+/// It casts shadows, as [`Shadows`](crate::Shadows) says.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DirectionalLight {
     /// The light's color, linear; its brightness is [`illuminance_lux`](Self::illuminance_lux).

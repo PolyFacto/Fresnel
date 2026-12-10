@@ -8,7 +8,7 @@ use crate::color::Color;
 use crate::light::{AmbientLight, DirectionalLight, PointLight};
 
 /// A [`PointLight`] as scene files write it: `PointLight: (intensity_lm: 800.0, range_m: 8.0)`, with `color` when
-/// it is not white.
+/// it is not white and `casts_shadows: true` when it casts shadows.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedPointLight {
@@ -16,6 +16,8 @@ pub struct SavedPointLight {
     color: Color,
     intensity_lm: f32,
     range_m: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    casts_shadows: bool,
 }
 
 impl SceneComponent for PointLight {
@@ -23,7 +25,10 @@ impl SceneComponent for PointLight {
     type Saved = SavedPointLight;
 
     fn from_saved(saved: SavedPointLight, _context: &mut SceneLoadContext<'_>) -> Self {
-        Self::new(saved.color, saved.intensity_lm, saved.range_m)
+        Self {
+            casts_shadows: saved.casts_shadows,
+            ..Self::new(saved.color, saved.intensity_lm, saved.range_m)
+        }
     }
 
     fn to_saved(&self, _context: &SceneSaveContext<'_>) -> Result<SavedPointLight, SaveProblem> {
@@ -31,6 +36,7 @@ impl SceneComponent for PointLight {
             color: self.color,
             intensity_lm: self.intensity_lm,
             range_m: self.range_m,
+            casts_shadows: self.casts_shadows,
         })
     }
 }

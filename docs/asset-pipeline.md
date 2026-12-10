@@ -47,7 +47,7 @@ ProjectSettings(
 2. **Blender render script**, run by `fresnel_tools render` ([below](#rendering-sprites-from-blender)):
    - orthographic camera **at the project's camera angle**, read from the project settings;
    - rendering from **N directions** (8 by default, configurable);
-   - for every animation frame: **albedo, normals, depth, roughness/metallic/AO, emission**, rendered **twice as
+   - for every animation frame: **albedo, normals, depth, back depth, roughness/metallic/AO, emission**, rendered **twice as
      large** as packed, each rendered pixel one surface ([below](#how-it-renders));
    - export of the anchor point (foot position on the ground) and animation metadata, in a description file
      ([the rendered sprite](#rendered-sprites-the-contract)).
@@ -56,7 +56,7 @@ ProjectSettings(
    - assembly into **atlases**, frames trimmed to the model;
    - generation of a description file (animations, directions, anchors);
    - **mipmaps**, each layer filtered as what it means ([below](#mipmaps));
-   - **GPU compression** suited to each layer ([below](#gpu-compression)): BC7 for colors, BC4 for depth,
+   - **GPU compression** suited to each layer ([below](#gpu-compression)): BC7 for colors, BC4 for depths,
      uncompressed octahedral normals, encoded by `intel_tex_2`
      ([ADR 0041](decisions/0041-gpu-texture-compression.md)).
 4. **Hot reload** in the editor and the game, in development builds only (file watching through `notify`, ADR 0032).
@@ -125,6 +125,12 @@ direction: games play it as `PackedSprite::STATIC_ANIMATION`. Cameras and lights
   least half of it. A G-buffer cannot blend a silhouette with empty space; the engine smooths silhouettes after
   lighting.
 - One square frame size per model, large enough for every direction and frame, with the anchor at its center.
+- **The back depth** comes from a second scene sharing the model, rendered with the first: an orthographic camera
+  as far from the anchor on the other side, facing it (from below the horizon), one sample per rendered pixel,
+  every surface opaque. The nearest surface it sees is the farthest along the main camera's view; its image,
+  mirrored left to right, gives the `back_depth` layer. Hollow shapes count as filled from their front to their
+  back. One sample without light against the main render's 16: 3 to 5 % more time (the pillar 45.3 s then 46.7 s,
+  a barrel 7.4 s then 7.7 s).
 - **Deterministic**: the images carry no metadata (date, render time, the model's path), so a model rendered again
   gives the same bytes, and only what changed looks changed.
 
@@ -182,6 +188,7 @@ Directions and frames are numbered from 0, padded to 2 and 3 digits. Direction `
 | `albedo` | RGBA, 8 bits | Base color, sRGB. Alpha is the coverage: 0 or 255, nothing between |
 | `normal` | RGB, 16 bits | World-space normal (Z up), each component mapped from [−1, 1] to [0, 1] |
 | `depth` | Gray, 16 bits | Depth along the camera's view, from the anchor's, mapped from `depth_range_m` to [0, 1]: 0 nearest the camera. Empty pixels are 1 |
+| `back_depth` | Gray, 16 bits | The farthest surface of the model along the view at the pixel, mapped as `depth`: how far the model reaches behind what the camera sees, for the shadows ([rendering.md](architecture/rendering.md#shadows)). Never nearer than `depth`. Empty pixels are 1 |
 | `orm` | RGB, 8 bits | Red: ambient occlusion (1 = open). Green: roughness. Blue: metallic. glTF's order |
 | `emission` | RGB, 8 bits | Emitted color, sRGB, clamped to 1 |
 
@@ -305,7 +312,7 @@ Each level is made from the previous one, two by two pixels, **each layer filter
 |---|---|
 | `albedo` | Alpha (the coverage) averaged: a pixel is covered by its share. Color averaged over the covered pixels, as linear light |
 | `normal` | Averaged as directions over the covered pixels, made unit again |
-| `depth`, `orm` | Averaged over the covered pixels |
+| `depth`, `back_depth`, `orm` | Averaged over the covered pixels |
 | `emission` | Averaged over the covered pixels, as linear light |
 
 - **Over the covered pixels only**, weighted by their coverage: the empty space around the model never blends into
@@ -334,11 +341,12 @@ it:
 | `albedo` | BC7, sRGB | 1 (4) | PSNR 47.0 dB, 4 pixels changed coverage |
 | `normal` | Two 8-bit channels, octahedral mapping | 2 (8) | mean 0.33°, max 0.9° |
 | `depth` | BC4 | 0.5 (2) | mean 0.46 cm, max 5.0 cm |
+| `back_depth` | BC4 | 0.5 (2) | mean 0.40 cm, max 5.0 cm |
 | `orm` | BC7 | 1 (4) | PSNR 46.0 dB |
 | `emission` | BC7, sRGB | 1 (4) | PSNR 74.4 dB |
 
-- **4 times less GPU memory**: 5.5 bytes per pixel for the five layers instead of 22. The test model takes 7.5 MiB
-  instead of 29.8 MiB.
+- **4 times less GPU memory**: 6 bytes per pixel for the six layers instead of 24. The back depth added half a
+  byte a pixel, 9 % (the test model: 3.9 MiB more with its mipmaps).
 - **Normals** are stored in two values by the **octahedral mapping**, which holds every direction (a surface seen
   from above may face slightly downward). The engine unfolds them (`shaders/octahedral.wgsl`): with `e` the two values,
   `f = 2e − 1`, `n = (f.x, f.y, 1 − |f.x| − |f.y|)`, `t = max(−n.z, 0)`, `n.x −= t × sign(n.x)`,

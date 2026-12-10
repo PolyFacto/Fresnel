@@ -28,11 +28,13 @@ impl LayerFormat {
         let (color, depth) = match layer {
             SpriteLayer::Albedo => (ColorType::Rgba, BitDepth::Eight),
             SpriteLayer::Normal => (ColorType::Rgb, BitDepth::Sixteen),
-            SpriteLayer::Depth => (ColorType::Grayscale, BitDepth::Sixteen),
+            SpriteLayer::Depth | SpriteLayer::BackDepth => {
+                (ColorType::Grayscale, BitDepth::Sixteen)
+            }
             SpriteLayer::Orm | SpriteLayer::Emission => (ColorType::Rgb, BitDepth::Eight),
         };
         let empty_byte = match layer {
-            SpriteLayer::Depth => FARTHEST_DEPTH_BYTE,
+            SpriteLayer::Depth | SpriteLayer::BackDepth => FARTHEST_DEPTH_BYTE,
             _ => 0,
         };
         Self {
@@ -357,7 +359,7 @@ mod tests {
         let bytes: Vec<_> = SpriteLayer::ALL
             .map(|layer| LayerFormat::of(layer).bytes_per_pixel())
             .to_vec();
-        assert_eq!(bytes, [4, 6, 2, 3, 3]);
+        assert_eq!(bytes, [4, 6, 2, 2, 3, 3]);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use super::history::{FrameHistory, HISTORY_LEN, Stats};
 use super::hud::{CHAR_ADVANCE, Hud, LINE_HEIGHT};
 use super::summary::{Entry, Report};
 use crate::color::Color;
+use crate::output_pass::OutputView;
 use crate::quality::RenderQuality;
 
 /// Font pixels from the window's corner to the panel, and from the panel's edges to what it holds.
@@ -54,16 +55,18 @@ const GUIDE_COLOR: Color = Color::new(0.35, 0.35, 0.4);
 
 /// Lines of the table of times: its headings, the frame, the CPU and the GPU.
 const TABLE_LINES: usize = 4;
-/// Lines of the rendering's settings: the quality.
-const SETTINGS_LINES: usize = 1;
+/// Lines of the rendering's settings: the quality and the view shown.
+const SETTINGS_LINES: usize = 2;
 
-/// Draws the overlay into `hud`: the `report`'s text, the `history`'s graph and the frame's `quality`.
+/// Draws the overlay into `hud`: the `report`'s text, the `history`'s graph, the frame's `quality` and the `view`
+/// it shows (the picture or a debug view).
 /// `text` is a buffer to format lines in, kept from frame to frame.
 pub(crate) fn draw_overlay(
     hud: &mut Hud,
     report: &Report,
     history: &FrameHistory,
     quality: &RenderQuality,
+    view: OutputView,
     text: &mut String,
 ) {
     let column_width = COLUMN_CHARS as f32 * CHAR_ADVANCE;
@@ -85,6 +88,13 @@ pub(crate) fn draw_overlay(
     draw_graph(hud, history, text, at);
     at.y += GRAPH_HEIGHT + GAP;
     write_line(hud, text, at, TEXT, format_args!("Quality: {quality}"));
+    write_line(
+        hud,
+        text,
+        at + Vec2::new(0.0, LINE_HEIGHT),
+        TEXT,
+        format_args!("View: {view:?}"),
+    );
     at.y += SETTINGS_LINES as f32 * LINE_HEIGHT + GAP;
     draw_left_column(hud, report, text, at);
     let right = Vec2::new(
@@ -423,6 +433,7 @@ mod tests {
             &report,
             &history_of(&[2_000_000; 10]),
             &RenderQuality::default(),
+            OutputView::default(),
             &mut text,
         );
         let panel = hud.instances()[0];

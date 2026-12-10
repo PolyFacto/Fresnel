@@ -16,6 +16,10 @@ pub enum SpriteLayer {
     Normal,
     /// Depth along the camera's view, across the sprite's depth range: 0 nearest the camera.
     Depth,
+    /// Depth of the model's back behind each pixel, mapped as [`Depth`](Self::Depth): the first surface behind
+    /// the one seen that faces away from the camera, where the model ends along the view. What casts shadows in
+    /// screen space fills the depths from one to the other.
+    BackDepth,
     /// Ambient occlusion, roughness and metallic, in that order (glTF's).
     Orm,
     /// Emitted color, in sRGB.
@@ -24,21 +28,23 @@ pub enum SpriteLayer {
 
 impl SpriteLayer {
     /// Every layer, in the order of the documentation.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Albedo,
         Self::Normal,
         Self::Depth,
+        Self::BackDepth,
         Self::Orm,
         Self::Emission,
     ];
 
-    /// The layer's name, which names its files: `albedo`, `normal`, `depth`, `orm` or `emission`.
+    /// The layer's name, which names its files: `albedo`, `normal`, `depth`, `back_depth`, `orm` or `emission`.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Albedo => "albedo",
             Self::Normal => "normal",
             Self::Depth => "depth",
+            Self::BackDepth => "back_depth",
             Self::Orm => "orm",
             Self::Emission => "emission",
         }

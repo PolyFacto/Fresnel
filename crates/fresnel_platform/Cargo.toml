@@ -61,3 +61,8 @@ required-features = ["profiling"]
 [[example]]
 name = "showcase"
 required-features = ["profiling"]
+
+# Measures the shadows from the frames' profiles, which only the profiled build collects.
+[[example]]
+name = "shadows"
+required-features = ["profiling"]

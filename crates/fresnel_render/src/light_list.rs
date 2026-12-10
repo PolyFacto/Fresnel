@@ -25,8 +25,8 @@ pub(crate) struct GpuPointLight {
     pub(crate) range_m: f32,
     /// Luminous intensity, candelas, per color component.
     pub(crate) intensity_cd: Vec3,
-    /// Pads the light to whole `vec4`s.
-    padding: f32,
+    /// Not 0: it casts shadows.
+    pub(crate) casts_shadows: u32,
 }
 
 /// The frame's lights, a resource the presentation fills (system `render.lights`) and the renderer copies to the
@@ -58,7 +58,7 @@ impl PointLightEntry {
                 position,
                 range_m: light.range_m,
                 intensity_cd: light.intensity_cd(),
-                padding: 0.0,
+                casts_shadows: u32::from(light.casts_shadows),
             },
         }
     }
