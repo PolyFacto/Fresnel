@@ -87,12 +87,12 @@ in front or behind, is drawn. The projection follows wgpu's clip space (depth fr
 Implemented ([issue #76](https://github.com/PolyFacto/Fresnel/issues/76),
 [ADR 0042](../decisions/0042-gbuffer-pass.md)). The world's sprites fill the G-buffer, opaque, each pixel at its
 own depth; the passes after it read it instead of drawing the world again (`gbuffer.rs`). It follows the window's
-size: 20 bytes per pixel, 41 MB at 1080p.
+size: 24 bytes per pixel, 50 MB at 1080p.
 
 | Target | Format | Content | Precision |
 |---|---|---|---|
 | Albedo | `Rgba8UnormSrgb` | Base color; alpha unused | As packed sprites hold it (BC7 sRGB) |
-| Normal | `Rgb10a2Unorm` | World-space normal (Z up), octahedral mapping in red and green ([asset-pipeline.md](../asset-pipeline.md#gpu-compression)); blue and alpha unused | Mean 0.08°, max 0.24° |
+| Normal and motion | `Rgba16Float` | World-space normal (Z up), octahedral mapping in red and green ([asset-pipeline.md](../asset-pipeline.md#gpu-compression)); in blue and alpha, how far the pixel moved on the screen since the previous frame, in fractions of the screen, y down, for the [temporal anti-aliasing](#temporal-anti-aliasing) | Normal: finer than 10 bits a value. Motion: 11 significant bits |
 | ORM | `Rgba8Unorm` | Ambient occlusion (1 = open), roughness, metallic; alpha unused | As packed (BC7) |
 | Emission | `Rg11b10Ufloat` | Emitted light, linear, in candelas per square meter: the layer × the sprite's `emission_nits` | 2 to 3 % of the value |
 | Depth | `Depth32Float` | Depth along the view, 0 nearest, 1 where nothing was drawn | 0.12 mm or better |
@@ -110,6 +110,13 @@ the device requires it, like block-compressed textures ([GPU choice](#gpu-choice
   color, the normal facing the camera, flat at their anchor's depth, ambient occlusion 1, roughness 1 (matte),
   metallic 0, no emission. They look as before, edges aside.
 - **Packed sprites** bring every layer of their page: normals, depth, ORM and emission, sampled at the same place.
+- **Motion.** Every sprite writes how far its pixels moved on the screen since the previous frame: the camera's
+  motion (the view holds the previous frame's matrix) and the sprite's own, the distance it moves over a tick times
+  the ticks since the previous frame (`SpriteInstance::motion`). The camera is orthographic: a depth offset along
+  the view does not move a pixel on the screen, so the quad's motion is every pixel's. The motion had no room of its
+  own: the four color targets already cost the 32 bytes a pixel every GPU draws into at once
+  (`max_color_attachment_bytes_per_sample`), so it shares the normal's target, widened to half floats (4 more bytes
+  a pixel, the cost a target of its own would have had).
 
 ## Lighting
 
@@ -274,8 +281,9 @@ not. The bloom too spreads over everything shown, the `ClearColor` included.
 The image is then **dithered** for the 8-bit surface (`dither.wgsl`): triangular noise of at most one step of 255
 added to each pixel's sRGB encoding, from a hash of the pixel, so that it never flickers. Gradients that would show
 bands (a torch's light fading on a smooth floor) show a grain too fine to see; black and white stay exact. With
-[anti-aliasing](#anti-aliasing), the output writes the image sRGB-encoded into an image of its own instead, and the
-anti-aliasing dithers what it smooths.
+edge [anti-aliasing](#anti-aliasing) (FXAA, SMAA), the output writes the image sRGB-encoded into an image of its own
+instead, and the anti-aliasing dithers what it smooths; the temporal anti-aliasing runs before the bloom, and the
+output dithers into the surface as without anti-aliasing.
 
 The debug lines are drawn over the image, then the profiling overlay: neither is tonemapped, dithered nor smoothed.
 
@@ -283,8 +291,9 @@ The debug lines are drawn over the image, then the profiling overlay: neither is
 
 Implemented ([issue #91](https://github.com/PolyFacto/Fresnel/issues/91), [ADR 0047](../decisions/0047-anti-aliasing.md)). A sprite
 shows on a pixel where its image covers more than half of it: its edges are hard and stair-stepped. The
-`AntiAliasing` resource chooses what smooths them, after tonemapping, looking at the image the screen shows
-(`render.anti_aliasing`, `anti_aliasing_pass.rs`).
+`AntiAliasing` resource chooses what smooths them: FXAA and SMAA after tonemapping, looking at the image the screen
+shows (`render.anti_aliasing`, `anti_aliasing_pass.rs`); the [temporal anti-aliasing](#temporal-anti-aliasing)
+before the bloom, on the light (`render.taa`, `taa_pass.rs`).
 
 ```rust
 // The Low quality preset: the cheapest smoothing.
@@ -295,6 +304,7 @@ world.insert_resource(AntiAliasing::Fxaa);
 |---|---|---|
 | `Smaa` (default) | SMAA 1x (Jimenez et al., "SMAA: Enhanced Subpixel Morphological Antialiasing", 2012), its High preset, ported from the reference implementation (MIT, `smaa/LICENSE.txt`), in three passes (`smaa_pass.rs`, `smaa.wgsl`): the edges found by luma, each edge's shape measured against the precomputed area and search textures (`smaa/area.bin`, `smaa/search.bin`), each pixel blended only across its edge. Silhouettes smooth, the inside of sprites sharp | 0.07 ms, 0.29 ms; 21 MB |
 | `Fxaa` | FXAA (Lottes, 2009), its quality algorithm, in one pass (`fxaa_pass.rs`, `fxaa.wgsl`): each pixel on an edge blended with its neighbor across it, by how far it lies from the edge's ends, searched up to 25 pixels each way. Half SMAA's cost; softens fine detail inside sprites a little. For the Low preset | 0.04 ms, 0.19 ms; 8 MB |
+| `Taa` | Temporal anti-aliasing, before the bloom ([below](#temporal-anti-aliasing)): smooths edges and steadies the detail inside sprites and the thin highlights; softer, and what changes fast may trail for a few frames | 0.09 ms, 0.49 ms; 41 MB, and the G-buffer's motion |
 | `Off` | Nothing: the output draws into the surface, no pass runs | Nothing |
 
 Costs on the reference GPU ([performance.md](../performance.md#anti-aliasing-91-december-2026)).
@@ -311,15 +321,42 @@ Costs on the reference GPU ([performance.md](../performance.md#anti-aliasing-91-
   smaller ([Animated sprites](#animated-sprites), [ADR 0048](../decisions/0048-sprite-mipmaps.md)), except the
   highlights of polished metal, thinner than a pixel.
   Specular anti-aliasing (widening GGX's lobe where the normal varies within a pixel) and snapping the camera to
-  whole pixels were tried and turned down ([ADR 0047](../decisions/0047-anti-aliasing.md)); TAA will be tried
-  ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)) and specular anti-aliasing again, from mipmapped
-  normals ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
+  whole pixels were tried and turned down ([ADR 0047](../decisions/0047-anti-aliasing.md)); the temporal
+  anti-aliasing steadies it (below), and specular anti-aliasing will be tried again, from mipmapped normals
+  ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
+
+#### Temporal anti-aliasing
+
+A prototype, to be judged in the test scene demo ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94)):
+`AntiAliasing::Taa` (`taa_pass.rs`, `taa.wgsl`; Karis, "High Quality Temporal Supersampling", 2014; Salvi, "An
+Excursion in Temporal Supersampling", 2016). Each pixel shows an average of the last ten frames or so, each seen
+through the camera moved by a different fraction of a pixel: edges and detail thinner than a pixel are averaged
+over the pixel's area, as a still image rendered at many times the resolution would show them.
+
+- **Jitter**: the projection moves within a pixel at each frame, through eight positions of the Halton sequence (bases
+  2 and 3), centered. Everything drawn into the G-buffer and lit moves with it; the debug lines and the profiling
+  overlay, drawn after, do not (`steady_clip_position` in `view.wgsl`).
+- **Order**: the lighting draws into an image of the pass (`render.taa.lit`, the light buffer's format); the pass
+  blends it with the history into the light buffer, which the bloom and the output read as without it, and into the
+  next history. The bloom thus spreads steadied highlights. No edge anti-aliasing runs after it.
+- **Following what moved**: each pixel takes the motion the G-buffer holds ([G-buffer](#g-buffer)) of the nearest of
+  its 3 × 3 neighbors, so that an object's edge brings its history along; it reads the history where it stood, with
+  a Catmull-Rom filter in five bilinear samples (one bilinear sample would blur it a little more each frame).
+- **Against trails**: the history is clipped, along the line to the mean, into the box the 3 × 3 neighbors' colors
+  fill this frame (their mean plus or minus one standard deviation, in YCoCg): what a pixel no longer shows (a
+  sprite moved away, an animation's new frame, a light moved) leaves its history within a frame, where colors
+  differ. Colors are compressed by their luminance (`c / (1 + luma)`) for the blends, so that a highlight neither
+  flickers nor smears. Where the pixel was off the screen, the frame's light alone.
+- **Blend**: a tenth of the frame's light, nine tenths of the history.
+- **Images**: the frame's light (4 bytes a pixel) and two histories (half floats, 8 bytes each: the frame reads one
+  and writes the other), made again with the window's size, the history empty, and when the method turns on; freed
+  when it is off. 20 bytes a pixel, 41 MB at 1080p, 166 MB at 4K.
 
 ### Debug view
 
 With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
-picture, the light alone, the lights per tile, then each layer of the G-buffer in turn, the bloom alone, then the
-picture again; the view shown is logged
+picture, the light alone, the lights per tile, then each layer of the G-buffer in turn, the bloom alone, the motion,
+then the picture again; the view shown is logged
 (`debug view: Normal`). Where nothing was drawn, the layers show black.
 
 | View | Shows |
@@ -335,6 +372,7 @@ picture again; the view shown is logged
 | `AmbientOcclusion` | Black fully occluded, white open |
 | `Emission` | Emitted light, under the exposure, tonemapped |
 | `Bloom` | The bloom alone: the average of its levels, tonemapped; black when it is off |
+| `Motion` | How far each pixel moved on the screen since the previous frame: right as red, down as green, grey for none, full color at 4 pixels a frame |
 
 ## Pipeline stages
 
@@ -351,8 +389,8 @@ picture again; the view shown is logged
 6. **Transparent pass (forward)**: GPU particles, effects, smoke.
 7. **HDR post-processing**, driven by [volumes](volumes.md): physically based bloom, exposure, tonemapping,
    color grading (LUT), vignette, film grain, chromatic aberration, distortion. Bloom, exposure and tonemapping are
-   implemented ([Bloom](#bloom), [Output](#output)), as resources; volumes will drive them. Then anti-aliasing,
-   after tonemapping ([Anti-aliasing](#anti-aliasing)).
+   implemented ([Bloom](#bloom), [Output](#output)), as resources; volumes will drive them. The temporal
+   anti-aliasing runs first, on the light; edge anti-aliasing after tonemapping ([Anti-aliasing](#anti-aliasing)).
 8. Game **UI**.
 
 ## GPU device and surface
@@ -651,19 +689,20 @@ they use, joined at compile time (`with_view!`).
 
 | Shader | Draws |
 |---|---|
-| `view.wgsl` | Nothing: the camera's uniform (`View`), and where a pixel of given depth stands in the world, shared |
+| `view.wgsl` | Nothing: the camera's uniform (`View`: the frame's matrices, jittered, the previous frame's, the jitter), where a pixel of given depth stands in the world, and where a point shows without the jitter, shared |
 | `octahedral.wgsl` | Nothing: the octahedral mapping of normals, shared by the sprites and the passes reading the G-buffer |
 | `screen_triangle.wgsl` | The triangle covering the screen: the vertex shader of the lighting, the bloom, the output and the anti-aliasing (`screen_pass.rs`) |
-| `gbuffer.wgsl` | Nothing: the G-buffer's textures (group 1) and how a pixel's surface is read from them, shared by the lighting and the output |
+| `gbuffer.wgsl` | Nothing: the G-buffer's textures (group 1) and how a pixel's surface and motion are read from them, shared by the lighting, the output and the temporal anti-aliasing |
 | `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, into the G-buffer (`fragment_plain`, `fragment_packed`); the profiling overlay's quads, alpha blended (`fragment_blended`) |
 | `light_tiles.wgsl` | Nothing: the point lights, the lighting's settings and the tiles' lists, shared by the culling, the lighting and the output |
 | `light_culling.wgsl` | Nothing: a compute shader listing each tile's lights ([Light culling](#light-culling)) |
 | `lighting.wgsl` | The light buffer: each pixel of the G-buffer lit ([Lighting pass](#lighting-pass)) |
 | `tonemapping.wgsl` | Nothing: the tonemappers, AgX and ACES filmic, used by the output |
-| `filters.wgsl` | Nothing: the luminance of a linear color and the tent filter, shared by the bloom, the output and FXAA |
+| `filters.wgsl` | Nothing: the luminance of a linear color and the tent filter, shared by the bloom, the output, FXAA and the temporal anti-aliasing |
 | `dither.wgsl` | Nothing: sRGB encoding and decoding, and the dithering into the surface, shared by the output, FXAA and SMAA |
 | `bloom.wgsl` | The bloom's levels: each step down (`downsample_first`, `downsample_first_quarter`, `downsample_next`) and up (`upsample`) ([Bloom](#bloom)) |
 | `output.wgsl` | The frame's image: the light buffer blended with its bloom, tonemapped, or for the debug view the lights per tile, a layer of the G-buffer or the bloom alone; dithered into the surface (`fragment_main`), or sRGB-encoded for the anti-aliasing (`fragment_encoded`) |
+| `taa.wgsl` | The frame's light blended with its history into the light buffer and the next history ([Temporal anti-aliasing](#temporal-anti-aliasing)) |
 | `fxaa.wgsl` | The image smoothed by FXAA into the surface, dithered ([Anti-aliasing](#anti-aliasing)) |
 | `smaa.wgsl` | SMAA's three passes: the edges (`detect_edges`), their blending weights (`blending_weights`), the image blended into the surface, dithered (`blend_neighborhood`) |
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
@@ -677,14 +716,15 @@ without waits, from real profiles; averages per frame since the last refresh and
 graph's steps; the panel holding everything; the window-pixel view), the backend variable, the present mode and format choices, `block_on`, the
 shaders' validity, the sprites' preparation (a draw call per texture whatever the depths, plain materials
 before packed ones, 5,000 sprites on four workers in a draw call per texture, the order of sprites sharing a
-texture kept when the world changes, interpolation between ticks, what reaches the GPU, plain sprites flat,
+texture kept when the world changes, interpolation between ticks, the motion since the previous frame, what
+reaches the GPU, plain sprites flat,
 sprites without a position left out), animated sprites (the frame following the time and looping, before the
 start too; the direction nearest the heading, whatever the turns; a frame's page, region, size, anchor and depth
 range; empty frames and frames without a page left out; a page listed once; playing, facing and looping; and
 from files on disk: a packed sprite drawn on its anchor with its page and depth range, every layer of its page
 loaded, the frame and direction following time and heading, a missing animation playing the first, a failed
 description drawing nothing, a re-exported description showing its new frames), the G-buffer (its targets
-within what every GPU draws into at once, 20 bytes per pixel), a page ready once its five layers are and failed
+within what every GPU draws into at once, 24 bytes per pixel), a page ready once its five layers are and failed
 with any, the debug views' cycle, lighting (lumens spread over the sphere into candelas, the directional light's
 direction from its heading and elevation, the default ambient light showing base colors as they are at the default
 exposure, each exposure step halving the brightness, point lights interpolated between ticks, left out without a
@@ -693,7 +733,9 @@ whatever their number, lights in lux on the GPU, the light buffer's 4 bytes per 
 its buffers' layouts), light culling (spheres reaching into the view kept, the tiles covering the screen, a
 workgroup per tile within WebGPU's limits, the default lists fitting a storage binding up to 8K and oversized ones
 shortened, the culling shader valid), tonemapping (the tonemappers numbered as the shader reads them, the output
-shader valid with its settings' layout), the anti-aliasing (the FXAA and SMAA shaders valid, SMAA's lookup
+shader valid with its settings' layout), the anti-aliasing (the FXAA, SMAA and TAA shaders valid, the TAA's settings' layout, its
+jitter within the pixel, centered and never repeating within its sequence, a pixel of jitter moving clip space by a
+pixel, the Halton sequence, SMAA's lookup
 textures holding every texel and matching the sizes its shader reads), the bloom (its shader valid; the levels halving from half the screen,
 the coarsest the same share of the screen at every resolution, a quarter resolution starting one level further and
 reaching as far, at least one level and at most what the size allows; the debug views numbered as the shader reads

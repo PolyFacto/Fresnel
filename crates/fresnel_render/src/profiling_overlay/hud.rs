@@ -88,6 +88,8 @@ impl Hud {
             // Flat on the screen.
             depth_range_m: Vec2::ZERO,
             emission_nits: 0.0,
+            // Still on the screen.
+            motion: Vec3::ZERO,
         });
     }
 }

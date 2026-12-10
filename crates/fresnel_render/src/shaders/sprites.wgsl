@@ -43,6 +43,8 @@ struct Instance {
     @location(6) depth_range: vec2<f32>,
     // Luminance of the emission layer's white, candelas per square meter.
     @location(7) emission_nits: f32,
+    // How far the anchor moved since the previous frame, meters.
+    @location(8) motion: vec3<f32>,
 }
 
 struct Fragment {
@@ -51,14 +53,19 @@ struct Fragment {
     @location(1) tint: vec3<f32>,
     @location(2) @interpolate(flat) depth_range: vec2<f32>,
     @location(3) @interpolate(flat) emission_nits: f32,
+    // Where the point shows on the screen, in clip space without the jitter (the view is orthographic: `w` is 1),
+    // this frame and the previous one.
+    @location(4) steady_position: vec2<f32>,
+    @location(5) previous_position: vec2<f32>,
 }
 
 // What a sprite writes to the G-buffer's color targets, in the order of `GBuffer::color_targets`.
 struct GBufferColors {
     // Linear base color; alpha unused.
     @location(0) albedo: vec4<f32>,
-    // The world-space normal in the octahedral mapping; blue and alpha unused.
-    @location(1) normal: vec4<f32>,
+    // The world-space normal in the octahedral mapping; then how far the point moved on the screen since the
+    // previous frame, in fractions of the screen, y going down.
+    @location(1) normal_motion: vec4<f32>,
     // Ambient occlusion, roughness, metallic; alpha unused.
     @location(2) orm: vec4<f32>,
     // Emitted light, linear, candelas per square meter; alpha unused.
@@ -68,7 +75,7 @@ struct GBufferColors {
 // The G-buffer's colors, as `GBufferColors`, and a depth of its own for each pixel.
 struct GBufferPixel {
     @location(0) albedo: vec4<f32>,
-    @location(1) normal: vec4<f32>,
+    @location(1) normal_motion: vec4<f32>,
     @location(2) orm: vec4<f32>,
     @location(3) emission: vec4<f32>,
     @builtin(frag_depth) depth: f32,
@@ -87,14 +94,27 @@ fn vertex_main(@builtin(vertex_index) corner_index: u32, sprite: Instance) -> Fr
     fragment.tint = sprite.tint.rgb;
     fragment.depth_range = sprite.depth_range;
     fragment.emission_nits = sprite.emission_nits;
+    // A depth offset along the view does not move a point on the screen of an orthographic camera: the quad's
+    // motion is every pixel's.
+    fragment.steady_position = steady_clip_position(world).xy;
+    fragment.previous_position = (view.previous_view_projection * vec4<f32>(world - sprite.motion, 1.0)).xy;
     return fragment;
 }
 
-// The G-buffer's colors of a pixel of base color `albedo`, facing `normal`, of material `orm`, glowing `emission`.
-fn gbuffer_colors(albedo: vec3<f32>, normal: vec3<f32>, orm: vec3<f32>, emission: vec3<f32>) -> GBufferColors {
+// The G-buffer's colors of a pixel of `fragment`, of base color `albedo`, facing `normal`, of material `orm`,
+// glowing `emission`.
+fn gbuffer_colors(
+    fragment: Fragment,
+    albedo: vec3<f32>,
+    normal: vec3<f32>,
+    orm: vec3<f32>,
+    emission: vec3<f32>,
+) -> GBufferColors {
     var colors: GBufferColors;
     colors.albedo = vec4<f32>(albedo, 1.0);
-    colors.normal = vec4<f32>(octahedral_encode(normal), 0.0, 0.0);
+    // Clip space spans 2 across the screen, y going up.
+    let motion = (fragment.steady_position - fragment.previous_position) * vec2<f32>(0.5, -0.5);
+    colors.normal_motion = vec4<f32>(octahedral_encode(normal), motion);
     colors.orm = vec4<f32>(orm, 0.0);
     colors.emission = vec4<f32>(emission, 0.0);
     return colors;
@@ -107,7 +127,7 @@ fn fragment_plain(fragment: Fragment) -> GBufferColors {
     if albedo.a < COVERAGE_THRESHOLD {
         discard;
     }
-    return gbuffer_colors(albedo.rgb * fragment.tint, -view.forward.xyz, PLAIN_ORM, vec3<f32>(0.0));
+    return gbuffer_colors(fragment, albedo.rgb * fragment.tint, -view.forward.xyz, PLAIN_ORM, vec3<f32>(0.0));
 }
 
 // A packed sprite: every layer of its page, each pixel at the depth its depth layer gives. The pages' mipmaps are
@@ -124,6 +144,7 @@ fn fragment_packed(fragment: Fragment) -> GBufferPixel {
         discard;
     }
     let colors = gbuffer_colors(
+        fragment,
         albedo.rgb * fragment.tint,
         octahedral_decode(normal),
         orm,
@@ -133,7 +154,7 @@ fn fragment_packed(fragment: Fragment) -> GBufferPixel {
     let offset_m = mix(fragment.depth_range.x, fragment.depth_range.y, depth);
     return GBufferPixel(
         colors.albedo,
-        colors.normal,
+        colors.normal_motion,
         colors.orm,
         colors.emission,
         fragment.clip_position.z + offset_m * view.forward.w,

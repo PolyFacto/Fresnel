@@ -213,6 +213,7 @@ pub(crate) fn create_sprite_pipeline(
                     5 => Float32x2,
                     6 => Float32x2,
                     7 => Float32,
+                    8 => Float32x3,
                 ],
             })],
         },
@@ -245,7 +246,7 @@ mod tests {
 
     #[test]
     fn instance_layout_matches_the_shader() {
-        // A `vec3<f32>`, four 16-bit values, five `vec2<f32>` and an `f32`, tightly packed: a cache line.
-        assert_eq!(INSTANCE_SIZE, 64);
+        // A `vec3<f32>`, four 16-bit values, five `vec2<f32>`, an `f32` and a `vec3<f32>`, tightly packed.
+        assert_eq!(INSTANCE_SIZE, 76);
     }
 }

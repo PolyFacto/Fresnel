@@ -137,7 +137,7 @@ impl Pipelines {
                 shader: SHADER,
                 fragment,
                 bind_groups: &[layout],
-                format: FORMAT,
+                formats: &[FORMAT],
                 blend,
             }
             .create(device)

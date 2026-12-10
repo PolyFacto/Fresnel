@@ -17,7 +17,8 @@ struct Fragment {
 @vertex
 fn vertex_main(vertex: Vertex) -> Fragment {
     var fragment: Fragment;
-    fragment.clip_position = view.view_projection * vec4<f32>(vertex.position, 1.0);
+    // Drawn over the smoothed image: never moved within a pixel.
+    fragment.clip_position = steady_clip_position(vertex.position);
     fragment.color = vertex.color;
     return fragment;
 }

@@ -33,6 +33,12 @@ fn load_depth(pixel: vec2<i32>) -> f32 {
     return textureLoad(depth_target, pixel, 0);
 }
 
+// How far what `pixel` shows moved on the screen since the previous frame, in fractions of the screen, y going
+// down: zero where nothing was drawn.
+fn load_motion(pixel: vec2<i32>) -> vec2<f32> {
+    return textureLoad(normal_target, pixel, 0).ba;
+}
+
 // The surface seen at `pixel`.
 fn load_surface(pixel: vec2<i32>) -> Surface {
     let orm = textureLoad(orm_target, pixel, 0).rgb;

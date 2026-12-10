@@ -122,7 +122,7 @@ impl Step {
             shader: SHADER,
             fragment,
             bind_groups: &[&layout],
-            format,
+            formats: &[format],
             blend: None,
         }
         .create(device);

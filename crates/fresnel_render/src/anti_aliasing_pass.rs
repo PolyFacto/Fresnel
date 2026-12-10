@@ -1,6 +1,7 @@
 //! Smooths sprites' edges after tonemapping, as [`AntiAliasing`] says: the output draws the frame's image,
-//! sRGB-encoded, into an image of its own, which FXAA or SMAA smooths into the surface, dithered. Off, the output
-//! draws into the surface and nothing here runs.
+//! sRGB-encoded, into an image of its own, which FXAA or SMAA smooths into the surface, dithered. Off, or with the
+//! temporal anti-aliasing (`taa_pass.rs`, before tonemapping), the output draws into the surface and nothing here
+//! runs.
 
 use fresnel_core::math::UVec2;
 use wgpu::{
@@ -66,9 +67,10 @@ impl AntiAliasingPass {
     }
 
     /// Smooths the edges of the next frames, `size` pixels, as `anti_aliasing` says: makes the image and the
-    /// method's textures again when the method or the size changes; frees them when the edges are not smoothed.
+    /// method's textures again when the method or the size changes; frees them when the edges are not smoothed
+    /// after tonemapping (off, or the temporal anti-aliasing).
     pub(crate) fn prepare(&mut self, device: &Device, anti_aliasing: AntiAliasing, size: UVec2) {
-        if anti_aliasing == AntiAliasing::Off {
+        if !anti_aliasing.smooths_edges_after_tonemapping() {
             self.targets = None;
             return;
         }

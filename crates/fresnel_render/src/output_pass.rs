@@ -73,11 +73,14 @@ pub(crate) enum OutputView {
     Emission,
     /// The bloom alone, through the tonemapper: what the picture blends in; black when it is off.
     Bloom,
+    /// How far each pixel moved on the screen since the previous frame: red right, green down, grey for none,
+    /// full color at 4 pixels.
+    Motion,
 }
 
 impl OutputView {
     /// Every view, in the order the debug key cycles through them (`SHOW_*` in `shaders/output.wgsl`).
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Picture,
         Self::LightAlone,
         Self::LightsPerTile,
@@ -89,6 +92,7 @@ impl OutputView {
         Self::AmbientOcclusion,
         Self::Emission,
         Self::Bloom,
+        Self::Motion,
     ];
 
     /// The view after this one, back to the first after the last.
@@ -175,7 +179,7 @@ impl OutputPass {
                 shader: SHADER,
                 fragment,
                 bind_groups: &[&layout, gbuffer.layout()],
-                format,
+                formats: &[format],
                 blend: None,
             }
             .create(device)
@@ -356,6 +360,8 @@ mod tests {
         assert_eq!(OutputView::Bloom.code(), 10);
         assert!(shader.contains("const SHOW_AMBIENT_OCCLUSION: u32 = 8u;"));
         assert!(shader.contains("const SHOW_BLOOM: u32 = 10u;"));
+        assert_eq!(OutputView::Motion.code(), 11);
+        assert!(shader.contains("const SHOW_MOTION: u32 = 11u;"));
     }
 
     #[test]

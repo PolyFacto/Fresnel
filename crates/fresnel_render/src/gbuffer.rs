@@ -24,10 +24,12 @@ pub(crate) const COLOR_TARGETS: [RenderTarget; COLOR_TARGET_COUNT] = [
         label: "render.gbuffer.albedo",
         format: TextureFormat::Rgba8UnormSrgb,
     },
-    // World-space normal in the octahedral mapping, 10 bits a value; blue and alpha unused.
+    // World-space normal in the octahedral mapping; then how far the pixel moved on the screen since the previous
+    // frame, in fractions of the screen, where the temporal anti-aliasing finds what it showed then. Half floats:
+    // finer than 10 bits a value for the normal, and the motion needs a sign.
     RenderTarget {
-        label: "render.gbuffer.normal",
-        format: TextureFormat::Rgb10a2Unorm,
+        label: "render.gbuffer.normal_motion",
+        format: TextureFormat::Rgba16Float,
     },
     // Ambient occlusion, roughness, metallic; alpha unused.
     RenderTarget {
@@ -249,13 +251,13 @@ mod tests {
     }
 
     #[test]
-    fn a_pixel_takes_twenty_bytes_of_memory() {
+    fn a_pixel_takes_twenty_four_bytes_of_memory() {
         let bytes: u32 = COLOR_TARGETS
             .iter()
             .chain([&DEPTH_TARGET])
             .map(|target| target.format)
             .map(|format| format.block_copy_size(None).expect("one aspect"))
             .sum();
-        assert_eq!(bytes, 20);
+        assert_eq!(bytes, 24);
     }
 }

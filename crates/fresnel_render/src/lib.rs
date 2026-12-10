@@ -5,10 +5,10 @@
 //! frame into the window's surface: the [`Sprite`]s of the world fill a G-buffer (ADR 0042), which the world's
 //! lights light (ADR 0043), under the [`Exposure`] resource, with the [`ClearColor`] resource where nothing was
 //! drawn, bloomed as the [`Bloom`] resource says (ADR 0046), shown through the [`Tonemapping`] resource (ADR 0045),
-//! its sprites' edges smoothed as the [`AntiAliasing`] resource says (SMAA by default, ADR 0047); then it draws the [`DebugLines`] resource over it, through the
-//! [`Camera`] resource. It follows the window's
-//! size, presents with VSync on or off, and recovers on its own when the surface goes out of date or is lost; a
-//! lost GPU is reported as [`Error::DeviceLost`].
+//! its sprites' edges smoothed as the [`AntiAliasing`] resource says (SMAA by default, ADR 0047; or the temporal
+//! anti-aliasing, which also steadies the detail inside sprites); then it draws the [`DebugLines`] resource over it,
+//! through the [`Camera`] resource. It follows the window's size, presents with VSync on or off, and recovers on
+//! its own when the surface goes out of date or is lost; a lost GPU is reported as [`Error::DeviceLost`].
 //!
 //! The windowed runner of `fresnel_platform` owns the renderer: it creates it with the window, adds the
 //! renderer's presentation systems ([`add_render_systems`]) and calls it after the presentation of each visible
@@ -57,8 +57,8 @@
 //! # Features
 //!
 //! - `dev`: hot reload of textures and packed sprites, through `fresnel_assets`' own; the debug view, showing
-//!   the light alone, the lights per tile, each layer of the G-buffer or the bloom in turn instead of the picture
-//!   (`Renderer::show_next_debug_view`).
+//!   the light alone, the lights per tile, each layer of the G-buffer, the bloom or the motion in turn instead of
+//!   the picture (`Renderer::show_next_debug_view`).
 //! - `profiling`: records zones for acquiring the frame's image (`render.acquire`, which includes waiting for
 //!   the display with VSync on), sorting the sprites and putting them in order (`render.sprites.sort`,
 //!   `render.sprites.fill`), recording and submitting the GPU work (`render.submit`) and presenting
@@ -134,6 +134,7 @@ mod sprite_list;
 mod sprite_pass;
 mod sprite_sheet;
 mod surface;
+mod taa_pass;
 #[cfg(test)]
 mod test_support;
 mod texture;

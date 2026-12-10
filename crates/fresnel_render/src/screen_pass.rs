@@ -27,9 +27,9 @@ pub(crate) struct ScreenPipeline<'a> {
     pub(crate) fragment: &'a str,
     /// What the shader binds, group by group from 0.
     pub(crate) bind_groups: &'a [&'a BindGroupLayout],
-    /// The format of the image it draws into.
-    pub(crate) format: TextureFormat,
-    /// How it blends with what was there: `None` replaces it.
+    /// The formats of the images it draws into, in the order of the shader's outputs: most draw into one.
+    pub(crate) formats: &'a [TextureFormat],
+    /// How it blends with what was there, in every image: `None` replaces it.
     pub(crate) blend: Option<BlendState>,
 }
 
@@ -40,6 +40,17 @@ impl ScreenPipeline<'_> {
     /// The pipeline, on `device`.
     pub(crate) fn create(&self, device: &Device) -> RenderPipeline {
         let (shader, layout) = shader_and_layout(device, self.label, self.shader, self.bind_groups);
+        let targets: Vec<Option<ColorTargetState>> = self
+            .formats
+            .iter()
+            .map(|&format| {
+                Some(ColorTargetState {
+                    format,
+                    blend: self.blend,
+                    write_mask: ColorWrites::ALL,
+                })
+            })
+            .collect();
         device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some(self.label),
             layout: Some(&layout),
@@ -56,11 +67,7 @@ impl ScreenPipeline<'_> {
                 module: &shader,
                 entry_point: Some(self.fragment),
                 compilation_options: PipelineCompilationOptions::default(),
-                targets: &[Some(ColorTargetState {
-                    format: self.format,
-                    blend: self.blend,
-                    write_mask: ColorWrites::ALL,
-                })],
+                targets: &targets,
             }),
             multiview_mask: None,
             cache: None,
