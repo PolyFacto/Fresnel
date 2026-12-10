@@ -14,6 +14,8 @@ so that it renders as one animation of one frame (`static`).
 - `brazier`: a bowl of worn metal on a tripod, holding embers and an emissive fire.
 - `ball`: a ball of polished metal on a stone pedestal.
 - `barrel`: wooden staves bound by worn metal hoops: roughness and metal that vary over one surface.
+- `orb`: a glowing ball of magic, the projectile of the showcase demo: emission alone, white at its heart, blue at its
+  rim. Unlike the others it is centered on the origin, not standing on it: it flies.
 """
 
 import math
@@ -148,6 +150,11 @@ HOOP_THICKNESS_M = 0.008
 # How far a hoop's inside sinks into the staves, so that no gap shows under it.
 HOOP_SINK_M = 0.003
 
+# Orb: a ball of light, centered on the origin.
+ORB_RADIUS_M = 0.12
+# Profile segments of the orb, from pole to pole.
+ORB_STEPS = 16
+
 # Materials: colors are linear RGB.
 # Where a fractal noise mostly lies, between 0 and 1: colors and roughness that follow one are spread over it.
 NOISE_RANGE = (0.3, 0.7)
@@ -186,6 +193,9 @@ EMBER_GLOW = (1.0, 0.18, 0.02)
 EMBER_GLOW_PER_M = 30.0
 EMBER_GLOW_OCTAVES = 1.0
 EMBER_GLOW_EDGE = (0.45, 0.65)
+# The orb's glow, from its heart (seen face on, Layer Weight's facing at 0) to its rim (seen edge on, at 1).
+# Facing stays low over most of the disc: the white heart is its middle fifth, the rest goes blue.
+ORB_GLOW = ((0.0, (1.0, 1.0, 1.0)), (0.1, (0.55, 0.8, 1.0)), (0.4, (0.1, 0.35, 1.0)))
 
 # The face attribute giving each flag or stave its shade, from -1 to 1.
 SHADE_ATTRIBUTE = "shade"
@@ -200,6 +210,7 @@ def main():
         ("brazier", build_brazier),
         ("ball", build_ball),
         ("barrel", build_barrel),
+        ("orb", build_orb),
     ):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         build(random.Random(SEED))
@@ -391,6 +402,14 @@ def build_ball(_rng):
         angle = step / BALL_STEPS * math.pi
         ball.append(Ring(BALL_RADIUS_M * math.sin(angle), bottom + BALL_RADIUS_M * (1 - math.cos(angle))))
     add_object("ball", lathe(ball, ROUND_SEGMENTS), polished_metal_material())
+
+
+def build_orb(_rng):
+    orb = []
+    for step in range(ORB_STEPS + 1):
+        angle = step / ORB_STEPS * math.pi
+        orb.append(Ring(ORB_RADIUS_M * math.sin(angle), -ORB_RADIUS_M * math.cos(angle)))
+    add_object("orb", lathe(orb, ROUND_SEGMENTS), orb_material())
 
 
 def build_barrel(rng):
@@ -774,6 +793,18 @@ def ember_material():
     shader.set("Roughness", EMBER_ROUGHNESS)
     shader.set("Emission Color", (*EMBER_GLOW, 1.0))
     shader.set("Emission Strength", shader.map_range(cracks, EMBER_GLOW_EDGE, (0.0, 1.0)))
+    return shader.material
+
+
+def orb_material():
+    """Light alone: black and matte, so that lights add nothing to it, glowing white at its heart and blue at its
+    rim."""
+    shader = Shader("orb")
+    facing = shader.node("ShaderNodeLayerWeight")
+    shader.set("Base Color", (0.0, 0.0, 0.0, 1.0))
+    shader.set("Roughness", 1.0)
+    shader.set("Emission Color", shader.ramp(facing.outputs["Facing"], ORB_GLOW))
+    shader.set("Emission Strength", 1.0)
     return shader.material
 
 

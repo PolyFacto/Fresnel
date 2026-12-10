@@ -21,9 +21,9 @@ use fresnel_core::profile::FrameProfile;
 use fresnel_core::profile_scope;
 use wgpu::{CommandEncoder, Device, Queue, TextureFormat, TextureView};
 
-use crate::anti_aliasing::AntiAliasing;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
+use crate::quality::RenderQuality;
 use history::{FrameHistory, FrameSample};
 use hud::{Hud, scale_for};
 use layout::draw_overlay;
@@ -99,14 +99,14 @@ impl ProfilingOverlay {
         }
     }
 
-    /// Lays the overlay out for a window of `viewport` physical pixels, the frame drawn with `anti_aliasing`, and
-    /// copies it to the GPU, if it shows.
+    /// Lays the overlay out for a window of `viewport` physical pixels, the frame drawn at `quality`, and copies it
+    /// to the GPU, if it shows.
     pub(crate) fn prepare(
         &mut self,
         device: &Device,
         queue: &Queue,
         viewport: UVec2,
-        anti_aliasing: AntiAliasing,
+        quality: &RenderQuality,
     ) {
         if !self.is_visible {
             return;
@@ -117,7 +117,7 @@ impl ProfilingOverlay {
             &mut self.hud,
             self.summary.report(),
             &self.history,
-            anti_aliasing,
+            quality,
             &mut self.text,
         );
         self.pass

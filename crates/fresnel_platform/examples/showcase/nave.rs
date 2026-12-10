@@ -1,0 +1,199 @@
+//! The set: a long, dark nave built from the test scene's props. Two rows of stone pillars, braziers whose fires
+//! flicker between them, barrels along the walls and polished metal balls on their pedestals, lit only by the fires,
+//! a faint moon and what the player fires.
+
+use std::f32::consts::TAU;
+
+use fresnel_app::{FrameTime, Position};
+use fresnel_core::info;
+use fresnel_core::math::{Vec2, Vec3};
+use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
+use fresnel_render::{AmbientLight, AnimatedSprite, Color, DirectionalLight, Exposure, PointLight};
+
+use crate::props::{BRAZIER_LIGHT, BRAZIER_LIGHT_HEIGHT_M, Prop, Props, TILE_M, tile_center};
+
+/// Tiles across the nave (along X) and along it (along Y).
+const COLUMNS: i32 = 7;
+const ROWS: i32 = 16;
+/// The corner of the floor at -X -Y: the nave is centered on X = 0, the player enters it near Y = 0.
+const CORNER: Vec2 = Vec2::new(-(COLUMNS as f32) * TILE_M / 2.0, -2.0 * TILE_M);
+
+/// Where the props stand: the tile (column and row from the floor's corner), and the heading they face, in degrees
+/// (0 faces +Y, 90 faces +X). Two rows of pillars every three tiles, braziers zigzagging between them, barrels along
+/// the walls, metal balls in the aisles and at the far end.
+const LAYOUT: [(Prop, (i32, i32), f32); 25] = [
+    (Prop::Pillar, (1, 1), 0.0),
+    (Prop::Pillar, (5, 1), 0.0),
+    (Prop::Pillar, (1, 4), 0.0),
+    (Prop::Pillar, (5, 4), 0.0),
+    (Prop::Pillar, (1, 7), 0.0),
+    (Prop::Pillar, (5, 7), 0.0),
+    (Prop::Pillar, (1, 10), 0.0),
+    (Prop::Pillar, (5, 10), 0.0),
+    (Prop::Pillar, (1, 13), 0.0),
+    (Prop::Pillar, (5, 13), 0.0),
+    (Prop::Brazier, (2, 3), 0.0),
+    (Prop::Brazier, (4, 6), 60.0),
+    (Prop::Brazier, (2, 9), 120.0),
+    (Prop::Brazier, (4, 12), 30.0),
+    (Prop::Ball, (0, 5), 0.0),
+    (Prop::Ball, (6, 9), 0.0),
+    (Prop::Ball, (3, 15), 0.0),
+    (Prop::Barrel, (0, 2), 0.0),
+    (Prop::Barrel, (0, 3), 40.0),
+    (Prop::Barrel, (6, 2), 100.0),
+    (Prop::Barrel, (6, 5), 200.0),
+    (Prop::Barrel, (6, 6), 300.0),
+    (Prop::Barrel, (0, 11), 150.0),
+    (Prop::Barrel, (6, 14), 250.0),
+    (Prop::Barrel, (0, 14), 80.0),
+];
+
+/// Meters from a pillar's axis within which nothing passes: half its plinth's width.
+pub const PILLAR_RADIUS_M: f32 = 0.45;
+/// Meters from the walls' foot the walker and the orbs keep: half a tile, the barrels' row.
+const WALL_MARGIN_M: f32 = 0.3;
+
+/// Background: almost black, linear. The nave stands in the dark.
+pub const BACKGROUND: Color = Color::new(0.004, 0.004, 0.007);
+/// A faint moon, high, cold: enough to see the shapes in the dark between the fires.
+const MOON: DirectionalLight = DirectionalLight {
+    color: Color::new(0.55, 0.65, 1.0),
+    illuminance_lux: 0.4,
+    heading: 1.2,
+    elevation: 0.9,
+};
+/// A dark night sky through the windows, and the stone floor's reflection of it.
+const NIGHT: AmbientLight = AmbientLight {
+    sky: Color::new(0.3, 0.4, 0.7),
+    ground: Color::new(0.2, 0.2, 0.2),
+    illuminance_lux: 0.4,
+};
+/// The exposure of the nave, at ISO 100: set for the fires, the dark between them stays dark.
+const EV100: f32 = 1.0;
+
+/// The fires' flicker: how far their brightness strays from the brazier's, at most, as a fraction of it, and the
+/// waves it is made of: frequency (Hz) and share of the stray. Frequencies without a common period: it never
+/// repeats visibly.
+const FLICKER_DEPTH: f32 = 0.25;
+const FLICKER_WAVES: [(f32, f32); 3] = [(1.3, 0.5), (3.7, 0.3), (8.9, 0.2)];
+
+/// The floor's walkable area and the pillars' axes: what the walker and the orbs run into.
+pub struct Nave {
+    /// The floor's corners at -X -Y and +X +Y, brought in by the walls' margin.
+    pub low: Vec2,
+    pub high: Vec2,
+    /// Where each pillar stands.
+    pub pillars: Vec<Vec2>,
+}
+impl Resource for Nave {}
+
+impl Nave {
+    /// Whether `point` is inside the floor's walkable area.
+    pub fn contains(&self, point: Vec2) -> bool {
+        point.cmpge(self.low).all() && point.cmple(self.high).all()
+    }
+
+    /// The pillar whose axis is within `radius_m` + [`PILLAR_RADIUS_M`] of `point`, if any.
+    pub fn pillar_near(&self, point: Vec2, radius_m: f32) -> Option<Vec2> {
+        let reach = PILLAR_RADIUS_M + radius_m;
+        self.pillars
+            .iter()
+            .copied()
+            .find(|pillar| pillar.distance_squared(point) < reach * reach)
+    }
+}
+
+/// A fire that flickers: its light, or the brazier's glowing flames. Fires of one brazier share their `phase`, in
+/// seconds of the flicker's clock.
+pub struct Flicker {
+    phase_secs: f32,
+}
+impl Component for Flicker {}
+
+/// The flicker's clock: seconds of frames since the start.
+#[derive(Default)]
+pub struct FlickerClock(f32);
+impl Resource for FlickerClock {}
+
+/// How bright a fire is at `secs` of its flicker, as a fraction of its steady brightness.
+fn flicker(secs: f32) -> f32 {
+    let wave: f32 = FLICKER_WAVES
+        .iter()
+        .map(|&(hertz, share)| share * (TAU * hertz * secs).sin())
+        .sum();
+    1.0 + FLICKER_DEPTH * wave
+}
+
+/// Spawns the floor, the props, a fire's flickering light over each brazier, the moon and the night sky; sets the
+/// exposure; inserts the [`Nave`] and the flicker's clock. Logs what it spawned.
+pub fn spawn(world: &mut World, props: &Props) {
+    for column in 0..COLUMNS {
+        for row in 0..ROWS {
+            let center = tile_center(CORNER, (column, row));
+            world.spawn((
+                Position::new(center.extend(0.0)),
+                props.still(Prop::Ground, 0.0),
+            ));
+        }
+    }
+    let mut pillars = Vec::new();
+    for (index, (prop, tile, heading_deg)) in LAYOUT.into_iter().enumerate() {
+        let foot = tile_center(CORNER, tile);
+        let sprite = props.still(prop, heading_deg);
+        match prop {
+            Prop::Pillar => pillars.push(foot),
+            Prop::Brazier => {
+                // Each brazier at its own place in the flicker, so that they never pulse together.
+                let phase_secs = index as f32 * TAU;
+                let fire = foot.extend(BRAZIER_LIGHT_HEIGHT_M);
+                world.spawn((Position::new(fire), BRAZIER_LIGHT, Flicker { phase_secs }));
+                world.spawn((
+                    Position::new(foot.extend(0.0)),
+                    sprite,
+                    Flicker { phase_secs },
+                ));
+                continue;
+            }
+            _ => {}
+        }
+        world.spawn((Position::new(foot.extend(0.0)), sprite));
+    }
+    world.spawn((MOON, NIGHT));
+    world.insert_resource(Exposure { ev100: EV100 });
+    let margin = Vec2::splat(WALL_MARGIN_M);
+    let far = CORNER + Vec2::new(COLUMNS as f32, ROWS as f32) * TILE_M;
+    world.insert_resource(Nave {
+        low: CORNER + margin,
+        high: far - margin,
+        pillars,
+    });
+    world.insert_resource(FlickerClock::default());
+    info!(
+        "the nave: {} ground tiles and {} props, lit by the braziers and a faint moon",
+        COLUMNS * ROWS,
+        LAYOUT.len()
+    );
+}
+
+/// Where the walker enters: the middle of the nave's first row.
+pub fn entrance() -> Vec3 {
+    tile_center(CORNER, (COLUMNS / 2, 0)).extend(0.0)
+}
+
+/// Makes the fires flicker, their light and their flames together (presentation).
+pub fn flicker_fires(
+    time: Res<FrameTime>,
+    mut clock: ResMut<FlickerClock>,
+    mut lights: Query<(&Flicker, &mut PointLight)>,
+    mut flames: Query<(&Flicker, &mut AnimatedSprite)>,
+) {
+    clock.0 += time.frame_secs();
+    for (fire, light) in lights.iter_mut() {
+        light.intensity_lm = BRAZIER_LIGHT.intensity_lm * flicker(clock.0 + fire.phase_secs);
+    }
+    for (fire, sprite) in flames.iter_mut() {
+        sprite.emission_nits =
+            AnimatedSprite::DEFAULT_EMISSION_NITS * flicker(clock.0 + fire.phase_secs);
+    }
+}

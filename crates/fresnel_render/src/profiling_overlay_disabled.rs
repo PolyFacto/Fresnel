@@ -4,9 +4,9 @@
 use fresnel_core::math::UVec2;
 use wgpu::{CommandEncoder, Device, Queue, TextureFormat, TextureView};
 
-use crate::anti_aliasing::AntiAliasing;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
+use crate::quality::RenderQuality;
 
 /// Shows nothing.
 pub(crate) struct ProfilingOverlay;
@@ -27,7 +27,7 @@ impl ProfilingOverlay {
         _device: &Device,
         _queue: &Queue,
         _viewport: UVec2,
-        _anti_aliasing: AntiAliasing,
+        _quality: &RenderQuality,
     ) {
     }
 

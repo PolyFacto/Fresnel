@@ -591,3 +591,66 @@ What it means for the games:
 - **Its memory matters more than its time**: 41 MB at 1080p, 166 MB at 4K, where SMAA takes 21 MB and 83 MB.
 - **The Low preset keeps FXAA** (#81): TAA costs about twice as much, in time and memory.
 - **Sprites cost 5 to 15 % more to prepare**, TAA or not: a few hundredths of a millisecond at 10,000 sprites.
+
+### Quality presets ([#81](https://github.com/PolyFacto/Fresnel/issues/81), December 2026)
+
+Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, driver 616.92, Windows 11, rustc
+1.100.1, release profile with `profiling` and `dev`). Each preset of
+[ADR 0051](decisions/0051-quality-presets.md) in the showcase demo, `cargo run -p fresnel_platform --example showcase
+--release --features dev,profiling -- --size=<width>x<height> --measure`: the test model walking a round of the dark
+nave (112 ground tiles, 25 props, 4 flickering braziers) and firing two orbs a second, each a point light, the camera
+following it; about 8 point lights in view. After 5 s of settling, each preset is measured over one lap of the round
+(21.6 s), so that each sees the same stretches of the nave and the same orbs; VSync off. The test content is
+rendered at 128 pixels per meter. Times per frame, in milliseconds; "Frame" is the frame's real duration, bound by
+the CPU here.
+
+| Resolution | Preset | Frame | FPS | `render.gbuffer` | `render.light_culling` | `render.lighting` | `render.taa` or `render.anti_aliasing` | `render.bloom` | `render.output` | GPU frame |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1280×800 | Low | 0.53 | 1,884 | 0.052 | 0.008 | 0.029 | 0.026 | 0.023 | 0.015 | 0.174 |
+| 1280×800 | Medium | 0.58 | 1,730 | 0.052 | 0.008 | 0.029 | 0.047 | 0.040 | 0.015 | 0.212 |
+| 1280×800 | High | 0.56 | 1,781 | 0.052 | 0.008 | 0.029 | 0.047 | 0.042 | 0.016 | 0.218 |
+| 1280×800 | Ultra | 0.62 | 1,604 | 0.052 | 0.008 | 0.029 | 0.047 | 0.042 | 0.017 | 0.218 |
+| 1920×1080 | Low | 0.60 | 1,664 | 0.137 | 0.014 | 0.075 | 0.056 | 0.035 | 0.032 | 0.389 |
+| 1920×1080 | Medium | 0.69 | 1,442 | 0.147 | 0.019 | 0.065 | 0.093 | 0.071 | 0.033 | 0.475 |
+| 1920×1080 | High | 0.71 | 1,407 | 0.121 | 0.015 | 0.060 | 0.099 | 0.064 | 0.035 | 0.440 |
+| 1920×1080 | Ultra | 0.71 | 1,404 | 0.111 | 0.014 | 0.059 | 0.098 | 0.061 | 0.036 | 0.410 |
+| 2560×1440 | Low | 0.90 | 1,114 | 0.201 | 0.024 | 0.111 | 0.167 | 0.045 | 0.060 | 0.644 |
+| 2560×1440 | Medium | 1.12 | 896 | 0.261 | 0.033 | 0.133 | 0.228 | 0.179 | 0.071 | 0.981 |
+| 2560×1440 | High | 1.18 | 845 | 0.274 | 0.039 | 0.163 | 0.287 | 0.156 | 0.064 | 1.086 |
+| 2560×1440 | Ultra | 1.19 | 843 | 0.275 | 0.039 | 0.167 | 0.285 | 0.158 | 0.065 | 1.086 |
+| 3840×2160 | Low | 1.85 | 542 | 0.649 | 0.109 | 0.378 | 0.229 | 0.108 | 0.169 | 1.744 |
+| 3840×2160 | Medium | 2.10 | 476 | 0.683 | 0.096 | 0.374 | 0.365 | 0.280 | 0.152 | 2.029 |
+| 3840×2160 | High | 2.35 | 425 | 0.698 | 0.095 | 0.392 | 0.577 | 0.236 | 0.163 | 2.267 |
+| 3840×2160 | Ultra | 2.37 | 422 | 0.693 | 0.098 | 0.395 | 0.589 | 0.239 | 0.164 | 2.281 |
+
+Passes doing the same work in two presets (the G-buffer, the lighting) differ by up to 30 % between runs at 1080p
+and 1440p: the GPU, barely loaded, changes its clocks. A first series measuring 1,200 frames per preset instead of a
+lap (under a second at these rates, a different stretch of the nave each) differed by up to 50 %.
+
+GPU memory of each preset's options, besides what every preset pays (the G-buffer, 24 bytes a pixel, and the light
+buffer, 4): the anti-aliasing's images ([#91](#anti-aliasing-91-december-2026),
+[#94](#temporal-anti-aliasing-94-december-2026)), the bloom's levels and the tiles' lists.
+
+| Preset | 1080p | 4K |
+|---|---|---|
+| Low (FXAA 8 MB, bloom at a quarter 0.7 MB, 64 lights a tile 0.5 MB) | 9 MB | 38 MB |
+| Medium (SMAA 21 MB, bloom at half 2.8 MB, 128 a tile 1 MB) | 25 MB | 98 MB |
+| High (TAA 41 MB, bloom at half 2.8 MB, 256 a tile 2.1 MB) | 46 MB | 185 MB |
+| Ultra (TAA 41 MB, bloom at half 2.8 MB, 512 a tile 4.2 MB) | 48 MB | 194 MB |
+
+The light buffer in half floats instead of 11- and 10-bit floats, a candidate option for Ultra, was compared on the
+test scene at night (bloom, TAA): 0.9 of 255 apart on average in red and green, 1.4 in blue, nothing visible; it was
+left out ([ADR 0051](decisions/0051-quality-presets.md)).
+
+What it means for the games:
+
+- **Every preset costs under 0.5 ms of GPU at 1080p and 2.3 ms at 4K** on this GPU, in a scene lit like a game's:
+  at 1080p and below, the frame is bound by the CPU (0.5 to 0.7 ms), not the GPU.
+- **Low saves a tenth of the GPU's time at 1080p and a quarter at 4K**, most of it from FXAA and the bloom at a
+  quarter, and four fifths of the options' memory: 9 MB against 46 MB at 1080p.
+- **The minimum tier is well within 60 FPS**: GPUs of GTX 1050 Ti class, about a twentieth of this one, would take
+  around 8 ms at 1080p at Low (9 ms at High), the Steam Deck around 3.5 ms at 1280×800. To confirm on the hardware
+  ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)); shadows (M5) will take a large share of what is
+  left.
+- **Medium can cost more than High at 1080p** in these figures: SMAA and TAA cost about the same, and the noise of
+  the G-buffer pass is larger than the difference.

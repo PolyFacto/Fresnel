@@ -142,6 +142,7 @@ as one model; each is static.
 | `brazier` | A worn metal bowl on a tripod, glowing embers and flames (emission) | 386 × 386 px |
 | `ball` | A ball of polished metal (roughness 0.1) on a stone pedestal | 336 × 336 px |
 | `barrel` | Wooden staves of varied shades, worn metal hoops with rust: roughness and metal varying over one surface | 260 × 260 px |
+| `orb` | A 24 cm ball of light, the showcase's projectile: emission alone, white at its heart and blue at its rim; centered on the origin, not standing on it, since it flies | 112 × 112 px |
 
 The demos render them, and the test model, at 128 pixels per meter (`examples/test_content/project.ron`), twice
 the default: the test scene's camera shows about 100 pixels per meter at 1080p, so that sprites are drawn a little
@@ -160,7 +161,8 @@ as the camera moved, [issue #91](https://github.com/PolyFacto/Fresnel/issues/91)
 - Rendering the five props takes about 40 s, packing them about 10 s. Their ORM layer compresses less well than
   the test model's: PSNR 39.6 dB for the barrel and 41.6 dB for the brazier (fine grain of roughness, thin parts),
   50 to 52 dB for the others; to be judged under lighting.
-- The commands that render and pack them are at the top of the demos using them (`examples/test_scene/main.rs`).
+- The commands that render and pack them are at the top of the demos using them (`examples/test_scene/main.rs`,
+  `examples/showcase/main.rs` for the orb).
 
 ## Rendered sprites: the contract
 

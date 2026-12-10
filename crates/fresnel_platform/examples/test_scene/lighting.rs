@@ -12,7 +12,7 @@ use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::WindowState;
 use fresnel_render::{
     AmbientLight, Bloom, BloomResolution, Camera, Color, DirectionalLight, Exposure, PointLight,
-    Tonemapping,
+    RenderQuality, Tonemapping,
 };
 
 /// Seconds the sun takes to go once around the hall.
@@ -147,12 +147,13 @@ pub fn spawn(world: &mut World) {
     world.insert_resource(Tonemapping::default());
     world.insert_resource(Bloom::default());
     world.insert_resource(Lighting { mood });
+    let quality = RenderQuality::default();
     info!(
         "lighting: {mood:?} at {} EV, {:?}, bloom {}; L for the next time of day, up and down arrows for the \
          exposure, T for the other tonemapper, B for the next bloom intensity, R for the other bloom resolution",
         lights.ev100,
         Tonemapping::default(),
-        describe_bloom(&Bloom::default())
+        describe_bloom(&Bloom::default(), &quality)
     );
 }
 
@@ -197,37 +198,40 @@ pub fn switch_tonemapping(actions: Res<Actions>, mut tonemapping: ResMut<Tonemap
     info!("tonemapping: {:?}", *tonemapping);
 }
 
-/// Goes to the next bloom intensity when B is pressed, off after the strongest, and to the other bloom resolution
-/// when R is (presentation).
-pub fn switch_bloom(actions: Res<Actions>, mut bloom: ResMut<Bloom>) {
+/// Goes to the next bloom intensity when B is pressed, off after the strongest (the quality's bloom), and to the
+/// other bloom resolution when R is (presentation).
+pub fn switch_bloom(
+    actions: Res<Actions>,
+    mut bloom: ResMut<Bloom>,
+    mut quality: ResMut<RenderQuality>,
+) {
     if actions.just_pressed(NEXT_BLOOM) {
         let stronger = BLOOM_INTENSITIES
             .into_iter()
-            .find(|intensity| !bloom.is_enabled || *intensity > bloom.intensity);
+            .find(|intensity| quality.bloom.is_none() || *intensity > bloom.intensity);
         match stronger {
             Some(intensity) => {
                 bloom.intensity = intensity;
-                bloom.is_enabled = true;
+                quality.bloom = Some(quality.bloom.unwrap_or_default());
             }
-            None => bloom.is_enabled = false,
+            None => quality.bloom = None,
         }
     } else if actions.just_pressed(NEXT_BLOOM_RESOLUTION) {
-        bloom.resolution = match bloom.resolution {
+        quality.bloom = quality.bloom.map(|resolution| match resolution {
             BloomResolution::Half => BloomResolution::Quarter,
             BloomResolution::Quarter => BloomResolution::Half,
-        };
+        });
     } else {
         return;
     }
-    info!("bloom: {}", describe_bloom(&bloom));
+    info!("bloom: {}", describe_bloom(&bloom, &quality));
 }
 
-/// How `bloom` shows in the log.
-fn describe_bloom(bloom: &Bloom) -> String {
-    if bloom.is_enabled {
-        format!("{} at {:?} resolution", bloom.intensity, bloom.resolution)
-    } else {
-        "off".to_owned()
+/// How `bloom` at `quality` shows in the log.
+fn describe_bloom(bloom: &Bloom, quality: &RenderQuality) -> String {
+    match quality.bloom {
+        Some(resolution) => format!("{} at {resolution:?} resolution", bloom.intensity),
+        None => "off".to_owned(),
     }
 }
 

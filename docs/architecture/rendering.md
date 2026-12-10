@@ -8,7 +8,10 @@
 > [ADR 0043 (deferred lighting)](../decisions/0043-deferred-lighting-and-light-units.md),
 > [ADR 0044 (tiled light culling)](../decisions/0044-tiled-light-culling.md),
 > [ADR 0045 (tonemapping)](../decisions/0045-tonemapping-and-dithering.md),
-> [ADR 0046 (bloom)](../decisions/0046-physically-based-bloom.md).
+> [ADR 0046 (bloom)](../decisions/0046-physically-based-bloom.md),
+> [ADR 0047 (anti-aliasing)](../decisions/0047-anti-aliasing.md),
+> [ADR 0050 (temporal anti-aliasing)](../decisions/0050-temporal-anti-aliasing.md),
+> [ADR 0051 (quality presets)](../decisions/0051-quality-presets.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -148,8 +151,8 @@ world.insert_resource(Exposure { ev100: 1.5 });
 |---|---|---|
 | `Exposure` | `ev100`, the exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night | 0: 1.2 cd/m² gives 1, the light buffer's white, which the tonemapper shows light grey (0.18 cd/m² gives middle grey, shown as it is) |
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)): `AgX` or `AcesFilmic` | `AgX` |
-| `Bloom` | How bright light glows around itself ([Bloom](#bloom)): `intensity`, `levels`, `resolution`, `is_enabled` | 0.08, 6 levels, `Half`, enabled |
-| `LightCulling` | `max_point_lights`: point lights in view lighting the frame, at most; `max_lights_per_tile`: lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`: off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)) | 4,096 lights, 256 per tile, enabled |
+| `Bloom` | How bright light glows around itself ([Bloom](#bloom)): `intensity`, `levels` | 0.08, 6 levels |
+| `RenderQuality` | The player's settings ([Quality presets](#quality-presets)); for the lights, `light_culling` (a `LightCulling`): `max_point_lights`, point lights in view lighting the frame, at most; `max_lights_per_tile`, lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`, off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)) | High: 4,096 lights, 256 per tile, enabled |
 
 - **One directional light and one ambient light** are used: those of the entity of the smallest index, with a
   warning (every 5 s) if there are several. Without a directional light, there is none (a night inside). Without
@@ -157,7 +160,7 @@ world.insert_resource(Exposure { ev100: 1.5 });
   at the default exposure. A world without lights therefore looks as the sprites were drawn, through the
   tonemapper: middle tones as they are, light ones a little darker.
 - **Point lights**: thousands; each pixel pays only for those whose range reaches what its tile of the screen shows
-  ([Light culling](#light-culling)). Beyond the limits of `LightCulling`, the **brightest** are kept (the most
+  ([Light culling](#light-culling)). Beyond the limits of the quality's `LightCulling`, the **brightest** are kept (the most
   lumens, then the entity of the smallest index), with a warning every 5 s. Lights out of view cost nothing and
   never count.
 - **Emission**: an animated sprite's emission layer gives the color; `AnimatedSprite::emission_nits` its
@@ -184,7 +187,7 @@ Before the lighting, a compute pass (`light_culling_pass.rs`, `shaders/light_cul
    their order**, the brightest first, up to `max_lights_per_tile`.
 
 The lighting then adds, for each pixel, its tile's lights in that order: **the picture is identical, bit for bit,
-to every light at every pixel** (`LightCulling::is_enabled` off). Beyond `max_lights_per_tile`, a tile lists its
+to every light at every pixel** (`RenderQuality`'s `light_culling.is_enabled` off). Beyond `max_lights_per_tile`, a tile lists its
 brightest; the culling counts the tiles that overflowed and the most lights touching a tile, which come back to the
 CPU a few frames later, without waiting (`readback.rs`, shared with the GPU timings): counters, and a warning every
 5 s.
@@ -230,16 +233,20 @@ through a real lens: a fire, emission, a highlight on polished metal. Each pixel
 only what is much brighter than white leaves a visible glow.
 
 ```rust
-// A lower quality preset: the bloom from a quarter of the screen's resolution.
-world.insert_resource(Bloom { resolution: BloomResolution::Quarter, ..Bloom::default() });
+// A misty dungeon: a stronger glow, reaching further. The look is the game's; what it costs is the player's.
+world.insert_resource(Bloom { intensity: 0.12, levels: 7 });
 ```
 
-| `Bloom` field | Meaning | Default |
+| `Bloom` field (the look) | Meaning | Default |
 |---|---|---|
-| `intensity` | The share of each pixel's light spread around it, from 0 to 1; more than a few hundredths reads as fog | 0.08 |
+| `intensity` | The share of each pixel's light spread around it, from 0 to 1; more than a few hundredths reads as fog. At 0, no pass runs | 0.08 |
 | `levels` | How far the glow reaches: the coarsest copy is `2^levels` times smaller than the screen, each level doubling the reach; at least the first of the resolution, at most what the screen's size allows | 6 |
-| `resolution` | The finest copy: `Half` the screen's width and height, or `Quarter` (half to a third of the cost, without the glow's tightest edge: a highlight of a few pixels blooms less) | `Half` |
-| `is_enabled` | Off (or at an intensity of 0), no pass runs: the bloom costs nothing | `true` |
+
+| `RenderQuality`'s `bloom` (the player's) | Meaning |
+|---|---|
+| `Some(Half)` | The finest copy at half the screen's width and height: Medium, High, Ultra |
+| `Some(Quarter)` | At a quarter: half to a third of the cost, without the glow's tightest edge (a highlight of a few pixels blooms less): Low |
+| `None` | No bloom: no pass runs, the output reads no level; the levels stay in memory for when it comes back |
 
 After the lighting, `render.bloom` (`bloom_pass.rs`, `shaders/bloom.wgsl`), after Jimenez ("Next Generation Post
 Processing in Call of Duty: Advanced Warfare", 2014):
@@ -290,14 +297,14 @@ The debug lines are drawn over the image, then the profiling overlay: neither is
 ### Anti-aliasing
 
 Implemented ([issue #91](https://github.com/PolyFacto/Fresnel/issues/91), [ADR 0047](../decisions/0047-anti-aliasing.md)). A sprite
-shows on a pixel where its image covers more than half of it: its edges are hard and stair-stepped. The
-`AntiAliasing` resource chooses what smooths them: FXAA and SMAA after tonemapping, looking at the image the screen
+shows on a pixel where its image covers more than half of it: its edges are hard and stair-stepped.
+`RenderQuality`'s `anti_aliasing` chooses what smooths them: FXAA and SMAA after tonemapping, looking at the image the screen
 shows (`render.anti_aliasing`, `anti_aliasing_pass.rs`); the [temporal anti-aliasing](#temporal-anti-aliasing)
 before the bloom, on the light (`render.taa`, `taa_pass.rs`).
 
 ```rust
-// The Low quality preset: the cheapest smoothing.
-world.insert_resource(AntiAliasing::Fxaa);
+// High, but with the cheapest smoothing: a custom profile.
+world.insert_resource(RenderQuality { anti_aliasing: AntiAliasing::Fxaa, ..QualityPreset::High.quality() });
 ```
 
 | `AntiAliasing` | Smooths | Cost at 1080p and 4K, memory at 1080p |
@@ -411,10 +418,9 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 |---|---|---|
 | `ClearColor` | The `Color` shown where nothing was drawn: not lit, not exposed, but tonemapped like the rest | Black (also without the resource) |
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)) | `AgX` |
-| `Bloom` | How bright light glows around itself ([Bloom](#bloom)) | 0.08, 6 levels, `Half` |
+| `Bloom` | How bright light glows around itself ([Bloom](#bloom)) | 0.08, 6 levels |
 | `Exposure` | How bright the world shows ([Lighting](#lighting)) | EV100 0 |
-| `LightCulling` | How many point lights the frame and each tile of the screen take ([Lighting](#lighting)) | 4,096, 256 per tile |
-| `AntiAliasing` | What smooths sprites' edges and steadies their detail: `Taa`, `Smaa`, `Fxaa` or `Off` ([Anti-aliasing](#anti-aliasing)) | `Taa` |
+| `RenderQuality` | The player's settings ([Quality presets](#quality-presets)): the anti-aliasing (`Taa`, `Smaa`, `Fxaa` or `Off`, [Anti-aliasing](#anti-aliasing)), the bloom's resolution or none ([Bloom](#bloom)), how many point lights the frame and each tile of the screen take ([Lighting](#lighting)) | High: TAA, bloom at half, 4,096 lights, 256 per tile |
 | `MipmapBias` | How many levels sharper (below 0) or steadier (above 0) packed sprites' mipmaps are read ([Animated sprites](#animated-sprites)) | 0 |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
 | `Assets<Texture>` | The images sprites are cut from, loaded from PNG or `.ftex` files or made in code ([Sprites](#sprites)) | Empty, added by the renderer's systems |
@@ -678,8 +684,9 @@ windowed runner ([profiling.md](profiling.md#overlay), [ADR 0031](../decisions/0
   `fragment_blended`) and a second view (`GpuView::screen`), in one instanced draw call, in its own pass
   (`render.overlay`) loading the frame's image. The atlas is sampled at the nearest pixel and drawn at a whole number of window pixels per font pixel.
 - **Buffers**: the quads (a few thousand) go to a growing vertex buffer kept from frame to frame, like the sprites.
-- **Rendering settings**: under the graph, the anti-aliasing in use (`Anti-aliasing: TAA`), to compare methods
-  in a demo.
+- **Rendering settings**: under the graph, the quality in use, its preset or `Custom` then each effect
+  (`Quality: High (TAA, bloom 1/2, lights 4096/256)`, [Quality presets](#quality-presets)), to compare them in a
+  demo.
 
 ### Debug lines
 
@@ -745,7 +752,10 @@ whatever their number, lights in lux on the GPU, the light buffer's 4 bytes per 
 its buffers' layouts), light culling (spheres reaching into the view kept, the tiles covering the screen, a
 workgroup per tile within WebGPU's limits, the default lists fitting a storage binding up to 8K and oversized ones
 shortened, the culling shader valid), tonemapping (the tonemappers numbered as the shader reads them, the output
-shader valid with its settings' layout), the anti-aliasing (the FXAA, SMAA and TAA shaders valid, the TAA's settings' layout, its
+shader valid with its settings' layout), the quality presets (each recognized as itself, the default being High and
+each effect's default, the light limits growing from Low to Ultra and every preset's tile lists fitting a storage
+binding up to 8K, one effect changed making a custom profile, the description fitting the overlay's line, a profile
+read back as written from RON and the options it lacks taking their default), the anti-aliasing (the FXAA, SMAA and TAA shaders valid, the TAA's settings' layout, its
 jitter within the pixel, centered and never repeating within its sequence, a pixel of jitter moving clip space by a
 pixel, the Halton sequence, SMAA's lookup
 textures holding every texel and matching the sizes its shader reads), the bloom (its shader valid; the levels halving from half the screen,
@@ -800,7 +810,7 @@ GPU: the demos cover the rest, on Windows through Vulkan and DX12, and on Linux 
   cursor. L changes the time of day (dusk, night, day; logged with the exposure), the up and down arrows the
   exposure by half a step, T the tonemapper (AgX or ACES filmic, logged), B the bloom's intensity (0.02, 0.04,
   0.08, 0.16, then off; logged), R its resolution (half or a quarter of the screen's), A the anti-aliasing (TAA,
-off, FXAA, SMAA; logged, and shown by F3's overlay with `--features dev,profiling`), C drifts the camera slowly around
+off, FXAA, SMAA; logged, and shown by F3's overlay among the quality with `--features dev,profiling`), C drifts the camera slowly around
 the hall or stops it. Build, render and pack the props first (commands at the top of
   `examples/test_scene/main.rs`): they are read from `target/test_scene/content`. Polished metal must shine (the
   ball reflecting the sky above, the ground below, and a highlight for each light), rough stone not; the fires must
@@ -834,6 +844,20 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
   content as `test_scene`. The floor must show pools of colored light moving with the sparks; turning the culling
   off must change nothing on screen but the frame time; F3's overlay counts the lights and the overflowing tiles;
   F4 shows the heat map, red along the silhouettes, with magenta tiles and a warning from about 4,096 sparks.
+- `cargo run -p fresnel_platform --example showcase --release --features dev,profiling [-- <content directory>]
+  [--size=WxH] [--measure]`: the first stylish render and the [quality presets](#quality-presets). The test model
+  walks through a long, dark nave built from the test scene's props (two rows of pillars, four braziers whose fires
+  and flames flicker together, barrels, polished metal balls on their pedestals, a faint moon), the camera following
+  it, and fires glowing orbs (the test scene's `orb`, white at its heart and blue at its rim) that light what they
+  pass and vanish against pillars and walls: W A S D (Z Q S D), the arrows or the left stick walk; Space, the
+  gamepad's South button or its right trigger fire ahead, the left mouse button towards the cursor. 1 to 4 choose
+  Low, Medium, High, Ultra; X, B and L change the anti-aliasing, the bloom (half, quarter, off) and the light limits,
+  making a custom profile; T switches the tonemapper, V VSync; each change is logged and F3's overlay shows the
+  quality. M (or `--measure`) measures every preset over one lap of an autopilot walking and firing, VSync off, and
+  logs a Markdown table ([performance.md](../performance.md#quality-presets-81-december-2026)); M again stops it.
+  Content as `test_scene`, plus the orb (commands at the top of `examples/showcase/main.rs`). The orbs must glow
+  and light the floor, the pillars and the metal in cold blue against the fires' orange; every preset and option
+  must switch at once, without a pause or a black frame.
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
   one-meter cube under each preset angle in turn (8 s each), with a yellow cross on the point under the cursor,
   which is also logged. The cross must stay exactly under the cursor at every angle and window size.
@@ -856,6 +880,9 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
   image shifted by the remaining fraction ([ADR 0030](../decisions/0030-smooth-camera-motion.md),
   [ADR 0047](../decisions/0047-anti-aliasing.md)).
 - Debug lines are not hidden by what stands in front of them, and have no thickness.
+- Quality presets: the bloom turned off keeps its levels in memory (a few MB) for when it comes back; Ultra differs
+  from High only by its light limits until shadows, global illumination and reflections bring their options. The
+  presets' costs on GPUs of the minimum tier are estimates until measured on such hardware.
 - Lighting: no shadows yet (M5): every light passes through walls and roofs. Tiles over silhouettes list every
   light between the prop and what lies behind it: splitting their depth (2.5D culling) would help if games show
   it matters.
@@ -868,11 +895,48 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
   sprite may show a frame or two of its new description over its previous atlas, while the atlas decodes
   (development builds only).
 
-## Quality scaling
+## Quality presets
 
-Per [ADR 0011](../decisions/0011-hardware-targets.md): every costly stage above has a scalable path, exposed through
-presets (Low / Medium / High / Ultra) and per-effect options. Low targets GTX 1050 Ti-class GPUs and the Steam Deck
-at 60 FPS; Ultra carries the full visual ambition. Each rendering milestone includes its Low-tier implementation.
+Implemented ([issue #81](https://github.com/PolyFacto/Fresnel/issues/81),
+[ADR 0051](../decisions/0051-quality-presets.md)), per [ADR 0011](../decisions/0011-hardware-targets.md): every
+costly effect has a cheaper path or an off switch, gathered in **one resource, `RenderQuality`**, the player's
+settings, which the game's settings menu edits. It changes what the frame costs, never what the scene looks like:
+the look is the game's (`Bloom`'s intensity and reach, `Exposure`, `Tonemapping`, later the volumes).
+
+```rust
+// The player chose Low, then turned the bloom off: a custom profile.
+let quality = RenderQuality { bloom: None, ..QualityPreset::Low.quality() };
+assert_eq!(quality.preset(), None);
+world.insert_resource(quality);
+```
+
+| | Low | Medium | High (default) | Ultra |
+|---|---|---|---|---|
+| `anti_aliasing` | `Fxaa` | `Smaa` | `Taa` | `Taa` |
+| `bloom` | `Some(Quarter)` | `Some(Half)` | `Some(Half)` | `Some(Half)` |
+| `light_culling`: point lights / per tile | 1,024 / 64 | 2,048 / 128 | 4,096 / 256 | 8,192 / 512 |
+| GPU memory of these options at 1080p, 4K | 9 MB, 38 MB | 25 MB, 98 MB | 46 MB, 185 MB | 48 MB, 194 MB |
+| GPU frame of the showcase, reference GPU, 1080p and 4K | 0.39 ms, 1.74 ms | 0.48 ms, 2.03 ms | 0.44 ms, 2.27 ms | 0.41 ms, 2.28 ms |
+
+- **Presets are values**: `QualityPreset::quality()` gives every option; any can then be changed.
+  `RenderQuality::preset()` recognizes a preset, `None` for a custom profile. `Display` writes it as the profiling
+  overlay shows it: `High (TAA, bloom 1/2, lights 4096/256)`, `Custom (FXAA, bloom off, lights 1024/64)`.
+- **Switching** takes effect at the next frame: the renderer makes again what an option needs (the anti-aliasing's
+  images, the bloom's levels, the tiles' lists), with no pause; switching the anti-aliasing to TAA starts its
+  history empty, a frame's light alone.
+- **Saving**: `RenderQuality` and its options read and write as RON (serde), options a saved profile lacks taking
+  their default. A game keeps the preset's name when `preset()` gives one, a custom profile whole.
+- **Memory**: what the options make besides what every preset pays (the G-buffer, 50 MB at 1080p, and the light
+  buffer, 8 MB): the anti-aliasing's images, the bloom's levels and the tiles' lists.
+- **Costs**: [performance.md](../performance.md#quality-presets-81-december-2026). On the reference GPU, every
+  preset takes under 0.5 ms at 1080p; Low saves a tenth at 1080p, a quarter at 4K, and most of the memory. GPUs of
+  GTX 1050 Ti class (about a twentieth of the reference) would take around 8 ms at 1080p at Low, and the Steam Deck
+  around 3.5 ms at 1280×800: well within 60 FPS, to confirm on the hardware
+  ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+- **No HDR precision option**: the light buffer stays 11- and 10-bit floats; half floats changed nothing visible
+  ([ADR 0051](../decisions/0051-quality-presets.md)).
+- **Effects to come** each bring their option, from their own milestone: shadows, global illumination, reflections,
+  particles' density. Ultra differs from High only by its light limits until then.
 
 ## Rendering milestones (indicative order)
 

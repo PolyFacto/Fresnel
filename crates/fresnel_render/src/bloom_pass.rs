@@ -80,16 +80,16 @@ struct ChainShape {
 }
 
 impl ChainShape {
-    /// The levels of `bloom` over a screen of `screen` pixels.
-    fn new(screen: UVec2, bloom: &Bloom) -> Self {
-        let first = bloom.resolution.first_level();
+    /// The levels of `bloom` from `resolution` over a screen of `screen` pixels.
+    fn new(screen: UVec2, bloom: &Bloom, resolution: BloomResolution) -> Self {
+        let first = resolution.first_level();
         let finest = (screen >> first).max(UVec2::ONE);
         // Halving the largest side to one texel: as many levels as the size allows.
         let most = u32::BITS - finest.max_element().leading_zeros();
         Self {
             finest,
             count: (bloom.levels.max(first) - first + 1).min(most),
-            resolution: bloom.resolution,
+            resolution,
         }
     }
 
@@ -311,6 +311,8 @@ pub(crate) struct BloomPass {
     sampler: Sampler,
     chain: Chain,
     bloom: Bloom,
+    /// The resolution of the frame's bloom, `None` when the player turned it off.
+    resolution: Option<BloomResolution>,
 }
 
 impl BloomPass {
@@ -324,12 +326,13 @@ impl BloomPass {
         let layout = create_layout(device);
         let sampler = create_sampler(device, FilterMode::Linear);
         let bloom = Bloom::default();
+        let resolution = BloomResolution::default();
         let chain = Chain::new(
             device,
             queue,
             &chain_binding(device, &layout, &sampler),
             light_buffer,
-            ChainShape::new(size, &bloom),
+            ChainShape::new(size, &bloom, resolution),
         );
         Self {
             pipelines: Pipelines::new(device, &layout),
@@ -337,23 +340,27 @@ impl BloomPass {
             sampler,
             chain,
             bloom,
+            resolution: Some(resolution),
         }
     }
 
-    /// Takes the frame's `bloom` over `light_buffer`, `size` pixels, which `is_light_buffer_remade` says was made
-    /// again; makes the levels again when their shape changes or the light buffer was. Returns whether it did:
-    /// the output must read the new finest level.
+    /// Takes the frame's `bloom` from `resolution` (`None`: off) over `light_buffer`, `size` pixels, which
+    /// `is_light_buffer_remade` says was made again; makes the levels again when their shape changes or the light
+    /// buffer was. Returns whether it did: the output must read the new finest level. Off, the levels are kept as
+    /// they were, for when the bloom comes back.
     pub(crate) fn prepare(
         &mut self,
         device: &Device,
         queue: &Queue,
         light_buffer: &TextureView,
         size: UVec2,
-        bloom: Bloom,
+        (bloom, resolution): (Bloom, Option<BloomResolution>),
         is_light_buffer_remade: bool,
     ) -> bool {
         self.bloom = bloom;
-        let shape = ChainShape::new(size, &bloom);
+        self.resolution = resolution;
+        let resolution = resolution.unwrap_or(self.chain.shape.resolution);
+        let shape = ChainShape::new(size, &bloom, resolution);
         if shape == self.chain.shape && !is_light_buffer_remade {
             return false;
         }
@@ -423,9 +430,9 @@ impl BloomPass {
         steps.len() as u32
     }
 
-    /// Whether the frame blooms: enabled, with some intensity.
+    /// Whether the frame blooms: not turned off, with some intensity.
     fn is_active(&self) -> bool {
-        self.bloom.is_enabled && self.bloom.intensity > 0.0
+        self.resolution.is_some() && self.bloom.intensity > 0.0
     }
 }
 
@@ -498,7 +505,11 @@ mod tests {
 
     #[test]
     fn the_levels_halve_from_half_the_screen() {
-        let shape = ChainShape::new(UVec2::new(1920, 1080), &Bloom::default());
+        let shape = ChainShape::new(
+            UVec2::new(1920, 1080),
+            &Bloom::default(),
+            BloomResolution::Half,
+        );
         assert_eq!(shape.count, Bloom::DEFAULT_LEVELS);
         assert_eq!(shape.level_size(0), UVec2::new(960, 540));
         assert_eq!(shape.level_size(1), UVec2::new(480, 270));
@@ -508,7 +519,11 @@ mod tests {
     #[test]
     fn the_coarsest_level_is_the_same_share_of_the_screen_at_every_resolution() {
         let coarsest = |width, height| {
-            let shape = ChainShape::new(UVec2::new(width, height), &Bloom::default());
+            let shape = ChainShape::new(
+                UVec2::new(width, height),
+                &Bloom::default(),
+                BloomResolution::Half,
+            );
             shape.level_size(shape.count - 1).as_vec2() / Vec2::new(width as f32, height as f32)
         };
         let full_hd = coarsest(1920, 1080);
@@ -519,14 +534,8 @@ mod tests {
     #[test]
     fn a_quarter_resolution_starts_one_level_further_and_reaches_as_far() {
         let size = UVec2::new(1920, 1080);
-        let half = ChainShape::new(size, &Bloom::default());
-        let quarter = ChainShape::new(
-            size,
-            &Bloom {
-                resolution: BloomResolution::Quarter,
-                ..Bloom::default()
-            },
-        );
+        let half = ChainShape::new(size, &Bloom::default(), BloomResolution::Half);
+        let quarter = ChainShape::new(size, &Bloom::default(), BloomResolution::Quarter);
         assert_eq!(quarter.level_size(0), UVec2::new(480, 270));
         assert_eq!(quarter.count, half.count - 1);
         assert_eq!(
@@ -544,6 +553,7 @@ mod tests {
                     levels,
                     ..Bloom::default()
                 },
+                BloomResolution::Half,
             )
             .count
         };

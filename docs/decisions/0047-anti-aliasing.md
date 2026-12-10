@@ -1,6 +1,7 @@
 # 0047 — Anti-aliasing: SMAA 1x after tonemapping, FXAA for the Low preset
 
-- **Status**: Accepted; the default (SMAA) superseded by [0050](0050-temporal-anti-aliasing.md), TAA by default
+- **Status**: Accepted; the default (SMAA) superseded by [0050](0050-temporal-anti-aliasing.md), TAA by default;
+  the `AntiAliasing` resource by [0051](0051-quality-presets.md), a field of `RenderQuality`
 - **Date**: 2026-12-10
 
 ## Context

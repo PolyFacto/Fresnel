@@ -23,9 +23,15 @@
 #[path = "../test_content/content.rs"]
 mod content;
 mod controls;
+#[path = "../test_content/frame_samples.rs"]
+mod frame_samples;
 #[path = "../test_scene/hall.rs"]
 mod hall;
 mod measure;
+#[path = "../test_content/props.rs"]
+mod props;
+#[path = "../test_content/series.rs"]
+mod series;
 mod sparks;
 
 use std::error::Error;
@@ -36,9 +42,7 @@ use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{FramePacing, WindowSettings};
-use fresnel_render::{
-    AmbientLight, AntiAliasing, Bloom, Camera, ClearColor, Color, Exposure, LightCulling,
-};
+use fresnel_render::{AmbientLight, Bloom, Camera, ClearColor, Color, Exposure, RenderQuality};
 
 use controls::SparkOrder;
 use measure::Series;
@@ -136,9 +140,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..Camera::for_project(&settings)
     });
     world.insert_resource(ClearColor(hall::BACKGROUND));
-    world.insert_resource(LightCulling::default());
+    world.insert_resource(RenderQuality::default());
     world.insert_resource(Bloom::default());
-    world.insert_resource(AntiAliasing::default());
     world.insert_resource(SparkOrder::default());
     let mut series = Series::default();
     if options.is_measuring {

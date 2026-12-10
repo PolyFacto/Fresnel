@@ -8,9 +8,9 @@ use fresnel_core::info;
 use fresnel_ecs::{Res, ResMut, Resource};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::FramePacing;
-use fresnel_render::{AntiAliasing, Bloom, LightCulling};
+use fresnel_render::RenderQuality;
 
-use crate::measure::{Series, Settings};
+use crate::measure::Series;
 use crate::sparks::SpawnSparks;
 
 /// The numbers of sparks keys 1 to 5 order, with their actions.
@@ -70,29 +70,23 @@ pub fn send_order(mut order: ResMut<SparkOrder>, mut orders: ResMut<InputCommand
 pub fn control(
     actions: Res<Actions>,
     mut order: ResMut<SparkOrder>,
-    mut culling: ResMut<LightCulling>,
-    mut bloom: ResMut<Bloom>,
-    mut anti_aliasing: ResMut<AntiAliasing>,
+    mut quality: ResMut<RenderQuality>,
     mut series: ResMut<Series>,
     mut pacing: ResMut<FramePacing>,
 ) {
-    let mut settings = Settings {
-        culling: &mut culling,
-        bloom: &mut bloom,
-        anti_aliasing: &mut anti_aliasing,
-    };
     for (_, action, count) in SPARK_COUNTS {
         if actions.just_pressed(action) {
-            series.stop(&mut settings);
+            series.stop(&mut quality);
             order.order(count);
         }
     }
     if actions.just_pressed(SWITCH_CULLING) {
-        series.stop(&mut settings);
-        settings.culling.is_enabled = !settings.culling.is_enabled;
+        series.stop(&mut quality);
+        let culling = &mut quality.light_culling;
+        culling.is_enabled = !culling.is_enabled;
         info!(
             "light culling {}",
-            if settings.culling.is_enabled {
+            if culling.is_enabled {
                 "on: each pixel pays for its tile's lights"
             } else {
                 "off: each pixel pays for every light"

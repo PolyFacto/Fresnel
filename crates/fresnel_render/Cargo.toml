@@ -43,6 +43,8 @@ profiling = ["fresnel_core/profiling", "fresnel_assets/profiling"]
 
 [dev-dependencies]
 criterion.workspace = true
+# The quality settings' tests write and read them as a game's settings file would.
+ron.workspace = true
 
 # Benchmarks use criterion's harness (ADR 0016), not libtest's.
 [[bench]]

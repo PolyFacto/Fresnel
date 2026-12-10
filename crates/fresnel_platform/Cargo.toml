@@ -56,3 +56,8 @@ required-features = ["profiling"]
 [[example]]
 name = "light_stress"
 required-features = ["profiling"]
+
+# Measures the quality presets from the frames' profiles, which only the profiled build collects.
+[[example]]
+name = "showcase"
+required-features = ["profiling"]

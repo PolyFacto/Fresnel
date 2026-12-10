@@ -11,8 +11,8 @@ use fresnel_core::math::Vec2;
 use super::history::{FrameHistory, HISTORY_LEN, Stats};
 use super::hud::{CHAR_ADVANCE, Hud, LINE_HEIGHT};
 use super::summary::{Entry, Report};
-use crate::anti_aliasing::AntiAliasing;
 use crate::color::Color;
+use crate::quality::RenderQuality;
 
 /// Font pixels from the window's corner to the panel, and from the panel's edges to what it holds.
 const MARGIN: f32 = 4.0;
@@ -54,16 +54,16 @@ const GUIDE_COLOR: Color = Color::new(0.35, 0.35, 0.4);
 
 /// Lines of the table of times: its headings, the frame, the CPU and the GPU.
 const TABLE_LINES: usize = 4;
-/// Lines of the rendering's settings: the anti-aliasing.
+/// Lines of the rendering's settings: the quality.
 const SETTINGS_LINES: usize = 1;
 
-/// Draws the overlay into `hud`: the `report`'s text, the `history`'s graph and the frame's `anti_aliasing`.
+/// Draws the overlay into `hud`: the `report`'s text, the `history`'s graph and the frame's `quality`.
 /// `text` is a buffer to format lines in, kept from frame to frame.
 pub(crate) fn draw_overlay(
     hud: &mut Hud,
     report: &Report,
     history: &FrameHistory,
-    anti_aliasing: AntiAliasing,
+    quality: &RenderQuality,
     text: &mut String,
 ) {
     let column_width = COLUMN_CHARS as f32 * CHAR_ADVANCE;
@@ -84,13 +84,7 @@ pub(crate) fn draw_overlay(
     at.y += TABLE_LINES as f32 * LINE_HEIGHT + GAP;
     draw_graph(hud, history, text, at);
     at.y += GRAPH_HEIGHT + GAP;
-    write_line(
-        hud,
-        text,
-        at,
-        TEXT,
-        format_args!("Anti-aliasing: {anti_aliasing}"),
-    );
+    write_line(hud, text, at, TEXT, format_args!("Quality: {quality}"));
     at.y += SETTINGS_LINES as f32 * LINE_HEIGHT + GAP;
     draw_left_column(hud, report, text, at);
     let right = Vec2::new(
@@ -428,7 +422,7 @@ mod tests {
             &mut hud,
             &report,
             &history_of(&[2_000_000; 10]),
-            AntiAliasing::default(),
+            &RenderQuality::default(),
             &mut text,
         );
         let panel = hud.instances()[0];

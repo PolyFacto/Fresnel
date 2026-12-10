@@ -2,23 +2,24 @@
 
 use std::fmt;
 
-use fresnel_ecs::Resource;
+use serde::{Deserialize, Serialize};
 
-/// The anti-aliasing, a resource the presentation and the quality presets may change: what smooths the edges of
-/// sprites, which show where their image covers more than half a pixel: hard, stair-stepped; and, for the temporal
+/// The anti-aliasing, a setting of [`RenderQuality`](crate::RenderQuality): what smooths the edges of sprites,
+/// which show where their image covers more than half a pixel: hard, stair-stepped; and, for the temporal
 /// anti-aliasing, what steadies the detail thinner than a pixel.
-///
-/// Without the resource, [`AntiAliasing::default`].
 ///
 /// ```
 /// use fresnel_ecs::World;
-/// use fresnel_render::AntiAliasing;
+/// use fresnel_render::{AntiAliasing, QualityPreset, RenderQuality};
 ///
 /// let mut world = World::new();
-/// // A lower quality preset: the cheapest edge smoothing.
-/// world.insert_resource(AntiAliasing::Fxaa);
+/// // High, with the cheapest edge smoothing.
+/// world.insert_resource(RenderQuality {
+///     anti_aliasing: AntiAliasing::Fxaa,
+///     ..QualityPreset::High.quality()
+/// });
 /// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AntiAliasing {
     /// Nothing: edges stay stair-stepped.
     Off,
@@ -42,8 +43,6 @@ impl AntiAliasing {
         matches!(self, Self::Fxaa | Self::Smaa)
     }
 }
-
-impl Resource for AntiAliasing {}
 
 impl fmt::Display for AntiAliasing {
     /// As the profiling overlay and the logs show it.

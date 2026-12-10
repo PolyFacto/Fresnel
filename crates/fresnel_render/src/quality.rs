@@ -1,0 +1,249 @@
+//! The player's graphics settings: what the frame may cost, from four presets, each effect adjustable on its own
+//! (ADR 0051).
+
+use std::fmt;
+
+use fresnel_ecs::Resource;
+use serde::{Deserialize, Serialize};
+
+use crate::anti_aliasing::AntiAliasing;
+use crate::bloom::BloomResolution;
+use crate::light_culling::LightCulling;
+
+/// One of the four quality tiers of ADR 0011, from the minimum PC and the Steam Deck (`Low`) to where the full
+/// visual ambition lives (`Ultra`): a starting point for [`RenderQuality`], which the player may then adjust effect
+/// by effect.
+///
+/// ```
+/// use fresnel_ecs::World;
+/// use fresnel_render::{QualityPreset, RenderQuality};
+///
+/// let mut world = World::new();
+/// // The player chose Low in the game's settings menu.
+/// world.insert_resource(QualityPreset::Low.quality());
+/// assert_eq!(QualityPreset::Low.quality().preset(), Some(QualityPreset::Low));
+/// # let _ = RenderQuality::default();
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QualityPreset {
+    /// The minimum PC (GTX 1050 Ti class) and the Steam Deck, at 60 frames per second: the cheapest edge smoothing,
+    /// the bloom from a quarter of the screen, a thousand lights.
+    Low,
+    /// Sharper edges (SMAA), the bloom's tightest glow, two thousand lights.
+    Medium,
+    /// The default: the temporal anti-aliasing, which steadies the detail inside sprites, four thousand lights.
+    High,
+    /// Everything at its finest: twice High's lights, and the costliest options of the effects to come.
+    Ultra,
+}
+
+impl QualityPreset {
+    /// Every preset, from the cheapest to the finest.
+    pub const ALL: [Self; 4] = [Self::Low, Self::Medium, Self::High, Self::Ultra];
+    /// The preset the renderer uses when the world has no [`RenderQuality`].
+    pub const DEFAULT: Self = Self::High;
+
+    /// What the preset sets each effect to. Choices and costs: `docs/architecture/rendering.md#quality-presets`.
+    #[must_use]
+    pub const fn quality(self) -> RenderQuality {
+        let (anti_aliasing, bloom, max_point_lights, max_lights_per_tile) = match self {
+            Self::Low => (AntiAliasing::Fxaa, BloomResolution::Quarter, 1_024, 64),
+            Self::Medium => (AntiAliasing::Smaa, BloomResolution::Half, 2_048, 128),
+            Self::High => (
+                AntiAliasing::Taa,
+                BloomResolution::Half,
+                LightCulling::DEFAULT_MAX_POINT_LIGHTS,
+                LightCulling::DEFAULT_MAX_LIGHTS_PER_TILE,
+            ),
+            Self::Ultra => (AntiAliasing::Taa, BloomResolution::Half, 8_192, 512),
+        };
+        RenderQuality {
+            anti_aliasing,
+            bloom: Some(bloom),
+            light_culling: LightCulling {
+                max_point_lights,
+                max_lights_per_tile,
+                is_enabled: true,
+            },
+        }
+    }
+}
+
+impl fmt::Display for QualityPreset {
+    /// As a settings menu, the profiling overlay and the logs show it.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::Ultra => "Ultra",
+        })
+    }
+}
+
+/// The player's graphics settings, a resource the game sets from its settings menu: what each costly effect may
+/// cost. They change how much the frame costs, never what the scene looks like: the look is the game's
+/// ([`Bloom`](crate::Bloom)'s intensity, [`Exposure`](crate::Exposure), [`Tonemapping`](crate::Tonemapping)).
+///
+/// A [`QualityPreset`] gives every effect at once; the player may then change any of them, which makes a custom
+/// profile ([`preset`](Self::preset) gives `None`). Every change takes effect at the next frame, the renderer
+/// making again what it must (the anti-aliasing's images, the bloom's levels, the tiles' lists). Without the
+/// resource, [`QualityPreset::DEFAULT`]'s.
+///
+/// It reads and writes as RON, for the game to keep the player's choice in its settings file. A game keeps the
+/// preset's name when [`preset`](Self::preset) gives one, so that the player follows the preset as later versions
+/// refine it; a custom profile is kept whole, and options it lacks, added since, take their default.
+///
+/// ```
+/// use fresnel_ecs::World;
+/// use fresnel_render::{AntiAliasing, QualityPreset, RenderQuality};
+///
+/// let mut world = World::new();
+/// // High, but with SMAA: the player's own profile.
+/// let quality = RenderQuality {
+///     anti_aliasing: AntiAliasing::Smaa,
+///     ..QualityPreset::High.quality()
+/// };
+/// assert_eq!(quality.preset(), None);
+/// world.insert_resource(quality);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RenderQuality {
+    /// What smooths sprites' edges and steadies their detail.
+    pub anti_aliasing: AntiAliasing,
+    /// The resolution of the bloom's finest copy, or `None` for no bloom at all: no pass runs, the scene shows
+    /// without its glow.
+    pub bloom: Option<BloomResolution>,
+    /// How many point lights the frame and each tile of the screen take.
+    pub light_culling: LightCulling,
+}
+
+impl RenderQuality {
+    /// The preset these settings are, or `None` for a custom profile.
+    #[must_use]
+    pub fn preset(&self) -> Option<QualityPreset> {
+        QualityPreset::ALL
+            .into_iter()
+            .find(|preset| preset.quality() == *self)
+    }
+}
+
+impl Default for RenderQuality {
+    /// [`QualityPreset::DEFAULT`]'s.
+    fn default() -> Self {
+        QualityPreset::DEFAULT.quality()
+    }
+}
+
+impl Resource for RenderQuality {}
+
+impl fmt::Display for RenderQuality {
+    /// As the profiling overlay and the logs show it: the preset or `Custom`, then each effect, in a line of at most
+    /// 50 characters.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.preset() {
+            Some(preset) => write!(formatter, "{preset}")?,
+            None => formatter.write_str("Custom")?,
+        }
+        let bloom = match self.bloom {
+            Some(BloomResolution::Half) => "1/2",
+            Some(BloomResolution::Quarter) => "1/4",
+            None => "off",
+        };
+        let culling = &self.light_culling;
+        write!(
+            formatter,
+            " ({}, bloom {bloom}, lights {}/{}{})",
+            self.anti_aliasing,
+            culling.max_point_lights,
+            culling.max_lights_per_tile,
+            if culling.is_enabled { "" } else { " unculled" },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_preset_is_recognised() {
+        for preset in QualityPreset::ALL {
+            assert_eq!(preset.quality().preset(), Some(preset));
+        }
+    }
+
+    #[test]
+    fn the_default_is_the_default_preset_and_each_effect_s_default() {
+        let quality = RenderQuality::default();
+        assert_eq!(quality.preset(), Some(QualityPreset::DEFAULT));
+        assert_eq!(quality.anti_aliasing, AntiAliasing::default());
+        assert_eq!(quality.bloom, Some(BloomResolution::default()));
+        assert_eq!(quality.light_culling, LightCulling::default());
+    }
+
+    #[test]
+    fn presets_cost_more_from_low_to_ultra() {
+        let lights = |preset: QualityPreset| preset.quality().light_culling;
+        for pair in QualityPreset::ALL.windows(2) {
+            let (cheaper, finer) = (lights(pair[0]), lights(pair[1]));
+            assert!(cheaper.max_point_lights <= finer.max_point_lights);
+            assert!(cheaper.max_lights_per_tile <= finer.max_lights_per_tile);
+        }
+    }
+
+    #[test]
+    fn changing_an_effect_makes_a_custom_profile() {
+        let quality = RenderQuality {
+            bloom: None,
+            ..QualityPreset::Low.quality()
+        };
+        assert_eq!(quality.preset(), None);
+        assert_eq!(
+            quality.to_string(),
+            "Custom (FXAA, bloom off, lights 1024/64)"
+        );
+    }
+
+    #[test]
+    fn the_description_fits_the_overlay() {
+        let finest = RenderQuality {
+            light_culling: LightCulling {
+                is_enabled: false,
+                ..QualityPreset::Ultra.quality().light_culling
+            },
+            ..QualityPreset::Ultra.quality()
+        };
+        assert!(finest.to_string().len() <= 50, "{finest}");
+        assert_eq!(
+            QualityPreset::High.quality().to_string(),
+            "High (TAA, bloom 1/2, lights 4096/256)"
+        );
+    }
+
+    #[test]
+    fn a_profile_reads_back_as_written() {
+        let quality = RenderQuality {
+            anti_aliasing: AntiAliasing::Smaa,
+            bloom: None,
+            ..QualityPreset::Ultra.quality()
+        };
+        let text = ron::to_string(&quality).expect("the settings write as RON");
+        let read: RenderQuality = ron::from_str(&text).expect("the settings read back");
+        assert_eq!(read, quality);
+    }
+
+    #[test]
+    fn options_a_profile_lacks_take_their_default() {
+        let quality: RenderQuality =
+            ron::from_str("(anti_aliasing: Fxaa)").expect("a profile of one option reads");
+        assert_eq!(
+            quality,
+            RenderQuality {
+                anti_aliasing: AntiAliasing::Fxaa,
+                ..RenderQuality::default()
+            }
+        );
+    }
+}
