@@ -5,7 +5,8 @@ use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use fresnel_core::log::Level;
-use fresnel_ecs::Resource;
+use fresnel_core::math::Vec3;
+use fresnel_ecs::{Entity, Resource};
 
 use crate::Error;
 use crate::buses::Buses;
@@ -21,6 +22,7 @@ use crate::queue::{Producer, queue};
 use crate::shared::Shared;
 use crate::sound::Sound;
 use crate::source::Source;
+use crate::spatial::{Attenuation, Listener, Place, PlacedStart, PlacedVoices, Placement};
 use crate::streamed_sound::StreamedSound;
 use crate::streaming::{StreamWriter, Streamer, open_stream};
 use crate::voices::{Allocation, Voice, VoiceTable};
@@ -43,16 +45,22 @@ pub(crate) const DEFAULT_OUTPUT_RATE: u32 = 48_000;
 /// Interval between two reports of the same problem playing sounds, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(1);
 
-/// How a sound plays: on which bus, how loud, how high, and how much it matters.
+/// How a sound plays: on which bus, how loud, how high, how much it matters, and where in the world.
 ///
 /// ```
-/// use fresnel_audio::PlaySettings;
+/// use fresnel_audio::{Attenuation, PlaySettings, Place};
+/// use fresnel_core::math::Vec3;
 ///
 /// let music = PlaySettings {
 ///     is_looping: true,
 ///     priority: 255,
 ///     fade_in_secs: 2.0,
 ///     ..PlaySettings::new("Music")
+/// };
+/// let knock = PlaySettings {
+///     place: Place::At(Vec3::new(3.0, 1.0, 0.0)),
+///     attenuation: Attenuation { near_m: 1.0, far_m: 15.0 },
+///     ..PlaySettings::new("SFX")
 /// };
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,10 +79,14 @@ pub struct PlaySettings<'a> {
     pub priority: u8,
     /// Seconds its volume rises over from silence; 0 starts it at once.
     pub fade_in_secs: f32,
+    /// Where it is heard from: everywhere, or a place of the world, heard from the [`Listener`].
+    pub place: Place,
+    /// How it fades with its distance to the listener, when it has a place in the world.
+    pub attenuation: Attenuation,
 }
 
 impl<'a> PlaySettings<'a> {
-    /// A sound played once on `bus`, as recorded, at [`DEFAULT_PRIORITY`].
+    /// A sound played once on `bus`, as recorded, at [`DEFAULT_PRIORITY`], heard everywhere.
     #[must_use]
     pub const fn new(bus: &'a str) -> Self {
         Self {
@@ -84,12 +96,16 @@ impl<'a> PlaySettings<'a> {
             is_looping: false,
             priority: DEFAULT_PRIORITY,
             fade_in_secs: 0.0,
+            place: Place::Everywhere,
+            attenuation: Attenuation::DEFAULT,
         }
     }
 }
 
 /// The audio of the game, a resource of the presentation (`add_audio` inserts it): plays sounds on the mixer's
-/// buses, changes their volume and pitch while they play, and sets the buses' volumes.
+/// buses, changes their volume and pitch while they play, and sets the buses' volumes. Sounds placed in the world
+/// fade with their distance to the [`Listener`] the game places, and are heard on their side of it; those
+/// following an entity move with it (`add_audio`'s systems move them once per frame).
 ///
 /// Everything it asks takes effect on the audio thread within a few milliseconds, without ever waiting for it.
 /// A voice ([`Voice`]) names a sound playing; once it is over it names nothing, and what is asked of it does
@@ -101,6 +117,7 @@ pub struct Audio {
     commands: Producer<Command>,
     shared: Arc<Shared>,
     voices: VoiceTable,
+    placed: PlacedVoices,
     buses: Buses,
     keeper: Keeper,
     /// New streams, to the thread that decodes them.
@@ -154,6 +171,7 @@ impl Audio {
             commands,
             shared: Arc::clone(&shared),
             voices: VoiceTable::new(VOICE_SLOTS, buses.settings().voice_limit as usize),
+            placed: PlacedVoices::new(VOICE_SLOTS),
             buses,
             keeper: Keeper::default(),
             streams,
@@ -199,7 +217,9 @@ impl Audio {
     /// Starts a voice reading `source`.
     fn start(&mut self, source: Source, settings: &PlaySettings<'_>) -> Option<Voice> {
         let volume = sanitize_volume(settings.volume);
-        let (voice, cut) = match self.voices.allocate(settings.priority, volume) {
+        let heard = self.placed.hear(settings.place, &settings.attenuation);
+        let heard_volume = volume * heard.gain;
+        let (voice, cut) = match self.voices.allocate(settings.priority, heard_volume) {
             Allocation::Voice(voice) => (voice, None),
             Allocation::Cutting { voice, cut } => (voice, Some(cut)),
             Allocation::Refused => {
@@ -214,10 +234,20 @@ impl Audio {
                 fade_out_secs: CUT_FADE_OUT_SECS,
             });
         }
+        self.placed.start(
+            voice,
+            PlacedStart {
+                place: settings.place,
+                attenuation: settings.attenuation,
+                volume,
+                heard,
+            },
+        );
         let start = VoiceStart {
             bus: self.bus_index(settings.bus),
-            volume,
+            volume: heard_volume,
             pitch: sanitize_pitch(settings.pitch),
+            pan: heard.pan,
             fade_in_secs: sanitize_secs(settings.fade_in_secs),
         };
         if self.send(Command::Play {
@@ -232,10 +262,11 @@ impl Audio {
         }
     }
 
-    /// Moves the volume of `voice` to `volume` over `secs` seconds.
+    /// Moves the volume of `voice` to `volume` over `secs` seconds: its own volume, which its distance to the
+    /// listener lowers if it has a place in the world.
     pub fn set_volume(&mut self, voice: Voice, volume: f32, secs: f32) {
         if self.voices.is_playing(voice) {
-            let volume = sanitize_volume(volume);
+            let volume = self.placed.set_volume(voice, sanitize_volume(volume));
             self.voices.set_volume(voice, volume);
             self.send(Command::SetVolume {
                 voice,
@@ -277,6 +308,45 @@ impl Audio {
     #[must_use]
     pub fn playing_voices(&self) -> usize {
         self.voices.playing()
+    }
+
+    /// Places the listener, which sounds placed in the world are heard from: they are heard from there from the
+    /// next frame (`add_audio`'s systems), and those starting from now on at once.
+    pub fn set_listener(&mut self, listener: Listener) {
+        self.placed.set_listener(listener);
+    }
+
+    /// Where the listener stands.
+    #[must_use]
+    pub fn listener(&self) -> &Listener {
+        self.placed.listener()
+    }
+
+    /// The voices following an entity, and the entity each follows.
+    pub(crate) fn followed(&self) -> impl Iterator<Item = (Voice, Entity)> {
+        self.placed.followed()
+    }
+
+    /// Hears the voices placed in the world from the listener, those following entities moved to `positions`,
+    /// over `secs` seconds: once per frame, from where they are drawn.
+    pub(crate) fn place(&mut self, positions: &[(Voice, Vec3)], secs: f32) {
+        let Self {
+            placed,
+            voices,
+            commands,
+            ..
+        } = self;
+        placed.place(positions, voices, |Placement { voice, volume, pan }| {
+            push(
+                commands,
+                Command::SetVolume {
+                    voice,
+                    volume,
+                    secs,
+                },
+            );
+            push(commands, Command::SetPan { voice, pan, secs });
+        });
     }
 
     /// Sets the player's volume of the bus named `bus`, as an amplitude multiplying the game's own balance: the
@@ -328,6 +398,11 @@ impl Audio {
         Ok(())
     }
 
+    /// The name of the mixer's bus that goes to the speakers.
+    pub(crate) fn root_bus(&self) -> &str {
+        self.buses.root_name()
+    }
+
     /// The mixer's settings in use.
     #[must_use]
     pub fn settings(&self) -> &MixerSettings {
@@ -356,16 +431,21 @@ impl Audio {
 
     /// Sends `command` to the audio thread; `false`, reported, if its queue is full.
     fn send(&mut self, command: Command) -> bool {
-        if self.commands.push(command).is_ok() {
-            return true;
-        }
-        fresnel_core::log_every!(
-            REPORT_INTERVAL,
-            Level::Warn,
-            "the audio thread is behind: {COMMAND_CAPACITY} commands wait, the latest is dropped"
-        );
-        false
+        push(&mut self.commands, command)
     }
+}
+
+/// Sends `command` to the audio thread through `commands`; `false`, reported, if its queue is full.
+fn push(commands: &mut Producer<Command>, command: Command) -> bool {
+    if commands.push(command).is_ok() {
+        return true;
+    }
+    fresnel_core::log_every!(
+        REPORT_INTERVAL,
+        Level::Warn,
+        "the audio thread is behind: {COMMAND_CAPACITY} commands wait, the latest is dropped"
+    );
+    false
 }
 
 impl std::fmt::Debug for Audio {

@@ -129,6 +129,11 @@ impl Mixer {
                     playback.set_pitch(pitch, smoothed(secs));
                 }
             }
+            Command::SetPan { voice, pan, secs } => {
+                if let Some(playback) = self.playback(voice) {
+                    playback.set_pan(pan, smoothed(secs));
+                }
+            }
             Command::Stop {
                 voice,
                 fade_out_secs,

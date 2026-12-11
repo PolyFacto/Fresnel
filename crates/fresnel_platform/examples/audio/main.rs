@@ -28,6 +28,7 @@
 //! by a WAV or Ogg file of your own, under the same name.
 
 mod sounds;
+mod synth;
 
 use std::error::Error;
 use std::path::Path;

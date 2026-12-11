@@ -1,9 +1,9 @@
 //! Trigger zones: boxes of the world that report balls entering and leaving them (ADR 0060).
 
-use fresnel_app::Position;
+use fresnel_app::{Position, TickEvents};
 use fresnel_assets::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
 use fresnel_core::math::Vec3;
-use fresnel_ecs::{Component, Entity, Query, ResMut, Resource};
+use fresnel_ecs::{Component, Entity, Query, ResMut};
 use fresnel_script::{ComponentDescription, ScriptComponent};
 use serde::{Deserialize, Serialize};
 
@@ -67,21 +67,10 @@ pub struct TriggerEvent {
     pub crossing: Crossing,
 }
 
-/// The balls entering and leaving trigger zones during the running tick, a resource, sorted by zone, then ball,
-/// then entering before leaving: the same order on every machine. The next tick replaces them.
-#[derive(Debug, Default)]
-pub struct TriggerEvents {
-    events: Vec<TriggerEvent>,
-}
-
-impl Resource for TriggerEvents {}
-
-impl TriggerEvents {
-    /// The events of the running tick, in order.
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = &TriggerEvent> {
-        self.events.iter()
-    }
-}
+/// The balls entering and leaving trigger zones, a resource: each tick's sorted by zone, then ball, then entering
+/// before leaving, the same order on every machine. The simulation reads the running tick's, the presentation
+/// those of its frame's ticks ([`TickEvents`]).
+pub type TriggerEvents = TickEvents<TriggerEvent>;
 
 /// A [`Trigger`] as scene files write it.
 #[derive(Serialize, Deserialize)]
@@ -126,8 +115,6 @@ pub(crate) fn cross_triggers(
     balls: Query<(Entity, &Ball, &Position)>,
     mut triggers: Query<(Entity, &mut Trigger, &Position)>,
 ) {
-    let events = &mut events.events;
-    events.clear();
     let mut inside = Vec::new();
     for (trigger, zone, center) in triggers.iter_mut() {
         inside.clear();
@@ -143,21 +130,22 @@ pub(crate) fn cross_triggers(
             ball,
             crossing,
         };
-        events.extend(
-            inside
-                .iter()
-                .filter(|ball| zone.inside.binary_search(ball).is_err())
-                .map(|&ball| crossing(ball, Crossing::Entered)),
-        );
-        events.extend(
-            zone.inside
-                .iter()
-                .filter(|ball| inside.binary_search(ball).is_err())
-                .map(|&ball| crossing(ball, Crossing::Left)),
-        );
+        for &ball in inside
+            .iter()
+            .filter(|ball| zone.inside.binary_search(ball).is_err())
+        {
+            events.send(crossing(ball, Crossing::Entered));
+        }
+        for &ball in zone
+            .inside
+            .iter()
+            .filter(|ball| inside.binary_search(ball).is_err())
+        {
+            events.send(crossing(ball, Crossing::Left));
+        }
         std::mem::swap(&mut zone.inside, &mut inside);
     }
-    events.sort_unstable_by_key(|event| {
+    events.current_mut().sort_unstable_by_key(|event| {
         (event.trigger, event.ball, event.crossing == Crossing::Left)
     });
 }

@@ -24,6 +24,8 @@ pub(crate) struct VoiceStart {
     pub(crate) volume: f32,
     /// Its pitch: 2 plays it an octave higher, and twice as fast.
     pub(crate) pitch: f32,
+    /// Where it stands between the ears, from -1 (left) to 1 (right).
+    pub(crate) pan: f32,
     /// Seconds its volume rises over from silence; zero starts it at its volume.
     pub(crate) fade_in_secs: f32,
 }
@@ -48,6 +50,8 @@ pub(crate) struct Playback {
     rate_ratio: f32,
     pitch: Ramp,
     gain: Ramp,
+    /// From -1 (left) to 1 (right).
+    pan: Ramp,
     bus: usize,
     /// Whether its window was filled: a stream may make the voice wait for its first frames.
     is_started: bool,
@@ -73,6 +77,7 @@ impl Playback {
             rate_ratio,
             pitch: Ramp::new(start.pitch),
             gain,
+            pan: Ramp::new(start.pan),
             bus: start.bus,
             is_started: false,
             is_stopping: false,
@@ -99,6 +104,11 @@ impl Playback {
     /// Moves its pitch to `pitch` over `frames` frames.
     pub(crate) fn set_pitch(&mut self, pitch: f32, frames: u32) {
         self.pitch.set(pitch, frames);
+    }
+
+    /// Moves it between the ears to `pan`, from -1 (left) to 1 (right), over `frames` frames.
+    pub(crate) fn set_pan(&mut self, pan: f32, frames: u32) {
+        self.pan.set(pan, frames);
     }
 
     /// Fades it out over `frames` frames, then ends it.
@@ -142,8 +152,9 @@ impl Playback {
             }
             let sample = hermite(&self.window, self.position);
             let gain = self.gain.next();
-            frame[0] += sample[0] * gain;
-            frame[1] += sample[1] * gain;
+            let [left, right] = balance(self.pan.next());
+            frame[0] += sample[0] * gain * left;
+            frame[1] += sample[1] * gain * right;
             self.position += self.pitch.next() * self.rate_ratio;
             if self.is_stopping && self.gain.is_settled() {
                 rendered.is_playing = false;
@@ -169,6 +180,12 @@ impl Playback {
     }
 }
 
+/// The gains of the left and right ears for `pan`, from -1 (left) to 1 (right): the ear the sound stands on
+/// stays at full volume and the other fades, so that a sound moving across is never louder than at the center.
+fn balance(pan: f32) -> [f32; 2] {
+    [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)]
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -189,6 +206,7 @@ mod tests {
             bus: 0,
             volume: 1.0,
             pitch: 1.0,
+            pan: 0.0,
             fade_in_secs: 0.0,
         }
     }
@@ -244,6 +262,24 @@ mod tests {
         );
         let (samples, _) = render(&mut playback, 4);
         assert_eq!(samples, [0.25, 0.5, 0.75, 1.0]);
+    }
+
+    #[test]
+    fn a_panned_voice_fades_in_the_far_ear_only() {
+        let mut playback = playback(
+            &[1.0; 8],
+            VoiceStart {
+                pan: 0.25,
+                ..start()
+            },
+        );
+        let mut out = vec![SILENCE; 2];
+        playback.render(&mut out);
+        assert_eq!(out[1], [0.75, 1.0]);
+        playback.set_pan(-1.0, 0);
+        out.fill(SILENCE);
+        playback.render(&mut out);
+        assert_eq!(out[1], [1.0, 0.0]);
     }
 
     #[test]

@@ -5,7 +5,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use fresnel_assets::Asset;
-use fresnel_audio::{Audio, Channels, PlaySettings, Sound, SoundData, StreamedSound};
+use fresnel_audio::{Audio, Channels, Place, PlaySettings, Sound, SoundData, StreamedSound};
+use fresnel_core::math::Vec3;
 
 /// Counts the allocations and frees of the thread that turned counting on.
 struct CountingAllocator;
@@ -67,7 +68,8 @@ fn mixing_never_allocates_nor_frees() {
     let decoded = Sound::decode(file).expect("the test file is valid");
     let mut out = vec![[0.0; 2]; 1_024];
 
-    // More voices than the limit, so that some are cut; voices that end; a stream; every command.
+    // More voices than the limit, so that some are cut; voices that end; a stream; a voice placed on one side;
+    // every command.
     audio.play_streamed(
         &music,
         &PlaySettings {
@@ -81,6 +83,7 @@ fn mixing_never_allocates_nor_frees() {
             &PlaySettings {
                 is_looping: true,
                 pitch: 1.3,
+                place: Place::At(Vec3::new(3.0, 1.0, 0.0)),
                 ..PlaySettings::new("Master")
             },
         )

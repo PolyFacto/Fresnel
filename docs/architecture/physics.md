@@ -221,13 +221,15 @@ fn play(events: Res<BallEvents>, mut balls: Query<&mut Ball>) {
         if ball.is_at_rest() { ball.shoot(Vec3::new(0.0, 2.0, 0.0)); } // a command of the player
         ball.add_acceleration(Vec3::new(0.3, 0.0, 0.0));               // wind, for the next tick
     }
-    for (entity, event) in events.iter() { /* BallEvent::Shot, Contact { surface, impact_speed_m_per_s }, Rest */ }
+    for (entity, event) in events.current() { /* BallEvent::Shot, Contact { surface, impact_speed_m_per_s }, Rest */ }
 }
 ```
 
 A ball's events in a tick, in order: `Shot` first when it was shot since the previous tick, then its `Contact`s, then
-`Rest`. Scripts handle them as `ball_shot`, `ball_contact` and `ball_rest` ([scripting.md](scripting.md#events)), and
-see `Ball` ([ADR 0060](../decisions/0060-script-api.md)).
+`Rest`. `BallEvents` and `TriggerEvents` are tick events ([app.md](app.md#tick-events)): the simulation reads the
+running tick's (`current()`), the presentation those of every tick since the previous frame (`of_frame()`), each
+once: the sounds of every impact ([audio.md](audio.md#sounds-in-the-world)). Scripts handle them as `ball_shot`,
+`ball_contact` and `ball_rest` ([scripting.md](scripting.md#events)), and see `Ball` ([ADR 0060](../decisions/0060-script-api.md)).
 
 #### Trigger zones
 
@@ -244,6 +246,7 @@ game of balls. Scene files write them `Trigger: (size_m: (0.5, 0.5, 0.4))`; scri
 | `shoot(velocity_change)` | Changes its velocity, in m/s, without spin, as a putter does; wakes it |
 | `add_acceleration(acceleration)` | Pushes it during the next tick, in m/s², a force per unit of mass (a cup's pull, wind, a booster); wakes it if its surface does not hold it against the push |
 | `velocity()`, `angular_velocity()`, `is_at_rest()` | Its state, for scripts and the presentation; its center is its `Position`, drawn interpolated between ticks |
+| `ground()` | The surface it rolls or rests on, `None` in the air (scripts: `Ball.ground`, the surface's name): the sound of its roll |
 | `advance(&mut center, &world, &tuning, step_secs, &mut on_event)` | Moves it for one tick without the ECS: tests, and the presentation predicting a shot's path with the simulation's own code |
 
 **Motion**, at each substep of the tick (`ball/substep.rs`, `ball/rigid.rs`):
@@ -361,8 +364,5 @@ The static world and the ball follow them, and their modules' documentation (`fr
   and sliding: with the game that needs them. Capsules will reuse collisions v1's triangle routines.
 - Moving obstacles (a windmill, gates): kinematic triangle sets with a transform per tick, after collisions v1.
 - Spin given by the player (a chip, a draw): the ball's model takes it, a shot gives none in v1.
-- `BallEvents` holds the running tick's events: the presentation, run once per frame after one or several ticks,
-  sees only the last tick's. Sounds in the world ([#120](https://github.com/PolyFacto/Fresnel/issues/120)) will
-  gather them across the frame's ticks.
 - Grids whose cells hold very different numbers of points (a crowd in one corner of a large map): the bands
   are equal in rows, not in points, so one band can hold most of the work. To measure with a real level first.

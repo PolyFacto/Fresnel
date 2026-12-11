@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use fresnel_assets::{Assets, VirtualFileSystem, VirtualPath};
 use fresnel_core::profile_set;
@@ -177,18 +178,24 @@ impl<S: Side> Scripts<S> {
         if let Err(error) = self.attach(world) {
             fresnel_core::error!("cannot attach scripts to entities: {}", describe(&error));
         }
-        if let Err(error) = self.vm.install(&api) {
-            fresnel_core::error!("cannot expose components to scripts: {}", describe(&error));
+        if let Err(error) = self.vm.install(&api, S::NAME) {
+            fresnel_core::error!(
+                "cannot expose components and libraries to scripts: {}",
+                describe(&error)
+            );
         }
         let lua = self.vm.lua().clone();
-        let lent = LentWorld::new(&lua, world, api);
+        let lent = LentWorld::new(&lua, world, Arc::clone(&api));
         self.update_code(&files, &mut assets);
+        drop(lent);
+        // Back in the world for the scripts' calls, which may load content: `audio.play` loads its sound.
+        world.insert_resource(files);
+        let lent = LentWorld::new(&lua, world, api);
         let result = self.call_all(&lua, &events);
         drop(lent);
         if let Err(error) = result {
             fresnel_core::error!("the {} scripts cannot run: {}", S::NAME, describe(&error));
         }
-        world.insert_resource(files);
         world.insert_resource(assets);
         record_counters::<S>(self.game.len() + self.entities.len(), self.vm.used_memory());
     }

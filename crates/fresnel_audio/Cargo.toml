@@ -26,6 +26,8 @@ fresnel_assets.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
+# The presentation's scripts play sounds through the `audio` library (ADR 0063).
+fresnel_script.workspace = true
 cpal.workspace = true
 lewton.workspace = true
 serde.workspace = true

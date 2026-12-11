@@ -11,7 +11,7 @@
 
 use fresnel_app::{InputCommands, Position, SimulationTime};
 use fresnel_core::math::{UVec2, Vec2, Vec3};
-use fresnel_ecs::{Query, Res, ResMut, Resource};
+use fresnel_ecs::{Query, Res, ResMut, Resource, With};
 use fresnel_input::{
     Actions, AxisAction, Bindings, ButtonAction, ButtonInput, GamepadButton, GamepadStick,
     InputDevice, KeyCode, MouseButton,
@@ -20,7 +20,7 @@ use fresnel_physics::Ball;
 use fresnel_platform::WindowState;
 use fresnel_render::{Camera, CameraView};
 
-use crate::ball::{BallCommand, Shot};
+use crate::ball::{BallCommand, PlayerBall, Shot};
 
 const DRAG: ButtonAction = ButtonAction::new("aim.drag");
 const CHARGE: ButtonAction = ButtonAction::new("aim.charge");
@@ -166,7 +166,7 @@ pub fn send_shots(
     window: Res<WindowState>,
     camera: Res<Camera>,
     time: Res<SimulationTime>,
-    balls: Query<(&Ball, &Position)>,
+    balls: Query<(&Ball, &Position), With<PlayerBall>>,
     mut aim: ResMut<Aim>,
     mut commands: ResMut<InputCommands<BallCommand>>,
 ) {

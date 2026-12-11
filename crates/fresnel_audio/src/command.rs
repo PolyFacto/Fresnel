@@ -22,6 +22,8 @@ pub(crate) enum Command {
     },
     /// Moves a voice's pitch over a time.
     SetPitch { voice: Voice, pitch: f32, secs: f32 },
+    /// Moves a voice between the ears over a time: from -1 (left) to 1 (right).
+    SetPan { voice: Voice, pan: f32, secs: f32 },
     /// Fades a voice out over a time, then ends it.
     Stop { voice: Voice, fade_out_secs: f32 },
     /// Moves a bus's gain: its volume, the player's, and its mute together.

@@ -14,6 +14,7 @@ use crate::phase::{Phase, PhaseHook};
 use crate::position::track_positions;
 use crate::rng_stream::{RngStream, RngStreamName};
 use crate::simulation::Simulation;
+use crate::tick_events::{self, TickEvents};
 use crate::time::{FrameTime, SimulationTime, set_resource};
 use crate::timestep::{FixedTimestep, FrameSteps};
 
@@ -172,6 +173,16 @@ impl App {
         if self.world.resource::<InputCommands<C>>().is_none() {
             self.world.insert_resource(InputCommands::<C>::new());
             self.simulation.add_tick_hook(input::begin_tick::<C>);
+        }
+    }
+
+    /// Lets the simulation report events of type `E`, as the resource [`TickEvents<E>`]: read in their tick by the
+    /// simulation, and over the frame's ticks by the presentation. Does nothing if it already does.
+    pub fn add_tick_events<E: Send + Sync + 'static>(&mut self) {
+        if self.world.resource::<TickEvents<E>>().is_none() {
+            self.world.insert_resource(TickEvents::<E>::default());
+            self.simulation.add_tick_hook(tick_events::begin_tick::<E>);
+            self.add_phase_hook(tick_events::begin_phase::<E>);
         }
     }
 

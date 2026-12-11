@@ -56,6 +56,8 @@ pub struct Ball {
     is_asleep: bool,
     /// Whether it was shot since its last tick: reported at its next.
     was_shot: bool,
+    /// The surface it moved on during its last substep, `None` in the air.
+    ground: Option<SurfaceId>,
 }
 
 impl Component for Ball {}
@@ -100,6 +102,13 @@ impl Ball {
     #[must_use]
     pub fn is_at_rest(&self) -> bool {
         self.is_asleep
+    }
+
+    /// The surface it rolls, slides or rests on, as of its last tick: `None` in the air, and before its first
+    /// tick. What a rolling sound plays the sound of.
+    #[must_use]
+    pub fn ground(&self) -> Option<SurfaceId> {
+        self.ground
     }
 
     /// Shoots it: changes its velocity by `velocity_change`, in meters per second, without spin, as a putter
@@ -154,8 +163,9 @@ impl Ball {
             self.wake();
         }
         for _ in 0..settings.substeps.get() {
-            let is_held = substep.run(center, &mut self.velocities, on_event);
-            if is_held && self.velocities.linear.length() < settings.rest_speed_m_per_s {
+            let footing = substep.run(center, &mut self.velocities, on_event);
+            self.ground = footing.ground;
+            if footing.is_held && self.velocities.linear.length() < settings.rest_speed_m_per_s {
                 self.still_secs += substep.secs;
             } else {
                 self.still_secs = 0.0;
@@ -163,6 +173,7 @@ impl Ball {
             if self.still_secs >= settings.rest_secs {
                 *self = Self {
                     is_asleep: true,
+                    ground: self.ground,
                     ..Self::default()
                 };
                 on_event(BallEvent::Rest);

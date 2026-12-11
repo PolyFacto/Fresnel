@@ -5,8 +5,8 @@
 //!
 //! - the **simulation**, run at a fixed rate ([`FixedTimestep`]): 0, 1 or several ticks per frame, as real
 //!   time requires. Its systems read [`SimulationTime`], draw from seeded [`RngStream`]s and consume
-//!   [`InputCommands`]; they never read the wall clock, the window or raw input, so that the same seed and
-//!   the same commands replay the same game;
+//!   [`InputCommands`], and report what happens as [`TickEvents`]; they never read the wall clock, the window
+//!   or raw input, so that the same seed and the same commands replay the same game;
 //! - the **input** schedule, run before each tick of a frame, which turns what the player does into the
 //!   commands of that tick;
 //! - the **presentation**, run once per frame, which reads the game state and [`FrameTime`] to draw between
@@ -78,6 +78,7 @@ mod phase;
 mod position;
 mod rng_stream;
 mod simulation;
+mod tick_events;
 mod time;
 mod timestep;
 mod turn;
@@ -88,6 +89,7 @@ pub use input::InputCommands;
 pub use phase::{Phase, PhaseHook};
 pub use position::Position;
 pub use rng_stream::{RngStream, RngStreamName};
+pub use tick_events::TickEvents;
 pub use time::{FrameTime, SimulationTime};
 pub use timestep::{FixedTimestep, FrameSteps};
 pub use turn::{Turn, TurnOutOfRange};

@@ -48,6 +48,7 @@ app.run_ticks(3_600, &jobs)?;
 | `add_input_stream::<C>()` | Lets the simulation receive commands of type `C` (resource `InputCommands<C>`) |
 | `send_input(command)` | Queues a command for the next tick |
 | `add_phase_hook(hook)` | Runs `hook` on the world before each run of the input schedule and before the presentation |
+| `add_tick_events::<E>()` | Lets the simulation send events of type `E` that the presentation reads once each (resource `TickEvents<E>`, [below](#tick-events)) |
 | `frame(elapsed, &jobs)` | For each tick that falls due, runs the input schedule then the tick; then the presentation once; returns `FrameSteps` |
 | `run_ticks(n, &jobs)` | Runs `n` ticks, simulation only |
 | `next_tick()` | The next tick's number, which is also the number of ticks run |
@@ -62,6 +63,22 @@ app.run_ticks(3_600, &jobs)?;
 | `InputCommands<C>` (`ResMut`) | Input schedule | `send(command)`: for the tick about to run |
 | `Actions` | Input schedule, presentation | The player's actions ([input.md](input.md)) |
 | `RngStream<S>` (`ResMut`) | Simulation | An `Rng`: `next_u64`, `next_u32`, `next_f32`, `below(n)`, `range_f32(a..b)` |
+
+### Tick events
+
+The simulation tells what happened in a tick (a ball hit a rail, a door opened) through `TickEvents<E>`, added by
+`app.add_tick_events::<E>()`; the presentation plays it (a sound, a flash). A frame runs zero, one or several ticks,
+so each side reads its own share:
+
+| `TickEvents<E>` | Read by | Gives |
+|---|---|---|
+| `send(event)` (`ResMut`) | Simulation | Adds an event to the running tick's |
+| `current()` | Simulation | The running tick's events, in the order sent |
+| `of_frame()` | Presentation | The events of every tick since the previous presentation: each event once, none missed |
+
+The events are kept until the presentation has read them; a headless run (no presentation) keeps only the running
+tick's, so nothing grows; a tick run again drops what its first run sent. `BallEvents` and `TriggerEvents`
+([physics.md](physics.md#the-ball)) are tick events ([ADR 0063](../decisions/0063-sounds-in-the-world.md)).
 
 Simulation systems never read `FrameTime`, the wall clock, the window or raw input
 ([coding conventions](../process/coding-conventions.md#simulation-rules-multiplayer-and-replays)).

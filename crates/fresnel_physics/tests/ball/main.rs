@@ -210,6 +210,19 @@ fn a_ball_at_rest_on_flat_felt_never_moves() {
 }
 
 #[test]
+fn a_ball_knows_the_surface_it_rolls_on_and_none_in_the_air() {
+    let world = flat("felt");
+    let tuning = tuning(&world);
+    let mut ball = Ball::new();
+    let mut center = Vec3::new(0.0, 0.0, BALL_RADIUS_M + 0.5);
+    ball.advance(&mut center, &world, &tuning, TICK_SECS, &mut |_| {});
+    assert_eq!(ball.ground(), None);
+    let rolled = roll_to_rest(&world, &tuning, ball, center);
+    let felt = rolled.ball.ground().expect("it rests on the felt");
+    assert_eq!(world.surface_name(felt), "felt");
+}
+
+#[test]
 fn a_gentle_slope_holds_a_ball_and_a_steep_one_rolls_it_down() {
     let felt = values("felt");
     // A rise over run under the felt's rolling resistance holds the ball; above it, the ball rolls down.

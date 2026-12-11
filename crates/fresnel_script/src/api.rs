@@ -5,9 +5,10 @@ mod components;
 mod context;
 mod convert;
 mod globals;
+mod libraries;
 mod math;
 
-pub(crate) use components::ComponentGlobals;
+pub(crate) use components::RegisteredGlobals;
 pub(crate) use context::{LentWorld, RunContext, is_alive};
 pub(crate) use convert::to_lua;
 pub(crate) use globals::set_globals;

@@ -23,6 +23,7 @@
 //! | P | | Shows or hides the path of the shot being aimed |
 //! | O | | Adds an orb (a script) |
 //! | L | | Sets a lamp down where the ball stands (a script) |
+//! | B | | Drops a rain of balls all over the hole (a script), to hear many sounds at once |
 //! | C | | Hides or shows the collision |
 //!
 //! The aim is a row of glowing beads, longer and warmer the stronger the shot, bending off every rail it meets at the
@@ -60,6 +61,15 @@
 //! torches around the cup while a ball is in it. Edit a script and save it while the demo runs, with the `dev`
 //! feature: it runs on with its state and the entities it made.
 //!
+//! **Sounds** (`sounds.rs`, `content/scripts/sounds.luau`, docs/architecture/audio.md#sounds-in-the-world): the
+//! ball rolls, louder and higher the faster it goes, with the sound of the surface it rolls on, silent in the air;
+//! it knocks on the rails and lands on the felt as hard as it hits them, clicks when shot and plonks into the cup.
+//! Every sound is placed at its ball, heard from where the camera looks: on the left or the right of the screen,
+//! fainter the farther. The rain (B) plays more sounds than the mixer's limit allows: the least important are cut.
+//! The demo plays quietly, but mind the volume in headphones. The sounds are made by code at each start into
+//! `target/minigolf_kit/sounds`; a file of the same name in `content/sounds/` replaces one, and the script and the
+//! mixer (`content/audio/mixer.ron`) are tuned while the demo runs.
+//!
 //! **Hot reload**, with the `dev` feature: move or turn a piece in the hole's scene and save it, or change a piece
 //! in Blender (or `crates/fresnel_tools/blender/test_kit.py` and build the kit again), render and pack it again
 //! while the demo runs: the sprite and its collision change on screen together, and the shot's path follows the
@@ -74,6 +84,9 @@ mod collision_view;
 mod content;
 mod path_view;
 mod scripting;
+mod sounds;
+#[path = "../audio/synth.rs"]
+mod synth;
 
 use std::error::Error;
 
@@ -122,6 +135,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     })?;
     let settings = ProjectSettings::load(content::PROJECT_FILE)?;
     let mut content = content::mount(DEFAULT_CONTENT_DIR, "examples/minigolf_kit/main.rs")?;
+    sounds::mount(&mut content)?;
     content.mount_directory("minigolf_kit", DEMO_CONTENT_DIR)?;
     let mut scenes = Assets::<Scene>::new();
     let mut spawner = SceneSpawner::new();
@@ -184,6 +198,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     schedule.add_system(world, stage, "demo.path_view", path_view::draw);
     schedule.add_system(world, stage, "demo.aim_view", aim_view::draw);
     schedule.add_system(world, stage, "demo.ball_size", ball::size_sprites);
+    schedule.add_system(world, stage, "demo.listener", sounds::follow_camera);
+    // After the systems and the scripts that play sounds and place the listener: heard in the same frame.
+    sounds::add(&mut app)?;
 
     scripting::write_type_definitions(&mut app)?;
 

@@ -80,6 +80,7 @@ mod error;
 mod event;
 mod failure;
 mod files;
+mod library;
 mod modules;
 mod position;
 mod registry;
@@ -99,7 +100,8 @@ mod watchdog;
 pub use component::{ComponentDescription, ScriptComponent};
 pub use error::Error;
 pub use event::{EventSource, EventType, ScriptEvent, ScriptEvents};
-pub use registry::{ScriptApi, register_component, register_events};
+pub use library::{Arguments, Library, LibraryFunction};
+pub use registry::{ScriptApi, register_component, register_events, register_library};
 pub use script::{ScriptFile, ScriptProblem};
 pub use scripts::{ScriptStatus, Scripts};
 pub use side::{

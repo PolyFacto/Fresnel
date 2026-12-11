@@ -67,6 +67,8 @@ pub(crate) struct Value {
 pub(crate) struct Field {
     pub(crate) name: &'static str,
     pub(crate) luau_type: &'static str,
+    /// Whether it may be `nil`.
+    pub(crate) is_optional: bool,
     pub(crate) get: Getter,
     /// `None` for a field scripts only read.
     pub(crate) set: Option<Setter>,
@@ -123,6 +125,7 @@ impl<C: ScriptComponent> ComponentDescription<C> {
         self.fields.push(Field {
             name,
             luau_type: T::LUAU_TYPE,
+            is_optional: false,
             get: getter(get),
             set: Some(Box::new(move |world, entity, value| {
                 let value = convert::<T>(value, world)?;
@@ -142,7 +145,30 @@ impl<C: ScriptComponent> ComponentDescription<C> {
         self.fields.push(Field {
             name,
             luau_type: T::LUAU_TYPE,
+            is_optional: false,
             get: getter(get),
+            set: None,
+        });
+        self
+    }
+
+    /// A field scripts read but never write, read through `get` with the world, and `nil` when `get` gives
+    /// `None`: what the world holds for an id the component keeps, such as the name of the surface a ball rolls
+    /// on (`Ball[ball].ground`).
+    pub fn read_only_in_world<T: ScriptType + 'static>(
+        &mut self,
+        name: &'static str,
+        get: fn(&C, &World) -> Option<T>,
+    ) -> &mut Self {
+        self.fields.push(Field {
+            name,
+            luau_type: T::LUAU_TYPE,
+            is_optional: true,
+            get: Box::new(move |world, entity| {
+                world.get::<C>(entity).map(|component| {
+                    get(component, world).map_or(ScriptValue::Nil, |value| value.to_script())
+                })
+            }),
             set: None,
         });
         self
