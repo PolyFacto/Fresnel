@@ -211,6 +211,9 @@ measured in `platform.event`, polling the gamepads in `platform.gamepads`, the i
   holding A / ✕ shows the aim's beads, longer and warmer the stronger the shot, bending off every rail they meet
   at the mirror angle, while aiming along the lane keeps them straight; releasing shoots the ball
   away; R or Y / △ replays the last shot, which must log that it came to rest at the same place, bit for bit.
+- The mini golf hole (`--example minigolf_hole`) adds a camera following the ball, and looking around the hole while
+  it rests: W, A, S, D or the arrows (physical keys: Z, Q, S, D on AZERTY), a middle button drag holding the ground
+  under the cursor, the right stick; Space or the right stick's press brings the view back.
 
 ## Limits
 

@@ -355,6 +355,11 @@ Directions and frames are numbered from 0, padded to 2 and 3 digits. Direction `
 
 Layers other than `albedo` hold no meaningful value where the albedo's alpha is 0.
 
+The 8-bit layers are written **without dithering** (Blender's `dither_intensity` set to 0): Blender's default adds a
+level of noise to about a pixel in ten, which in the emission layer made black surfaces sparkle once multiplied by
+their `emission_nits`, in the dark ([issue #121](https://github.com/PolyFacto/Fresnel/issues/121)). Sprites rendered
+before that fix must be rendered again.
+
 ```ron
 // Rendered from `hero.blend` by Fresnel's Blender render script.
 RenderedSprite(

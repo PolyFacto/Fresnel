@@ -244,6 +244,7 @@ game of balls. Scene files write them `Trigger: (size_m: (0.5, 0.5, 0.4))`; scri
 |---|---|
 | `Ball::new()` | A still ball, awake: placed, it settles where it stands, then comes to rest |
 | `shoot(velocity_change)` | Changes its velocity, in m/s, without spin, as a putter does; wakes it |
+| `set_velocity(velocity)` | Gives it that velocity, in m/s, without spin, unreported: `Vec3::ZERO` stops it where it stands, to settle and rest there, as a rule putting a ball back does after moving it; wakes it |
 | `add_acceleration(acceleration)` | Pushes it during the next tick, in m/s², a force per unit of mass (a cup's pull, wind, a booster); wakes it if its surface does not hold it against the push |
 | `velocity()`, `angular_velocity()`, `is_at_rest()` | Its state, for scripts and the presentation; its center is its `Position`, drawn interpolated between ticks |
 | `ground()` | The surface it rolls or rests on, `None` in the air (scripts: `Ball.ground`, the surface's name): the sound of its roll |
@@ -338,6 +339,8 @@ i9-9900K, Windows 11, December 2026.
 - Demo: `examples/minigolf_kit`: the ball shot along the hole, its path predicted by `Ball::advance` (P), a shot
   replayed from its command (R) coming to rest at the same point, bit for bit; the tuning files reloaded while it
   runs; the cup's trigger zone lighting the torches through a script.
+- Demo: `examples/minigolf_hole`: one hole in the dark played from the tee to the cup, its rules in Luau, a ball
+  leaving the course put back where it was shot from (`Ball.set_velocity`).
 
 ### Determinism rules
 

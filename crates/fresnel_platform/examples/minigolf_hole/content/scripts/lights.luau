@@ -1,0 +1,110 @@
+-- The hole's lights (presentation): what the screen shows of the dark, never the simulation. The ball's light and
+-- glow; each torch's light, fading in once the simulation lit it (`torches.luau`) and flickering, and the glow of
+-- its lantern, an ember while it is out; the flag's light over the cup, brighter once the ball is in.
+-- Edit and save while the demo runs: the lights take the new values at once.
+
+-- The ball: a candle's worth of warm light around it, its rails' shadows cast; how bright its disc glows (cd/m²).
+local BALL_LIGHT = { color = vector.create(1, 0.85, 0.65), intensity_lm = 15, range_m = 1.5, casts_shadows = true }
+local BALL_GLOW_NITS = 30
+
+-- A lit torch, at its fullest; how long it takes to light up and to go out, in seconds.
+local TORCH_LIGHT = { color = vector.create(1, 0.6, 0.3), range_m = 2.5, casts_shadows = true }
+local TORCH_LM = 60
+local LIGHT_UP_SECS = 1.2
+local GO_OUT_SECS = 0.4
+-- Its flicker: how far its brightness strays, as a share, and how often it changes course, in seconds.
+local FLICKER = 0.15
+local FLICKER_SECS = 0.09
+-- Its lantern's glow (cd/m²): an ember while out, so that it shows in the dark, and lit.
+local EMBER_NITS = 3
+local LANTERN_NITS = 120
+
+-- The flag's light over the cup, so that the goal shows from afar, and once the ball is in.
+local FLAG_LM = 4
+local FLAG_HOLED_LM = 40
+local FLAG_SECS = 0.8
+
+local BALL_TAG = "ball"
+local TORCH_TAG = "torch"
+local LIT_TAG = "lit"
+local LANTERN_TAG = "lantern"
+local FLAG_TAG = "flag"
+
+local lights = {}
+
+function lights.start(state)
+    state.levels = {} -- each torch's brightness, from 0 (out) to 1 (lit)
+    state.flickers = {} -- each torch's flicker: where it is, where it goes
+    state.lanterns = {} -- each torch's lantern
+    state.flag_lm = FLAG_LM
+end
+
+-- `now` moved towards `target` by at most `step`.
+local function approach(now, target, step)
+    if now < target then
+        return math.min(target, now + step)
+    end
+    return math.max(target, now - step)
+end
+
+-- The lantern nearest `torch`, on the ground.
+local function nearest_lantern(torch)
+    local at = Position[torch]
+    local nearest, nearest_m = nil, math.huge
+    for _, lantern in world.tagged(LANTERN_TAG) do
+        local offset = Position[lantern] - at
+        local distance_m = vector.magnitude(vector.create(offset.x, offset.y, 0))
+        if distance_m < nearest_m then
+            nearest, nearest_m = lantern, distance_m
+        end
+    end
+    return nearest
+end
+
+-- The flicker of `torch` for this frame: a share of its brightness, wandering around 1.
+local function flicker(state, torch, frame_secs)
+    local wander = state.flickers[torch] or { now = 1, target = 1 }
+    state.flickers[torch] = wander
+    if wander.now == wander.target then
+        wander.target = 1 + (math.random() * 2 - 1) * FLICKER
+    end
+    wander.now = approach(wander.now, wander.target, 2 * FLICKER * frame_secs / FLICKER_SECS)
+    return wander.now
+end
+
+local function light_torch(state, torch, frame_secs)
+    local is_lit = table.find(Tags[torch] or {}, LIT_TAG) ~= nil
+    local level = state.levels[torch] or 0
+    local step = frame_secs / (if is_lit then LIGHT_UP_SECS else GO_OUT_SECS)
+    level = approach(level, if is_lit then 1 else 0, step)
+    state.levels[torch] = level
+    local brightness = level * flicker(state, torch, frame_secs)
+    PointLight[torch] = TORCH_LIGHT
+    PointLight[torch].intensity_lm = TORCH_LM * brightness
+    local lantern = state.lanterns[torch] or nearest_lantern(torch)
+    state.lanterns[torch] = lantern
+    if lantern and AnimatedSprite[lantern] then
+        AnimatedSprite[lantern].emission_nits = EMBER_NITS + (LANTERN_NITS - EMBER_NITS) * brightness
+    end
+end
+
+function lights.tick(state)
+    local frame_secs = time.frame_secs()
+    for _, ball in world.tagged(BALL_TAG) do
+        PointLight[ball] = BALL_LIGHT
+        if Sprite[ball] then
+            Sprite[ball].emission_nits = BALL_GLOW_NITS
+        end
+    end
+    for _, torch in world.tagged(TORCH_TAG) do
+        light_torch(state, torch, frame_secs)
+    end
+    local card = world.query("Scorecard")[1]
+    local target_lm = if card and Scorecard[card].is_holed then FLAG_HOLED_LM else FLAG_LM
+    state.flag_lm = approach(state.flag_lm, target_lm, (FLAG_HOLED_LM - FLAG_LM) * frame_secs / FLAG_SECS)
+    for _, flag in world.tagged(FLAG_TAG) do
+        PointLight[flag].intensity_lm = state.flag_lm
+    end
+end
+
+return lights

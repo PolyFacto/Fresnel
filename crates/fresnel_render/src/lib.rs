@@ -7,7 +7,7 @@
 //! drawn, bloomed as the [`Bloom`] resource says (ADR 0046), shown through the [`Tonemapping`] resource (ADR 0045),
 //! smoothed by the anti-aliasing (by default the temporal anti-aliasing, which also steadies the detail inside
 //! sprites, ADR 0050; or SMAA or FXAA on its edges, ADR 0047); then it draws the [`DebugLines`] resource over it,
-//! through the [`Camera`] resource. What each effect may cost is the player's choice, the [`RenderQuality`]
+//! through the [`Camera`] resource, then the [`ScreenText`] resource, in the window's pixels (ADR 0064). What each effect may cost is the player's choice, the [`RenderQuality`]
 //! resource: a [`QualityPreset`] (Low, Medium, High, Ultra), each effect adjustable on its own (ADR 0051). It follows the window's size, presents with VSync on or off, and recovers on
 //! its own when the surface goes out of date or is lost; a lost GPU is reported as [`Error::DeviceLost`].
 //!
@@ -107,6 +107,7 @@ mod gpu_timer;
 #[cfg(not(feature = "profiling"))]
 #[path = "gpu_timer_disabled.rs"]
 mod gpu_timer;
+mod hud;
 mod light;
 mod light_culling;
 mod light_culling_pass;
@@ -131,6 +132,7 @@ mod render_target;
 mod renderer;
 mod scene;
 mod screen_pass;
+mod screen_text;
 mod scripting;
 mod shadow_casters;
 mod shadow_maps;
@@ -165,6 +167,7 @@ pub use mipmap_bias::MipmapBias;
 pub use presentation::add_render_systems;
 pub use quality::{QualityPreset, RenderQuality};
 pub use renderer::Renderer;
+pub use screen_text::{ScreenText, TextPlacement};
 pub use shadows::{MAX_SHADOWED_LIGHTS, ShadowQuality, ShadowResolution, Shadows};
 pub use sprite::{Sprite, TextureRegion};
 pub use texture::Texture;

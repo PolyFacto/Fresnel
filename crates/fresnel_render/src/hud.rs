@@ -1,15 +1,20 @@
-//! What the overlay draws, as sprite instances in the window's pixels: text in the overlay's font, and filled
-//! rectangles.
+//! What is drawn flat over the frame, in the window's pixels: text in the engine's bitmap font, and filled
+//! rectangles, as sprite instances, drawn by a [`HudPass`]. The profiling overlay and the game's
+//! [`ScreenText`](crate::ScreenText) draw through it.
 //!
 //! Positions and sizes are given in pixels of the font, from the window's top-left corner, y going down; the
 //! HUD multiplies them by its scale, a whole number of window pixels per font pixel, so that text stays sharp.
 
+mod font;
+mod pass;
+
 use fresnel_core::math::{Vec2, Vec3};
 
-use super::font::{self, GLYPH_HEIGHT, GLYPH_WIDTH};
 use crate::color::Color;
 use crate::sprite::TextureRegion;
 use crate::sprite_list::SpriteInstance;
+use font::{GLYPH_HEIGHT, GLYPH_WIDTH};
+pub(crate) use pass::HudPass;
 
 /// Font pixels from a character's left edge to the next one's: the glyph and a column of space.
 pub(crate) const CHAR_ADVANCE: f32 = (GLYPH_WIDTH + 1) as f32;
@@ -38,8 +43,13 @@ pub(crate) struct Hud {
 impl Hud {
     /// Starts a new frame, drawn at `scale` window pixels per font pixel: removes the previous frame's quads.
     pub(crate) fn begin(&mut self, scale: u32) {
-        self.scale = scale as f32;
         self.instances.clear();
+        self.set_scale(scale);
+    }
+
+    /// Draws what follows at `scale` window pixels per font pixel.
+    pub(crate) fn set_scale(&mut self, scale: u32) {
+        self.scale = scale as f32;
     }
 
     /// The quads to draw, as the sprite shader reads them.
@@ -48,12 +58,14 @@ impl Hud {
     }
 
     /// Fills the rectangle of `size` whose top-left corner is `at` with `color`.
+    #[cfg(feature = "profiling")]
     pub(crate) fn fill(&mut self, at: Vec2, size: Vec2, color: Color) {
         self.quad(at, size, font::solid(), color);
     }
 
     /// Shades the rectangle of `size` whose top-left corner is `at` with `color`, translucent: what is behind
     /// it shows through.
+    #[cfg(feature = "profiling")]
     pub(crate) fn shade(&mut self, at: Vec2, size: Vec2, color: Color) {
         self.quad(at, size, font::translucent(), color);
     }
@@ -120,6 +132,7 @@ mod tests {
         assert_eq!(lefts, [20.0, 20.0 + 4.0 * CHAR_ADVANCE]);
     }
 
+    #[cfg(feature = "profiling")]
     #[test]
     fn quads_cover_whole_window_pixels_from_their_top_left_corner() {
         let mut hud = Hud::default();
@@ -136,7 +149,7 @@ mod tests {
     fn a_new_frame_starts_empty() {
         let mut hud = Hud::default();
         hud.begin(1);
-        hud.shade(Vec2::ZERO, Vec2::ONE, WHITE);
+        hud.text(Vec2::ZERO, "a", WHITE);
         hud.begin(1);
         assert!(hud.instances().is_empty());
     }

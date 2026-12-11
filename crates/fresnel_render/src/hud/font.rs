@@ -1,5 +1,6 @@
-//! The overlay's font: printable ASCII, 5 pixels wide and 7 high (and a row below for descenders), embedded in
-//! the binary, and the texture it is drawn from. Debug text only: game text comes with `fresnel_ui`.
+//! The engine's bitmap font: printable ASCII, 5 pixels wide and 7 high (and a row below for descenders), embedded
+//! in the binary, and the texture it is drawn from. Debug text, and the games' until their own UI draws their
+//! text: game text comes with `fresnel_ui`.
 
 use fresnel_core::math::Vec2;
 
@@ -346,11 +347,13 @@ pub(crate) fn glyph(character: char) -> TextureRegion {
 }
 
 /// The region of [`atlas`] filled with opaque white, to be tinted.
+#[cfg(feature = "profiling")]
 pub(crate) fn solid() -> TextureRegion {
     cell_region(SOLID_CELL)
 }
 
 /// The region of [`atlas`] filled with translucent white, to be tinted.
+#[cfg(feature = "profiling")]
 pub(crate) fn translucent() -> TextureRegion {
     cell_region(TRANSLUCENT_CELL)
 }
@@ -440,6 +443,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "profiling")]
     #[test]
     fn the_solid_and_translucent_cells_are_filled() {
         assert!(pixels(solid()).iter().all(|&alpha| alpha == u8::MAX));
@@ -450,6 +454,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "profiling")]
     #[test]
     fn cells_are_separated_by_transparent_pixels() {
         let solid = solid();

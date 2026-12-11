@@ -472,6 +472,10 @@ def setup_render(scene, size_px, supersampling):
     scene.view_settings.exposure = 0.0
     scene.view_settings.gamma = 1.0
     scene.display_settings.display_device = "sRGB"
+    # No dithering of the 8-bit layers: Blender's adds a level of noise to a pixel in ten, which the engine shows,
+    # most of all in the emission layer, where a black surface would sparkle in the dark. The engine dithers its own
+    # output (ADR 0045).
+    scene.render.dither_intensity = 0.0
     if scene.world is None:
         scene.world = bpy.data.worlds.new("fresnel_world")
     scene.world.light_settings.distance = AO_DISTANCE_M

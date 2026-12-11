@@ -51,8 +51,8 @@ const LEFT: EventType = EventType {
 /// The events the physics reports to the simulation's scripts.
 pub(crate) const EVENTS: [EventType; 5] = [SHOT, CONTACT, REST, ENTERED, LEFT];
 
-/// `Ball[ball].velocity` and `.angular_velocity` (vectors) and `.is_at_rest` are read only; `Ball.shoot(ball, v)`
-/// and `Ball.add_acceleration(ball, a)` move it. `world.spawn({ Position = p, Ball = {} })` places a new ball.
+/// `Ball[ball].velocity` and `.angular_velocity` (vectors) and `.is_at_rest` are read only; `Ball.shoot(ball, v)`,
+/// `Ball.set_velocity(ball, v)` and `Ball.add_acceleration(ball, a)` move it. `world.spawn({ Position = p, Ball = {} })` places a new ball.
 impl ScriptComponent for Ball {
     const NAME: &'static str = "Ball";
 
@@ -67,6 +67,7 @@ impl ScriptComponent for Ball {
                     .map(|surface| static_world.surface_name(surface).to_owned())
             })
             .method("shoot", Ball::shoot)
+            .method("set_velocity", Ball::set_velocity)
             .method("add_acceleration", Ball::add_acceleration)
             .constructed_by(Ball::new);
     }

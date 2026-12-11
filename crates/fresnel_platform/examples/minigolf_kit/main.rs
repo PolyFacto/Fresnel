@@ -85,10 +85,12 @@ mod collision_view;
 mod content;
 mod music;
 mod path_view;
+mod replay;
 mod scripting;
 mod sounds;
 #[path = "../audio/synth.rs"]
 mod synth;
+mod type_definitions;
 
 use std::error::Error;
 
@@ -96,15 +98,18 @@ use fresnel_app::{App, AppSettings};
 use fresnel_assets::{Assets, ProjectSettings, Scene, SceneSpawner, VirtualPath};
 use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
-use fresnel_core::math::{Vec2, Vec3};
+use fresnel_core::math::Vec3;
 use fresnel_input::Bindings;
 use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
 use fresnel_render::{Camera, ClearColor, Color, Exposure, Texture};
 
 use crate::aim::Aim;
-use crate::ball::{BallCommand, ShotRecord};
+use crate::ball::Shot;
+use crate::replay::{DemoCommand, ShotRecord};
 
+/// The demo's name: its outputs go to `target/minigolf_kit`.
+const DEMO: &str = "minigolf_kit";
 /// Seed of the app; nothing in the demo is random.
 const SEED: u64 = 0;
 
@@ -126,8 +131,6 @@ const VIEW_HEIGHT_M: f32 = 5.0;
 /// Exposure of the hole's dusk light (its scene's sun and sky).
 const EV100: f32 = 2.5;
 const BACKGROUND: Color = Color::new(0.01, 0.012, 0.02);
-/// Pixels across the disc the ball and the aim's beads are drawn with.
-const DISC_PX: u32 = 32;
 
 fn main() -> Result<(), Box<dyn Error>> {
     fresnel_core::log::init(LogConfig {
@@ -145,9 +148,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let jobs = JobSystem::new()?;
     let mut app = App::new(AppSettings::new(SEED));
-    app.add_input_stream::<BallCommand>();
+    app.add_input_stream::<Shot>();
+    app.add_input_stream::<DemoCommand>();
     let mut bindings = Bindings::new();
     aim::bind(&mut bindings);
+    replay::bind(&mut bindings);
     collision_view::bind(&mut bindings);
     path_view::bind(&mut bindings);
     scripting::bind(&mut bindings);
@@ -169,7 +174,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(Aim::default());
     world.insert_resource(ShotRecord::default());
     let mut textures = Assets::<Texture>::new();
-    let disc = textures.add(disc()?);
+    let disc = textures.add(ball::disc()?);
     world.insert_resource(textures);
     ball::spawn(world, disc);
     aim_view::spawn(world, disc);
@@ -188,11 +193,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         world,
         stage,
         "demo.send_demo_commands",
-        aim::send_demo_commands,
+        replay::send_commands,
     );
     let (schedule, world) = app.simulation_mut();
     let stage = schedule.add_stage("demo.ball");
-    schedule.add_system(world, stage, "demo.ball", ball::simulate);
+    // In this order: the replays record the shot before it moves the ball.
+    schedule.add_system(world, stage, "demo.replay", replay::simulate);
+    schedule.add_system(world, stage, "demo.shoot", ball::shoot);
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage("demo.presentation");
     // In this order: the collision view clears the lines the path view then adds to.
@@ -204,7 +211,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // After the systems and the scripts that play sounds and place the listener: heard in the same frame.
     sounds::add(&mut app)?;
 
-    scripting::write_type_definitions(&mut app)?;
+    type_definitions::write(&mut app, DEMO)?;
 
     info!("a mini golf hole of the test kit's pieces, with their collision");
     fresnel_platform::run(
@@ -213,20 +220,4 @@ fn main() -> Result<(), Box<dyn Error>> {
         WindowSettings::new("Fresnel mini golf kit demo"),
     )?;
     Ok(())
-}
-
-/// The disc the ball and the aim's beads are drawn with: white, opaque inside its circle, transparent outside, which
-/// the sprites leave undrawn.
-fn disc() -> Result<Texture, fresnel_render::Error> {
-    let radius = DISC_PX as f32 / 2.0;
-    Texture::from_fn(DISC_PX, DISC_PX, |x, y| {
-        // Lossless: pixels of a small texture. Each pixel is sampled at its center.
-        let offset = Vec2::new(x as f32, y as f32) + 0.5 - radius;
-        let alpha = if offset.length() <= radius {
-            u8::MAX
-        } else {
-            0
-        };
-        [u8::MAX, u8::MAX, u8::MAX, alpha]
-    })
 }

@@ -190,7 +190,7 @@ volume, pitch or gain is ramped over at least 5 ms.
   the farthest cut first; the `audio` library from a script.
 - Demos: `cargo run -p fresnel_platform --example audio --features dev,profiling` (buses, voices, streams), and the
   mini golf hole, `--example minigolf_kit` (sounds in the world: the ball's roll, impacts, the cup; B drops a rain
-  of balls beyond the voice limit).
+  of balls beyond the voice limit); `--example minigolf_hole` plays the same sounds on a whole hole.
 
 ## Still to come
 

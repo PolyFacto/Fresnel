@@ -1,4 +1,4 @@
-//! Draws the overlay over the frame, in its own render pass: the sprite pipeline, through a view of the
+//! Draws a HUD's quads over the frame, in a render pass of their own: the sprite pipeline, through a view of the
 //! window's pixels, with the font's atlas sampled at the nearest pixel.
 
 use fresnel_core::math::UVec2;
@@ -8,7 +8,6 @@ use wgpu::{
     StoreOp, TextureFormat, TextureView,
 };
 
-use super::OVERLAY;
 use super::font;
 use crate::frame_buffer::{BufferContents, FrameVertexBuffer};
 use crate::gpu_textures::{GpuTextures, create_sampler, upload_texture};
@@ -17,16 +16,13 @@ use crate::sprite_list::SpriteInstance;
 use crate::sprite_pass::{QUAD_CORNERS, SPRITE_SHADER, SpriteOutput, create_sprite_pipeline};
 use crate::view_uniform::{GpuView, ViewUniform};
 
-/// The overlay's quads: a few thousand at most (characters, and the graph's bars).
-const QUADS: BufferContents = BufferContents {
-    label: OVERLAY,
-    items: "overlay quads",
-    initial_capacity: 4096,
-    group_len: 1,
-};
+/// Quads a pass holds room for at first: a few thousand at most (characters, and the overlay graph's bars).
+const INITIAL_QUADS: usize = 4096;
 
-/// The overlay's pipeline, view, font and quads on the GPU.
-pub(crate) struct OverlayPass {
+/// A HUD's pipeline, view, font and quads on the GPU.
+pub(crate) struct HudPass {
+    /// The pass's name, in the GPU timings too.
+    label: &'static str,
     pipeline: RenderPipeline,
     view: ViewUniform,
     /// The font's atlas, sampled at the nearest pixel: drawn at whole multiples of its pixels, text stays sharp.
@@ -34,10 +30,11 @@ pub(crate) struct OverlayPass {
     quads: FrameVertexBuffer<SpriteInstance>,
 }
 
-impl OverlayPass {
-    /// The pass drawing into images of `format`, with a texture bound as `textures` bind theirs. Copies the
-    /// font's atlas to the GPU.
+impl HudPass {
+    /// The pass named `label` drawing into images of `format`, with a texture bound as `textures` bind theirs.
+    /// Copies the font's atlas to the GPU.
     pub(crate) fn new(
+        label: &'static str,
         device: &Device,
         queue: &Queue,
         format: TextureFormat,
@@ -48,7 +45,7 @@ impl OverlayPass {
             device,
             view.layout(),
             &SpriteOutput {
-                label: OVERLAY,
+                label,
                 shader: SPRITE_SHADER,
                 fragment_entry: "fragment_blended",
                 textures: textures.layout(),
@@ -64,11 +61,18 @@ impl OverlayPass {
         );
         let sampler = create_sampler(device, FilterMode::Nearest);
         let font = upload_texture(device, queue, textures.layout(), &sampler, &font::atlas());
+        let quads = BufferContents {
+            label,
+            items: "HUD quads",
+            initial_capacity: INITIAL_QUADS,
+            group_len: 1,
+        };
         Self {
+            label,
             pipeline,
             view,
             font,
-            quads: FrameVertexBuffer::new(device, QUADS),
+            quads: FrameVertexBuffer::new(device, quads),
         }
     }
 
@@ -97,7 +101,7 @@ impl OverlayPass {
             return 0;
         }
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some(OVERLAY),
+            label: Some(self.label),
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: target,
                 depth_slice: None,
@@ -107,7 +111,7 @@ impl OverlayPass {
                     store: StoreOp::Store,
                 },
             })],
-            timestamp_writes: timer.pass(OVERLAY),
+            timestamp_writes: timer.pass(self.label),
             ..RenderPassDescriptor::default()
         });
         pass.set_pipeline(&self.pipeline);

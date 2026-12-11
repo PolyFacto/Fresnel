@@ -45,6 +45,7 @@ use crate::output_pass::{OutputPass, OutputReads, OutputTarget, OutputView};
 use crate::profiling_overlay::ProfilingOverlay;
 use crate::quality::RenderQuality;
 use crate::screen_pass::begin_screen_pass;
+use crate::screen_text::{ScreenText, TextLayer};
 use crate::shadow_casters::SHADOW_FADE_SECS;
 use crate::shadow_markers::mark_shadow_casters;
 use crate::shadow_pass::{ShadowFrame, ShadowPass};
@@ -74,7 +75,8 @@ pub(crate) const ACQUIRE_ZONE: &str = "render.acquire";
 /// The windowed runner of `fresnel_platform` creates it with the window, keeps it the window's size, and calls
 /// [`render`](Self::render) after the presentation of each visible frame. Games do not call it: they describe
 /// what to draw through components ([`Sprite`](crate::Sprite)) and resources ([`ClearColor`], [`Camera`],
-/// [`Bloom`], [`MipmapBias`], [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`]), and what it may cost
+/// [`Bloom`], [`MipmapBias`], [`Assets<Texture>`](fresnel_assets::Assets), [`DebugLines`], [`ScreenText`]), and
+/// what it may cost
 /// through the player's [`RenderQuality`].
 pub struct Renderer {
     instance: Instance,
@@ -97,6 +99,7 @@ pub struct Renderer {
     /// The world's debug lines and the shadows debug view's markers, kept from frame to frame.
     marked_lines: DebugLines,
     timer: GpuTimer,
+    text: TextLayer,
     overlay: ProfilingOverlay,
 }
 
@@ -149,6 +152,7 @@ impl Renderer {
         let anti_aliasing = AntiAliasingPass::new(&gpu.device, &gpu.queue, surface.format());
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
         let timer = GpuTimer::new(&gpu.device, &gpu.queue);
+        let text = TextLayer::new(&gpu.device, &gpu.queue, surface.format(), &textures);
         let overlay = ProfilingOverlay::new(&gpu.device, &gpu.queue, surface.format(), &textures);
         Ok(Self {
             instance,
@@ -170,6 +174,7 @@ impl Renderer {
             lines,
             marked_lines: DebugLines::new(),
             timer,
+            text,
             overlay,
         })
     }
@@ -217,8 +222,8 @@ impl Renderer {
     /// within the limits of the [`RenderQuality`], lights it with them under the [`Exposure`], the [`ClearColor`]
     /// where nothing was drawn, blends it with the previous frames if its [`AntiAliasing`] says to, blooms it as
     /// [`Bloom`] and the quality say, makes the image from it through the [`Tonemapping`], smooths its edges as the
-    /// anti-aliasing says, then draws the [`DebugLines`] over it, through the [`Camera`] (each resource's default
-    /// when the world lacks it).
+    /// anti-aliasing says, then draws the [`DebugLines`] over it, through the [`Camera`], then the [`ScreenText`]
+    /// (each resource's default when the world lacks it).
     /// With VSync on, waits for the display when frames come faster than it shows them.
     ///
     /// The frame is skipped, without error, when there is nothing to draw into: the window has no area, the
@@ -252,7 +257,8 @@ impl Renderer {
     }
 
     /// Copies what the frame draws from `world` to the GPU: the camera, the new textures and pages, the sprites,
-    /// the lights, the bloom's and the output's settings, the debug lines, and the profiling overlay if it shows.
+    /// the lights, the bloom's and the output's settings, the debug lines, the screen text, and the profiling
+    /// overlay if it shows.
     /// Follows the window's size and the [`RenderQuality`] with the G-buffer, the light buffer, the bloom's levels,
     /// the tiles of the light culling and the anti-aliasing's textures.
     fn prepare(&mut self, world: &World) {
@@ -347,14 +353,18 @@ impl Renderer {
         let sprites = world.resource::<SpriteList>().unwrap_or(&empty);
         self.sprites.prepare(device, queue, sprites);
         self.prepare_lines(world, camera_view.axes());
+        self.prepare_hud(world, &quality);
+    }
+
+    /// Copies what is drawn flat over the frame to the GPU: the screen text of `world`, and the profiling overlay,
+    /// showing `quality`, if it shows.
+    fn prepare_hud(&mut self, world: &World, quality: &RenderQuality) {
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
-        self.overlay.prepare(
-            device,
-            queue,
-            self.surface.size(),
-            &quality,
-            self.output.shown(),
-        );
+        let viewport = self.surface.size();
+        self.text
+            .prepare(device, queue, viewport, world.resource::<ScreenText>());
+        self.overlay
+            .prepare(device, queue, viewport, quality, self.output.shown());
     }
 
     /// Copies the settings of the shadows of `world`, of `quality`, seen through `camera`, to the GPU, for the lights
@@ -411,8 +421,8 @@ impl Renderer {
     }
 
     /// Records the frame's GPU work into `frame` and submits it: the G-buffer's pass, the light culling's, the
-    /// shadows', the lighting's, the temporal anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, then the
-    /// profiling overlay's if it shows.
+    /// shadows', the lighting's, the temporal anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, the
+    /// screen text's if there is any, then the profiling overlay's if it shows.
     fn submit(&mut self, frame: &SurfaceTexture) {
         profile_scope!("render.submit");
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
@@ -450,6 +460,7 @@ impl Renderer {
         );
         let bloom_draws = self.bloom.record(&mut encoder, &mut self.timer);
         let output_draws = self.draw_image(&mut encoder, &view);
+        let text_draws = self.text.draw(&mut encoder, &view, &mut self.timer);
         let overlay_draws = self.overlay.draw(&mut encoder, &view, &mut self.timer);
         profile_set!(
             "render.draw_calls",
@@ -460,6 +471,7 @@ impl Renderer {
                     + taa_draws
                     + bloom_draws
                     + output_draws
+                    + text_draws
                     + overlay_draws
             )
         );

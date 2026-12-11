@@ -421,7 +421,8 @@ edge [anti-aliasing](#anti-aliasing) (FXAA, SMAA), the output writes the image s
 instead, and the anti-aliasing dithers what it smooths; the temporal anti-aliasing runs before the bloom, and the
 output dithers into the surface as without anti-aliasing.
 
-The debug lines are drawn over the image, then the profiling overlay: neither is tonemapped, dithered nor smoothed.
+The debug lines are drawn over the image, then the [screen text](#screen-text), then the profiling overlay: none of
+them is tonemapped, dithered nor smoothed.
 
 ### Anti-aliasing
 
@@ -615,8 +616,9 @@ temporal anti-aliasing's (`render.taa`: that image blended with its history into
 method), the bloom's (`render.bloom`: its levels
 down then up, unless it is off), the output's (`render.output`: the image from the light buffer and its bloom,
 then the lines over it, unless the edge anti-aliasing draws them), the edge anti-aliasing's
-(`render.anti_aliasing`: the image smoothed into the surface, then the lines over it, with SMAA or FXAA), then, in
-profiled builds while it shows, the profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
+(`render.anti_aliasing`: the image smoothed into the surface, then the lines over it, with SMAA or FXAA), the screen
+text's when there is any (`render.text`, [Screen text](#screen-text)), then, in profiled builds while it shows, the
+profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
 submits, presents. The G-buffer, the light buffer, the bloom's levels and the anti-aliasing's images are made again when the window's size changes. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
 that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
 
@@ -631,7 +633,7 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.sprites.fill` | Zone, in `render.sprites` | Copying them, in draw order, into the list the GPU reads |
 | `render.skipped_frames` | Counter | Frames skipped for want of an image |
 | `render.sprites` | Counter | Sprites drawn in the frame |
-| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the lighting, one per step of the bloom (2 × levels − 1), one for the output, one per pass of the anti-aliasing (FXAA 1, SMAA 3, TAA 1), one for the debug lines, one for the profiling overlay |
+| `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the lighting, one per step of the bloom (2 × levels − 1), one for the output, one per pass of the anti-aliasing (FXAA 1, SMAA 3, TAA 1), one for the debug lines, one for the screen text, one for the profiling overlay |
 | `render.lights` | Counter | Point lights lighting the frame: those in view, `max_point_lights` at most |
 | `render.light_tiles_full` | Counter | Tiles touched by more lights than they list, in the latest frame the GPU finished |
 | `render.lights_per_tile_max` | Counter | The most lights touching a tile, in the latest frame the GPU finished |
@@ -643,6 +645,7 @@ that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helpe
 | `render.output` | GPU zone | Time the GPU spent making the image from the light buffer and its bloom, and drawing the debug lines unless SMAA or FXAA draws them |
 | `render.anti_aliasing` | GPU zone | Time the GPU spent smoothing the image into the surface, and drawing the debug lines: SMAA's three passes as one zone (`GpuTimer::span_pass`) |
 | `render.taa` | GPU zone | Time the GPU spent blending the frame's light with its history, with the temporal anti-aliasing |
+| `render.text` | GPU zone | Time the GPU spent drawing the screen text, when there is any |
 | `render.overlay` | Zone, GPU zone | The profiling overlay, while it shows: recording a frame's profile and laying the overlay out (CPU), drawing it (GPU) |
 | `render.gpu_frame_ns` | Counter | GPU time of the latest measured frame, from the start of its first pass to the end of its last |
 
@@ -819,15 +822,36 @@ windowed runner ([profiling.md](profiling.md#overlay), [ADR 0031](../decisions/0
 | `toggle_profiling_overlay()` | When F3 is pressed |
 | `record_frame_profile(profile, frame)` | After collecting each frame's profile, with the frame's duration |
 
-- **Font**: printable ASCII, 5×7 pixels and a descender row, embedded (`profiling_overlay/font.rs`), in a 96×63
-  atlas with a solid and a translucent cell for rectangles and the panel.
-- **Drawing**: quads in the window's pixels, from its top-left corner, through the sprite shader (blended, its
-  `fragment_blended`) and a second view (`GpuView::screen`), in one instanced draw call, in its own pass
-  (`render.overlay`) loading the frame's image. The atlas is sampled at the nearest pixel and drawn at a whole number of window pixels per font pixel.
+- **Font**: printable ASCII, 5×7 pixels and a descender row, embedded (`hud/font.rs`), in a 96×63 atlas with a
+  solid and a translucent cell for rectangles and the panel.
+- **Drawing**: through the engine's HUD (`hud.rs`, shared with the [screen text](#screen-text)): quads in the
+  window's pixels, from its top-left corner, through the sprite shader (blended, its `fragment_blended`) and a second
+  view (`GpuView::screen`), in one instanced draw call, in its own pass (`render.overlay`) loading the frame's image.
+  The atlas is sampled at the nearest pixel and drawn at a whole number of window pixels per font pixel.
 - **Buffers**: the quads (a few thousand) go to a growing vertex buffer kept from frame to frame, like the sprites.
 - **Rendering settings**: under the graph, the quality in use, its preset or `Custom` then each effect
   (`Quality: High (TAA, bloom 1/2, lights 4096/256)`, [Quality presets](#quality-presets)), to compare them in a
   demo; then the view shown (`View: Picture`, or the [debug view](#debug-view) F4 chose).
+
+### Screen text
+
+Until the game UI exists, games write text over the frame with the `ScreenText` resource
+([ADR 0064](../decisions/0064-screen-text-before-the-game-ui.md)), in every build: the profiling overlay's font and
+drawing (the HUD), in a pass of its own (`render.text`), after the debug lines, under the overlay. A presentation
+system clears it and writes its blocks each frame, `format_args!` formatting them in place without allocating:
+
+```rust
+text.clear();
+let score = TextPlacement { anchor: Vec2::ZERO, margin: 4.0, size: 3 };
+text.write(format_args!("Strokes {strokes}"), score, Color::WHITE);
+```
+
+- **Placement**: `anchor` is both the point of the window, from (0, 0), its top-left corner, to (1, 1), its
+  bottom-right, and the point of the block standing there; lines (cut at `\n`) are aligned in the block the same
+  way. `margin` keeps the block that many font pixels from the edges; `size` multiplies the overlay's scale (one window
+  pixel per font pixel under 800 pixels high, then one more every 400).
+- **Limits**: printable ASCII only (other characters show as `?`), one font, no layout nor localization. Scripts never
+  write it: game text is the game's Rust, from the values its scripts keep, until `fresnel_ui`.
 
 ### Debug lines
 

@@ -9,9 +9,9 @@ use std::fmt::{self, Write};
 use fresnel_core::math::Vec2;
 
 use super::history::{FrameHistory, HISTORY_LEN, Stats};
-use super::hud::{CHAR_ADVANCE, Hud, LINE_HEIGHT};
 use super::summary::{Entry, Report};
 use crate::color::Color;
+use crate::hud::{CHAR_ADVANCE, Hud, LINE_HEIGHT};
 use crate::output_pass::OutputView;
 use crate::quality::RenderQuality;
 
