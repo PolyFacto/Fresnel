@@ -34,7 +34,7 @@
 | `fresnel_assets` | Layered virtual file system (mods), loading, atlases, hot reload, scenes |
 | `fresnel_net` | Transport abstraction, replication (later, see ADR 0012) |
 | `fresnel_loc` | String tables, language selection |
-| `fresnel_audio` | Spatial audio, mixer, buses |
+| `fresnel_audio` | Device output (`cpal`), in-house mixer with buses defined as data, voices by priority, sounds decoded ahead or streamed (`lewton`, in-house WAV); spatial audio next |
 | `fresnel_script` | Luau scripts from the content, run in sandboxed VMs (`mlua`), one at each tick of the simulation, one each frame for the presentation, reloaded while the game runs; the script API, whose components the crates owning them expose (`fresnel_physics`, `fresnel_render` depend on it) |
 | `fresnel_ui` | Game UI (in-house), Unicode text shaping and rendering |
 | `fresnel_steam` | Steamworks integration |

@@ -1,0 +1,43 @@
+[package]
+name = "fresnel_audio"
+description = "Audio of the Fresnel engine: device output, an in-house mixer with buses defined by the game, voices, and sounds read from the game's content."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# Benchmarks live in benches/ (ADR 0016).
+bench = false
+
+# Presentation side: the simulation never depends on this crate, so that headless runs and a dedicated server
+# build without audio (docs/architecture/overview.md).
+[dependencies]
+# Its systems run in the app's presentation, once per frame.
+fresnel_app.workspace = true
+# Sounds and the mixer's settings are assets, read from the game's content and reloaded while it runs (ADR 0062).
+fresnel_assets.workspace = true
+fresnel_core.workspace = true
+fresnel_ecs.workspace = true
+fresnel_jobs.workspace = true
+cpal.workspace = true
+lewton.workspace = true
+serde.workspace = true
+
+# Model checking of the lock-free queue: only compiled with `RUSTFLAGS="--cfg loom"`, never in a game.
+[target.'cfg(loom)'.dependencies]
+loom.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+# Benchmarks use criterion's harness (ADR 0016), not libtest's.
+[[bench]]
+name = "mix"
+harness = false

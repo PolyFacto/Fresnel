@@ -9,3 +9,7 @@
 
 # Collision meshes (ADR 0057), test fixtures of the physics: never normalized.
 *.fcol binary
+
+# Sounds (ADR 0062), test fixtures of the audio: never normalized.
+*.ogg binary
+*.wav binary

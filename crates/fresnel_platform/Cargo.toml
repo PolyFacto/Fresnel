@@ -40,6 +40,8 @@ profiling = ["fresnel_core/profiling", "fresnel_app/profiling", "fresnel_render/
 # The sprite demos load their textures through the virtual file system (fresnel_assets).
 [dev-dependencies]
 fresnel_assets.workspace = true
+# The audio demo plays sounds on the mixer's buses (ADR 0062).
+fresnel_audio.workspace = true
 fresnel_physics.workspace = true
 # The mini golf kit demo runs scripts (ADR 0060).
 fresnel_script.workspace = true
