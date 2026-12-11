@@ -210,6 +210,26 @@ fn a_ball_at_rest_on_flat_felt_never_moves() {
 }
 
 #[test]
+fn a_ball_stopped_in_flight_settles_and_rests_where_it_stands() {
+    let world = flat("felt");
+    let tuning = tuning(&world);
+    let (mut ball, mut center) = shot_from(0.0, 0.0, 0.0, Vec3::new(3.0, 0.0, 1.0));
+    for _ in 0..10 {
+        ball.advance(&mut center, &world, &tuning, TICK_SECS, &mut |_| {});
+    }
+    let placed = Vec3::new(0.5, -0.5, BALL_RADIUS_M);
+    ball.set_velocity(Vec3::ZERO);
+    assert_eq!(ball.angular_velocity(), Vec3::ZERO);
+    let rolled = roll_to_rest(&world, &tuning, ball, placed);
+    assert!(
+        rolled.center.distance(placed) < ROUNDING,
+        "it rests at {}, not where it was put",
+        rolled.center
+    );
+    assert!(!rolled.events.contains(&BallEvent::Shot));
+}
+
+#[test]
 fn a_ball_knows_the_surface_it_rolls_on_and_none_in_the_air() {
     let world = flat("felt");
     let tuning = tuning(&world);

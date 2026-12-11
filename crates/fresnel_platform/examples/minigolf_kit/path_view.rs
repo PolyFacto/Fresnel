@@ -13,8 +13,9 @@ use fresnel_platform::WindowState;
 use fresnel_render::{Camera, Color, DebugLines};
 
 use crate::aim::Aim;
-use crate::ball::{self, Shot};
+use crate::ball::Shot;
 use crate::collision_view::surface_color;
+use crate::replay::has_fallen;
 
 const SWITCH_PATH: ButtonAction = ButtonAction::new("demo.switch_path");
 
@@ -79,7 +80,7 @@ fn draw_path(
     let mut ball = Ball::new();
     ball.shoot(shot.velocity());
     for _ in 0..MAX_TICKS {
-        if ball.is_at_rest() || ball::has_fallen(center) {
+        if ball.is_at_rest() || has_fallen(center) {
             return;
         }
         let from = center;

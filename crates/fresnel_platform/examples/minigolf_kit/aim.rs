@@ -20,14 +20,12 @@ use fresnel_physics::Ball;
 use fresnel_platform::WindowState;
 use fresnel_render::{Camera, CameraView};
 
-use crate::ball::{BallCommand, PlayerBall, Shot};
+use crate::ball::{PlayerBall, Shot};
 
 const DRAG: ButtonAction = ButtonAction::new("aim.drag");
 const CHARGE: ButtonAction = ButtonAction::new("aim.charge");
 const CANCEL: ButtonAction = ButtonAction::new("aim.cancel");
 const DIRECTION: AxisAction = AxisAction::new("aim.direction");
-const REPLAY: ButtonAction = ButtonAction::new("demo.replay");
-const RESET: ButtonAction = ButtonAction::new("demo.reset");
 
 /// How far from the ball a press may start pulling it back, on the ground, in meters: generous, the ball being
 /// a few pixels wide.
@@ -44,7 +42,7 @@ const STICK_REACH_PX: f32 = 100.0;
 const FIRST_STICK_DIRECTION: Vec2 = Vec2::Y;
 
 /// Binds the controls: the left button pulls, the right button and Escape cancel; the left stick aims, A / ✕
-/// charges, B / ○ cancels. R or Y / △ replays the last shot, T or X / □ puts the ball back on the tee.
+/// charges, B / ○ cancels.
 pub fn bind(bindings: &mut Bindings) {
     bindings.bind_button(DRAG, ButtonInput::Mouse(MouseButton::Left));
     bindings.bind_button(CHARGE, ButtonInput::Gamepad(GamepadButton::South));
@@ -52,10 +50,6 @@ pub fn bind(bindings: &mut Bindings) {
     bindings.bind_button(CANCEL, ButtonInput::Key(KeyCode::Escape));
     bindings.bind_button(CANCEL, ButtonInput::Gamepad(GamepadButton::East));
     bindings.bind_axis(DIRECTION, GamepadStick::Left);
-    bindings.bind_button(REPLAY, ButtonInput::Key(KeyCode::KeyR));
-    bindings.bind_button(REPLAY, ButtonInput::Gamepad(GamepadButton::North));
-    bindings.bind_button(RESET, ButtonInput::Key(KeyCode::KeyT));
-    bindings.bind_button(RESET, ButtonInput::Gamepad(GamepadButton::West));
 }
 
 /// What the player is doing with the aim.
@@ -168,7 +162,7 @@ pub fn send_shots(
     time: Res<SimulationTime>,
     balls: Query<(&Ball, &Position), With<PlayerBall>>,
     mut aim: ResMut<Aim>,
-    mut commands: ResMut<InputCommands<BallCommand>>,
+    mut shots: ResMut<InputCommands<Shot>>,
 ) {
     let resting = balls
         .iter()
@@ -181,17 +175,7 @@ pub fn send_shots(
     };
     let view = camera.view(UVec2::new(window.width(), window.height()));
     if let Some(shot) = aim.update(&actions, &view, ball, time.step_secs()) {
-        commands.send(BallCommand::Shoot(shot));
-    }
-}
-
-/// Input schedule: sends the demo's replays and resets.
-pub fn send_demo_commands(actions: Res<Actions>, mut commands: ResMut<InputCommands<BallCommand>>) {
-    if actions.just_pressed(REPLAY) {
-        commands.send(BallCommand::Replay);
-    }
-    if actions.just_pressed(RESET) {
-        commands.send(BallCommand::Reset);
+        shots.send(shot);
     }
 }
 

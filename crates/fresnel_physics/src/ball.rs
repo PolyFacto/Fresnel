@@ -119,6 +119,15 @@ impl Ball {
         self.wake();
     }
 
+    /// Gives it the velocity `velocity`, in meters per second, without spin: [`Vec3::ZERO`] stops it where it
+    /// stands, to settle and come to rest there, as a rule that puts a ball back does after moving it. Unlike a
+    /// [shot](Self::shoot), it is not reported.
+    pub fn set_velocity(&mut self, velocity: Vec3) {
+        self.velocities.linear = velocity;
+        self.velocities.angular = Vec3::ZERO;
+        self.wake();
+    }
+
     /// Pushes it during the next tick, with `acceleration` in meters per second squared, added to gravity and to
     /// the other pushes of the tick: a force per unit of mass (a cup's pull, the wind, a booster). Added again at
     /// each tick for a lasting force. A ball at rest wakes if the push is more than its surface holds.

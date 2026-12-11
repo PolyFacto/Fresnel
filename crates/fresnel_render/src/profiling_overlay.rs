@@ -4,13 +4,10 @@
 //! The windowed runner reports each frame's profile ([`ProfilingOverlay::record`]); the overlay keeps the times
 //! of the last frames for its graph, and sums the profiles into the text it refreshes a few times per second.
 //! The renderer then draws it in its own render pass, after the frame's: the sprite pipeline in the window's
-//! pixels, with an embedded ASCII bitmap font. Hidden, it records and draws nothing.
+//! pixels, with the engine's bitmap font (`hud`). Hidden, it records and draws nothing.
 
-mod font;
 mod history;
-mod hud;
 mod layout;
-mod pass;
 mod summary;
 
 use std::time::Duration;
@@ -23,12 +20,11 @@ use wgpu::{CommandEncoder, Device, Queue, TextureFormat, TextureView};
 
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
+use crate::hud::{Hud, HudPass, scale_for};
 use crate::output_pass::OutputView;
 use crate::quality::RenderQuality;
 use history::{FrameHistory, FrameSample};
-use hud::{Hud, scale_for};
 use layout::draw_overlay;
-use pass::OverlayPass;
 use summary::Summary;
 
 /// The overlay's CPU zones (recording a frame, laying the overlay out) and its GPU pass.
@@ -48,7 +44,7 @@ pub(crate) struct ProfilingOverlay {
     hud: Hud,
     /// Where lines are formatted, kept from frame to frame.
     text: String,
-    pass: OverlayPass,
+    pass: HudPass,
 }
 
 impl ProfilingOverlay {
@@ -66,7 +62,7 @@ impl ProfilingOverlay {
             since_refresh: Duration::ZERO,
             hud: Hud::default(),
             text: String::new(),
-            pass: OverlayPass::new(device, queue, format, textures),
+            pass: HudPass::new(OVERLAY, device, queue, format, textures),
         }
     }
 

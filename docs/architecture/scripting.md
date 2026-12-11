@@ -115,7 +115,7 @@ local levels = PointLight.get_many(torches, "intensity_lm") -- batched, one fiel
 | `Position` | `fresnel_script` (`fresnel_app`'s) | A `vector`, in meters; writing it moves the entity, drawn sliding there between ticks. `Position.teleport(e, p)` moves it at once. |
 | `Tags` | `fresnel_script` | A list of strings: `Tags: ["torch"]` in scenes, found with `world.tagged` |
 | `Script`, `PresentationScript` | `fresnel_script` | The path of the entity's script |
-| `Ball` | `fresnel_physics` | `velocity`, `angular_velocity` (vectors), `is_at_rest` and `ground` (the name of the surface it rolls on, nil in the air), read only; `Ball.shoot(e, v)`, `Ball.add_acceleration(e, a)`; `Ball = {}` places a new ball |
+| `Ball` | `fresnel_physics` | `velocity`, `angular_velocity` (vectors), `is_at_rest` and `ground` (the name of the surface it rolls on, nil in the air), read only; `Ball.shoot(e, v)`, `Ball.set_velocity(e, v)` (`vector.zero` stops it), `Ball.add_acceleration(e, a)`; `Ball = {}` places a new ball, `Ball[e] = nil` takes it out of play |
 | `Trigger` | `fresnel_physics` | `size_m` (vector) |
 | `PointLight` | `fresnel_render` | `color` (vector: red, green, blue), `intensity_lm`, `range_m`, `casts_shadows`; spawned white, dark and reaching 5 m until given its fields |
 | `Sprite` | `fresnel_render` | `tint` (vector), `emission_nits` |
@@ -285,6 +285,14 @@ The Luau virtual machine adds about 70 s to a clean build of the engine (C++, co
 
 ## Demos
 
+- `cargo run -p fresnel_platform --example minigolf_hole --release --features dev` (the kit's pieces built first):
+  one hole in the dark whose rules are scripts in `crates/fresnel_platform/examples/minigolf_hole/content/scripts`,
+  edited while it runs. `rules.luau` counts the strokes against the par, puts a ball leaving the course back where it
+  was shot from with a stroke added, ends the hole when the ball rests in the cup (taking it out of play), and starts
+  again on Enter or Start; `torches.luau` lights a torch when the ball enters its zone, all of them once it is in the
+  cup, and sends them out for a new round, through events the scripts send each other (`ball_holed`,
+  `hole_started`) and a tag; `lights.luau` (presentation) fades the torches in and flickers them. The rules write the
+  `Scorecard`, a component the demo exposes to scripts and shows with the screen text.
 - `cargo run -p fresnel_platform --example minigolf_kit --release --features dev,profiling` (its pieces built first,
   see the example): the hole's rules count strokes, orbs spawned and moved by a script patrol the lane (O adds one),
   L sets a lamp down by the ball, the cup's trigger zone lights the torches around it while the ball is inside, B

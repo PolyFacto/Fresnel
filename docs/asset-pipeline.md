@@ -306,7 +306,9 @@ primitives, by `crates/fresnel_tools/blender/test_kit.py`: the pieces of a mini 
 so that the engine's demos assemble holes without any art of a game. Each piece is a 1 m tile standing on its
 center: a 10 cm stone base with felt on top, its lane running from −Y to +Y between 8 cm wooden rails; pieces meet
 exactly at their tile's edges. Each reaches 5 cm under its neighbors, in `Decor`, falling 1 cm towards its end so
-that it stays under a neighbor sloping down: no gap shows between their sprites, and no seam.
+that it stays under a neighbor sloping down: no gap shows between their sprites, and no seam. That part keeps the
+normals it had before it fell, the flat lane's: on the joint the two sprites lie at the same depth and each shows
+the other's edge every other pixel, which a tilted normal turned into a dotted line under a near light ([#121](https://github.com/PolyFacto/Fresnel/issues/121)).
 
 | Piece | Shows | Collision (triangles) |
 |---|---|---|
@@ -354,6 +356,11 @@ Directions and frames are numbered from 0, padded to 2 and 3 digits. Direction `
 | `emission` | RGB, 8 bits | Emitted color, sRGB, clamped to 1 |
 
 Layers other than `albedo` hold no meaningful value where the albedo's alpha is 0.
+
+The 8-bit layers are written **without dithering** (Blender's `dither_intensity` set to 0): Blender's default adds a
+level of noise to about a pixel in ten, which in the emission layer made black surfaces sparkle once multiplied by
+their `emission_nits`, in the dark ([issue #121](https://github.com/PolyFacto/Fresnel/issues/121)). Sprites rendered
+before that fix must be rendered again.
 
 ```ron
 // Rendered from `hero.blend` by Fresnel's Blender render script.

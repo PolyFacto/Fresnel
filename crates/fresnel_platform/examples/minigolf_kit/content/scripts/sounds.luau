@@ -137,8 +137,9 @@ function sounds.tick(state)
         roll(state, ball)
         drop(state, ball)
     end
+    -- A ball despawned, or taken out of play (the hole's rules take the ball in the cup out), rolls no more.
     for ball in state.rolls do
-        if not world.exists(ball) then
+        if not Ball[ball] then
             stop_roll(state, ball)
         end
     end

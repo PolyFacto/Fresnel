@@ -1,13 +1,11 @@
-//! The camera as the GPU reads it: one uniform buffer, bound by every pass that draws the world or reads it back. The profiling
-//! overlay binds another, which draws in the window's pixels.
+//! The camera as the GPU reads it: one uniform buffer, bound by every pass that draws the world or reads it back. The
+//! screen text and the profiling overlay bind others, which draw in the window's pixels.
 
 use std::mem::size_of;
 use std::num::NonZeroU64;
 
 use bytemuck::{Pod, Zeroable};
-#[cfg(feature = "profiling")]
 use fresnel_core::math::UVec2;
-#[cfg(feature = "profiling")]
 use fresnel_core::math::camera::rh::proj::directx::orthographic;
 use fresnel_core::math::{Mat4, Vec2, Vec4};
 use wgpu::{
@@ -85,8 +83,8 @@ impl GpuView {
     }
 
     /// The view of a viewport of `viewport` physical pixels, flat on the screen: positions are pixels from its
-    /// top-left corner, y going down, so up the screen is −y. What the profiling overlay draws through.
-    #[cfg(feature = "profiling")]
+    /// top-left corner, y going down, so up the screen is −y. What the screen text and the profiling overlay draw
+    /// through.
     pub(crate) fn screen(viewport: UVec2) -> Self {
         let size = viewport.max(UVec2::ONE).as_vec2();
         // Everything is drawn at depth 0, between the near and far planes.
@@ -186,7 +184,6 @@ pub(crate) fn assert_shader_is_valid(source: &str) {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "profiling")]
     use fresnel_core::math::Vec3;
 
     use super::*;
@@ -197,7 +194,6 @@ mod tests {
         assert_eq!(VIEW_SIZE, 272);
     }
 
-    #[cfg(feature = "profiling")]
     #[test]
     fn the_screen_view_maps_pixels_from_the_top_left_corner() {
         let view = GpuView::screen(UVec2::new(1280, 800));
