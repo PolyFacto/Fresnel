@@ -37,12 +37,10 @@ pub struct Shot {
 }
 
 impl Shot {
-    /// The change of velocity the shot gives the ball, in meters per second: its speed grows as the square of its
-    /// strength, so that the first half of the pull is for putts (up to 1.25 m/s, about as fast as the cup takes a
-    /// ball) and the second for strong shots.
+    /// The change of velocity the shot gives the ball, in meters per second.
     pub fn velocity(self) -> Vec3 {
-        let strength = self.strength.clamp(0.0, 1.0);
-        self.direction.normalize_or_zero().extend(0.0) * (strength * strength * MAX_SPEED_M_PER_S)
+        self.direction.normalize_or_zero().extend(0.0)
+            * (self.strength.clamp(0.0, 1.0) * MAX_SPEED_M_PER_S)
     }
 }
 
