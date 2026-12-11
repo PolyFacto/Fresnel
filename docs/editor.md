@@ -31,12 +31,13 @@ In isometric, one screen point maps to a whole line in depth. Hence:
 
 Per-project settings include the **camera angle** (see [rendering.md](architecture/rendering.md#projections)).
 They live in the game's `project.ron` ([asset-pipeline.md](asset-pipeline.md#project-settings)), which the editor
-will edit. The editor lets the founder try angles live on greybox primitives before committing to one.
+will edit ([issue #145](https://github.com/PolyFacto/Fresnel/issues/145), M7). Later, the editor will let the founder
+try angles live on greybox primitives before committing to one ([roadmap](roadmap.md#why-greybox-primitives-wait)).
 
 ## Greybox primitives
 
 The editor can **generate basic primitives** (cube, cylinder, sphere, ramp, plane), drawn directly into the G-buffer,
-to prototype a level before final assets exist.
+to prototype a level before final assets exist. Not in M7 ([roadmap](roadmap.md#why-greybox-primitives-wait)).
 
 ## Particle editor
 
