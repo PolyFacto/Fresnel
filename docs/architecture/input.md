@@ -48,9 +48,10 @@ schedule.add_system(world, stage, "gameplay.send_commands", send_commands);
 | `just_pressed(action)` | Whether the action was pressed since the previous tick (input schedule) or the previous frame (presentation) |
 | `just_released(action)` | Whether it was released, in the same time |
 | `axis(action)` | The direction its buttons and sticks give, x right and y up, of length 1 at most (diagonals are not faster) |
+| `cursor()` | Where the mouse's cursor is over the window, in physical pixels from its top-left corner, y down; `None` outside the window. The same in the input schedule and in the presentation |
 | `last_device()` | The device the player used last: `KeyboardMouse`, or `Gamepad(kind)`, kind being `Xbox`, `PlayStation` or `Other`, to show the right button glyphs |
 | `set_bindings(bindings)` | Replaces the bindings while the game runs: held buttons stay held, under their new actions |
-| `press(input)`, `release(input)`, `set_stick(stick, direction)`, `set_last_device(device)`, `release_all()`, `release_gamepads()` | Report the devices: the platform does it; a game may too (virtual buttons, tests) |
+| `press(input)`, `release(input)`, `set_stick(stick, direction)`, `set_cursor(position)`, `set_last_device(device)`, `release_all()`, `release_gamepads()` | Report the devices: the platform does it; a game may too (virtual buttons, tests) |
 
 - **Actions, not keys**: gameplay reads actions, never raw buttons. The simulation reads neither: it receives
   the commands the input schedule sends ([coding conventions](../process/coding-conventions.md#simulation-rules-multiplayer-and-replays)).
@@ -64,8 +65,10 @@ schedule.add_system(world, stage, "gameplay.send_commands", send_commands);
   works on every gamepad ([Gamepads](#gamepads)).
 - **Axes** are bound to four buttons (`ButtonAxis`) or to a stick (`GamepadStick`), as many as wanted: their
   directions add up, within a length of 1.
-- **The cursor** is the window's: `WindowState::cursor_position()` ([platform.md](platform.md)), converted to the
-  world by the camera ([rendering.md](rendering.md#camera)).
+- **The cursor** is part of the player's input: `Actions::cursor()`, which the platform keeps up to date as the
+  mouse moves ([platform.md](platform.md)), converted to the world by the camera
+  ([rendering.md](rendering.md#camera)). Moving the mouse makes the keyboard and mouse the last device, as a
+  press does: a game showing the gamepad's aim switches back to the mouse's as soon as the player touches it.
 
 ### Where to read actions
 
@@ -76,6 +79,31 @@ schedule.add_system(world, stage, "gameplay.send_commands", send_commands);
 
 The same call answers right in both places. A tap between two ticks reaches the next tick that runs, once; in
 a frame that runs two ticks, the first sees the press and both see the button held.
+
+### Aiming
+
+How a game aims with the mouse and a gamepad, as the mini golf kit demo does it for the first game
+([ADR 0055](../decisions/0055-first-game-mini-golf-in-the-dark.md)); the game will write the same in Luau once the
+script API exposes it ([scripting.md](scripting.md)).
+
+- **Actions for every control**: pulling with the mouse (`aim.drag`, left button), charging with a gamepad
+  (`aim.charge`, A / ✕), cancelling (`aim.cancel`: right button, Escape, B / ○), the direction (`aim.direction`,
+  the left stick). Rebindable like any other.
+- **The cursor on the aim's level**: the point under the cursor is taken on the horizontal plane through the
+  ball (`CameraView::screen_ray(cursor).intersect_plane(ball, Vec3::Z)`), not on the course under the cursor:
+  over a rail or a slope beside the ball, the aim would jump.
+- **Mouse**: a press near the ball starts pulling; the shot leaves away from the cursor, as strong as the
+  cursor is far, like a slingshot; releasing shoots, and releasing too close to the ball cancels.
+- **Gamepad**: the stick turns the aim, which stays where it was left. A screen direction becomes a ground
+  direction through the camera (the point a hundred pixels from the ball in the stick's direction, on the ball's
+  level), so that the aim goes where the stick points on the screen, foreshortening included. Holding the charge
+  button makes the strength rise to the strongest shot and fall back, again and again; releasing shoots.
+- **The shot is a command** (`InputCommands`, [app.md](app.md#input-schedule)): a direction and a strength,
+  sent by the input schedule when the button is released, received by the next tick. The simulation keeps it,
+  so it can be replayed: sent again from the same place, the ball comes to rest at the same point, bit for bit
+  ([physics.md](physics.md#determinism-rules)).
+- **The aim drawn** glows: sprites made in code with an `emission_nits` ([rendering.md](rendering.md#sprites))
+  read on the darkest course, and the course's rails hide them as they hide the ball.
 
 ## How it works
 
@@ -151,7 +179,7 @@ measured in `platform.event`, polling the gamepads in `platform.gamepads`, the i
   seeing a press once; key repeat; an action with two buttons; a button bound to two actions; releasing a button
   not held; releasing everything, sticks included; releasing the gamepads alone; rebinding with a button held;
   gamepad buttons; axes (diagonals, two bindings held, a stick, a stick and buttons together, unbound actions and
-  sticks); the last device.
+  sticks); the cursor; the last device.
 - Unit tests of the gilrs backend (`--features dev`): the dead zone (centered within it, growing from zero past
   it, 1 at the full travel, direction kept within 1 on a square travel), gamepad families by vendor, gilrs'
   buttons and axes as the engine's.
@@ -166,6 +194,10 @@ measured in `platform.event`, polling the gamepads in `platform.gamepads`, the i
   gamepads plugged in and out, and the device the player uses each time it changes. It must play the same with an
   Xbox and a PlayStation 5 controller, plugged in before or during the run; a stick pushed barely must not move
   the marker, pushed slightly must move it slowly.
+- Aiming demo: the mini golf kit (`cargo run -p fresnel_platform --example minigolf_kit --features dev`,
+  [physics.md](physics.md#tests)). Pulling the ball back with the mouse or aiming with the left stick and
+  holding A / ✕ shows the aim's beads, longer and warmer the stronger the shot; releasing shoots the ball
+  away; R or Y / △ replays the last shot, which must log that it came to rest at the same place, bit for bit.
 
 ## Limits
 
@@ -174,7 +206,9 @@ measured in `platform.event`, polling the gamepads in `platform.gamepads`, the i
 - Gamepads in development builds only, until Steam Input. No analog triggers, no vibration, no gyroscope, no
   touchpad; the dead zone is not configurable (Steam Input will give players that setting).
 - No button glyphs yet: they come with the game UI, which will read `last_device()`.
-- No mouse wheel, no mouse motion, no text input yet: they come with the first game or UI that needs them.
+- No mouse wheel, no mouse motion (the distance moved, apart from where the cursor is), no hidden or captured
+  cursor, no text input yet: the mini golf aims with the cursor's position; they come with the first game or UI
+  that needs them (a camera turned with the mouse, a zoom, a text field).
 - Bindings are built in code: loading and saving them as files comes with the asset pipeline (M3).
 - A rebinding screen shows key names from `KeyCode`, which are the US layout's: showing the player's own layout
   comes with the game UI.

@@ -247,13 +247,14 @@ pub fn turn_sun(time: Res<FrameTime>, mut suns: Query<(&Sky, &mut DirectionalLig
 /// Holds the cursor's light above the ground under the cursor (presentation); it stays where it was while the
 /// cursor is out of the window.
 pub fn follow_cursor(
+    actions: Res<Actions>,
     window: Res<WindowState>,
     camera: Res<Camera>,
     mut lights: Query<(&CursorLight, &mut Position)>,
 ) {
     let view = camera.view(UVec2::new(window.width(), window.height()));
-    let Some(ground) = window
-        .cursor_position()
+    let Some(ground) = actions
+        .cursor()
         .and_then(|cursor| view.ground_point(cursor))
     else {
         return;

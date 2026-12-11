@@ -77,7 +77,7 @@ Scene files end with **`.scene.ron`**: the type reads in the name, and every too
 | Component | Fields | Defaults |
 |---|---|---|
 | `Position` | The point, in meters: `(x, y, z)` | |
-| `Sprite` | `texture` (path), `region` (`(min: (x, y), max: (x, y))`, fractions of the texture), `size` (meters), `anchor` (fractions of the image), `tint` (`(red: 1.0, green: 1.0, blue: 1.0)`, linear) | Whole texture, bottom center, white |
+| `Sprite` | `texture` (path), `region` (`(min: (x, y), max: (x, y))`, fractions of the texture), `size` (meters), `anchor` (fractions of the image), `tint` (`(red: 1.0, green: 1.0, blue: 1.0)`, linear), `emission_nits` (the glow's brightness, cd/m²) | Whole texture, bottom center, white, 0 |
 | `AnimatedSprite` | `sprite` (path of the packed sprite's description), `animation`, `heading_deg` (compass, 0 faces +Y, 90 faces +X), `tint`, `emission_nits` (the emission's brightness, cd/m²) | Heading 0, white, 100 |
 | `PointLight` | `color`, `intensity_lm` (lumens), `range_m` | White |
 | `DirectionalLight` | `color`, `illuminance_lux`, `heading_deg` (where it stands, compass), `elevation_deg` (above the horizon) | White |

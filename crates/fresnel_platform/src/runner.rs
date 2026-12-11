@@ -208,12 +208,9 @@ impl<'a> Runner<'a> {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 // Sub-pixel precision is all a cursor needs: `f32` keeps it on any screen.
-                let position = Vec2::new(position.x as f32, position.y as f32);
-                self.update_state(|state| state.set_cursor_position(Some(position)));
+                self.report_cursor(Some(Vec2::new(position.x as f32, position.y as f32)));
             }
-            WindowEvent::CursorLeft { .. } => {
-                self.update_state(|state| state.set_cursor_position(None));
-            }
+            WindowEvent::CursorLeft { .. } => self.report_cursor(None),
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.is_alt_held = modifiers.state().alt_key();
             }
@@ -291,6 +288,18 @@ impl<'a> Runner<'a> {
         }
     }
 
+    /// Reports where the cursor is to the game's actions, if it has some, or that it left the window (`None`): a
+    /// cursor that moves makes the keyboard and the mouse the last device used.
+    fn report_cursor(&mut self, cursor: Option<Vec2>) {
+        let Some(actions) = self.app.world_mut().resource_mut::<Actions>() else {
+            return;
+        };
+        actions.set_cursor(cursor);
+        if cursor.is_some() {
+            actions.set_last_device(InputDevice::KeyboardMouse);
+        }
+    }
+
     /// The window gained or lost the focus: without it, the gamepads are ignored, and every button held is
     /// released, since the window will not hear them go up.
     fn set_focused(&mut self, is_focused: bool) {
@@ -318,8 +327,8 @@ impl<'a> Runner<'a> {
     }
 
     /// Applies `change` to the window's state, gives the new state to the presentation, and keeps the renderer
-    /// the window's size. Window changes are rare (a resize, a toggle) or small (a cursor move): replacing the
-    /// resource, a few bytes, costs nothing worth counting.
+    /// the window's size. Window changes are rare (a resize, a toggle): replacing the resource, a few bytes, costs
+    /// nothing worth counting.
     fn update_state(&mut self, change: impl FnOnce(&mut WindowState)) {
         let Some(open) = &mut self.window else {
             return;

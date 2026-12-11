@@ -131,12 +131,13 @@ fn fragment_plain(fragment: Fragment) -> GBufferColors {
     if albedo.a < COVERAGE_THRESHOLD {
         discard;
     }
+    let color = albedo.rgb * fragment.tint;
     return gbuffer_colors(
         fragment,
-        albedo.rgb * fragment.tint,
+        color,
         -view.forward.xyz,
         PLAIN_ORM,
-        vec3<f32>(0.0),
+        color * fragment.emission_nits,
         UNKNOWN_THICKNESS,
     );
 }

@@ -19,6 +19,7 @@ use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::{UVec2, Vec2, Vec3};
 use fresnel_ecs::{Res, ResMut, Resource};
+use fresnel_input::{Actions, Bindings};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{WindowSettings, WindowState};
 use fresnel_render::{Camera, CameraAngle, CameraView, ClearColor, Color, DebugLines};
@@ -94,6 +95,7 @@ fn cycle_angle(time: Res<FrameTime>, mut clock: ResMut<AngleClock>, mut camera: 
 /// moves.
 fn draw(
     time: Res<FrameTime>,
+    actions: Res<Actions>,
     window: Res<WindowState>,
     camera: Res<Camera>,
     mut lines: ResMut<DebugLines>,
@@ -104,8 +106,8 @@ fn draw(
     push_axes(&mut lines);
     push_cube(&mut lines);
     let view = camera.view(UVec2::new(window.width(), window.height()));
-    let aimed = window
-        .cursor_position()
+    let aimed = actions
+        .cursor()
         .and_then(|cursor| aimed_point(&camera, &view, cursor));
     if let Some(point) = aimed {
         push_cross(&mut lines, point);
@@ -202,6 +204,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.world_mut().insert_resource(DebugLines::new());
     app.world_mut().insert_resource(AngleClock::default());
     app.world_mut().insert_resource(AimReport::default());
+    // No action: the actions hold where the cursor is.
+    fresnel_input::add_actions(&mut app, Bindings::new());
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage("demo.camera");
     schedule.add_system(world, stage, "demo.cycle_angle", cycle_angle);

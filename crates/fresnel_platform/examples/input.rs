@@ -207,8 +207,8 @@ fn send_commands(
     }
     if actions.just_pressed(MARK) {
         let view = camera.view(UVec2::new(window.width(), window.height()));
-        if let Some(point) = window
-            .cursor_position()
+        if let Some(point) = actions
+            .cursor()
             .and_then(|cursor| view.ground_point(cursor))
         {
             player.send(PlayerCommand::Mark(point));

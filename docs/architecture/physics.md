@@ -197,8 +197,11 @@ time goes to finding faces inside and splitting edges.
   a hump the contact's normal turns through straight up; pressed onto the hump step by step as a shot's substeps
   press it, sliding along the felt, it never sinks into it nor meets a wall there; a ray finds the felt under a camera, and triangles from
   below; a headless app bakes its world again when a piece is turned, moved or despawned.
-- Demo: `examples/minigolf_kit` (`fresnel_platform`) draws a shot's path from the tee towards the cursor, swept
-  over the hole, each hit's normal colored by surface (P shows or hides it).
+- Demo: `examples/minigolf_kit` (`fresnel_platform`): a glowing marker aimed with the mouse or a gamepad
+  ([input.md](input.md#aiming)) and shot along the hole, swept over the static world, sliding along the felt and
+  bouncing off the rails (not #117's ball: its speed only drops steadily). P draws the path of the shot being
+  aimed, computed by the simulation's own code, each hit's normal colored by surface: the marker follows it
+  exactly. R replays the last shot from its command, which must come to rest at the same point, bit for bit.
 
 ### Determinism rules
 
