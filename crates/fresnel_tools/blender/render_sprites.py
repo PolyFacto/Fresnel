@@ -4,8 +4,8 @@ Run by `fresnel_tools render` (docs/asset-pipeline.md), which reads the game's p
 as:
 
     blender --background --factory-startup <model.blend> --python render_sprites.py -- --output <dir>
-        --collision-source <file> --camera-elevation-rad <a> --camera-yaw-rad <a> --directions <n>
-        --pixels-per-meter <p> --supersampling <s>
+        --collision-source <file> --shadow-source <file> --camera-elevation-rad <a> --camera-yaw-rad <a>
+        --directions <n> --pixels-per-meter <p> --supersampling <s>
 
 Frames are rendered `s` times larger than the sprite is packed, each rendered pixel one surface: the packer
 averages each square of `s` × `s` rendered pixels into one (ADR 0049).
@@ -22,6 +22,11 @@ except the objects of the `Decor` collection; the objects of the `Collision` col
 rendered; collections inside them count as part of them. Each collided object gives its triangles as Blender
 evaluates them (modifiers and transforms applied), in the model's space, with the material of each slot. The tool
 checks and fixes them, and writes the collision file; nothing is exported if nothing collides.
+
+A static model (no animation) casts the shadows of what is rendered and collides through a mesh (ADR 0061): those
+objects' triangles are exported into the shadow source file, and the pixels showing them have no thickness in the
+back depth layer, so that they cast no shadow in screen space; the tool writes the shadow mesh. Objects of `Decor`,
+and every object of an animated model, cast their shadows in screen space.
 """
 
 import json
@@ -79,6 +84,12 @@ COLLIDED_TYPES = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
 # The collections marking the exceptions to "what is rendered collides" (ADR 0056), named exactly.
 DECOR_COLLECTION = "Decor"
 COLLISION_COLLECTION = "Collision"
+# The custom property marking the objects whose shadows a mesh casts (ADR 0061), and the render pass (an AOV)
+# telling the pixels showing them: 1 there, 0 elsewhere.
+SHADOW_MESH_PROPERTY = "fresnel_shadow_mesh"
+SHADOW_MESH_AOV = "shadow_mesh"
+# The pass's value above which a pixel shows such an object: each rendered pixel is one surface, its mark 0 or 1.
+SHADOW_MESH_THRESHOLD = 0.5
 # Object types that stay in place while the model turns: they are not part of it.
 SCENE_TYPES = {"CAMERA", "LIGHT", "LIGHT_PROBE", "SPEAKER"}
 
@@ -124,6 +135,7 @@ def parse_arguments():
     parser = argparse.ArgumentParser(prog="render_sprites.py")
     parser.add_argument("--output", required=True)
     parser.add_argument("--collision-source", required=True)
+    parser.add_argument("--shadow-source", required=True)
     parser.add_argument("--camera-elevation-rad", type=float, required=True)
     parser.add_argument("--camera-yaw-rad", type=float, required=True)
     parser.add_argument("--directions", type=int, required=True)
@@ -133,6 +145,7 @@ def parse_arguments():
     # Blender reads relative paths from the model's directory, Python from the working directory: make them agree.
     args.output = os.path.abspath(args.output)
     args.collision_source = os.path.abspath(args.collision_source)
+    args.shadow_source = os.path.abspath(args.shadow_source)
     return args
 
 
@@ -141,10 +154,12 @@ def render(args):
         raise RenderError("no model is open: Blender must be given the model's file")
     scene = bpy.context.scene
     model = model_objects(scene)
-    # Before the materials are fixed for rendering: a face without material must be reported, not given one.
-    export_collision(model, args.collision_source)
     rig = find_rig(model)
     animations = list_animations(rig, scene)
+    # Before the materials are fixed for rendering: a face without material must be reported, not given one.
+    collided = export_collision(model, args.collision_source)
+    if is_static(animations):
+        export_shadow(collided, args.shadow_source)
     fix_materials(model, scene.view_layers[0])
     reach_m = farthest_reach(scene, rig, animations)
     # Packed pixels: the rendered frames are `supersampling` times larger.
@@ -170,7 +185,8 @@ def model_objects(scene):
 
 def export_collision(model, path):
     """Writes the collided objects of `model` into the file at `path`, in RON, and hides the objects of the
-    `Collision` collection from the render. Writes nothing if nothing collides."""
+    `Collision` collection from the render. Writes nothing if nothing collides. Returns the collided objects that
+    are rendered: those whose shadows a mesh may cast."""
     decor = collection_members(DECOR_COLLECTION)
     collision = collection_members(COLLISION_COLLECTION)
     both = sorted(decor & collision)
@@ -194,7 +210,7 @@ def export_collision(model, path):
         if obj.name in collision:
             obj.hide_render = True
     if not collided:
-        return
+        return []
     depsgraph = bpy.context.evaluated_depsgraph_get()
     lines = [
         "// The collided objects of the model, exported by Fresnel's Blender render script.",
@@ -204,6 +220,44 @@ def export_collision(model, path):
     for obj in collided:
         lines += collided_object(obj.evaluated_get(depsgraph))
     lines += ["    ],", ")", ""]
+    write_lines(path, lines)
+    return [obj for obj in collided if obj.name not in collision]
+
+
+def is_static(animations):
+    """Whether the model has no animation: its one frame is its shape whatever the time, which a mesh can cast."""
+    return [animation.name for animation in animations] == [STATIC_ANIMATION]
+
+
+def export_shadow(objects, path):
+    """Writes the triangles of `objects` into the file at `path`, in RON, and marks them for the render pass telling
+    the pixels whose shadows a mesh casts. Writes nothing if there are none."""
+    if not objects:
+        return
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    lines = [
+        "// The objects of the model whose shadows a mesh casts, exported by Fresnel's Blender render script.",
+        "ShadowSource(",
+        "    objects: [",
+    ]
+    for obj in objects:
+        obj[SHADOW_MESH_PROPERTY] = 1.0
+        evaluated = obj.evaluated_get(depsgraph)
+        positions, triangles = evaluated_triangles(evaluated)
+        corners = ", ".join(ron_tuple(triangle[:3], as_float=False) for triangle in triangles)
+        lines += [
+            "        (",
+            f"            name: {ron_text(evaluated.name)},",
+            f"            positions: [{positions}],",
+            f"            triangles: [{corners}],",
+            "        ),",
+        ]
+    lines += ["    ],", ")", ""]
+    write_lines(path, lines)
+
+
+def write_lines(path, lines):
+    """Writes `lines` into the file at `path`, each ended by a line feed."""
     with open(path, "w", encoding="utf-8", newline="\n") as file:
         file.write("\n".join(lines))
 
@@ -218,17 +272,11 @@ def collection_members(name):
 def collided_object(evaluated):
     """The lines of the collision source describing the object `evaluated`, as Blender evaluates it: its
     triangles, in the model's space, and its materials by slot."""
-    mesh = evaluated.to_mesh()
-    mesh.calc_loop_triangles()
-    matrix = evaluated.matrix_world
-    positions = ", ".join(ron_tuple(matrix @ vertex.co) for vertex in mesh.vertices)
-    triangles = ", ".join(
-        ron_tuple((*triangle.vertices, triangle.material_index), as_float=False) for triangle in mesh.loop_triangles
-    )
+    positions, triangles = evaluated_triangles(evaluated)
+    triangles = ", ".join(ron_tuple(triangle, as_float=False) for triangle in triangles)
     materials = ", ".join(
         f"Some({ron_text(slot.material.name)})" if slot.material else "None" for slot in evaluated.material_slots
     )
-    evaluated.to_mesh_clear()
     return [
         "        (",
         f"            name: {ron_text(evaluated.name)},",
@@ -237,6 +285,19 @@ def collided_object(evaluated):
         f"            triangles: [{triangles}],",
         "        ),",
     ]
+
+
+def evaluated_triangles(evaluated):
+    """The object `evaluated` as Blender evaluates it (modifiers and transforms applied): its vertices in the
+    model's space, as RON tuples joined into one text, and its triangles, each three vertices then the slot of its
+    material."""
+    mesh = evaluated.to_mesh()
+    mesh.calc_loop_triangles()
+    matrix = evaluated.matrix_world
+    positions = ", ".join(ron_tuple(matrix @ vertex.co) for vertex in mesh.vertices)
+    triangles = [(*triangle.vertices, triangle.material_index) for triangle in mesh.loop_triangles]
+    evaluated.to_mesh_clear()
+    return positions, triangles
 
 
 def ron_tuple(values, as_float=True):
@@ -306,6 +367,9 @@ def fix_materials(model, view_layer):
         aov = view_layer.aovs.add()
         aov.name = name
         aov.type = aov_type
+    aov = view_layer.aovs.add()
+    aov.name = SHADOW_MESH_AOV
+    aov.type = "VALUE"
     fallback = None
     materials = set()
     for obj in model:
@@ -321,6 +385,7 @@ def fix_materials(model, view_layer):
             materials.add(slot.material)
     for material in materials:
         write_material_channels(material)
+        write_shadow_mesh_mark(material)
 
 
 def write_material_channels(material):
@@ -338,6 +403,18 @@ def write_material_channels(material):
             tree.links.new(source.links[0].from_socket, target)
         else:
             target.default_value = source.default_value if source is not None else default
+
+
+def write_shadow_mesh_mark(material):
+    """Makes `material` write, into the render pass telling the pixels whose shadows a mesh casts, its object's
+    mark: 1 on the objects `export_shadow` marked, 0 on the others, which lack the property."""
+    tree = material.node_tree
+    mark = tree.nodes.new("ShaderNodeAttribute")
+    mark.attribute_type = "OBJECT"
+    mark.attribute_name = SHADOW_MESH_PROPERTY
+    output = tree.nodes.new("ShaderNodeOutputAOV")
+    output.aov_name = SHADOW_MESH_AOV
+    tree.links.new(mark.outputs["Fac"], output.inputs["Value"])
 
 
 def surface_bsdf(material):
@@ -493,12 +570,15 @@ def build_compositor(scene, back, staging, camera_distance_m, reach_m):
     # The farthest surface of the model along the view at each pixel, mapped as the depth: the back camera stands
     # as far on the other side, so the nearest it sees is the farthest the main one would. Hollow things (a bowl,
     # a cart) count as filled from their front to their back. The back camera's image is mirrored. Where it sees
-    # nothing, the back is the front: no thickness.
+    # nothing, the back is the front: no thickness. Neither where the front shows an object whose shadows a mesh
+    # casts (ADR 0061): those pixels cast none in screen space.
     back_passes = tree.nodes.new("CompositorNodeRLayers")
     back_passes.scene = back
     back_depth = layers.depth_range(layers.mirror(back_passes.outputs["Depth"]), far_m, near_m)
     has_back = layers.math("GREATER_THAN", layers.mirror(back_passes.outputs["Alpha"]), COVERAGE_THRESHOLD)
-    behind = layers.math("MULTIPLY", layers.math("SUBTRACT", back_depth, depth), has_back)
+    in_screen = layers.math("LESS_THAN", layers.surface(SHADOW_MESH_AOV), SHADOW_MESH_THRESHOLD)
+    casts_in_screen = layers.math("MULTIPLY", has_back, in_screen)
+    behind = layers.math("MULTIPLY", layers.math("SUBTRACT", back_depth, depth), casts_in_screen)
     layers.write("back_depth", layers.math("ADD", depth, behind), "BW", "16", is_color=False)
 
     # glTF's packing: occlusion, roughness, metallic.

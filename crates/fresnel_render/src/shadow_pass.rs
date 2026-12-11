@@ -1,13 +1,14 @@
-//! The shadows (ADR 0052, ADR 0053, ADR 0054): after the G-buffer, before the lighting, six passes find how much of
-//! each light casting shadows reaches each pixel, at the shadows' resolution (half the screen's, or all of it), one
-//! channel per light:
+//! The shadows (ADR 0052, ADR 0053, ADR 0054, ADR 0061): after the G-buffer, before the lighting, six passes find
+//! how much of each light casting shadows reaches each pixel, at the shadows' resolution (half the screen's, or all
+//! of it), one channel per light. Before them, the shadow maps of the meshes casting shadows are drawn again where
+//! they changed (`shadow_maps.rs`), which the march reads:
 //!
 //! 1. `depth`: what the screen shows, at the shadows' resolution: the front and the back of each pixel, in one
 //!    texture the march reads once per step, and its normal and motion (`shaders/shadow_depth.wgsl`).
 //! 2. `hidden`: the sprites drawn again, keeping at each pixel the nearest surface behind what the screen shows, its
 //!    front and its back (`shaders/shadow_hidden.wgsl`).
-//! 3. `march`: from each pixel, a way towards each light, read at steps moved by a noise of the pixel and the frame
-//!    (`shaders/shadow_march.wgsl`).
+//! 3. `march`: from each pixel, each light's shadow map, then a way towards the light, read at steps moved by a
+//!    noise of the pixel and the frame (`shaders/shadow_march.wgsl`).
 //! 4. `temporal`: blended with the history, found through the motion (`shaders/shadow_temporal.wgsl`).
 //! 5. and 6. `rows`, `columns`: blurred within the surfaces' edges (`shaders/shadow_blur.wgsl`).
 //!
@@ -35,9 +36,11 @@ use crate::gbuffer::{DEPTH_FORMAT, GBUFFER_GROUP, GBuffer, depth_stencil_state};
 use crate::gpu_pages::GpuPages;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
+use crate::mesh_casters::MeshCasters;
 use crate::render_target::RenderTarget;
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::shadow_casters::{SHADOW_CHANNELS, ShadowCasters, ShadowLight};
+use crate::shadow_maps::ShadowMaps;
 use crate::shadows::{ShadowQuality, Shadows};
 use crate::sprite_pass::{FrameSprites, SpriteEntry, SpritePipelines, SpritePipelinesShape};
 use crate::view_uniform::{ViewUniform, with_view};
@@ -48,6 +51,8 @@ pub(crate) const SHADOWS_ZONE: &str = "render.shadows";
 /// Where the shadows' passes bind their settings and textures (`shaders/shadow_group.wgsl`), after the view and the
 /// G-buffer: the settings, then the pass's textures from binding 1.
 const SHADOW_GROUP: u32 = GBUFFER_GROUP + 1;
+/// Where the march binds the shadow maps (`shaders/shadow_meshes.wgsl`).
+const MAPS_GROUP: u32 = SHADOW_GROUP + 1;
 /// Binding of the settings, in [`SHADOW_GROUP`] and in the [`ShadowPass::mask_group`].
 const SETTINGS_BINDING: u32 = 0;
 /// Textures the [`ShadowPass::mask_group`] gives (`shaders/shadow_mask.wgsl`): the smoothed visibility, the front
@@ -121,6 +126,7 @@ const MARCH_SHADER: &str = with_view!(
     "shaders/gbuffer.wgsl",
     "shaders/shadow_settings.wgsl",
     "shaders/shadow_group.wgsl",
+    "shaders/shadow_meshes.wgsl",
     "shaders/shadow_march.wgsl"
 );
 const TEMPORAL_SHADER: &str = with_view!(
@@ -144,7 +150,7 @@ const BLUR_SHADER: &str = with_view!(
 /// What a channel's light is, as the shaders read it (`NO_LIGHT`, `SUN`, `POINT` in
 /// `shaders/shadow_settings.wgsl`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LightKind {
+pub(crate) enum LightKind {
     NoLight = 0,
     Sun = 1,
     Point = 2,
@@ -152,8 +158,13 @@ enum LightKind {
 
 impl LightKind {
     /// The kind as the settings hold it, in the `w` of a channel's light.
-    fn code(self) -> f32 {
+    fn code_f32(self) -> f32 {
         f32::from(self as u8)
+    }
+
+    /// The kind as the shadow maps' settings hold it (`shadow_maps.rs`).
+    pub(crate) fn code(self) -> u32 {
+        u32::from(self as u8)
     }
 }
 
@@ -192,6 +203,8 @@ const SETTINGS_SIZE: u64 = size_of::<GpuShadowSettings>() as u64;
 struct Stage {
     pipeline: RenderPipeline,
     layout: BindGroupLayout,
+    /// Whether it reads the shadow maps, in [`MAPS_GROUP`].
+    reads_maps: bool,
 }
 
 /// What a [`Stage`] is made of.
@@ -203,22 +216,30 @@ struct StageShape<'a> {
     textures: u32,
     /// The formats of the images it draws into.
     formats: &'a [TextureFormat],
+    /// How it declares the shadow maps, if it reads them.
+    maps: Option<&'a BindGroupLayout>,
 }
 
 impl Stage {
     /// The pass of `shape`, reading `view` and `gbuffer`.
     fn new(device: &Device, view: &ViewUniform, gbuffer: &GBuffer, shape: &StageShape<'_>) -> Self {
         let layout = create_layout(device, shape.label, shape.textures);
+        let mut bind_groups = vec![view.layout(), gbuffer.layout(), &layout];
+        bind_groups.extend(shape.maps);
         let pipeline = ScreenPipeline {
             label: shape.label,
             shader: shape.shader,
             fragment: shape.fragment,
-            bind_groups: &[view.layout(), gbuffer.layout(), &layout],
+            bind_groups: &bind_groups,
             formats: shape.formats,
             blend: None,
         }
         .create(device);
-        Self { pipeline, layout }
+        Self {
+            pipeline,
+            layout,
+            reads_maps: shape.maps.is_some(),
+        }
     }
 
     /// The bind group giving `settings` and `textures` to the pass's shader.
@@ -226,18 +247,15 @@ impl Stage {
         create_bind_group(device, &self.layout, settings, textures)
     }
 
-    /// Draws the pass into `pass` with `group`, reading `view` and `gbuffer`.
-    fn draw(
-        &self,
-        pass: &mut RenderPass<'_>,
-        view: &ViewUniform,
-        gbuffer: &GBuffer,
-        group: &BindGroup,
-    ) {
+    /// Draws the pass into `pass` with `group`, reading `reads`' view, G-buffer and, if it does, shadow maps.
+    fn draw(&self, pass: &mut RenderPass<'_>, reads: &FrameReads<'_>, group: &BindGroup) {
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, view.bind_group(), &[]);
-        pass.set_bind_group(GBUFFER_GROUP, gbuffer.bind_group(), &[]);
+        pass.set_bind_group(0, reads.view.bind_group(), &[]);
+        pass.set_bind_group(GBUFFER_GROUP, reads.gbuffer.bind_group(), &[]);
         pass.set_bind_group(SHADOW_GROUP, group, &[]);
+        if self.reads_maps {
+            pass.set_bind_group(MAPS_GROUP, reads.maps, &[]);
+        }
         draw_screen_triangle(pass);
     }
 }
@@ -289,13 +307,14 @@ struct Stages {
 }
 
 impl Stages {
-    /// The passes reading `view` and `gbuffer`, and the sprites' textures as `textures` and `pages` bind them.
+    /// The passes reading `view` and `gbuffer`, the sprites' textures as `textures` and `pages` bind them, and the
+    /// shadow maps as `maps` declares them.
     fn new(
         device: &Device,
         view: &ViewUniform,
         gbuffer: &GBuffer,
-        textures: &GpuTextures,
-        pages: &GpuPages,
+        (textures, pages): (&GpuTextures, &GpuPages),
+        maps: &BindGroupLayout,
     ) -> Self {
         let stage = |shape: StageShape<'_>| Stage::new(device, view, gbuffer, &shape);
         Self {
@@ -305,6 +324,7 @@ impl Stages {
                 fragment: FRAGMENT_MAIN,
                 textures: 0,
                 formats: &[DEPTHS.format, GUIDE.format],
+                maps: None,
             }),
             hidden: HiddenStage::new(device, view, textures, pages),
             march: stage(StageShape {
@@ -313,6 +333,7 @@ impl Stages {
                 fragment: FRAGMENT_MAIN,
                 textures: 3,
                 formats: &[FOUND.format],
+                maps: Some(maps),
             }),
             temporal: stage(StageShape {
                 label: "render.shadows.temporal",
@@ -320,6 +341,7 @@ impl Stages {
                 fragment: FRAGMENT_MAIN,
                 textures: 5,
                 formats: &[HISTORY.format],
+                maps: None,
             }),
             rows: stage(StageShape {
                 label: "render.shadows.rows",
@@ -327,6 +349,7 @@ impl Stages {
                 fragment: "fragment_rows",
                 textures: 3,
                 formats: &[ROWS.format],
+                maps: None,
             }),
             columns: stage(StageShape {
                 label: "render.shadows.columns",
@@ -334,6 +357,7 @@ impl Stages {
                 fragment: "fragment_columns",
                 textures: 3,
                 formats: &[FILTERED.format],
+                maps: None,
             }),
             mask: create_layout(device, "render.shadows.mask", MASK_TEXTURES),
         }
@@ -351,6 +375,8 @@ pub(crate) struct ShadowFrame<'a> {
     pub(crate) depth_per_meter: f32,
     /// The lights casting shadows, each in its channel.
     pub(crate) casters: &'a ShadowCasters,
+    /// The meshes casting shadows into the shadow maps.
+    pub(crate) meshes: &'a MeshCasters,
 }
 
 /// What the shadows' passes read to record a frame.
@@ -359,11 +385,14 @@ struct FrameReads<'a> {
     view: &'a ViewUniform,
     gbuffer: &'a GBuffer,
     sprites: &'a FrameSprites<'a>,
+    /// What the march reads of the shadow maps.
+    maps: &'a BindGroup,
 }
 
 /// The shadows' passes, their settings, and their images while they are on.
 pub(crate) struct ShadowPass {
     stages: Stages,
+    maps: ShadowMaps,
     settings: Buffer,
     /// Counts the frames, for the noise.
     frame: u32,
@@ -384,7 +413,8 @@ impl ShadowPass {
         textures: &GpuTextures,
         pages: &GpuPages,
     ) -> Self {
-        let stages = Stages::new(device, view, gbuffer, textures, pages);
+        let maps = ShadowMaps::new(device);
+        let stages = Stages::new(device, view, gbuffer, (textures, pages), maps.layout());
         let settings = device.create_buffer(&BufferDescriptor {
             label: Some(SHADOWS_ZONE),
             size: SETTINGS_SIZE,
@@ -400,6 +430,7 @@ impl ShadowPass {
         );
         Self {
             stages,
+            maps,
             settings,
             frame: 0,
             targets: None,
@@ -408,10 +439,12 @@ impl ShadowPass {
     }
 
     /// Prepares the shadows of `frame`: makes the images when the shadows turn on or the screen's size or the
-    /// resolution changes, their history empty, frees them when they turn off, and sets the settings.
+    /// resolution changes, their history empty, frees them when they turn off, sets the settings, and prepares the
+    /// shadow maps.
     pub(crate) fn prepare(&mut self, device: &Device, queue: &Queue, frame: &ShadowFrame<'_>) {
         let Some(quality) = frame.quality else {
             self.targets = None;
+            self.maps.release(device);
             queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&idle_settings()));
             return;
         };
@@ -452,12 +485,19 @@ impl ShadowPass {
                     position, range_m, ..
                 } => (position, LightKind::Point, range_m),
             };
-            settings.lights[channel] = position.extend(kind.code());
+            settings.lights[channel] = position.extend(kind.code_f32());
             settings.reaches[channel] = reach;
             settings.strengths[channel] = light.strength;
             settings.new_channels |= u32::from(light.is_new) << channel;
         }
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
+        self.maps.prepare(
+            device,
+            queue,
+            frame.meshes,
+            frame.casters.channels(),
+            &quality,
+        );
     }
 
     /// How the passes reading the shadows declare the [`mask_group`](Self::mask_group)
@@ -473,8 +513,8 @@ impl ShadowPass {
             .map_or(&self.idle_mask_group, Targets::mask_group)
     }
 
-    /// Records into `encoder` the shadows' passes, reading `view`, `gbuffer` and `sprites`, timed together by
-    /// `timer`; returns their draw calls: none while the shadows are off.
+    /// Records into `encoder` the shadow maps to draw again, then the shadows' passes, reading `view`, `gbuffer`
+    /// and `sprites`, timed by `timer`; returns their draw calls: none while the shadows are off.
     pub(crate) fn record(
         &mut self,
         encoder: &mut CommandEncoder,
@@ -486,16 +526,19 @@ impl ShadowPass {
         let Some(targets) = self.targets.as_mut() else {
             return 0;
         };
-        targets.record(
-            encoder,
-            timer,
-            &FrameReads {
-                stages: &self.stages,
-                view,
-                gbuffer,
-                sprites,
-            },
-        )
+        let map_draws = self.maps.record(encoder, timer);
+        map_draws
+            + targets.record(
+                encoder,
+                timer,
+                &FrameReads {
+                    stages: &self.stages,
+                    view,
+                    gbuffer,
+                    sprites,
+                    maps: self.maps.group(),
+                },
+            )
     }
 }
 
@@ -503,7 +546,7 @@ impl ShadowPass {
 fn idle_settings() -> GpuShadowSettings {
     let mut settings = GpuShadowSettings::default();
     for light in &mut settings.lights {
-        *light = Vec4::ZERO.with_w(LightKind::NoLight.code());
+        *light = Vec4::ZERO.with_w(LightKind::NoLight.code_f32());
     }
     settings
 }

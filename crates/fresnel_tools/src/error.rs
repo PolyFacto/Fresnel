@@ -5,6 +5,8 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
+use fresnel_assets::ShadowMeshProblem;
+
 use crate::blender::BLENDER_ENV_VAR;
 use crate::cli::USAGE;
 use crate::collision::CollisionError;
@@ -106,6 +108,25 @@ pub(crate) enum Error {
     },
     /// A model's collision cannot be exported or carried.
     Collision(CollisionError),
+    /// What the render script exported of the model's shadow mesh is not valid: a bug of the script.
+    InvalidShadowSource {
+        /// What is wrong.
+        problem: String,
+    },
+    /// A shadow mesh, or the script's export of it, cannot be read.
+    ReadShadow {
+        /// The file.
+        path: PathBuf,
+        /// Underlying I/O error.
+        source: io::Error,
+    },
+    /// A rendered shadow mesh is not valid.
+    InvalidShadow {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong.
+        problem: ShadowMeshProblem,
+    },
 }
 
 impl fmt::Display for Error {
@@ -180,6 +201,16 @@ impl fmt::Display for Error {
                 write!(f, "cannot write `{}`: {source}", path.display())
             }
             Self::Collision(error) => write!(f, "{error}"),
+            Self::InvalidShadowSource { problem } => write!(
+                f,
+                "the render script exported an invalid shadow mesh (a bug of the script): {problem}"
+            ),
+            Self::ReadShadow { path, source } => {
+                write!(f, "cannot read shadow mesh `{}`: {source}", path.display())
+            }
+            Self::InvalidShadow { path, problem } => {
+                write!(f, "invalid shadow mesh `{}`: {problem}", path.display())
+            }
         }
     }
 }
@@ -193,8 +224,10 @@ impl std::error::Error for Error {
             | Self::RunBlender { source, .. }
             | Self::ReadDescription { source, .. }
             | Self::ReadFrame { source, .. }
+            | Self::ReadShadow { source, .. }
             | Self::WriteOutput { source, .. } => Some(source),
             Self::Collision(error) => error.source(),
+            Self::InvalidShadow { problem, .. } => Some(problem),
             Self::Usage(_)
             | Self::ModelNotFound { .. }
             | Self::BlenderFailed { .. }
@@ -202,7 +235,8 @@ impl std::error::Error for Error {
             | Self::MissingFrames { .. }
             | Self::InvalidFrame { .. }
             | Self::FrameTooLarge { .. }
-            | Self::OutputIsInput { .. } => None,
+            | Self::OutputIsInput { .. }
+            | Self::InvalidShadowSource { .. } => None,
         }
     }
 }

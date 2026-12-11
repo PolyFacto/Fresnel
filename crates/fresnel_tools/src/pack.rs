@@ -6,7 +6,8 @@
 //! placed at the same spot of its page. Layers are packed one after the other, so that a
 //! sprite of thousands of frames never holds more than one layer's pages in memory. Each page is given its mipmaps
 //! (ADR 0048) and compressed for the GPU (ADR 0041), and what compression lost is measured and logged. The model's
-//! collision, if it has one, is checked and carried next to the description (ADR 0057).
+//! collision (ADR 0057) and shadow mesh (ADR 0061), if it has them, are checked and carried next to the
+//! description, which says whether it has a shadow mesh.
 
 mod description;
 mod layout;
@@ -16,7 +17,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
-use fresnel_assets::SpriteLayer;
+use fresnel_assets::{PackedSprite, SpriteLayer};
 
 use crate::cli::PackRequest;
 use crate::collision::{self, COLLISION_FILE};
@@ -24,6 +25,7 @@ use crate::compress::{self, LayerEncoding, Loss};
 use crate::error::Error;
 use crate::image::{Image, LayerFormat, Rect};
 use crate::mipmap::{self, Coverage};
+use crate::shadow;
 use crate::sprite::{DESCRIPTION_FILE, FrameId, RenderedSprite};
 use layout::Layout;
 use output::Output;
@@ -129,12 +131,19 @@ fn whole_packed_pixels(rect: Rect, supersampling: u32) -> Rect {
 /// # Errors
 ///
 /// Any [`Error`] about the rendered sprite (its description, a missing or invalid frame, a frame larger than a
-/// page, an invalid collision), or about the output directory.
+/// page, an invalid collision or shadow mesh), or about the output directory.
 pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
     let started = Instant::now();
     let rendered = RenderedSprite::load(&request.input)?;
     rendered.check_frames(&request.input)?;
-    let collision = collision::rendered(&request.input)?;
+    let carried = [
+        (COLLISION_FILE, collision::rendered(&request.input)?),
+        (
+            PackedSprite::SHADOW_MESH_FILE,
+            shadow::rendered(&request.input)?,
+        ),
+    ];
+    let has_shadow_mesh = carried[1].1.is_some();
     prepare_output(&request.input, &request.output)?;
 
     let frames = rendered
@@ -192,11 +201,13 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
     }
     let page_count = u32::try_from(layout.page_sizes_px.len()).expect("fewer pages than frames");
     let mut removed = output.remove_former_pages(page_count)?;
-    match collision {
-        Some(bytes) => output.write(COLLISION_FILE, &bytes)?,
-        None => removed += usize::from(output.remove(COLLISION_FILE)?),
+    for (name, bytes) in carried {
+        match bytes {
+            Some(bytes) => output.write(name, &bytes)?,
+            None => removed += usize::from(output.remove(name)?),
+        }
     }
-    let packed = description::describe(&rendered, &frames, &layout);
+    let packed = description::describe(&rendered, &frames, &layout, has_shadow_mesh);
     output.write(DESCRIPTION_FILE, description::to_text(&packed).as_bytes())?;
 
     let (width, height) = rendered.packed_size_px();
@@ -365,7 +376,7 @@ mod tests {
     use std::path::PathBuf;
 
     use fresnel_assets::{
-        Asset, CollisionMesh, CollisionTriangle, GpuImage, PackedFrame, PackedSprite,
+        Asset, CollisionMesh, CollisionTriangle, GpuImage, PackedFrame, PackedSprite, ShadowMesh,
     };
     use fresnel_core::math::Vec3;
 
@@ -623,6 +634,39 @@ mod tests {
         assert!(matches!(
             pack(&rendered, packed.path()),
             Err(Error::Collision(CollisionError::Invalid { .. }))
+        ));
+    }
+
+    #[test]
+    fn the_shadow_mesh_is_carried_and_named_by_the_description() {
+        let rendered = TemporaryDirectory::new("pack_shadow_rendered");
+        render(&rendered, 1);
+        let mesh = ShadowMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]])
+            .expect("the mesh is valid");
+        rendered.write(Path::new(PackedSprite::SHADOW_MESH_FILE), &mesh.encode());
+        let packed = TemporaryDirectory::new("pack_shadow_packed");
+        let has_shadow_mesh = |packed: &TemporaryDirectory| {
+            let text = fs::read(packed.path().join(DESCRIPTION_FILE)).expect("described");
+            PackedSprite::decode(&text)
+                .expect("the description is valid")
+                .shadow_mesh
+        };
+        pack(&rendered, packed.path()).expect("the sprite packs");
+        let bytes = fs::read(packed.path().join(PackedSprite::SHADOW_MESH_FILE))
+            .expect("the shadow mesh is carried");
+        assert_eq!(ShadowMesh::decode(&bytes), Ok(mesh));
+        assert!(has_shadow_mesh(&packed));
+
+        fs::remove_file(rendered.path().join(PackedSprite::SHADOW_MESH_FILE))
+            .expect("the shadow mesh can be removed");
+        pack(&rendered, packed.path()).expect("the sprite packs again");
+        assert!(!packed.path().join(PackedSprite::SHADOW_MESH_FILE).exists());
+        assert!(!has_shadow_mesh(&packed));
+
+        rendered.write(Path::new(PackedSprite::SHADOW_MESH_FILE), b"FSHM");
+        assert!(matches!(
+            pack(&rendered, packed.path()),
+            Err(Error::InvalidShadow { .. })
         ));
     }
 

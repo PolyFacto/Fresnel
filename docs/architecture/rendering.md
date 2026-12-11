@@ -236,11 +236,27 @@ Implemented ([issue #82](https://github.com/PolyFacto/Fresnel/issues/82),
 [ADR 0052](../decisions/0052-screen-space-shadows.md); made stable, smooth and cheap by
 [issue #83](https://github.com/PolyFacto/Fresnel/issues/83), [ADR 0053](../decisions/0053-shadow-pass.md); casters
 hidden behind nearer sprites by [issue #108](https://github.com/PolyFacto/Fresnel/issues/108),
-[ADR 0054](../decisions/0054-shadows-of-hidden-casters.md)).
-Sprites exist only as seen from the camera, so shadows are found **in screen space**: each pixel looks towards
-each light casting shadows through the depth of what the frame shows. A pass of its own (`shadow_pass.rs`), between
-the G-buffer and the lighting, at the shadows' resolution (half the screen's by default), in six steps:
+[ADR 0054](../decisions/0054-shadows-of-hidden-casters.md); meshes casting through shadow maps by
+[issue #126](https://github.com/PolyFacto/Fresnel/issues/126), [ADR 0061](../decisions/0061-shadow-meshes.md)).
+Two ways, one per object of a model, decided by its Blender collections with no setting of its own:
 
+- What a **static** model renders and collides casts through its **shadow mesh**, exported with the sprite
+  ([asset-pipeline.md](../asset-pipeline.md#shadow-mesh)), into **shadow maps**: exact, out of view included.
+- Everything else (`Decor`, characters, animated models, plain sprites) exists only as seen from the camera, so its
+  shadows are found **in screen space**: each pixel looks towards each light casting shadows through the depth of
+  what the frame shows. Where a sprite's surface casts by its mesh, its back depth equals its front: no thickness,
+  no screen-space shadow; each surface casts once.
+
+A pass of its own (`shadow_pass.rs`), between the G-buffer and the lighting, at the shadows' resolution (half the
+screen's by default), in six steps, after the shadow maps that changed:
+
+0. **Shadow maps** (`shadow_maps.rs`, `shaders/shadow_map.wgsl`): the presentation bakes every entity's shadow
+   mesh, placed and turned as its sprite shows it, into one list of world-space triangles (`mesh_casters.rs`),
+   again only when one appears, moves, turns, goes or reloads. Each light holding a channel draws them, depth only
+   and both sides, into its maps: the directional light into one orthographic map over the box holding every
+   caster, a point light into the six faces of a cube around it. A map is drawn again only when its casters or its
+   light changed: still torches cost nothing after their first frame, the moving ball draws its six faces each
+   frame.
 1. **Depth** (`shaders/shadow_depth.wgsl`): for each pixel of the shadows, the front and the back of what its
    screen pixels show, in one texture: the front, the nearest; the back, the nearest's, extended by the others
    whose interval overlaps it (never the farthest of all, which would join a leg to the floor behind it into a
@@ -249,7 +265,10 @@ the G-buffer and the lighting, at the shadows' resolution (half the screen's by 
    depth buffer of their own; a sprite's pixel is kept only behind the back of what the screen shows there by more
    than 3 cm. What remains, the nearest, is the **hidden layer**: the front and the back of the nearest surface
    the screen hides there (a pillar behind a character passing in front of it).
-3. **March** (`shaders/shadow_march.wgsl`): from the pixel's position, nudged 3 cm along its normal, a way towards
+3. **March** (`shaders/shadow_march.wgsl`): first the light's shadow map (`shaders/shadow_meshes.wgsl`), read from
+   the pixel's position nudged 3 cm along its normal and 3 cm towards the light, comparing the four nearest texels;
+   where it is dark, nothing more. Elsewhere, the darker of it and the screen's answer: from the pixel's position,
+   nudged 3 cm along its normal, a way towards
    the light: the directional light's `sun_reach_m` long; a point light's up to 30 cm before it, so that its own
    flames never hide it. Both ends are projected onto the screen and `steps` points read along it, crowded near
    the pixel towards the directional light (contact shadows), at both ends towards a point light (what holds it, a
@@ -308,6 +327,13 @@ world.insert_resource(Shadows { thickness_m: 0.5, sun_reach_m: 6.0 });
 64 bytes per pixel of the shadows: 33 MB at 1080p at half resolution, 133 MB at 4K (four times as much at full
 resolution), made again with the window's size and the resolution, freed while the shadows are off.
 
+The shadow maps, `Depth32Float`, while a mesh casts (a texel of each otherwise, and while the shadows are off):
+
+| `ShadowQuality` (the player's) | Low | Medium | High | Ultra |
+|---|---|---|---|---|
+| `sun_map_px`: the directional light's map, a side | 1,024 (4 MB) | 2,048 (16 MB) | 2,048 (16 MB) | 4,096 (64 MB) |
+| `point_map_px`: each face of a point light's cube, a side; 24 faces | 256 (6 MB) | 256 (6 MB) | 512 (25 MB) | 512 (25 MB) |
+
 | Debug | Shows |
 |---|---|
 | `Shadows` | The picture in grey, each channel's shadows tinted with its color (red, green, blue, yellow), and a circle of that color around each point light holding a channel |
@@ -315,13 +341,17 @@ resolution), made again with the window's size and the resolution, freed while t
 | `Thickness` | The thickness each pixel holds: black none, white 2 m or more, magenta unknown |
 
 **Limits, by design** ([ADR 0052](../decisions/0052-screen-space-shadows.md),
-[ADR 0054](../decisions/0054-shadows-of-hidden-casters.md)): what the camera does not see casts nothing, neither a
+[ADR 0054](../decisions/0054-shadows-of-hidden-casters.md)), for what casts in screen space only (not the static
+models' meshes, [ADR 0061](../decisions/0061-shadow-meshes.md)): what the camera does not see casts nothing, neither a
 caster out of the screen (pan until a pillar leaves the view: its shadow vanishes) nor one behind two nearer
 surfaces (a character in front of a barrel in front of a pillar: the hidden layer keeps the barrel); a shadow is at
 most `sun_reach_m` long under the directional light; at most four lights cast shadows at once; at half resolution,
-details thinner than two pixels cast soft shadows. Costs:
-[performance.md](../performance.md#shadow-pass-83-december-2026), and for the hidden layer
-[performance.md](../performance.md#hidden-layer-108-december-2026).
+details thinner than two pixels cast soft shadows. The meshes' own: the directional light's map spans every caster,
+its texels growing with the level (8 mm across 16 m at 2,048: a large world would need cascades); an animated model
+casts in screen space, its mesh not following its animation. Costs:
+[performance.md](../performance.md#shadow-pass-83-december-2026), for the hidden layer
+[performance.md](../performance.md#hidden-layer-108-december-2026), and for the shadow maps
+[performance.md](../performance.md#shadow-meshes-126-december-2026).
 
 ### Bloom
 

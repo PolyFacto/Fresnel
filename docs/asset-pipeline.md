@@ -54,12 +54,14 @@ ProjectSettings(
    - export of the model's **collision geometry** ([below](#collision)): what is visible collides, except the
      `Decor` collection; the `Collision` collection collides without being rendered; a face's surface is its
      material's name up to the first dot
-     ([ADR 0056](decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md)).
+     ([ADR 0056](decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md));
+   - for a static model, export of its **shadow mesh** ([below](#shadow-mesh)): what is rendered and collides casts
+     its shadows through it ([ADR 0061](decisions/0061-shadow-meshes.md)).
 3. **Fresnel packing tool**, run by `fresnel_tools pack` ([below](#packing-sprites-into-atlases)):
    - frames **reduced to their packed size**, each layer filtered as what it means, silhouettes kept sharp;
    - assembly into **atlases**, frames trimmed to the model;
    - generation of a description file (animations, directions, anchors);
-   - the collision geometry carried next to the sprite, unchanged;
+   - the collision geometry and the shadow mesh carried next to the sprite, unchanged;
    - **mipmaps**, each layer filtered as what it means ([below](#mipmaps));
    - **GPU compression** suited to each layer ([below](#gpu-compression)): BC7 for colors, BC4 for depths,
      uncompressed octahedral normals, encoded by `intel_tex_2`
@@ -117,7 +119,7 @@ fresnel_tools test-kit <directory> [--blender <executable>]
 | Animation names: **lowercase letters, digits, `_`, `-`** | They become directory names, and the names games play them by; others are refused |
 | Materials use the **Principled BSDF** | Base color, roughness and metallic are read from it; other materials take defaults, with a warning |
 | Emission strength **up to 1** | The emission layer is clamped to 1: it gives the color, the game sets the brightness (`emission_nits`, [rendering.md](architecture/rendering.md#lighting)) |
-| What must not collide goes in a **`Decor`** collection; what collides unseen, in a **`Collision`** collection | Everything else rendered collides ([Collision](#collision)) |
+| What must not collide goes in a **`Decor`** collection; what collides unseen, in a **`Collision`** collection | Everything else rendered collides ([Collision](#collision)), and, in a static model, casts its shadows through its mesh ([Shadow mesh](#shadow-mesh)) |
 | A collided face's **material names its surface**, up to the first dot: `felt`, `felt.worn` | The game lists its surfaces; a material it does not list is refused |
 
 A model without armature or action (a crate, a tree) gives one animation, `static`, of one frame, seen from every
@@ -143,7 +145,8 @@ direction: games play it as `PackedSprite::STATIC_ANIMATION`. Cameras and lights
   every surface opaque. The nearest surface it sees is the farthest along the main camera's view; its image,
   mirrored left to right, gives the `back_depth` layer. Hollow shapes count as filled from their front to their
   back. One sample without light against the main render's 16: 3 to 5 % more time (the pillar 45.3 s then 46.7 s,
-  a barrel 7.4 s then 7.7 s).
+  a barrel 7.4 s then 7.7 s). Where the front shows an object casting through the [shadow mesh](#shadow-mesh), the
+  back depth is the depth itself: no thickness, so that it casts no shadow on the screen as well.
 - **Deterministic**: the images carry no metadata (date, render time, the model's path), so a model rendered again
   gives the same bytes, and only what changed looks changed.
 
@@ -253,6 +256,49 @@ Surfaces are stored by name, not by their place in the game's list: reordering t
 another version, or whose counts, names, numbers or indices do not hold together, is refused with the problem
 named.
 
+### Shadow mesh
+
+Implemented ([issue #126](https://github.com/PolyFacto/Fresnel/issues/126)), following
+[ADR 0061](decisions/0061-shadow-meshes.md). The objects a **static** model renders and collides cast their
+shadows in the game through their 3D shape: exactly, even out of view. Nothing to set: the collections already
+tell.
+
+| Object | Casts |
+|---|---|
+| Rendered, neither in `Decor` nor in `Collision` | Through the shadow mesh |
+| In `Decor` | On the screen, through its sprite's thickness, as before |
+| In `Collision` | Nothing |
+
+A model with an armature or animations exports none: its mesh would not follow its poses; it casts on the screen.
+
+- **Export**: the render script writes those objects' triangles, in the model's space, as Blender evaluates them;
+  the tool welds them and drops degenerate ones as it does the collision's, and writes `shadow.fshm` next to
+  `sprite.ron`, with a summary: `shadow mesh: 164 triangles, 84 vertices` (the test kit's cup). Above 2,000
+  triangles a warning suggests moving detail to `Decor`: a moving light draws the mesh six times a frame. A model
+  rendered again without one loses its former file.
+- **The mark**: each material of the model reads a custom property set on those objects into a render pass; where
+  the front shows one, the back depth is written as the depth. Both come from the same render: the mark and the
+  mesh always agree.
+- **Pack** carries `shadow.fshm` into the packed sprite and sets `shadow_mesh: true` in its description; the engine
+  loads it as a `ShadowMesh` asset, reloaded when it changes, and any entity drawing the sprite casts it
+  ([rendering.md](architecture/rendering.md#shadows)), turned as its sprite shows the model.
+
+#### The `.fshm` format
+
+A `ShadowMesh` (`fresnel_assets`), little endian:
+
+| Bytes | Content |
+|---|---|
+| 0–3 | `FSHM` |
+| 4–5 | Version, 1 |
+| 6–7 | 0 |
+| 8–11, 12–15 | Vertices, triangles |
+| 16– | Each vertex: x, y, z, three `f32`, in meters, in the model's space |
+| then | Each triangle: its three corners, `u32` indices into the vertices |
+
+A file of another version, or whose counts, numbers or indices do not hold together (a corner out of range or
+repeated, a number not finite, no triangle), is refused with the problem named.
+
 ### The test kit
 
 Built by `fresnel_tools test-kit <directory>` ([issue #115](https://github.com/PolyFacto/Fresnel/issues/115)), from
@@ -273,7 +319,8 @@ that it stays under a neighbor sloping down: no gap shows between their sprites,
 | `cup` | The cup, a 108 mm hole 8 cm deep, its walls stone, and its flag in `Decor` | 164 |
 | `post` | A stone lantern post in the middle of the lane, in `Decor`; a box around it in `Collision` | 48 |
 
-Surfaces: felt, wood and stone (`examples/minigolf_kit/content/physics/surfaces.ron`). Pieces turn by quarter turns
+Each piece's shadow mesh is its collision without the `Collision` collection: the same triangles, but the post's,
+36, its base without the box. Surfaces: felt, wood and stone (`examples/minigolf_kit/content/physics/surfaces.ron`). Pieces turn by quarter turns
 in a scene (the `Turn` component, [scenes.md](architecture/scenes.md#the-engines-components)), their sprite and
 collision together. Rendering the eight pieces takes about a minute (128 px/m, 8 directions), packing them about
 30 s; the commands are at the top of the demo assembling a hole from them, `examples/minigolf_kit/main.rs`, which
@@ -291,6 +338,7 @@ this. A rendered sprite is a directory holding a description file and the frames
 <sprite>/sprite.ron
 <sprite>/<animation>/<layer>/<direction>_<frame>.png    e.g. walk/normal/03_012.png
 <sprite>/collision.fcol                                 if the model collides
+<sprite>/shadow.fshm                                    if a static model renders what it collides
 ```
 
 Directions and frames are numbered from 0, padded to 2 and 3 digits. Direction `d` of `N` faces the compass heading
@@ -301,7 +349,7 @@ Directions and frames are numbered from 0, padded to 2 and 3 digits. Direction `
 | `albedo` | RGBA, 8 bits | Base color, sRGB. Alpha is the coverage: 0 or 255, nothing between |
 | `normal` | RGB, 16 bits | World-space normal (Z up), each component mapped from [−1, 1] to [0, 1] |
 | `depth` | Gray, 16 bits | Depth along the camera's view, from the anchor's, mapped from `depth_range_m` to [0, 1]: 0 nearest the camera. Empty pixels are 1 |
-| `back_depth` | Gray, 16 bits | The farthest surface of the model along the view at the pixel, mapped as `depth`: how far the model reaches behind what the camera sees, for the shadows ([rendering.md](architecture/rendering.md#shadows)). Never nearer than `depth`. Empty pixels are 1 |
+| `back_depth` | Gray, 16 bits | The farthest surface of the model along the view at the pixel, mapped as `depth`: how far the model reaches behind what the camera sees, for the shadows ([rendering.md](architecture/rendering.md#shadows)). Never nearer than `depth`; equal to it where the front casts through the [shadow mesh](#shadow-mesh). Empty pixels are 1 |
 | `orm` | RGB, 8 bits | Red: ambient occlusion (1 = open). Green: roughness. Blue: metallic. glTF's order |
 | `emission` | RGB, 8 bits | Emitted color, sRGB, clamped to 1 |
 
@@ -357,7 +405,8 @@ fresnel_tools pack <rendered directory> --output <directory>
 - **Compression**: each level of each page of each layer is stored as the GPU reads it, and what was lost is
   measured and logged ([GPU compression](#gpu-compression)).
 - **Collision**: the rendered sprite's `collision.fcol` is checked and copied as it is
-  ([Collision](#collision)); a former one is removed when the model no longer collides.
+  ([Collision](#collision)); a former one is removed when the model no longer collides. The same for the
+  `shadow.fshm` of a [shadow mesh](#shadow-mesh), which the description then names (`shadow_mesh: true`).
 - **Deterministic**: the same frames give the same bytes, and a file already holding them is not rewritten, so a
   running game reloads only what changed, and git shows only real changes. Pages of a former, larger pack are
   removed.
@@ -373,6 +422,7 @@ fresnel_tools pack <rendered directory> --output <directory>
 <sprite>/sprite.ron
 <sprite>/<layer>_<page>.ftex   e.g. normal_0.ftex
 <sprite>/collision.fcol        if the model collides
+<sprite>/shadow.fshm           if the model casts through a shadow mesh
 ```
 
 Pages are numbered from 0. Each is a `.ftex` file, stored as the GPU reads it, in its layer's

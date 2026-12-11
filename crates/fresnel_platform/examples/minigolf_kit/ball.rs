@@ -26,8 +26,9 @@ const FALLEN_M: f32 = -1.0;
 const GLOW: Color = Color::new(1.0, 0.92, 0.8);
 /// How bright the ball glows, in candelas per square meter.
 const GLOW_NITS: f32 = 30.0;
-/// The ball's light: a candle's worth of warm light around it, as in the game, where it lights the course.
-const LIGHT: PointLight = PointLight::new(Color::new(1.0, 0.85, 0.65), 15.0, 1.5);
+/// The ball's light: a candle's worth of warm light around it, as in the game, where it lights the course; the rails
+/// and the post cast its shadows, through their shadow meshes (ADR 0061).
+const LIGHT: PointLight = PointLight::new(Color::new(1.0, 0.85, 0.65), 15.0, 1.5).with_shadows();
 
 /// A shot: where the ball goes on the ground and how hard it is hit. What the input schedule sends, and what a replay
 /// sends again.

@@ -2,8 +2,8 @@
 
 use fresnel_app::App;
 use fresnel_assets::{
-    Assets, PackedSprite, ProjectSettings, Scene, SceneRegistry, SceneSpawner, VirtualFileSystem,
-    spawn_scenes, update_assets,
+    Assets, PackedSprite, ProjectSettings, Scene, SceneRegistry, SceneSpawner, ShadowMesh,
+    VirtualFileSystem, spawn_scenes, update_assets,
 };
 #[cfg(feature = "dev")]
 use fresnel_assets::{ContentWatcher, watch_content};
@@ -11,6 +11,7 @@ use fresnel_assets::{ContentWatcher, watch_content};
 use crate::animated_sprite::animate_sprites;
 use crate::camera::Camera;
 use crate::light_list::{LightList, prepare_lights};
+use crate::mesh_casters::{MeshCasters, prepare_mesh_casters};
 use crate::scene::register_scene_components;
 use crate::scripting::register_script_components;
 use crate::sprite_list::{SpriteList, prepare_sprites};
@@ -34,18 +35,21 @@ const PREPARE_STAGE: &str = "render.prepare";
 /// - `render.packed_sprites` collects the packed sprites loaded in the background, reloads those whose file
 ///   changed, and starts waiting loads ([`update_assets`]).
 /// - `render.sprite_sheets` makes the packed sprites that became ready or were reloaded ready to draw, and asks
-///   for the albedo of their atlas pages.
-/// - `render.textures` does for textures what `render.packed_sprites` does for packed sprites.
+///   for the layers of their atlas pages and their shadow mesh.
+/// - `render.textures` does for textures what `render.packed_sprites` does for packed sprites, and
+///   `render.shadow_meshes` for the shadow meshes.
 /// - `render.animate` advances the time of the [`AnimatedSprite`](crate::AnimatedSprite)s.
 /// - `render.sprites` gathers the [`Sprite`](crate::Sprite)s and animated sprites of the world, in parallel, at
 ///   their interpolated position, and sorts them for the renderer.
+/// - `render.mesh_casters` places the shadow meshes of the animated sprites whose model has one, as each sprite
+///   shows its model, and bakes them into the triangles the shadow maps draw, whenever one of them changed.
 /// - `render.lights` gathers the lights of the world: the [`PointLight`](crate::PointLight)s at their
 ///   interpolated position, the [`DirectionalLight`](crate::DirectionalLight) and the
 ///   [`AmbientLight`](crate::AmbientLight).
 ///
 /// Without a [`Camera`], it adds the default one; without the [`ProjectSettings`] resource, the default
-/// settings; without an [`Assets<Texture>`], [`Assets<PackedSprite>`], [`Assets<Scene>`] or [`SceneSpawner`]
-/// resource, an empty one; and without a [`VirtualFileSystem`] resource, the game's content, an empty one too.
+/// settings; without an [`Assets<Texture>`], [`Assets<PackedSprite>`], [`Assets<ShadowMesh>`],
+/// [`Assets<Scene>`] or [`SceneSpawner`] resource, an empty one; and without a [`VirtualFileSystem`] resource, the game's content, an empty one too.
 /// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, `Turn`, [`Sprite`](crate::Sprite),
 /// [`AnimatedSprite`](crate::AnimatedSprite) and the lights), adding the registry if the game gave none: a game
 /// registers its own components in it. Scripts see the lights and sprites ([`PointLight`](crate::PointLight),
@@ -61,6 +65,7 @@ pub fn add_render_systems(app: &mut App) {
     let world = app.world_mut();
     world.insert_resource(SpriteList::default());
     world.insert_resource(LightList::default());
+    world.insert_resource(MeshCasters::default());
     if world.resource::<Camera>().is_none() {
         world.insert_resource(Camera::default());
     }
@@ -72,6 +77,9 @@ pub fn add_render_systems(app: &mut App) {
     }
     if world.resource::<Assets<PackedSprite>>().is_none() {
         world.insert_resource(Assets::<PackedSprite>::new());
+    }
+    if world.resource::<Assets<ShadowMesh>>().is_none() {
+        world.insert_resource(Assets::<ShadowMesh>::new());
     }
     if world.resource::<Assets<Scene>>().is_none() {
         world.insert_resource(Assets::<Scene>::new());
@@ -106,7 +114,14 @@ pub fn add_render_systems(app: &mut App) {
     );
     schedule.add_system(world, stage, "render.sprite_sheets", build_sprite_sheets);
     schedule.add_system(world, stage, "render.textures", update_assets::<Texture>);
+    schedule.add_system(
+        world,
+        stage,
+        "render.shadow_meshes",
+        update_assets::<ShadowMesh>,
+    );
     schedule.add_system(world, stage, "render.animate", animate_sprites);
     schedule.add_system(world, stage, "render.sprites", prepare_sprites);
+    schedule.add_system(world, stage, "render.mesh_casters", prepare_mesh_casters);
     schedule.add_system(world, stage, "render.lights", prepare_lights);
 }

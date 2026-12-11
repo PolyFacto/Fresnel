@@ -1,5 +1,5 @@
 //! The `render` command: a Blender model rendered into enriched sprite layers, at the angle and scale of the
-//! game's project settings, and its collision exported beside them (docs/asset-pipeline.md).
+//! game's project settings, and its collision and shadow mesh exported beside them (docs/asset-pipeline.md).
 
 use std::ffi::OsString;
 use std::fs;
@@ -11,6 +11,8 @@ use crate::blender::{Blender, Script};
 use crate::cli::RenderRequest;
 use crate::collision;
 use crate::error::Error;
+use crate::exported;
+use crate::shadow;
 use crate::sprite::RenderedSprite;
 
 /// Rendered pixels of a packed pixel, along each side (ADR 0049): the render script gives each rendered pixel one
@@ -20,12 +22,13 @@ use crate::sprite::RenderedSprite;
 const SUPERSAMPLING: u32 = 2;
 
 /// Renders the model of `request`, then checks that every frame its description promises was written, and writes
-/// the model's collision.
+/// the model's collision and shadow mesh.
 ///
 /// # Errors
 ///
 /// Any [`Error`] but [`Error::Usage`]: the project settings are invalid, the model or Blender cannot be found,
-/// the render fails, its output is incomplete, or the model's collision is refused (see [`collision::export`]).
+/// the render fails, its output is incomplete, the model's collision is refused (see [`collision::export`]), or
+/// the script's export of its shadow mesh cannot be read (see [`shadow::export`]).
 pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
     let settings = ProjectSettings::load(&request.project)?;
     // Blender opens its default scene when the file does not exist, and would render that.
@@ -44,8 +47,10 @@ pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
         request.output.display(),
         settings.sprite_directions
     );
-    // A former render's export, left by a failure, must not pass for this one's.
-    collision::remove(&request.output.join(collision::SOURCE_FILE))?;
+    // A former render's exports, left by a failure, must not pass for this one's.
+    for source in [collision::SOURCE_FILE, shadow::SOURCE_FILE] {
+        exported::remove(&request.output.join(source))?;
+    }
     Blender::locate(request.blender.clone()).run(
         Script::RenderSprites,
         Some(&request.model),
@@ -55,11 +60,12 @@ pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
     let sprite = RenderedSprite::load(&request.output)?;
     sprite.check_frames(&request.output)?;
     fresnel_core::info!("rendered sprite: {sprite}");
-    collision::export(&request.output, request.surfaces.as_deref())
+    collision::export(&request.output, request.surfaces.as_deref())?;
+    shadow::export(&request.output)
 }
 
-/// The render script's arguments: where to write the sprite and its collided objects, the project's angle (in
-/// radians), directions and scale, and the [`SUPERSAMPLING`].
+/// The render script's arguments: where to write the sprite, its collided objects and the objects a mesh casts the
+/// shadows of, the project's angle (in radians), directions and scale, and the [`SUPERSAMPLING`].
 fn script_arguments(settings: &ProjectSettings, output: &Path) -> Vec<OsString> {
     let options = [
         (
@@ -76,6 +82,8 @@ fn script_arguments(settings: &ProjectSettings, output: &Path) -> Vec<OsString> 
         output.into(),
         OsString::from("--collision-source"),
         output.join(collision::SOURCE_FILE).into(),
+        OsString::from("--shadow-source"),
+        output.join(shadow::SOURCE_FILE).into(),
     ];
     for (name, value) in options {
         arguments.extend([name.into(), value.into()]);
@@ -99,11 +107,14 @@ mod tests {
         };
         let arguments = script_arguments(&settings, Path::new("out/hero"));
         let source = Path::new("out/hero").join(collision::SOURCE_FILE);
+        let shadow = Path::new("out/hero").join(shadow::SOURCE_FILE);
         let expected = [
             "--output",
             "out/hero",
             "--collision-source",
             source.to_str().expect("the path is text"),
+            "--shadow-source",
+            shadow.to_str().expect("the path is text"),
             "--camera-elevation-rad",
             "0.5235988",
             "--camera-yaw-rad",

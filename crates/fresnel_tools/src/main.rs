@@ -1,5 +1,5 @@
-//! Fresnel's command-line tools: Blender models rendered into enriched sprites, their collision exported beside
-//! them, then packed into atlases (docs/asset-pipeline.md).
+//! Fresnel's command-line tools: Blender models rendered into enriched sprites, their collision and shadow mesh
+//! exported beside them, then packed into atlases (docs/asset-pipeline.md).
 //!
 //! ```text
 //! fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--surfaces <surfaces.ron>]
@@ -19,13 +19,16 @@ mod cli;
 mod collision;
 mod compress;
 mod error;
+mod exported;
 mod image;
 mod mipmap;
 mod pack;
 mod render;
+mod shadow;
 mod sprite;
 #[cfg(test)]
 mod test_support;
+mod triangles;
 
 use std::ffi::OsString;
 use std::process::ExitCode;

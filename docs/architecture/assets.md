@@ -214,6 +214,17 @@ updates `Assets<CollisionMesh>` once per frame (`update_assets::<CollisionMesh>`
 changes with the `dev` feature, and bakes the static world again with it
 ([physics.md](physics.md#the-static-world)).
 
+### Shadow meshes
+
+`ShadowMesh`, the triangles a static model casts its shadows through (`shadow.fshm`, next to its packed sprite,
+which then says `shadow_mesh: true`; [asset-pipeline.md](../asset-pipeline.md#shadow-mesh),
+[ADR 0061](../decisions/0061-shadow-meshes.md)), is an asset: `Assets<ShadowMesh>` reads the binary file through the
+same definition the tool writes it with ([its format](../asset-pipeline.md#the-fshm-format)), sharing its readers
+of numbers with `.fcol`, and **checks** it: a file fails to load, with a `ShadowMeshProblem`, when it is not a
+shadow mesh file or of another version, its length does not match its header, it holds no triangle, a vertex is not
+a finite position, or a triangle names a vertex the mesh lacks, or one twice. The renderer loads it with the
+sprite's pages, reloads it with them, and casts it ([rendering.md](rendering.md#shadows)).
+
 ## Hot reload
 
 In development builds (`dev` feature of `fresnel_assets`, turned on by `fresnel_platform`'s and `fresnel_render`'s),

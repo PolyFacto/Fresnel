@@ -224,7 +224,7 @@ fn record_covering(
     (stage, group, targets): Covering<'_>,
 ) {
     let mut pass = begin_pass(encoder, timer, index, targets, CLEARED, None);
-    stage.draw(&mut pass, reads.view, reads.gbuffer, group);
+    stage.draw(&mut pass, reads, group);
 }
 
 /// Begins pass `index` of the shadows, drawing into `targets`, cleared to `clear`, testing against `depth` if

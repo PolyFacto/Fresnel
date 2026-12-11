@@ -37,7 +37,7 @@
 //!
 //! The pieces are not in the repository: build, render and pack them first, from the workspace's root, with
 //! Blender 4.5 (docs/asset-pipeline.md). Each `render` exports the piece's collision with the surfaces the demo's
-//! content lists, and each `pack` carries it next to the sprite; in a shell such as Bash:
+//! content lists, and its shadow mesh, and each `pack` carries them next to the sprite; in a shell such as Bash:
 //!
 //! ```text
 //! cargo run -p fresnel_tools -- test-kit target/minigolf_kit/models
@@ -50,6 +50,10 @@
 //! Then run `cargo run -p fresnel_platform --example minigolf_kit --features dev [-- <content directory>]`: the
 //! packed pieces are read from `target/minigolf_kit/content` unless another directory is given, over the demo's
 //! own content (the hole, the surfaces, the ball).
+//!
+//! **Shadows**: the pieces cast through their shadow meshes (docs/decisions/0061-shadow-meshes.md), out of view
+//! included, under the sun, the ball's light and the lit torches; the post and the flag, in `Decor`, cast on the
+//! screen as before.
 //!
 //! **Scripts** (`scripting.rs`, `content/scripts/`): the hole's rules count the strokes; orbs, spawned and moved by a
 //! script, circle the hole, O adding one; L sets a lamp down where the ball stands; the cup's trigger zone lights the

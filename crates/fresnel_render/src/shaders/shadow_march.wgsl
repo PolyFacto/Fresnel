@@ -1,10 +1,13 @@
-// The shadows found (`shadow_pass.rs`, ADR 0052, ADR 0053): from each pixel of the shadows, a way towards each
-// light of a channel, drawn across the screen, reading at steps along it the front and the back of what the
-// screen shows there (`shadow_depth.wgsl`), and of the nearest surface it hides (`shadow_hidden.wgsl`); the pixel
-// is in shadow when a step lies inside either: behind its front, before its back. Steps crowd near the pixel, where contact shadows need them, and spread towards the
-// light; a noise of the pixel and the frame moves them along the way, which the history then averages. Into the
-// raw visibility of each channel: 0 in shadow, 1 lit. Follows `view.wgsl`, `octahedral.wgsl`,
-// `screen_triangle.wgsl`, `gbuffer.wgsl`, `shadow_settings.wgsl` and `shadow_group.wgsl`.
+// The shadows found (`shadow_pass.rs`, ADR 0052, ADR 0053, ADR 0061): from each pixel of the shadows, first the
+// shadow map of each light of a channel, which the meshes casting shadows were drawn into (`shadow_meshes.wgsl`);
+// then, where they leave it lit, a way towards the light, drawn across the screen, reading at steps along it the
+// front and the back of what the screen shows there (`shadow_depth.wgsl`), and of the nearest surface it hides
+// (`shadow_hidden.wgsl`); the pixel is in shadow when a step lies inside either: behind its front, before its back.
+// What a mesh casts has no thickness on the screen: each surface casts its shadow one way only. Steps crowd near
+// the pixel, where contact shadows need them, and spread towards the light; a noise of the pixel and the frame
+// moves them along the way, which the history then averages. Into the raw visibility of each channel: 0 in shadow,
+// 1 lit. Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`, `gbuffer.wgsl`, `shadow_settings.wgsl`,
+// `shadow_group.wgsl` and `shadow_meshes.wgsl`.
 
 // The front and the back of what the screen shows, at the shadows' resolution (`shadow_depth.wgsl`).
 @group(2) @binding(1)
@@ -113,12 +116,17 @@ fn light_visibility(
 }
 
 // How much of the light of `channel` reaches the surface at `at`, of `normal`: 1 for a channel without a light.
+// The meshes' shadow first: a single read, which spares the march where it is dark.
 fn channel_visibility(channel: u32, at: vec3<f32>, normal: vec3<f32>, size: vec2<f32>, noise: f32) -> f32 {
     let light = shadow.lights[channel];
     let reach_m = shadow.reaches[channel];
     switch u32(light.w) {
         case SUN: {
-            return light_visibility(at, normal, light.xyz, reach_m, false, size, noise);
+            let by_mesh = mesh_visibility(channel, at, normal, light.xyz);
+            if by_mesh <= 0.0 {
+                return 0.0;
+            }
+            return min(by_mesh, light_visibility(at, normal, light.xyz, reach_m, false, size, noise));
         }
         case POINT: {
             let to_light = light.xyz - at;
@@ -128,8 +136,12 @@ fn channel_visibility(channel: u32, at: vec3<f32>, normal: vec3<f32>, size: vec2
                 return 1.0;
             }
             let direction = to_light / max(distance, SHADOW_LIGHT_CLEARANCE_M);
+            let by_mesh = mesh_visibility(channel, at, normal, direction);
+            if by_mesh <= 0.0 {
+                return 0.0;
+            }
             let reach_to_light = distance - SHADOW_LIGHT_CLEARANCE_M;
-            return light_visibility(at, normal, direction, reach_to_light, true, size, noise);
+            return min(by_mesh, light_visibility(at, normal, direction, reach_to_light, true, size, noise));
         }
         default: {
             return 1.0;

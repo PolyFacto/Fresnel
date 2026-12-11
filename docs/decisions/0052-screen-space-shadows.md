@@ -3,7 +3,8 @@
 - **Status**: Accepted; the placement in the lighting pass, `Shadows::is_enabled` and `Shadows::steps`, and the
   directional light always casting shadows, superseded by [ADR 0053](0053-shadow-pass.md); "what the camera does not
   see casts nothing" amended by [ADR 0054](0054-shadows-of-hidden-casters.md) (casters hidden behind one nearer
-  surface cast their shadows)
+  surface cast their shadows); "no 3D proxy shapes for now" superseded by [ADR 0061](0061-shadow-meshes.md) (what a
+  static model renders and collides casts through its shadow mesh, into shadow maps)
 - **Date**: 2026-12-10
 
 ## Context
