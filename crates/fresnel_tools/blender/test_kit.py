@@ -291,9 +291,13 @@ def bleed(materials, name, y_range, height, turn=0.0):
     """The lane's stretch over `y_range`, its felt at `height` at the tile's edge, falling by `BLEED_DROP_M` to its
     end, turned by `turn` radians about Z: rendered under a neighbor, not collided."""
     part = stretch(name, materials, y_range, height, within=collection("Decor"))
+    # It keeps the shading it had before its fall, the neighbor's flat lane's: where the two sprites meet, each
+    # shows the other's edge every other pixel, at the same depth, and a tilted normal there would draw the joint.
+    shading = [corner.vector.copy() for corner in part.data.corner_normals]
     for vertex in part.data.vertices:
         if vertex.co.z > 0:
             vertex.co.z -= BLEED_DROP_M * (abs(vertex.co.y) - HALF_TILE_M) / BLEED_M
+    part.data.normals_split_custom_set(shading)
     part.rotation_euler = (0.0, 0.0, turn)
 
 
