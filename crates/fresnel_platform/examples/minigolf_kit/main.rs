@@ -25,10 +25,11 @@
 //! | L | | Sets a lamp down where the ball stands (a script) |
 //! | C | | Hides or shows the collision |
 //!
-//! The aim is a row of glowing beads, longer and warmer the stronger the shot: the strongest leaves at 5 m/s. The
-//! shot goes to the simulation as a command. The path of the shot being aimed is the simulation's own: the ball
-//! follows it exactly, each bounce marked in the color of its surface. The log tells where the ball came to rest,
-//! and a replay where it came to rest again: the same place, bit for bit.
+//! The aim is a row of glowing beads, longer and warmer the stronger the shot, bending off every rail it meets at the
+//! mirror angle: the strongest leaves at 5 m/s. The shot goes to the simulation as a command. The path of the shot
+//! being aimed (P) is the simulation's own: the ball follows it exactly, each bounce marked in the color of its
+//! surface. The log tells where the ball came to rest, and a replay where it came to rest again: the same place, bit
+//! for bit.
 //!
 //! **Tuning**: the surfaces' values (`examples/minigolf_kit/content/physics/surfaces.ron`: sliding friction, rolling
 //! resistance, restitution) and the ball's (`ball.ron` next to it: radius, gravity, substeps, rest), reloaded while
@@ -61,6 +62,7 @@
 //! new static world.
 
 mod aim;
+mod aim_path;
 mod aim_view;
 mod ball;
 mod collision_view;

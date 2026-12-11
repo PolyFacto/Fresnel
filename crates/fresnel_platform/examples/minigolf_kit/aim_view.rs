@@ -1,17 +1,19 @@
 //! The aim drawn in the hole (presentation): a row of glowing beads lying on the ground, leaving from the ball in the
-//! direction of the shot, the longer and the warmer the stronger it is: up a slope, they climb it. They glow, so they
-//! read on the darkest felt, and they are sprites: the rails and the post in front of them hide them.
+//! direction of the shot, the longer and the warmer the stronger it is: up a slope, they climb it; at a rail, they
+//! bend off it at the mirror angle, as the ball will (`aim_path`). They glow, so they read on the darkest felt, and
+//! they are sprites: the rails and the post in front of them hide them.
 
 use fresnel_app::Position;
 use fresnel_assets::Handle;
 use fresnel_core::math::{Ray, UVec2, Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, World};
 use fresnel_input::Actions;
-use fresnel_physics::StaticWorld;
+use fresnel_physics::{BallTuning, StaticWorld};
 use fresnel_platform::WindowState;
 use fresnel_render::{Camera, Color, Sprite, Texture};
 
 use crate::aim::Aim;
+use crate::aim_path::AimPath;
 
 /// Beads of the strongest shot.
 const MAX_BEADS: usize = 12;
@@ -26,7 +28,7 @@ const BEAD_SIZE_M: f32 = 0.03;
 /// The beads' color for a touch, and for the strongest shot, linear red, green and blue.
 const WEAK: Vec3 = Vec3::new(0.55, 0.8, 1.0);
 const STRONG: Vec3 = Vec3::new(1.0, 0.25, 0.03);
-/// How far above the ball the ground under a bead is looked for, in meters: above the top of a rail or of the hump
+/// How far above the aim's path the ground under a bead is looked for, in meters: above the top of a rail or of the hump
 /// beside the ball.
 const GROUND_SEARCH_M: f32 = 0.3;
 /// How bright the beads glow, in candelas per square meter: less than the ball, so that the tonemapper keeps their
@@ -58,23 +60,30 @@ pub fn draw(
     actions: Res<Actions>,
     window: Res<WindowState>,
     camera: Res<Camera>,
-    (aim, world): (Res<Aim>, Res<StaticWorld>),
+    (aim, world, tuning): (Res<Aim>, Res<StaticWorld>, Res<BallTuning>),
     mut beads: Query<(&Bead, &mut Position, &mut Sprite)>,
 ) {
     let view = camera.view(UVec2::new(window.width(), window.height()));
-    let shown = aim.ball().zip(aim.shown(&actions, &view));
-    let count = shown.map_or(0, |(_, shot)| bead_count(shot.strength));
+    // The ball's radius is known once its settings are loaded; until then, it waits where it was put.
+    let mut aimed = aim
+        .ball()
+        .zip(aim.shown(&actions, &view))
+        .zip(tuning.settings())
+        .map(|((ball, shot), settings)| {
+            let path = AimPath::new(&world, ball, settings.radius_m, shot.direction);
+            (shot, path)
+        });
+    let count = aimed
+        .as_ref()
+        .map_or(0, |(shot, _)| bead_count(shot.strength));
     for (index, (_, position, sprite)) in beads.iter_mut().enumerate() {
-        let Some((ball, shot)) = shown.filter(|_| index < count) else {
+        let Some((shot, path)) = aimed.as_mut().filter(|_| index < count) else {
             sprite.size = Vec2::ZERO;
             continue;
         };
         // Lossless: a dozen beads.
         let distance_m = FIRST_BEAD_M + index as f32 * BEAD_SPACING_M;
-        position.teleport(on_ground(
-            &world,
-            ball + shot.direction.extend(0.0) * distance_m,
-        ));
+        position.teleport(on_ground(&world, path.walk_to(distance_m)));
         let color = WEAK.lerp(STRONG, shot.strength);
         sprite.tint = Color::new(color.x, color.y, color.z);
         sprite.size = Vec2::splat(BEAD_SIZE_M);
