@@ -1,13 +1,12 @@
-//! Time of a tick of the ball at the strongest shot, by number of substeps.
+//! Time of a tick of the ball after a strong shot, by number of substeps.
 //!
 //! ```text
 //! cargo bench -p fresnel_physics --bench ball
 //! ```
 //!
-//! - `ball/tick/<substeps>`: one tick (1/60 s) of a ball rolling at 3.5 m/s, the strongest shot of the mini golf
-//!   kit demo, along the test hole's straight piece towards its slope, with the tests' ball and surfaces
-//!   (`tests/ball/content`), cut into 1, 2, 4 and 8 substeps. Each substep looks for the surface the ball rolls
-//!   on and sweeps its move.
+//! - `ball/tick/<substeps>`: one tick (1/60 s) of a ball rolling at 3.5 m/s, a strong putt, along the test hole's
+//!   straight piece towards its slope, with the tests' ball and surfaces (`tests/ball/content`), cut into 1, 2, 4
+//!   and 8 substeps. Each substep looks for the surface the ball rolls on and sweeps its move.
 //! - `ball/tick_at_rest`: a tick of a ball at rest, which does nothing: the baseline.
 
 #[path = "../tests/ball/content.rs"]
@@ -23,7 +22,7 @@ use fresnel_core::math::Vec3;
 use fresnel_physics::{Ball, BallEvent, BallTuning};
 use kit::{BALL_RADIUS_M, FELT_M, Kit};
 
-/// Speed of the strongest shot of the mini golf kit demo, in meters per second.
+/// Speed of a strong putt, in meters per second.
 const SHOT_SPEED_M_PER_S: f32 = 3.5;
 /// Where the ball starts: on the straight piece's felt, past the tee, heading north.
 const START_Y_M: f32 = 0.6;

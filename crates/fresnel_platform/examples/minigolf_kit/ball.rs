@@ -13,8 +13,9 @@ use fresnel_render::{Color, PointLight, Sprite, Texture};
 /// Above the middle of the tee mat of the hole's start piece, at the origin: where the ball is put, to drop onto the
 /// mat and come to rest there.
 const TEE: Vec3 = Vec3::new(0.0, -0.2, 0.15);
-/// Speed of the strongest shot, in meters per second: from the tee, over the hump and the jump, into the turn.
-const MAX_SPEED_M_PER_S: f32 = 3.5;
+/// Speed of the strongest shot, in meters per second: harder than a real putt, so that it feels strong. From the tee,
+/// it flies off the kicker and bounces off the turn's far rail; even faster, nothing leaves the hole.
+const MAX_SPEED_M_PER_S: f32 = 5.0;
 /// Height under which the ball has fallen off the hole, in meters.
 const FALLEN_M: f32 = -1.0;
 

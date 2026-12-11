@@ -23,7 +23,7 @@
 //! | P | | Shows or hides the path of the shot being aimed |
 //! | C | | Hides or shows the collision |
 //!
-//! The aim is a row of glowing beads, longer and warmer the stronger the shot: the strongest leaves at 3.5 m/s. The
+//! The aim is a row of glowing beads, longer and warmer the stronger the shot: the strongest leaves at 5 m/s. The
 //! shot goes to the simulation as a command. The path of the shot being aimed is the simulation's own: the ball
 //! follows it exactly, each bounce marked in the color of its surface. The log tells where the ball came to rest,
 //! and a replay where it came to rest again: the same place, bit for bit.

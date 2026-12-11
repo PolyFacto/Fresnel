@@ -291,7 +291,7 @@ flat felt stops from where physics says.
 | 8 | −2 mm | −3 mm | −4 mm | 3.7 µs |
 
 4 is the default: within 0.4 %, at 1.8 µs a tick, nothing next to a 16.7 ms frame. A path with bounces (the test
-hole's strongest shot: the hump, the kicker, the turn's rails) is sensitive: the rest point moves by a few
+hole's strong shot at 3.5 m/s: the hump, the kicker, the turn's rails) is sensitive: the rest point moves by a few
 centimeters to 10 cm with the number of substeps, as a real ball's would with a hair more speed. A given number
 always gives the same point.
 
@@ -315,8 +315,8 @@ i9-9900K, Windows 11, December 2026.
   time sliding friction gives, then rolls at 5/7 of its speed; on ice it keeps its speed; off a frictionless rail it
   bounces at the angle its restitution gives, with one contact event; at rest it never moves again, bit for bit; a
   slope gentler than the rolling resistance holds it, a steeper one rolls it down at the acceleration physics gives;
-  the cup takes slow balls and lets fast ones run over; 20 m/s into a rail never goes through it; the strongest
-  shot on the test hole rests at a point stored bit for bit, compared on both CI runners (Windows and Linux) and
+  the cup takes slow balls and lets fast ones run over; 20 m/s into a rail never goes through it; a strong
+  shot (3.5 m/s) on the test hole rests at a point stored bit for bit, compared on both CI runners (Windows and Linux) and
   in debug and release; a headless app loads the files, rests the ball, and rolls it when shot.
 - Demo: `examples/minigolf_kit`: the ball shot along the hole, its path predicted by `Ball::advance` (P), a shot
   replayed from its command (R) coming to rest at the same point, bit for bit; the tuning files reloaded while it
