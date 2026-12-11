@@ -35,7 +35,7 @@
 | `fresnel_net` | Transport abstraction, replication (later, see ADR 0012) |
 | `fresnel_loc` | String tables, language selection |
 | `fresnel_audio` | Spatial audio, mixer, buses |
-| `fresnel_script` | Luau integration, bindings, script hot reload |
+| `fresnel_script` | Luau scripts from the content, run at each tick in a sandboxed VM (`mlua`), reloaded while the game runs; bindings with the script API |
 | `fresnel_ui` | Game UI (in-house), Unicode text shaping and rendering |
 | `fresnel_steam` | Steamworks integration |
 | `fresnel_editor` | Editor (egui), separate binary |

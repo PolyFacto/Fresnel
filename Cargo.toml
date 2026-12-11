@@ -57,6 +57,11 @@ intel_tex_2 = "0.5.0"
 # system's own notifications (ReadDirectoryChangesW, inotify). Default features off: they only add macOS' FSEvents.
 notify = { version = "9.0.0", default-features = false }
 
+# Luau scripting (ADR 0009, ADR 0059): the Luau VM and compiler, built from their C++ sources by its build script.
+# `send` makes the VM `Send + Sync`, which resources of the world must be: it then sits behind a lock taken once
+# per call, uncontended since only the simulation's scripts system reaches it.
+mlua = { version = "0.12.3", features = ["luau", "send"] }
+
 # Benchmarks only (dev-dependency, ADR 0016). Default features off: no plotting, no rayon.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 # Concurrency model checking of lock-free code (tests only, compiled under `--cfg loom`, ADR 0003).

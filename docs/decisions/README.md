@@ -63,6 +63,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0056](0056-collisions-v1-rolling-sphere-and-blender-collision.md) | Collisions v1: a rigid sphere swept against the course's baked triangles, seams welded and internal edges inactive; collision from Blender (visible by default, `Decor` and `Collision` collections, surface from the material's name); `f32` determinism rules | Accepted; the static world's bake completed by [0058](0058-static-world-bake.md) (faces pressed together dropped) |
 | [0057](0057-collision-file-and-turned-pieces.md) | Collision as a binary `collision.fcol` per model, surfaces by name, processed in Rust; `Turn` (0 to 3 quarter turns, `fresnel_app`) turns a piece's sprite and collision together | Accepted; the physics not depending on the app superseded by [0058](0058-static-world-bake.md) |
 | [0058](0058-static-world-bake.md) | The static world's bake: faces covered by faces turned the other way dropped (pieces pressed together), `fresnel_physics` on top of `fresnel_app`, pieces baked in scene order | Accepted |
+| [0059](0059-luau-integration.md) | Luau integration: one sandboxed VM per app with globals per script, endless loops stopped by a watchdog thread after 250 ms, scripts as assets, Luau's require-by-string over the content, `state` kept across reloads | Accepted |
 
 ## Template
 
