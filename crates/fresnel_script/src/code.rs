@@ -1,28 +1,26 @@
-//! One script the game runs: its file run once loaded and again after each change, then its functions called at
-//! each tick, until an error stops it.
+//! A script's code, shared by every instance running it: its file run once loaded and again after each change,
+//! and the functions it returns, until an error stops it.
+
+use std::collections::BTreeMap;
 
 use fresnel_assets::{Assets, LoadState, VirtualFileSystem, VirtualPath};
-use mlua::{Function, Table};
+use mlua::{Function, Table, Value};
 
-use crate::failure::describe;
 use crate::files::ScriptFiles;
 use crate::vm::{RunFailure, ScriptVm};
-use crate::{Script, ScriptStatus};
+use crate::{ScriptFile, ScriptStatus};
 
-/// Name of the function a script runs once, before its first tick, to set up its state.
+/// Name of the function a script runs once per instance, before its first tick, to set up its state.
 const START: &str = "start";
-/// Name of the function a script runs at each tick of the simulation.
+/// Name of the function a script runs at each run of its side: each tick, or each frame.
 const TICK: &str = "tick";
+/// What the names of a script's event handlers start with: `on_ball_rest` handles `ball_rest`.
+const HANDLER_PREFIX: &str = "on_";
 
-/// A script the game runs, and where it stands.
+/// The code of one script file, run by one or more instances: the game's script, or every entity attached to it.
 #[derive(Debug)]
-pub(crate) struct RunningScript {
+pub(crate) struct ScriptCode {
     path: VirtualPath,
-    /// The table passed to its functions: what the script keeps from one tick to the next, kept when its file
-    /// reloads.
-    state: Table,
-    /// Whether `start` ran without error for its current state.
-    has_started: bool,
     /// Its functions, from the latest run of its file that succeeded; `None` before that, and once an error
     /// stopped it.
     functions: Option<Functions>,
@@ -32,49 +30,59 @@ pub(crate) struct RunningScript {
 
 /// The functions a script's file returns, read once each time it runs.
 #[derive(Debug)]
-struct Functions {
-    start: Option<Function>,
-    tick: Option<Function>,
+pub(crate) struct Functions {
+    pub(crate) start: Option<Function>,
+    pub(crate) tick: Option<Function>,
+    /// Its event handlers, by the name of the event they handle.
+    handlers: BTreeMap<String, Function>,
 }
 
 impl Functions {
     /// The functions in the table a script's file returned.
     fn read(table: &Table) -> mlua::Result<Self> {
+        let mut handlers = BTreeMap::new();
+        for pair in table.pairs::<Value, Value>() {
+            if let (Value::String(name), Value::Function(handler)) = pair? {
+                let name = name.to_str()?;
+                if let Some(event) = name.strip_prefix(HANDLER_PREFIX) {
+                    handlers.insert(event.to_owned(), handler);
+                }
+            }
+        }
         Ok(Self {
             start: table.get(START)?,
             tick: table.get(TICK)?,
+            handlers,
         })
+    }
+
+    /// The function handling the event `name`, if the script has one.
+    pub(crate) fn handler(&self, name: &str) -> Option<&Function> {
+        self.handlers.get(name)
     }
 }
 
-/// What a script needs to run its file: the virtual machine, and where to load its modules from.
+/// Where a script's files are loaded from.
 pub(crate) struct Loader<'a> {
     pub(crate) vm: &'a ScriptVm,
     pub(crate) script_files: &'a mut ScriptFiles,
     pub(crate) files: &'a VirtualFileSystem,
-    pub(crate) assets: &'a mut Assets<Script>,
+    pub(crate) assets: &'a mut Assets<ScriptFile>,
 }
 
-impl RunningScript {
-    /// The script at `path`, whose file runs once loaded, with `state`, an empty table.
-    pub(crate) fn new(path: VirtualPath, state: Table) -> Self {
+impl ScriptCode {
+    /// The code of the file at `path`, which runs once loaded.
+    pub(crate) fn new(path: VirtualPath) -> Self {
         Self {
             path,
-            state,
-            has_started: false,
             functions: None,
             should_run_file: true,
         }
     }
 
+    /// The path of its file.
     pub(crate) fn path(&self) -> &VirtualPath {
         &self.path
-    }
-
-    /// The table the script keeps its state in.
-    #[cfg(test)]
-    pub(crate) fn state(&self) -> &Table {
-        &self.state
     }
 
     /// Where the script stands.
@@ -86,46 +94,22 @@ impl RunningScript {
         }
     }
 
-    /// Runs its file again at the next tick: it, or a module it requires, changed.
+    /// Its functions, while it runs.
+    pub(crate) fn functions(&self) -> Option<&Functions> {
+        self.functions.as_ref()
+    }
+
+    /// Runs its file again at the next run: it, or a module it requires, changed.
     pub(crate) fn run_file_again(&mut self) {
         self.should_run_file = true;
     }
 
-    /// Runs the script for one tick: its file first if it must, then `start` if it has not run yet, then `tick`.
-    pub(crate) fn tick(&mut self, loader: Loader<'_>) {
-        let vm = loader.vm;
-        if self.should_run_file {
-            self.run_file(loader);
-        }
-        if let Err(error) = self.call_functions(vm) {
-            self.stop(&describe(&error));
-        }
-    }
-
-    /// Calls `start` if it has not run yet, then `tick`, if the script has them.
-    fn call_functions(&mut self, vm: &ScriptVm) -> mlua::Result<()> {
-        let Some(functions) = &self.functions else {
-            return Ok(());
-        };
-        if !self.has_started {
-            if let Some(start) = &functions.start
-                && let Err(error) = vm.call(start, &self.state)
-            {
-                // What `start` set before failing is not kept: it runs again, from scratch, once fixed.
-                self.state = vm.new_table()?;
-                return Err(error);
-            }
-            self.has_started = true;
-        }
-        match &functions.tick {
-            Some(tick) => vm.call(tick, &self.state),
-            None => Ok(()),
-        }
-    }
-
-    /// Runs the script's file, once its code and the modules it requires are loaded, and keeps the functions it
+    /// Runs its file if it must, once its code and the modules it requires are loaded, and keeps the functions it
     /// returns. If it fails, the previous functions stay.
-    fn run_file(&mut self, loader: Loader<'_>) {
+    pub(crate) fn update(&mut self, loader: Loader<'_>) {
+        if !self.should_run_file {
+            return;
+        }
         let Loader {
             vm,
             script_files,
@@ -144,7 +128,7 @@ impl RunningScript {
                     self.should_run_file = false;
                     return;
                 }
-                Err(error) => describe(&error),
+                Err(error) => crate::failure::describe(&error),
             },
             Err(RunFailure::Failed(message)) => message,
             Err(RunFailure::Waiting(modules)) => {
@@ -167,8 +151,8 @@ impl RunningScript {
         }
     }
 
-    /// Stops the script after `failure`, until its file or a module it requires changes.
-    fn stop(&mut self, failure: &str) {
+    /// Stops the script after `failure`, for every instance, until its file or a module it requires changes.
+    pub(crate) fn stop(&mut self, failure: &str) {
         self.functions = None;
         self.report_stop(failure);
     }

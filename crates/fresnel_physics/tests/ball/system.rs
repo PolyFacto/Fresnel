@@ -7,7 +7,10 @@ use fresnel_assets::{Assets, CollisionMesh, VirtualFileSystem, VirtualPath};
 use fresnel_core::math::Vec3;
 use fresnel_ecs::Entity;
 use fresnel_jobs::JobSystem;
-use fresnel_physics::{Ball, BallEvent, BallEvents, BallTuning, StaticCollider, add_balls};
+use fresnel_physics::{
+    Ball, BallEvent, BallEvents, BallTuning, Crossing, StaticCollider, Trigger, TriggerEvent,
+    TriggerEvents, add_balls,
+};
 
 use crate::content::TICK_SECS;
 use crate::kit::BALL_RADIUS_M;
@@ -27,16 +30,27 @@ fn frame(app: &mut App, jobs: &JobSystem) {
         .expect("the systems have what they read");
 }
 
-/// Runs frames until `ball` comes to rest.
-fn until_rest(app: &mut App, jobs: &JobSystem, ball: Entity) {
+/// What happened until a ball came to rest.
+#[derive(Default)]
+struct Happened {
+    balls: Vec<(Entity, BallEvent)>,
+    triggers: Vec<TriggerEvent>,
+}
+
+/// Runs frames until `ball` comes to rest; returns what happened meanwhile.
+fn until_rest(app: &mut App, jobs: &JobSystem, ball: Entity) -> Happened {
+    let mut happened = Happened::default();
     for _ in 0..MAX_FRAMES {
         frame(app, jobs);
-        let events = app
-            .world()
-            .resource::<BallEvents>()
+        let world = app.world();
+        let events = world.resource::<BallEvents>().expect("added by add_balls");
+        happened.balls.extend(events.iter().copied());
+        let crossings = world
+            .resource::<TriggerEvents>()
             .expect("added by add_balls");
+        happened.triggers.extend(crossings.iter().copied());
         if events.iter().any(|&event| event == (ball, BallEvent::Rest)) {
-            return;
+            return happened;
         }
     }
     panic!("the ball never comes to rest");
@@ -76,6 +90,11 @@ fn a_ball_waits_for_its_files_then_rests_and_rolls_when_shot() {
     ));
     let start = Vec3::new(0.0, 0.0, BALL_RADIUS_M);
     let ball = world.spawn((Ball::new(), Position::new(start)));
+    // A thin zone across the ball's path: a tick moves the ball less than its width.
+    let zone = world.spawn((
+        Trigger::new(Vec3::new(0.05, 1.0, 1.0)),
+        Position::new(Vec3::new(0.075, 0.0, 0.0)),
+    ));
 
     let loading = Instant::now();
     while !app
@@ -90,15 +109,30 @@ fn a_ball_waits_for_its_files_then_rests_and_rolls_when_shot() {
         );
         frame(&mut app, &jobs);
     }
-    until_rest(&mut app, &jobs, ball);
+    let settled = until_rest(&mut app, &jobs, ball);
     assert_eq!(center(&app, ball), start);
+    assert!(
+        settled.triggers.is_empty(),
+        "the ball stood outside the zone"
+    );
 
     app.world_mut()
         .get_mut::<Ball>(ball)
         .expect("the ball is a ball")
         .shoot(Vec3::new(1.0, 0.0, 0.0));
-    until_rest(&mut app, &jobs, ball);
+    let rolled = until_rest(&mut app, &jobs, ball);
     let rest = center(&app, ball);
     assert!(rest.x > start.x + 0.1, "the ball rolled to {rest}");
     assert_eq!(rest.z, start.z);
+    assert_eq!(rolled.balls.first(), Some(&(ball, BallEvent::Shot)));
+    let crossing = |crossing| TriggerEvent {
+        trigger: zone,
+        ball,
+        crossing,
+    };
+    assert_eq!(
+        rolled.triggers,
+        [crossing(Crossing::Entered), crossing(Crossing::Left)],
+        "the ball rolled through the zone"
+    );
 }

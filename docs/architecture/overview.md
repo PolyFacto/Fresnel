@@ -29,13 +29,13 @@
 | `fresnel_platform` | Window and its events (on top of `winit`), windowed runner driving the app once per displayed frame and owning the window's renderer, frame pacing; later time and file system |
 | `fresnel_input` | The player's buttons as actions through rebindable bindings, each press seen once by the ticks and once by the frames: keyboard, mouse, and gamepads (through `gilrs` in development builds, Steam Input later) |
 | `fresnel_render` | Rendering layer on top of wgpu: GPU choice, the window's surface, G-buffer, lighting, post-processing; knows neither `winit` nor the platform |
-| `fresnel_physics` | Collisions and dynamics: the crowds' spatial grid, the static world baked from placed pieces and its queries; on top of `fresnel_app`, whose positions it reads |
+| `fresnel_physics` | Collisions and dynamics: the crowds' spatial grid, the static world baked from placed pieces and its queries, the rolling ball, trigger zones; on top of `fresnel_app`, whose positions it reads |
 | `fresnel_volumes` | Generic volume system |
 | `fresnel_assets` | Layered virtual file system (mods), loading, atlases, hot reload, scenes |
 | `fresnel_net` | Transport abstraction, replication (later, see ADR 0012) |
 | `fresnel_loc` | String tables, language selection |
 | `fresnel_audio` | Spatial audio, mixer, buses |
-| `fresnel_script` | Luau scripts from the content, run at each tick in a sandboxed VM (`mlua`), reloaded while the game runs; bindings with the script API |
+| `fresnel_script` | Luau scripts from the content, run in sandboxed VMs (`mlua`), one at each tick of the simulation, one each frame for the presentation, reloaded while the game runs; the script API, whose components the crates owning them expose (`fresnel_physics`, `fresnel_render` depend on it) |
 | `fresnel_ui` | Game UI (in-house), Unicode text shaping and rendering |
 | `fresnel_steam` | Steamworks integration |
 | `fresnel_editor` | Editor (egui), separate binary |

@@ -12,7 +12,9 @@
 //!
 //! On it rolls the [`Ball`]: a rigid sphere that skids then rolls, slowed by its surface's friction and rolling
 //! resistance, bounces with its restitution, and comes to rest, moved at each tick by [`add_balls`] with a
-//! [`BallTuning`] read from the game's data files, and reporting its [`BallEvents`].
+//! [`BallTuning`] read from the game's data files, and reporting its [`BallEvents`]. [`Trigger`] zones report the
+//! balls entering and leaving them ([`TriggerEvents`]). Scripts see balls and zones, and handle their events
+//! (ADR 0060).
 //!
 //! # Features
 //!
@@ -26,10 +28,12 @@ mod ball;
 mod ball_system;
 mod cell_lists;
 mod cells;
+mod scripting;
 mod spatial_grid;
 mod static_collider;
 mod static_world;
 mod static_world_system;
+mod trigger;
 
 pub use ball::{Ball, BallEvent, BallSettings, BallSettingsProblem, BallTuning};
 pub use ball_system::{BallEvents, add_balls};
@@ -39,3 +43,4 @@ pub use static_world::{
     BakeSummary, Contact, PlacedMesh, RayHit, StaticWorld, SurfaceId, SweepHit,
 };
 pub use static_world_system::add_static_world;
+pub use trigger::{Crossing, SavedTrigger, Trigger, TriggerEvent, TriggerEvents};

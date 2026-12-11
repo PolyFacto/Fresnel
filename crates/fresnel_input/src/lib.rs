@@ -59,7 +59,7 @@ mod binding;
 mod button_state;
 mod gamepad;
 
-use fresnel_app::{App, Phase};
+use fresnel_app::{ActionSnapshot, App, InputCommands, Phase};
 use fresnel_ecs::World;
 
 pub use action::{AxisAction, ButtonAction};
@@ -73,18 +73,47 @@ pub use winit::keyboard::KeyCode;
 
 /// Gives `app` the player's actions, as `bindings` make them: inserts the [`Actions`] resource, and makes each
 /// phase of a frame see the presses and releases since its previous run. Called again, replaces the bindings.
+///
+/// Scripts read the actions too, by name: before each tick, their state is sent to the simulation as an
+/// [`ActionSnapshot`] command (`InputCommands<ActionSnapshot>`), and before each frame's presentation it is
+/// written to the `ActionSnapshot` resource.
 pub fn add_actions(app: &mut App, bindings: Bindings) {
     if let Some(actions) = app.world_mut().resource_mut::<Actions>() {
         actions.set_bindings(bindings);
         return;
     }
     app.world_mut().insert_resource(Actions::new(bindings));
+    app.world_mut().insert_resource(ActionSnapshot::default());
+    app.add_input_stream::<ActionSnapshot>();
     app.add_phase_hook(begin_phase);
 }
 
-/// Makes the actions' reads see the presses and releases since the previous run of `phase`.
+/// Makes the actions' reads see the presses and releases since the previous run of `phase`, and gives scripts
+/// their state: a command to the next tick before the input schedule, the `ActionSnapshot` resource before the
+/// presentation.
 fn begin_phase(world: &mut World, phase: Phase) {
-    if let Some(actions) = world.resource_mut::<Actions>() {
-        actions.begin_phase(phase);
+    let Some(actions) = world.resource_mut::<Actions>() else {
+        return;
+    };
+    actions.begin_phase(phase);
+    // Taken out while the actions are read, then put back.
+    let mut snapshot = match phase {
+        Phase::Input => ActionSnapshot::default(),
+        Phase::Presentation => world
+            .remove_resource::<ActionSnapshot>()
+            .unwrap_or_default(),
+    };
+    if let Some(actions) = world.resource::<Actions>() {
+        actions.snapshot(&mut snapshot);
+    }
+    match phase {
+        Phase::Input => {
+            if let Some(commands) = world.resource_mut::<InputCommands<ActionSnapshot>>() {
+                commands.send(snapshot);
+            }
+        }
+        Phase::Presentation => {
+            world.insert_resource(snapshot);
+        }
     }
 }

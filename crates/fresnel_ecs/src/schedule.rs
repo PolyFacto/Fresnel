@@ -43,7 +43,8 @@ pub struct SystemId {
 /// Systems, grouped in stages, run on a world in parallel on the job system.
 ///
 /// A [stage](Schedule::add_stage) runs its systems, then applies the [`Commands`](crate::Commands) they
-/// recorded; stages run one after the other, in the order they were added. Within a stage:
+/// recorded, then runs its [exclusive systems](Schedule::add_exclusive_system); stages run one after the other,
+/// in the order they were added. Within a stage:
 ///
 /// - two systems run at the same time only if neither writes what the other reads or writes (as their
 ///   [parameters](crate::SystemParam) say) and no ordering constraint links them;
@@ -150,6 +151,28 @@ impl Schedule {
         }
     }
 
+    /// Adds `function` as an exclusive system of `stage`: it gets the whole world, mutably, so it may read and
+    /// write anything (scripts, which reach any component, run so).
+    ///
+    /// The stage runs its exclusive systems one after the other, in the order they were added, after its other
+    /// systems and their commands: nothing else runs meanwhile, so a stage holding one should hold little else.
+    /// `name` names its profiling zone, as for [`Schedule::add_system`].
+    ///
+    /// # Panics
+    ///
+    /// If `stage` comes from another schedule.
+    pub fn add_exclusive_system(
+        &mut self,
+        stage: StageId,
+        name: &'static str,
+        function: impl FnMut(&mut World, &JobSystem) + Send + 'static,
+    ) {
+        self.stage_mut(stage).exclusive.push(ExclusiveSystem {
+            name,
+            function: Box::new(function),
+        });
+    }
+
     /// Makes `first` run before `then`. Both must be systems of the same stage.
     ///
     /// # Errors
@@ -235,9 +258,20 @@ struct Slot {
     system: Box<dyn System>,
 }
 
-/// Systems that run together, then apply their commands.
+/// The function of an exclusive system: the whole world, and the job system.
+type ExclusiveFunction = Box<dyn FnMut(&mut World, &JobSystem) + Send>;
+
+/// A system given the whole world ([`Schedule::add_exclusive_system`]).
+struct ExclusiveSystem {
+    name: &'static str,
+    function: ExclusiveFunction,
+}
+
+/// Systems that run together, then apply their commands, then the exclusive systems, one after the other.
 struct Stage {
     name: &'static str,
+    /// The exclusive systems, in the order they were added.
+    exclusive: Vec<ExclusiveSystem>,
     /// The systems, and the dependencies between them once planned.
     graph: DependencyGraph<Slot>,
     /// Whether `graph` holds the plan of the current systems and constraints: a run plans the stage first if
@@ -253,6 +287,7 @@ impl Stage {
     fn new(name: &'static str) -> Self {
         Self {
             name,
+            exclusive: Vec::new(),
             graph: DependencyGraph::new(),
             is_planned: true,
             names: Vec::new(),
@@ -282,7 +317,7 @@ impl Stage {
         Some(())
     }
 
-    /// Runs the systems on `world`, then applies their commands.
+    /// Runs the systems on `world`, then applies their commands, then runs the exclusive systems.
     fn run(&mut self, world: &mut World, jobs: &JobSystem) -> Result<(), Error> {
         profile_scope!(self.name);
         self.plan();
@@ -296,10 +331,16 @@ impl Stage {
             // the systems reaches it. The schedule checked that the systems were created for this world.
             unsafe { slot.system.run(shared, jobs) };
         });
-        profile_scope!("ecs.commands");
-        // In plan order, which does not depend on the threads.
-        for slot in self.graph.iter_mut() {
-            slot.system.apply(world);
+        {
+            profile_scope!("ecs.commands");
+            // In plan order, which does not depend on the threads.
+            for slot in self.graph.iter_mut() {
+                slot.system.apply(world);
+            }
+        }
+        for system in &mut self.exclusive {
+            profile_scope!(system.name);
+            (system.function)(world, jobs);
         }
         Ok(())
     }

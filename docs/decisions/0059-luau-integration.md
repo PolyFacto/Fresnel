@@ -1,6 +1,6 @@
 # 0059 — Luau integration: one sandboxed VM per app, a watchdog for endless loops, scripts as assets
 
-- **Status**: Accepted
+- **Status**: Accepted; one VM per app and the provisional script shape superseded by [0060](0060-script-api.md)
 - **Date**: 2026-12-11
 
 ## Context

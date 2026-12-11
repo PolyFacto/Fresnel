@@ -121,6 +121,19 @@ impl Bindings {
         &self.buttons
     }
 
+    /// Every axis action bound, once each, in the order first bound.
+    pub(crate) fn axis_actions(&self) -> impl Iterator<Item = AxisAction> + '_ {
+        self.axes
+            .iter()
+            .enumerate()
+            .filter(|&(index, (action, _))| {
+                !self.axes[..index]
+                    .iter()
+                    .any(|(earlier, _)| earlier == action)
+            })
+            .map(|(_, &(action, _))| action)
+    }
+
     /// The inputs bound to the axis `action`, in the order bound.
     pub(crate) fn axis_inputs(&self, action: AxisAction) -> impl Iterator<Item = &AxisInput> {
         self.axes

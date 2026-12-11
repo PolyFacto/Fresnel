@@ -25,6 +25,8 @@ fresnel_app.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
+# Scripts see balls and trigger zones, and handle their events (ADR 0060).
+fresnel_script.workspace = true
 # The ball's settings are a data file of the game's content (ADR 0056).
 serde.workspace = true
 

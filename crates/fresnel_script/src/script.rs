@@ -1,4 +1,4 @@
-//! A script's code: its Luau source, compiled to bytecode when its file loads.
+//! A script file: its Luau source, compiled to bytecode when it loads.
 
 use std::fmt;
 use std::sync::Arc;
@@ -6,29 +6,35 @@ use std::sync::Arc;
 use fresnel_assets::Asset;
 use mlua::chunk::Compiler;
 
-/// A Luau script, an [`Asset`]: its file's source, compiled to bytecode in the background when it loads.
+use crate::api::DISABLED_BUILTINS;
+
+/// A Luau script file, an [`Asset`]: its source, compiled to bytecode in the background when it loads.
 ///
-/// A syntax error fails the load with a [`ScriptProblem`] naming its line; a script that fails to reload keeps its
+/// A syntax error fails the load with a [`ScriptProblem`] naming its line; a file that fails to reload keeps its
 /// previous version, as every asset does. Compiled at Luau's default levels: baseline optimizations, and lines and
-/// function names kept for error messages and tracebacks.
+/// function names kept for error messages and tracebacks. The compiler never calls Luau's transcendental
+/// functions directly, which the engine replaces by deterministic ones.
 #[derive(Debug, Clone)]
-pub struct Script {
+pub struct ScriptFile {
     /// Shared with the virtual machine, which loads it each time the script or a script requiring it runs again.
     bytecode: Arc<[u8]>,
 }
 
-impl Script {
+impl ScriptFile {
     /// The compiled code, as the virtual machine loads it.
     pub(crate) fn bytecode(&self) -> &Arc<[u8]> {
         &self.bytecode
     }
 }
 
-impl Asset for Script {
+impl Asset for ScriptFile {
     type Error = ScriptProblem;
 
     fn decode(bytes: &[u8]) -> Result<Self, Self::Error> {
-        match Compiler::new().compile(bytes) {
+        match Compiler::new()
+            .set_disabled_builtins(DISABLED_BUILTINS)
+            .compile(bytes)
+        {
             Ok(bytecode) => Ok(Self {
                 bytecode: bytecode.into(),
             }),
@@ -96,13 +102,14 @@ mod tests {
 
     #[test]
     fn valid_source_compiles() {
-        let script = Script::decode(b"local x = 1\nreturn { x = x }").expect("valid Luau");
+        let script = ScriptFile::decode(b"local x = 1\nreturn { x = x }").expect("valid Luau");
         assert!(!script.bytecode().is_empty());
     }
 
     #[test]
     fn a_syntax_error_names_its_line() {
-        let problem = Script::decode(b"local x = 1\nlocal y = = 2\n").expect_err("a syntax error");
+        let problem =
+            ScriptFile::decode(b"local x = 1\nlocal y = = 2\n").expect_err("a syntax error");
         assert_eq!(problem.line(), Some(2));
         assert!(problem.to_string().starts_with("line 2: "), "{problem}");
     }

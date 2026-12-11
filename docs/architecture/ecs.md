@@ -159,6 +159,10 @@ A system is a function, or a closure, whose parameters (up to 8) say what it rea
   calling code. A schedule runs on the world its systems were added for, and panics on another.
 - **Panics** in a system are resumed by `run` once the stage's other systems have finished or been skipped; the
   later stages do not run, and the commands recorded so far apply at the end of the stage's next run.
+- **Exclusive systems** (`schedule.add_exclusive_system(stage, name, |world, jobs| ..)`) take the whole world:
+  they run after the stage's other systems and its commands, one after the other, in the order added. For what no
+  parameter list can declare: scripts, which reach any component ([ADR 0060](../decisions/0060-script-api.md)).
+  Nothing runs beside them, so they stay rare.
 
 ### Resources
 
@@ -183,6 +187,9 @@ of the stage, system by system in plan order, then in recording order: the same 
 - A deferred spawn returns no handle (it does not exist yet). To spawn an entity and link it to another, record a
   closure with `add`, which spawns and uses the handle there.
 - A command on an entity no longer alive when it applies (despawned by an earlier command) does nothing.
+
+`world.entity_at(index)` gives the live entity in a slot, if any, and `entity.generation()` its generation: with
+`entity.index()`, what scripts encode an entity's number from.
 
 ## How it works
 

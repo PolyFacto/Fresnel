@@ -1,6 +1,6 @@
 //! The player's actions: what the held buttons make of them through the bindings.
 
-use fresnel_app::Phase;
+use fresnel_app::{ActionSnapshot, ButtonSnapshot, Phase};
 use fresnel_core::math::Vec2;
 use fresnel_ecs::Resource;
 
@@ -128,6 +128,23 @@ impl Actions {
             })
             .sum::<Vec2>()
             .clamp_length_max(1.0)
+    }
+
+    /// Writes the state of every action to `snapshot`, as the running phase sees it: what scripts read, by the
+    /// actions' names. Button actions first, in the order first bound, then axis actions.
+    pub fn snapshot(&self, snapshot: &mut ActionSnapshot) {
+        snapshot.clear();
+        for state in &self.buttons {
+            snapshot.push_button(ButtonSnapshot {
+                name: state.action().name(),
+                is_pressed: state.is_pressed(),
+                just_pressed: state.was_pressed(self.phase),
+                just_released: state.was_released(self.phase),
+            });
+        }
+        for action in self.bindings.axis_actions() {
+            snapshot.push_axis(action.name(), self.axis(action));
+        }
     }
 
     /// Where the mouse's cursor is over the window's drawable area, in physical pixels from its top-left corner,
@@ -500,5 +517,36 @@ mod tests {
         actions.press(SPACE);
         assert_eq!(next_tick_sees(&mut actions, JUMP), IDLE);
         assert_eq!(actions.axis(MOVE), Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_snapshot_holds_every_action_by_name_as_its_phase_sees_it() {
+        let mut actions = Actions::new(bindings());
+        actions.press(SPACE);
+        actions.press(KEY_D);
+        actions.begin_phase(Phase::Input);
+        let mut snapshot = ActionSnapshot::default();
+        actions.snapshot(&mut snapshot);
+        let jump = snapshot
+            .button(JUMP.name())
+            .expect("bound actions are in the snapshot");
+        assert_eq!(
+            (jump.is_pressed, jump.just_pressed, jump.just_released),
+            JUST_PRESSED
+        );
+        assert!(
+            snapshot
+                .button(FIRE.name())
+                .is_some_and(|fire| !fire.is_pressed)
+        );
+        assert_eq!(snapshot.axis(MOVE.name()), Some(Vec2::X));
+        actions.begin_phase(Phase::Input);
+        actions.snapshot(&mut snapshot);
+        assert!(
+            snapshot
+                .button(JUMP.name())
+                .is_some_and(|jump| jump.is_pressed && !jump.just_pressed),
+            "a snapshot is refilled, not added to"
+        );
     }
 }

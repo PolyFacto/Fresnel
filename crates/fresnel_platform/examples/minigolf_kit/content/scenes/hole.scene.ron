@@ -1,7 +1,8 @@
 // A mini golf hole assembled from the test kit's pieces (`fresnel_tools test-kit`): each piece's sprite and the
 // collision exported next to it, placed on a grid of 1 m tiles and turned by quarter turns: every piece has its
 // `Turn`, even 0, which shows its sprite as it was modeled, like its collision. From the tee, the lane runs north up
-// and down a hump, over a jump, turns east past a lantern post, to the cup.
+// and down a hump, over a jump, turns east past a lantern post, to the cup. Around the cup, a trigger zone, whose
+// script lights the four torches while a ball is in it.
 (
     entities: {
         // The light of a dusk: a low warm sun, a blue sky.
@@ -77,6 +78,34 @@
             Turn: 3,
             AnimatedSprite: (sprite: "sprites/end/sprite.ron", animation: "static"),
             StaticCollider: "sprites/end/collision.fcol",
+        ),
+        // The cup's zone: a box around the cup, the ball's center inside it once it reaches the cup.
+        12: (
+            Position: (2.0, 5.0, 0.0),
+            Trigger: (size_m: (0.5, 0.5, 0.4)),
+            Tags: ["cup"],
+            PresentationScript: "scripts/cup_zone.luau",
+        ),
+        // The torches, off until a ball reaches the cup, at the corners of its piece.
+        13: (
+            Position: (1.6, 4.6, 0.45),
+            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 1.5),
+            Tags: ["torch"],
+        ),
+        14: (
+            Position: (2.4, 4.6, 0.45),
+            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 1.5),
+            Tags: ["torch"],
+        ),
+        15: (
+            Position: (1.6, 5.4, 0.45),
+            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 1.5),
+            Tags: ["torch"],
+        ),
+        16: (
+            Position: (2.4, 5.4, 0.45),
+            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 1.5),
+            Tags: ["torch"],
         ),
     },
 )

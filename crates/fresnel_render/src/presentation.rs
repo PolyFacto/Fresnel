@@ -12,6 +12,7 @@ use crate::animated_sprite::animate_sprites;
 use crate::camera::Camera;
 use crate::light_list::{LightList, prepare_lights};
 use crate::scene::register_scene_components;
+use crate::scripting::register_script_components;
 use crate::sprite_list::{SpriteList, prepare_sprites};
 use crate::sprite_sheet::{SpriteSheets, build_sprite_sheets};
 use crate::texture::Texture;
@@ -47,7 +48,9 @@ const PREPARE_STAGE: &str = "render.prepare";
 /// resource, an empty one; and without a [`VirtualFileSystem`] resource, the game's content, an empty one too.
 /// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, `Turn`, [`Sprite`](crate::Sprite),
 /// [`AnimatedSprite`](crate::AnimatedSprite) and the lights), adding the registry if the game gave none: a game
-/// registers its own components in it.
+/// registers its own components in it. Scripts see the lights and sprites ([`PointLight`](crate::PointLight),
+/// [`Sprite`](crate::Sprite), [`AnimatedSprite`](crate::AnimatedSprite)), on both sides: write them from the
+/// presentation's scripts, which a server does not run (ADR 0060).
 ///
 /// The windowed runner of `fresnel_platform` calls it before the first frame, once the game has added its own
 /// systems: games need not call it.
@@ -79,6 +82,7 @@ pub fn add_render_systems(app: &mut App) {
     let mut registry = world.remove_resource::<SceneRegistry>().unwrap_or_default();
     register_scene_components(&mut registry);
     world.insert_resource(registry);
+    register_script_components(world);
     world.insert_resource(SpriteSheets::default());
     if world.resource::<VirtualFileSystem>().is_none() {
         world.insert_resource(VirtualFileSystem::new());

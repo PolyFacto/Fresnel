@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 use fresnel_assets::{Asset, VirtualFileSystem, VirtualPath};
 
-use crate::Script;
 use crate::failure::describe;
 use crate::vm::{RunFailure, ScriptVm};
+use crate::{ScriptFile, Simulation};
 
 /// Seed of the virtual machines of the tests.
 pub(crate) const SEED: u64 = 42;
@@ -58,9 +58,9 @@ pub(crate) fn vm_with(scripts: &[(&str, &str)]) -> ScriptVm {
 
 /// A virtual machine seeded with `seed`, with the code of `scripts`, each a path and its source, loaded.
 pub(crate) fn seeded_vm_with(seed: u64, scripts: &[(&str, &str)]) -> ScriptVm {
-    let vm = ScriptVm::new(seed).expect("the virtual machine can be set up");
+    let vm = ScriptVm::new::<Simulation>(seed).expect("the virtual machine can be set up");
     for (script_path, source) in scripts {
-        let script = Script::decode(source.as_bytes()).expect("test scripts compile");
+        let script = ScriptFile::decode(source.as_bytes()).expect("test scripts compile");
         vm.code()
             .insert(path(script_path), script.bytecode().clone());
     }
@@ -84,6 +84,6 @@ pub(crate) fn run_failure(vm: &ScriptVm, script_path: &str) -> String {
 /// Calls the function `name` of `functions` with a new state, and returns the message of its error, if any.
 pub(crate) fn call(vm: &ScriptVm, functions: &mlua::Table, name: &str) -> Result<(), String> {
     let function: mlua::Function = functions.get(name).expect("the script has the function");
-    let state = vm.new_table().expect("a table can be made");
+    let state = vm.lua().create_table().expect("a table can be made");
     vm.call(&function, &state).map_err(|error| describe(&error))
 }

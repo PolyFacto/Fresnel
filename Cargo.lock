@@ -670,6 +670,7 @@ dependencies = [
  "fresnel_core",
  "fresnel_ecs",
  "fresnel_jobs",
+ "fresnel_script",
  "serde",
 ]
 
@@ -685,6 +686,7 @@ dependencies = [
  "fresnel_jobs",
  "fresnel_physics",
  "fresnel_render",
+ "fresnel_script",
  "gilrs",
  "winit",
 ]
@@ -700,6 +702,7 @@ dependencies = [
  "fresnel_core",
  "fresnel_ecs",
  "fresnel_jobs",
+ "fresnel_script",
  "png",
  "ron",
  "serde",

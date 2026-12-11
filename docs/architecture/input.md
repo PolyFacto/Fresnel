@@ -80,6 +80,12 @@ schedule.add_system(world, stage, "gameplay.send_commands", send_commands);
 The same call answers right in both places. A tap between two ticks reaches the next tick that runs, once; in
 a frame that runs two ticks, the first sees the press and both see the button held.
 
+**Scripts** read actions by name (`input.just_pressed("demo.reset")`, [scripting.md](scripting.md#input-time-side))
+through `fresnel_app::ActionSnapshot`, every action's state at one moment: `add_actions` fills one before each tick,
+sent to the simulation as a command (`InputCommands<ActionSnapshot>`), so that a replay plays the same, and another
+before each frame's presentation, the `ActionSnapshot` resource. The input crate and the script crate do not depend
+on each other.
+
 ### Aiming
 
 How a game aims with the mouse and a gamepad, as the mini golf kit demo does it for the first game

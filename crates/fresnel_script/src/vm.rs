@@ -4,12 +4,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use fresnel_assets::VirtualPath;
 use fresnel_core::{profile_count, profile_scope};
-use mlua::{Function, Lua, Table, Value};
+use mlua::{Function, IntoLuaMulti, Lua, Table, Value};
 
 use crate::Error;
+use crate::api::ComponentGlobals;
 use crate::failure::describe;
 use crate::modules::{self, ModuleCode, SharedModuleCode};
+use crate::registry::ApiContents;
 use crate::sandbox::{load_code, new_vm};
+use crate::side::Side;
 use crate::watchdog::Watchdog;
 
 /// The virtual machine running the scripts of a game, sandboxed ([`new_vm`]), with the code of the scripts loaded
@@ -33,15 +36,15 @@ pub(crate) enum RunFailure {
 }
 
 impl ScriptVm {
-    /// A virtual machine whose `math.random` starts from `seed`.
+    /// A virtual machine for the scripts of side `S`, whose `math.random` starts from `seed`.
     ///
     /// # Errors
     ///
     /// - [`Error::Vm`] if the virtual machine cannot be set up.
     /// - [`Error::Watchdog`] if the watchdog's thread cannot be started.
-    pub(crate) fn new(seed: u64) -> Result<Self, Error> {
+    pub(crate) fn new<S: Side>(seed: u64) -> Result<Self, Error> {
         let code = Arc::new(Mutex::new(ModuleCode::default()));
-        let lua = new_vm(seed, Arc::clone(&code)).map_err(Error::Vm)?;
+        let lua = new_vm::<S>(seed, Arc::clone(&code)).map_err(Error::Vm)?;
         Ok(Self {
             watchdog: Watchdog::new(&lua)?,
             lua,
@@ -54,13 +57,22 @@ impl ScriptVm {
         modules::lock(&self.code)
     }
 
-    /// A new, empty table.
+    /// The virtual machine itself.
+    pub(crate) fn lua(&self) -> &Lua {
+        &self.lua
+    }
+
+    /// Sets the globals of the components `api` exposes that are not set yet.
     ///
     /// # Errors
     ///
     /// An error of the virtual machine if it lacks memory.
-    pub(crate) fn new_table(&self) -> mlua::Result<Table> {
-        self.lua.create_table()
+    pub(crate) fn install(&self, api: &ApiContents) -> mlua::Result<()> {
+        let mut globals = self
+            .lua
+            .app_data_mut::<ComponentGlobals>()
+            .expect("the virtual machine is made with its component globals");
+        globals.install(&self.lua, api)
     }
 
     /// Runs the file of the script at `path`, whose code must be loaded, and returns the table of functions it
@@ -90,16 +102,20 @@ impl ScriptVm {
         }
     }
 
-    /// Calls `function` of a script with its `state`.
+    /// Calls `function` of a script with `arguments`: its state, and what else it is given.
     ///
     /// # Errors
     ///
     /// The error the script raised, or the watchdog's if it ran too long.
-    pub(crate) fn call(&self, function: &Function, state: &Table) -> mlua::Result<()> {
+    pub(crate) fn call(
+        &self,
+        function: &Function,
+        arguments: impl IntoLuaMulti,
+    ) -> mlua::Result<()> {
         profile_scope!("script.call");
         profile_count!("script.calls", 1);
         let _timed = self.watchdog.time_call();
-        function.call(state)
+        function.call(arguments)
     }
 
     /// Bytes the scripts use, all together.
