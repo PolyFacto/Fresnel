@@ -1,3 +1,12 @@
 // The surfaces of the mini golf test kit's collision (docs/asset-pipeline.md#collision): a collided face's
-// material names its surface, up to its first dot (`felt.tee` is felt).
-Surfaces(["felt", "wood", "stone"])
+// material names its surface, up to its first dot (`felt.tee` is felt). Each holds the ball with its values,
+// coefficients without unit (docs/architecture/physics.md#the-ball), reloaded while the demo runs:
+// - sliding_friction: how hard it brakes a skidding ball, and turns its skid into a roll (0: ice);
+// - rolling_resistance: how much a rolling ball slows, as a share of its weight; a slope steeper than it keeps the
+//   ball rolling down;
+// - restitution: the share of its speed into the surface a ball keeps when it bounces, from 0 to 1.
+Surfaces([
+    (name: "felt", sliding_friction: 0.3, rolling_resistance: 0.065, restitution: 0.3),
+    (name: "wood", sliding_friction: 0.25, rolling_resistance: 0.04, restitution: 0.7),
+    (name: "stone", sliding_friction: 0.4, rolling_resistance: 0.04, restitution: 0.5),
+])

@@ -199,10 +199,15 @@ when:
 | A vertex that is not a finite position | `vertex 12 is not a finite position` |
 | A triangle naming a vertex or a surface the mesh lacks, or a vertex twice | `` triangle 3 names vertex 40, past the mesh's `` |
 
-`Surfaces`, the game's list of surfaces (`content/physics/surfaces.ron`: `Surfaces(["felt", "wood", "stone"])`), is
-an asset too, read as RON and checked (at least one surface, valid names, each once, `SurfacesProblem`): the tool
-checks exported faces against it, and the physics will give each surface its values
-([#117](https://github.com/PolyFacto/Fresnel/issues/117)).
+`Surfaces`, the game's surfaces and their values (`content/physics/surfaces.ron`,
+[asset-pipeline.md](../asset-pipeline.md#collision)), is an asset too, read as RON and checked (at least one
+surface, valid names, each once, every value given and in its range, no unknown field: `SurfacesProblem`): the tool
+checks exported faces against it, and the ball rolls on each surface with its values
+([physics.md](physics.md#the-ball)).
+
+The game's data files (the surfaces, the ball's `BallSettings`) are read with `decode_ron`, which places a RON
+problem in the text (`RonProblem`: line, column, message), and checked with `check_ranges`, which names the first
+number out of its `ValueRange` (`OutOfRange`: `` `restitution` must be from 0 to 1 ``).
 
 The `StaticCollider` component (`fresnel_physics`) holds a collision mesh's handle. `fresnel_physics::add_static_world`
 updates `Assets<CollisionMesh>` once per frame (`update_assets::<CollisionMesh>`), which reloads a mesh when its file

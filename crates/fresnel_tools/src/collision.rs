@@ -252,6 +252,18 @@ fn compact(positions: &[Vec3], triangles: &mut [[u32; 3]]) -> Vec<Vec3> {
     used
 }
 
+/// The text of a list of surfaces named `names`, each with the same valid values: the game's surfaces in tests.
+#[cfg(test)]
+pub(crate) fn surfaces_text(names: &[&str]) -> String {
+    let entries: Vec<String> = names
+        .iter()
+        .map(|name| {
+            format!("(name: \"{name}\", sliding_friction: 0.2, rolling_resistance: 0.05, restitution: 0.5)")
+        })
+        .collect();
+    format!("Surfaces([{}])", entries.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,7 +392,8 @@ mod tests {
 
     #[test]
     fn the_export_is_written_and_its_source_removed() {
-        let directory = rendered_directory("collision_export", Some(LANE), "Surfaces([\"felt\"])");
+        let directory =
+            rendered_directory("collision_export", Some(LANE), &surfaces_text(&["felt"]));
         let surfaces = directory.path().join("surfaces.ron");
         export(directory.path(), Some(&surfaces)).expect("the lane is valid");
         assert!(!directory.path().join(SOURCE_FILE).exists());
@@ -398,7 +411,7 @@ mod tests {
     #[test]
     fn unlisted_surfaces_refuse_the_export() {
         let directory =
-            rendered_directory("collision_unlisted", Some(LANE), "Surfaces([\"wood\"])");
+            rendered_directory("collision_unlisted", Some(LANE), &surfaces_text(&["wood"]));
         let surfaces = directory.path().join("surfaces.ron");
         match export(directory.path(), Some(&surfaces)) {
             Err(Error::Collision(CollisionError::CollidedFaces {

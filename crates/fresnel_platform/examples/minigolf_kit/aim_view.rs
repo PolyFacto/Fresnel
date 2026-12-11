@@ -1,31 +1,34 @@
-//! The aim drawn in the hole (presentation): a row of glowing beads on the ball's level, leaving from the ball in the
-//! direction of the shot, the longer and the warmer the stronger it is. They glow, so they read on the darkest felt,
-//! and they are sprites: the rails and the post in front of them hide them.
+//! The aim drawn in the hole (presentation): a row of glowing beads lying on the ground, leaving from the ball in the
+//! direction of the shot, the longer and the warmer the stronger it is: up a slope, they climb it. They glow, so they
+//! read on the darkest felt, and they are sprites: the rails and the post in front of them hide them.
 
 use fresnel_app::Position;
 use fresnel_assets::Handle;
-use fresnel_core::math::{UVec2, Vec2, Vec3};
+use fresnel_core::math::{Ray, UVec2, Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, World};
 use fresnel_input::Actions;
+use fresnel_physics::StaticWorld;
 use fresnel_platform::WindowState;
 use fresnel_render::{Camera, Color, Sprite, Texture};
 
 use crate::aim::Aim;
-use crate::ball::RADIUS_M;
 
 /// Beads of the strongest shot.
 const MAX_BEADS: usize = 12;
-/// Beads showing the gamepad's aim before the strength is charged.
+/// Beads showing the gamepad's aim before the strength is charged, a shot of strength 0.
 const DIRECTION_BEADS: usize = 3;
 /// Meters between two beads: the strongest shot's row is 1.2 m long.
 const BEAD_SPACING_M: f32 = 0.1;
-/// Meters from the ball's center to the first bead: just clear of the ball.
-const FIRST_BEAD_M: f32 = 3.0 * RADIUS_M;
+/// Meters from the ball's center to the first bead: just clear of a ball of the rules, 42.7 mm across.
+const FIRST_BEAD_M: f32 = 0.064;
 /// A bead's width, in meters.
 const BEAD_SIZE_M: f32 = 0.03;
 /// The beads' color for a touch, and for the strongest shot, linear red, green and blue.
 const WEAK: Vec3 = Vec3::new(0.55, 0.8, 1.0);
 const STRONG: Vec3 = Vec3::new(1.0, 0.25, 0.03);
+/// How far above the ball the ground under a bead is looked for, in meters: above the top of a rail or of the hump
+/// beside the ball.
+const GROUND_SEARCH_M: f32 = 0.3;
 /// How bright the beads glow, in candelas per square meter: less than the ball, so that the tonemapper keeps their
 /// color instead of rolling it off to white.
 const BEAD_NITS: f32 = 4.0;
@@ -55,7 +58,7 @@ pub fn draw(
     actions: Res<Actions>,
     window: Res<WindowState>,
     camera: Res<Camera>,
-    aim: Res<Aim>,
+    (aim, world): (Res<Aim>, Res<StaticWorld>),
     mut beads: Query<(&Bead, &mut Position, &mut Sprite)>,
 ) {
     let view = camera.view(UVec2::new(window.width(), window.height()));
@@ -68,16 +71,31 @@ pub fn draw(
         };
         // Lossless: a dozen beads.
         let distance_m = FIRST_BEAD_M + index as f32 * BEAD_SPACING_M;
-        position.teleport(ball + shot.direction.extend(0.0) * distance_m);
+        position.teleport(on_ground(
+            &world,
+            ball + shot.direction.extend(0.0) * distance_m,
+        ));
         let color = WEAK.lerp(STRONG, shot.strength);
         sprite.tint = Color::new(color.x, color.y, color.z);
         sprite.size = Vec2::splat(BEAD_SIZE_M);
     }
 }
 
-/// How many beads show a shot of `strength`: a few for the direction alone.
+/// A bead above or below `point` lying on the ground: on what is under it, or at `point` over nothing.
+fn on_ground(world: &StaticWorld, point: Vec3) -> Vec3 {
+    let above = point + Vec3::Z * GROUND_SEARCH_M;
+    world
+        .cast_ray(Ray::new(above, -Vec3::Z))
+        .map_or(point, |hit| hit.point + Vec3::Z * (BEAD_SIZE_M / 2.0))
+}
+
+/// How many beads show a shot of `strength`: one per twelfth of the strongest shot, from the first; a few for the
+/// direction alone.
 fn bead_count(strength: f32) -> usize {
+    if strength <= 0.0 {
+        return DIRECTION_BEADS;
+    }
     // Lossless: at most a dozen.
     let beads = (strength * MAX_BEADS as f32).ceil() as usize;
-    beads.clamp(DIRECTION_BEADS, MAX_BEADS)
+    beads.clamp(1, MAX_BEADS)
 }

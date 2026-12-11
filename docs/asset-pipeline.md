@@ -197,13 +197,22 @@ Blender file as the sprite, so that what the player sees is what the ball meets.
   character, the ball) exports nothing.
 - **Surfaces**: a collided face's surface is its material's name up to the first dot (`felt.tee` is felt), so that
   several looks share a surface. The game lists its surfaces in `content/physics/surfaces.ron`, or the file
-  `--surfaces` names:
+  `--surfaces` names, each with the values the ball rolls on it with
+  ([physics.md](architecture/physics.md#the-ball)), coefficients without unit:
 
   ```ron
-  Surfaces(["felt", "wood", "stone"])
+  Surfaces([
+      // sliding friction: how hard it brakes a skidding ball, and turns its skid into a roll (0: ice);
+      // rolling resistance: the force slowing a rolling ball, as a share of its weight; a slope steeper than it
+      //   keeps the ball rolling down;
+      // restitution: the share of its speed into the surface a ball keeps when it bounces, from 0 to 1.
+      (name: "felt", sliding_friction: 0.3, rolling_resistance: 0.065, restitution: 0.3),
+      (name: "wood", sliding_friction: 0.25, rolling_resistance: 0.04, restitution: 0.7),
+      (name: "stone", sliding_friction: 0.4, rolling_resistance: 0.04, restitution: 0.5),
+  ])
   ```
 
-  Names are lowercase letters, digits, `_` and `-`, each once. A face without material, or of a surface the list
+  Names are lowercase letters, digits, `_` and `-`, each once; every value is given, in its range. A face without material, or of a surface the list
   does not hold, refuses the render, every such face named by its object and material. Without the default list
   (content that is not a game's, such as the test scene), the render exports no collision, with a warning; a list
   `--surfaces` names must exist.

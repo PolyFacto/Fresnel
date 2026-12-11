@@ -89,6 +89,7 @@ mod ron_syntax;
 mod scene;
 mod sprite;
 mod surfaces;
+mod value_range;
 #[cfg(feature = "dev")]
 mod watch;
 
@@ -104,6 +105,7 @@ pub use gpu_image::{
 pub use handle::{Handle, LoadState};
 pub use path::{PathRule, VirtualPath};
 pub use project::{ProjectSettings, SettingsProblem};
+pub use ron_syntax::{RonProblem, decode_ron};
 pub use scene::{
     SaveProblem, Scene, SceneComponent, SceneLoadContext, SceneProblem, SceneRegistry,
     SceneSaveContext, SceneSpawner, save_scene, spawn_scenes,
@@ -111,6 +113,7 @@ pub use scene::{
 pub use sprite::{
     FrameLocation, PackedAnimation, PackedFrame, PackedSprite, SpriteLayer, SpriteProblem,
 };
-pub use surfaces::{Surfaces, SurfacesProblem};
+pub use surfaces::{SurfaceValues, Surfaces, SurfacesProblem};
+pub use value_range::{OutOfRange, ValueRange, check_ranges};
 #[cfg(feature = "dev")]
 pub use watch::{ContentWatcher, watch_content};

@@ -9,8 +9,10 @@
 //! on the rails, the post's box around the post, the cup's ring around the hole; every turned piece's collision
 //! turned with it. C hides the collision, or shows it again.
 //!
-//! The pieces' collision is baked into the hole's static world (`fresnel_physics::add_static_world`). The ball rests
-//! on the tee:
+//! The pieces' collision is baked into the hole's static world, which the engine's ball rolls on
+//! (`fresnel_physics::add_balls`, docs/architecture/physics.md#the-ball): it skids then rolls on the felt, slows,
+//! bounces off the rails, climbs and runs down the hump, jumps from the kicker, drops into the cup when slow and runs
+//! over it when fast, and comes to rest. It drops onto the tee first:
 //!
 //! | Mouse and keyboard | Gamepad | Does |
 //! |---|---|---|
@@ -21,11 +23,14 @@
 //! | P | | Shows or hides the path of the shot being aimed |
 //! | C | | Hides or shows the collision |
 //!
-//! The aim is a row of glowing beads, longer and warmer the stronger the shot. The shot goes to the simulation as a
-//! command, which rolls the ball (not the game's ball, #117: a marker that slows down steadily, slides along the
-//! felt and bounces off the walls). The path of the shot being aimed is the simulation's own: the ball follows it
-//! exactly, each hit's normal drawn in the color of its surface. The log tells where the ball came to rest, and a
-//! replay where it came to rest again: the same place, bit for bit.
+//! The aim is a row of glowing beads, longer and warmer the stronger the shot: the strongest leaves at 5 m/s. The
+//! shot goes to the simulation as a command. The path of the shot being aimed is the simulation's own: the ball
+//! follows it exactly, each bounce marked in the color of its surface. The log tells where the ball came to rest,
+//! and a replay where it came to rest again: the same place, bit for bit.
+//!
+//! **Tuning**: the surfaces' values (`examples/minigolf_kit/content/physics/surfaces.ron`: sliding friction, rolling
+//! resistance, restitution) and the ball's (`ball.ron` next to it: radius, gravity, substeps, rest), reloaded while
+//! the demo runs with the `dev` feature: change a value, save, shoot again.
 //!
 //! The pieces are not in the repository: build, render and pack them first, from the workspace's root, with
 //! Blender 4.5 (docs/asset-pipeline.md). Each `render` exports the piece's collision with the surfaces the demo's
@@ -41,7 +46,7 @@
 //!
 //! Then run `cargo run -p fresnel_platform --example minigolf_kit --features dev [-- <content directory>]`: the
 //! packed pieces are read from `target/minigolf_kit/content` unless another directory is given, over the demo's
-//! own content (the hole, the surfaces).
+//! own content (the hole, the surfaces, the ball).
 //!
 //! **Hot reload**, with the `dev` feature: move or turn a piece in the hole's scene and save it, or change a piece
 //! in Blender (or `crates/fresnel_tools/blender/test_kit.py` and build the kit again), render and pack it again
@@ -79,10 +84,12 @@ const DEFAULT_CONTENT_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../target/minigolf_kit/content"
 );
-/// The demo's own content, in the repository: the hole and the surfaces.
+/// The demo's own content, in the repository: the hole, the surfaces and the ball.
 const DEMO_CONTENT_DIR: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/examples/minigolf_kit/content");
 const HOLE: &str = "scenes/hole.scene.ron";
+const BALL_SETTINGS: &str = "physics/ball.ron";
+const SURFACES: &str = "physics/surfaces.ron";
 
 /// The middle of the hole, which the camera looks at, and the height of the view, in meters: the whole hole.
 const HOLE_CENTER: Vec3 = Vec3::new(1.0, 2.0, 0.0);
@@ -135,8 +142,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(textures);
     ball::spawn(world, disc);
     aim_view::spawn(world, disc);
-    // The static world, its collision meshes and the physics' scene components, before the scene spawns.
-    fresnel_physics::add_static_world(&mut app);
+    // The ball, the static world it rolls on, its collision meshes and the physics' scene components, before the
+    // scene spawns and before the demo's stages, which see the ball moved in their tick.
+    fresnel_physics::add_balls(
+        &mut app,
+        &VirtualPath::new(BALL_SETTINGS)?,
+        &VirtualPath::new(SURFACES)?,
+    );
     let (schedule, world) = app.input_mut();
     let stage = schedule.add_stage("demo.input");
     schedule.add_system(world, stage, "demo.send_shots", aim::send_shots);
@@ -155,6 +167,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     schedule.add_system(world, stage, "demo.collision_view", collision_view::draw);
     schedule.add_system(world, stage, "demo.path_view", path_view::draw);
     schedule.add_system(world, stage, "demo.aim_view", aim_view::draw);
+    schedule.add_system(world, stage, "demo.ball_size", ball::size_sprites);
 
     info!("a mini golf hole of the test kit's pieces, with their collision");
     fresnel_platform::run(

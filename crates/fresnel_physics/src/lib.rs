@@ -10,6 +10,10 @@
 //! [`StaticWorld`], whose queries find where a sphere touches it, where a moving sphere first hits it, and where
 //! a ray meets it, the same on every machine.
 //!
+//! On it rolls the [`Ball`]: a rigid sphere that skids then rolls, slowed by its surface's friction and rolling
+//! resistance, bounces with its restitution, and comes to rest, moved at each tick by [`add_balls`] with a
+//! [`BallTuning`] read from the game's data files, and reporting its [`BallEvents`].
+//!
 //! # Features
 //!
 //! - `profiling`: zones of the rebuild's passes (`physics.grid_stage`, `physics.grid_sort`), of the static
@@ -18,6 +22,8 @@
 
 #![forbid(unsafe_code)]
 
+mod ball;
+mod ball_system;
 mod cell_lists;
 mod cells;
 mod spatial_grid;
@@ -25,6 +31,8 @@ mod static_collider;
 mod static_world;
 mod static_world_system;
 
+pub use ball::{Ball, BallEvent, BallSettings, BallSettingsProblem, BallTuning};
+pub use ball_system::{BallEvents, add_balls};
 pub use spatial_grid::{GroundPoint, SpatialGrid};
 pub use static_collider::{StaticCollider, register_scene_components};
 pub use static_world::{

@@ -660,6 +660,7 @@ dependencies = [
  "fresnel_core",
  "fresnel_ecs",
  "fresnel_jobs",
+ "serde",
 ]
 
 [[package]]
