@@ -16,7 +16,8 @@ Topics to discuss. Once settled, a topic moves to `decisions/` or to the relevan
 - [ ] **DXC on DX12** ([ADR 0024](decisions/0024-gpu-device-surface-and-frame-pacing.md)): DX12 compiles shaders
   with FXC (Shader Model 5.1). If a feature needs Shader Model 6 on DX12, choose between wgpu's `static-dxc`
   feature (a larger binary) and shipping `dxcompiler.dll` and `dxil.dll` beside the game.
-- [ ] **Audio** details: streaming, adaptive music.
+- [ ] **Adaptive music**: layers and transitions driven by the game (streaming is settled by
+  [ADR 0062](decisions/0062-audio-output-mixer-and-voices.md)).
 - [ ] **Crash reports from players**: release builds log a panic backtrace only when `RUST_BACKTRACE` is set. Shipping
   readable backtraces needs symbols (kept in the binary, or stored per build and resolved on our side) and a way for
   players to send the log; to settle before the first public build. Native crashes (not panics) are not logged at all.

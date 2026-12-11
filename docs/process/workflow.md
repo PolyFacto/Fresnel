@@ -52,13 +52,15 @@ pinned in `rust-toolchain.toml`. Each job runs, in order:
 
 - Lint, test and documentation run with default features (what games ship) and with all features (development
   tooling such as `profiling` and `dev`, otherwise never compiled). The Linux job first installs `libudev-dev`,
-  which `dev` (gamepads through `gilrs`) needs to build.
+  which `dev` (gamepads through `gilrs`) needs to build, and `libasound2-dev`, which `fresnel_audio`'s device
+  output (`cpal`) needs.
 - A third job, **Concurrency (Linux)**, checks the `unsafe` and lock-free code: the `loom` model tests of
-  `fresnel_jobs` (`RUSTFLAGS="--cfg loom" LOOM_MAX_PREEMPTIONS=3 cargo test -p fresnel_jobs --lib --release --target-dir target/loom`),
-  then the tests of `fresnel_jobs` and `fresnel_ecs` under Miri
-  (`cargo +nightly-2026-12-07 miri test -p fresnel_jobs -p fresnel_ecs`), on a pinned nightly toolchain (see
-  [jobs.md](../architecture/jobs.md#verification) and [ecs.md](../architecture/ecs.md#verification)). It is not a
-  required status check.
+  `fresnel_jobs` (`RUSTFLAGS="--cfg loom" LOOM_MAX_PREEMPTIONS=3 cargo test -p fresnel_jobs --lib --release --target-dir target/loom`)
+  and of `fresnel_audio`'s queue (the same with `-p fresnel_audio ... loom_tests`), then the tests of `fresnel_jobs`
+  and `fresnel_ecs` under Miri (`cargo +nightly-2026-12-07 miri test -p fresnel_jobs -p fresnel_ecs`) and those of
+  `fresnel_audio`'s queue (`... miri test -p fresnel_audio --lib queue::`), on a pinned nightly toolchain (see
+  [jobs.md](../architecture/jobs.md#verification), [ecs.md](../architecture/ecs.md#verification) and
+  [audio.md](../architecture/audio.md#verification)). It is not a required status check.
 - `--all-targets` also lints tests, benchmarks and examples; `--locked` fails if `Cargo.lock` is out of date.
 - Build artifacts are cached with `Swatinem/rust-cache`; only `main` writes the cache, pull requests reuse it.
 - Third-party actions are pinned to a full commit SHA, never to a tag. Updating one is a CI configuration change (🟡).

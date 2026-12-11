@@ -57,10 +57,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # gilrs (gamepads in development builds, fresnel_platform's `dev` feature) links libudev on Linux: the
-      # all-features steps below build it.
+      # all-features steps below build it. cpal (fresnel_audio's output device) links ALSA's libasound.
       - name: Install system libraries (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libudev-dev
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev
 
       - name: Format
         run: cargo fmt --all -- --check
@@ -86,8 +86,9 @@ jobs:
       - name: Documentation (all features)
         run: cargo doc --workspace --no-deps --all-features --locked
 
-  # Model checking and undefined-behavior detection of the lock-free, `unsafe` code of fresnel_jobs
-  # (docs/architecture/jobs.md#verification). Linux only: both tools check the code, not the platform.
+  # Model checking and undefined-behavior detection of the lock-free, `unsafe` code of fresnel_jobs and
+  # fresnel_audio (docs/architecture/jobs.md#verification, docs/architecture/audio.md#verification). Linux only:
+  # both tools check the code, not the platform.
   concurrency:
     name: Concurrency (Linux)
     runs-on: ubuntu-latest
@@ -109,17 +110,26 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # Every interleaving of the deque, injector, latch and sleep tests, up to 3 preemptions per execution.
-      # A separate target directory, since `--cfg loom` rebuilds everything.
+      # cpal, which fresnel_audio builds on, links ALSA's libasound.
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
+      # Every interleaving of the deque, injector, latch and sleep tests, and of the audio's queue, up to 3
+      # preemptions per execution. A separate target directory, since `--cfg loom` rebuilds everything. Only the
+      # audio's loom tests run under loom: its other tests use the queue outside a loom model.
       - name: Loom
         env:
           RUSTFLAGS: --cfg loom
           LOOM_MAX_PREEMPTIONS: 3
-        run: cargo test -p fresnel_jobs --lib --release --locked --target-dir target/loom
+        run: |
+          cargo test -p fresnel_jobs --lib --release --locked --target-dir target/loom
+          cargo test -p fresnel_audio --lib --release --locked --target-dir target/loom loom_tests
 
-      # Undefined behavior in the unsafe code: the job system's primitives, and the ECS core that lets systems
-      # write different columns of one table in parallel.
+      # Undefined behavior in the unsafe code: the job system's primitives, the ECS core that lets systems
+      # write different columns of one table in parallel, and the audio's queue (its tests alone: the others
+      # decode sounds, far too slow under Miri).
       - name: Miri
         run: |
           cargo "+$MIRI_TOOLCHAIN" miri setup
           cargo "+$MIRI_TOOLCHAIN" miri test -p fresnel_jobs -p fresnel_ecs --locked
+          cargo "+$MIRI_TOOLCHAIN" miri test -p fresnel_audio --lib --locked queue::
