@@ -15,7 +15,7 @@
 | [performance.md](performance.md) | Stress scene and reference measurements (baseline per milestone) |
 | [architecture/rendering.md](architecture/rendering.md) | Rendering pipeline: camera, batched sprites, G-buffer, PBR, deferred, shadows, reflections, GI, post-processing |
 | [architecture/volumes.md](architecture/volumes.md) | Generic volume system (post-processing, fog, audio, triggers) |
-| [architecture/scripting.md](architecture/scripting.md) | Luau scripting and hot reload |
+| [architecture/scripting.md](architecture/scripting.md) | Luau scripting: scripts from the content in a sandbox, errors with their line, endless loops stopped, hot reload keeping their state |
 | [architecture/audio.md](architecture/audio.md) | Spatial audio and user-defined buses |
 | [architecture/input.md](architecture/input.md) | Actions and rebindable bindings, keyboard, mouse and gamepads, presses seen once at any frame rate |
 | [architecture/assets.md](architecture/assets.md) | Assets: layered virtual file system for mods, paths with one spelling and exact case on every platform |

@@ -1,0 +1,46 @@
+[package]
+name = "fresnel_script"
+description = "Luau scripting of the Fresnel engine: sandboxed gameplay scripts read from the game's content, reloaded while the game runs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+bench = false
+
+# Simulation side: gameplay scripts run in the simulation, which a headless server runs too, so this crate never
+# depends on rendering, audio or the platform (docs/architecture/overview.md).
+[dependencies]
+# Scripts run at each tick of the app's simulation, and `math.random` starts from one of its random streams.
+fresnel_app.workspace = true
+# Scripts are assets, read from the game's content through the virtual file system (ADR 0059).
+fresnel_assets.workspace = true
+fresnel_core.workspace = true
+fresnel_ecs.workspace = true
+fresnel_jobs.workspace = true
+mlua.workspace = true
+
+[features]
+# Development builds only: scripts reload when their file is saved, through fresnel_assets' file watching.
+dev = ["fresnel_assets/dev"]
+# Script call zones and counters (docs/architecture/scripting.md), through fresnel_core's profiling.
+profiling = ["fresnel_core/profiling", "fresnel_app/profiling", "fresnel_assets/profiling"]
+
+[dev-dependencies]
+criterion.workspace = true
+
+# Benchmarks use criterion's harness (ADR 0016), not libtest's.
+[[bench]]
+name = "script_call"
+harness = false
+
+[[example]]
+name = "script_demo"
+required-features = ["dev"]
