@@ -1,6 +1,7 @@
 # 0057 — The collision file, and pieces turned by quarter turns
 
-- **Status**: Accepted
+- **Status**: Accepted; `fresnel_physics` not depending on `fresnel_app` superseded by
+  [ADR 0058](0058-static-world-bake.md)
 - **Date**: 2026-12-10
 
 ## Context

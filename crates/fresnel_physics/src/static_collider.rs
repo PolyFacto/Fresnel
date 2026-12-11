@@ -1,6 +1,7 @@
 //! Pieces of the static world: entities whose model's collision, exported from Blender, stands where they are
 //! placed (ADR 0056).
 
+use fresnel_app::{Position, Turn};
 use fresnel_assets::{
     CollisionMesh, Handle, SaveProblem, SceneComponent, SceneLoadContext, SceneRegistry,
     SceneSaveContext, VirtualPath,
@@ -37,8 +38,12 @@ impl SceneComponent for StaticCollider {
     }
 }
 
-/// Makes the physics' components known to scene files: [`StaticCollider`]. A game simulating collisions calls it
-/// before its scenes spawn.
+/// Makes the components the physics reads known to scene files: [`StaticCollider`], and the `Position` and `Turn`
+/// that place it. A game simulating collisions calls it before its scenes spawn;
+/// [`add_static_world`](crate::add_static_world) does.
 pub fn register_scene_components(registry: &mut SceneRegistry) {
-    registry.register::<StaticCollider>();
+    registry
+        .register::<StaticCollider>()
+        .register::<Position>()
+        .register::<Turn>();
 }

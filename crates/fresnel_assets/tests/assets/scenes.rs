@@ -161,6 +161,15 @@ impl Game {
             .entity(self.scene, id)
     }
 
+    /// The entities the scenes spawned, in their order (`SceneSpawner::spawned`).
+    fn spawned(&self) -> Vec<Entity> {
+        self.world
+            .resource::<SceneSpawner>()
+            .expect("inserted")
+            .spawned()
+            .collect()
+    }
+
     /// The `Health` of the entity numbered `id`.
     fn health(&self, id: u32) -> Option<&Health> {
         self.world.get::<Health>(self.entity(id)?)
@@ -282,6 +291,15 @@ fn saving_needs_a_file_for_every_asset() {
 }
 
 #[test]
+fn spawned_entities_come_in_the_order_of_their_numbers() {
+    let game = Game::new(&content("scene_spawned_order", CANONICAL));
+    let numbered: Vec<Entity> = [1, 2, 5]
+        .map(|id| game.entity(id).expect("spawned"))
+        .to_vec();
+    assert_eq!(game.spawned(), numbered);
+}
+
+#[test]
 fn a_scene_asked_for_twice_is_spawned_once() {
     let mut game = Game::new(&content("scene_spawned_once", CANONICAL));
     let scene = game.scene;
@@ -312,7 +330,7 @@ mod hot_reload {
 
         content.file(
             SCENE,
-            "(entities: {\n1: (Health: 40),\n2: (Health: 2),\n8: (Health: 8),\n})",
+            "(entities: {\n1: (Health: 40),\n0: (Health: 1),\n2: (Health: 2),\n8: (Health: 8),\n})",
         );
         game.refresh(&content, &[SCENE]);
         assert_eq!(game.entity(1), Some(first), "kept");
@@ -337,7 +355,12 @@ mod hot_reload {
         assert!(!game.world.is_alive(fifth), "no longer in the file");
         assert_eq!(game.entity(5), None);
         assert_eq!(game.health(8), Some(&Health(8)), "spawned");
-        assert_eq!(game.world.len(), 3);
+        assert_eq!(game.world.len(), 4);
+        // Spawned last, the new entities still come in the order of their numbers.
+        let numbered: Vec<Entity> = [0, 1, 2, 8]
+            .map(|id| game.entity(id).expect("spawned"))
+            .to_vec();
+        assert_eq!(game.spawned(), numbered);
     }
 
     #[test]

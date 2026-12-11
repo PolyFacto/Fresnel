@@ -204,10 +204,10 @@ an asset too, read as RON and checked (at least one surface, valid names, each o
 checks exported faces against it, and the physics will give each surface its values
 ([#117](https://github.com/PolyFacto/Fresnel/issues/117)).
 
-The `StaticCollider` component (`fresnel_physics`) holds a collision mesh's handle; a game simulating collisions
-updates `Assets<CollisionMesh>` with `update_assets::<CollisionMesh>`, which reloads a mesh when its file changes
-with the `dev` feature. Until the physics adds its own systems ([#116](https://github.com/PolyFacto/Fresnel/issues/116)),
-the demo using it does (`examples/minigolf_kit`).
+The `StaticCollider` component (`fresnel_physics`) holds a collision mesh's handle. `fresnel_physics::add_static_world`
+updates `Assets<CollisionMesh>` once per frame (`update_assets::<CollisionMesh>`), which reloads a mesh when its file
+changes with the `dev` feature, and bakes the static world again with it
+([physics.md](physics.md#the-static-world)).
 
 ## Hot reload
 

@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_physics"
-description = "Physics of the Fresnel engine: spatial partitioning of the ground plane, rebuilt in parallel every tick, and the static world's colliders."
+description = "Physics of the Fresnel engine: spatial partitioning of the ground plane, rebuilt in parallel every tick, and the static world's collision: its pieces baked into one set of triangles, and the sphere and ray queries against it."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,13 +20,16 @@ bench = false
 [dependencies]
 # Static colliders are written in scene files, and name their model's collision mesh, an asset (ADR 0056).
 fresnel_assets.workspace = true
+# The static world is baked from its pieces' `Position` and `Turn`, by a system of the app's simulation.
+fresnel_app.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
 
 [features]
-# Zones of the grid rebuild's phases (docs/architecture/physics.md), through fresnel_core's profiling.
-profiling = ["fresnel_core/profiling"]
+# Zones of the grid rebuild's phases and of the static world's bake (docs/architecture/physics.md), through
+# fresnel_core's profiling.
+profiling = ["fresnel_core/profiling", "fresnel_app/profiling"]
 
 [dev-dependencies]
 criterion.workspace = true
@@ -34,4 +37,8 @@ criterion.workspace = true
 # Benchmarks use criterion's harness (ADR 0016), not libtest's.
 [[bench]]
 name = "spatial_grid"
+harness = false
+
+[[bench]]
+name = "static_world"
 harness = false

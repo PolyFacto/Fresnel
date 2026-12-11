@@ -29,7 +29,7 @@
 | `fresnel_platform` | Window and its events (on top of `winit`), windowed runner driving the app once per displayed frame and owning the window's renderer, frame pacing; later time and file system |
 | `fresnel_input` | The player's buttons as actions through rebindable bindings, each press seen once by the ticks and once by the frames: keyboard, mouse, and gamepads (through `gilrs` in development builds, Steam Input later) |
 | `fresnel_render` | Rendering layer on top of wgpu: GPU choice, the window's surface, G-buffer, lighting, post-processing; knows neither `winit` nor the platform |
-| `fresnel_physics` | Collisions and dynamics |
+| `fresnel_physics` | Collisions and dynamics: the crowds' spatial grid, the static world baked from placed pieces and its queries; on top of `fresnel_app`, whose positions it reads |
 | `fresnel_volumes` | Generic volume system |
 | `fresnel_assets` | Layered virtual file system (mods), loading, atlases, hot reload, scenes |
 | `fresnel_net` | Transport abstraction, replication (later, see ADR 0012) |

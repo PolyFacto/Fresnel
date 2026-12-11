@@ -1,6 +1,7 @@
 # 0056 — Collisions v1: a rolling sphere against the course's triangles, collision geometry from Blender
 
-- **Status**: Accepted
+- **Status**: Accepted; the static world's bake completed by [ADR 0058](0058-static-world-bake.md) (faces pressed
+  together at a seam dropped)
 - **Date**: 2026-12-10
 
 ## Context

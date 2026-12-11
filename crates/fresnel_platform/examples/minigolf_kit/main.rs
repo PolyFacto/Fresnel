@@ -8,6 +8,12 @@
 //! on the rails, the post's box around the post, the cup's ring around the hole; every turned piece's collision
 //! turned with it. C hides the collision, or shows it again.
 //!
+//! The pieces' collision is baked into the hole's static world (`fresnel_physics::add_static_world`). A shot's
+//! path runs from the tee towards the point of the hole under the cursor: a ball swept along the hole, sliding
+//! along the felt and bouncing off the walls, each hit's normal drawn in the color of its surface. The normals
+//! stand straight up across the seams between pieces and the diagonals of the felt, lean over the crest of the
+//! hump, lie level against the rails and the post. P hides the path, or shows it again.
+//!
 //! The pieces are not in the repository: build, render and pack them first, from the workspace's root, with
 //! Blender 4.5 (docs/asset-pipeline.md). Each `render` exports the piece's collision with the surfaces the demo's
 //! content lists, and each `pack` carries it next to the sprite; in a shell such as Bash:
@@ -26,19 +32,18 @@
 //!
 //! **Hot reload**, with the `dev` feature: move or turn a piece in the hole's scene and save it, or change a piece
 //! in Blender (or `crates/fresnel_tools/blender/test_kit.py` and build the kit again), render and pack it again
-//! while the demo runs: the sprite and its collision change on screen together.
+//! while the demo runs: the sprite and its collision change on screen together, and the shot's path follows the
+//! new static world.
 
 mod collision_view;
 #[path = "../test_content/content.rs"]
 mod content;
+mod path_view;
 
 use std::error::Error;
 
 use fresnel_app::{App, AppSettings};
-use fresnel_assets::{
-    Assets, CollisionMesh, ProjectSettings, Scene, SceneRegistry, SceneSpawner, VirtualPath,
-    update_assets,
-};
+use fresnel_assets::{Assets, ProjectSettings, Scene, SceneSpawner, VirtualPath};
 use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_core::math::Vec3;
@@ -79,21 +84,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut scenes = Assets::<Scene>::new();
     let mut spawner = SceneSpawner::new();
     spawner.spawn(scenes.load(&content, &VirtualPath::new(HOLE)?));
-    // The physics' components, before the scene spawns; the renderer adds its own.
-    let mut registry = SceneRegistry::new();
-    fresnel_physics::register_scene_components(&mut registry);
 
     let jobs = JobSystem::new()?;
     let mut app = App::new(AppSettings::new(SEED));
     let mut bindings = Bindings::new();
     collision_view::bind(&mut bindings);
+    path_view::bind(&mut bindings);
     fresnel_input::add_actions(&mut app, bindings);
     let world = app.world_mut();
     world.insert_resource(content);
     world.insert_resource(scenes);
     world.insert_resource(spawner);
-    world.insert_resource(registry);
-    world.insert_resource(Assets::<CollisionMesh>::new());
     world.insert_resource(Camera {
         target: HOLE_CENTER,
         view_height: VIEW_HEIGHT_M,
@@ -103,15 +104,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(Exposure { ev100: EV100 });
     world.insert_resource(ClearColor(BACKGROUND));
     collision_view::insert(world);
+    path_view::insert(world);
+    // The static world, its collision meshes and the physics' scene components, before the scene spawns.
+    fresnel_physics::add_static_world(&mut app);
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage("demo.presentation");
-    schedule.add_system(
-        world,
-        stage,
-        "demo.collision_meshes",
-        update_assets::<CollisionMesh>,
-    );
+    // In this order: the collision view clears the lines the path view then adds to.
     schedule.add_system(world, stage, "demo.collision_view", collision_view::draw);
+    schedule.add_system(world, stage, "demo.path_view", path_view::draw);
 
     info!("a mini golf hole of the test kit's pieces, with their collision");
     fresnel_platform::run(
