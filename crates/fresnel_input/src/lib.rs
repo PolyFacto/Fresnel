@@ -47,7 +47,7 @@
 //! `fresnel_platform` reports the keys and mouse buttons of its window to [`Actions`], and the gamepads in
 //! development builds. Keys are physical (where they stand on the keyboard), so bindings made on one layout work
 //! on every layout; gamepad buttons are named by their place too ([`GamepadButton::South`] is A on Xbox, ✕ on
-//! PlayStation). The cursor's position is the window's (`fresnel_platform::WindowState`).
+//! PlayStation). [`Actions::cursor`] gives where the mouse's cursor is over the window.
 //!
 //! Design notes: `docs/architecture/input.md`.
 

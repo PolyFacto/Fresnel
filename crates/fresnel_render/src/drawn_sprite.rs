@@ -56,7 +56,8 @@ pub(crate) struct DrawnSprite {
     /// Meters along the view from the anchor's depth that the depth layer's 0 and 1 stand for. Plain sprites
     /// have none: zero, flat at their anchor's depth.
     pub(crate) depth_range_m: Vec2,
-    /// Luminance of the emission layer's white, candelas per square meter. Plain sprites have no emission.
+    /// Luminance of the emission layer's white, candelas per square meter. Plain sprites emit their image's
+    /// colors.
     pub(crate) emission_nits: f32,
 }
 
@@ -69,7 +70,7 @@ impl From<&Sprite> for DrawnSprite {
             anchor: sprite.anchor,
             tint: sprite.tint,
             depth_range_m: Vec2::ZERO,
-            emission_nits: 0.0,
+            emission_nits: sprite.emission_nits,
         }
     }
 }

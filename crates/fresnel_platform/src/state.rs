@@ -1,15 +1,14 @@
 //! What the presentation knows of the window.
 
-use fresnel_core::math::Vec2;
 use fresnel_ecs::Resource;
 
 use crate::settings::WindowMode;
 
-/// The window as the presentation sees it, a resource: its size, its scale factor, its mode, whether it is
-/// visible, and where the cursor is.
+/// The window as the presentation sees it, a resource: its size, its scale factor, its mode, and whether it is
+/// visible. Where the cursor is, the player's actions tell (`fresnel_input::Actions::cursor`).
 ///
 /// The runner inserts it when the window opens and replaces it when the window changes (resize, move to a
-/// monitor of another scale, fullscreen toggle, minimize, cursor moved). Presentation systems read it with
+/// monitor of another scale, fullscreen toggle, minimize). Presentation systems read it with
 /// `Res<WindowState>`; simulation systems never do (`docs/process/coding-conventions.md`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowState {
@@ -18,7 +17,6 @@ pub struct WindowState {
     scale_factor: f64,
     mode: WindowMode,
     is_occluded: bool,
-    cursor_position: Option<Vec2>,
 }
 
 impl Resource for WindowState {}
@@ -31,7 +29,6 @@ impl WindowState {
             scale_factor,
             mode,
             is_occluded: false,
-            cursor_position: None,
         }
     }
 
@@ -67,14 +64,6 @@ impl WindowState {
         !self.is_occluded && self.width > 0 && self.height > 0
     }
 
-    /// Where the cursor is over the window's drawable area, in physical pixels from its top-left corner, y
-    /// going down: what [`CameraView`](fresnel_render::CameraView) converts to the world. `None` while the
-    /// cursor is outside the window, or has not moved over it since it opened.
-    #[must_use]
-    pub fn cursor_position(&self) -> Option<Vec2> {
-        self.cursor_position
-    }
-
     pub(crate) fn set_size(&mut self, width: u32, height: u32) {
         self.width = width;
         self.height = height;
@@ -90,10 +79,6 @@ impl WindowState {
 
     pub(crate) fn set_occluded(&mut self, is_occluded: bool) {
         self.is_occluded = is_occluded;
-    }
-
-    pub(crate) fn set_cursor_position(&mut self, cursor_position: Option<Vec2>) {
-        self.cursor_position = cursor_position;
     }
 }
 
@@ -126,16 +111,6 @@ mod tests {
         let mut state = state();
         state.set_size(1280, 0);
         assert!(!state.is_visible());
-    }
-
-    #[test]
-    fn cursor_is_unknown_until_it_moves_over_the_window() {
-        let mut state = state();
-        assert_eq!(state.cursor_position(), None);
-        state.set_cursor_position(Some(Vec2::new(12.5, 40.0)));
-        assert_eq!(state.cursor_position(), Some(Vec2::new(12.5, 40.0)));
-        state.set_cursor_position(None);
-        assert_eq!(state.cursor_position(), None);
     }
 
     #[test]

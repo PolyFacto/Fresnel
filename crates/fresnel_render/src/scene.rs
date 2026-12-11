@@ -40,7 +40,8 @@ pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
 }
 
 /// A [`Sprite`] as scene files write it: `Sprite: (texture: "sprites/pillar.png", size: (1.0, 3.0))`, with
-/// `region`, `anchor` and `tint` when they are not the whole texture, the bottom center and white.
+/// `region`, `anchor`, `tint` and `emission_nits` when they are not the whole texture, the bottom center, white
+/// and 0.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedSprite {
@@ -52,6 +53,8 @@ pub struct SavedSprite {
     anchor: Vec2,
     #[serde(default = "white", skip_serializing_if = "is_white")]
     tint: Color,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    emission_nits: f32,
 }
 
 impl SceneComponent for Sprite {
@@ -65,6 +68,7 @@ impl SceneComponent for Sprite {
             size: saved.size,
             anchor: saved.anchor,
             tint: saved.tint,
+            emission_nits: saved.emission_nits,
         }
     }
 
@@ -75,6 +79,7 @@ impl SceneComponent for Sprite {
             size: self.size,
             anchor: self.anchor,
             tint: self.tint,
+            emission_nits: self.emission_nits,
         })
     }
 }
@@ -212,6 +217,7 @@ mod tests {
                     green: 0.5,
                     blue: 0.25,
                 ),
+                emission_nits: 2.5,
             ),
         ),
         2: (

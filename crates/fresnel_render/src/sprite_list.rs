@@ -454,6 +454,7 @@ mod tests {
             },
             anchor: Vec2::splat(0.5),
             tint: Color::new(1.0, 0.5, 0.0),
+            emission_nits: 3.0,
             ..Sprite::new(GRASS, Vec2::new(0.5, 2.0))
         };
         app.world_mut().spawn((Position::new(Vec3::X), sprite));
@@ -468,7 +469,7 @@ mod tests {
                 region_min: sprite.region.min,
                 region_max: sprite.region.max,
                 depth_range_m: Vec2::ZERO,
-                emission_nits: 0.0,
+                emission_nits: sprite.emission_nits,
                 motion: Vec3::ZERO,
             }]
         );

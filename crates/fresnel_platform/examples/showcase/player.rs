@@ -165,8 +165,8 @@ pub fn send_commands(
     }
     if actions.is_pressed(FIRE_AT_CURSOR) {
         let view = camera.view(UVec2::new(window.width(), window.height()));
-        let target = window
-            .cursor_position()
+        let target = actions
+            .cursor()
             .and_then(|cursor| view.ground_point(cursor))
             .map(|ground| ground.truncate());
         player.send(PlayerCommand::Fire(target));

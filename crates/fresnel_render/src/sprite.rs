@@ -14,8 +14,8 @@ use crate::texture::Texture;
 /// The image is a region of a texture, drawn `size` meters wide (across the screen) and high (up the screen),
 /// whatever the camera's angle. It is opaque where its image covers more than half a pixel (alpha above one half)
 /// and shows nothing elsewhere, flat at its anchor's depth along the view: nearer sprites cover farther ones,
-/// whatever the order they are drawn in. Its material is the default one: facing the camera, matte, neither
-/// metallic nor glowing. It is drawn between two ticks at the position interpolated from the previous tick to
+/// whatever the order they are drawn in. Its material is the default one: facing the camera, matte, not
+/// metallic, and glowing only if given an [`emission_nits`](Self::emission_nits). It is drawn between two ticks at the position interpolated from the previous tick to
 /// the current one: its motion is smooth at any frame rate.
 ///
 /// ```
@@ -49,6 +49,10 @@ pub struct Sprite {
     /// Multiplies the image's colors, each component from 0 to 1 (beyond, clamped); [`Color::WHITE`] leaves them
     /// as they are.
     pub tint: Color,
+    /// How bright the image glows, in candelas per square meter (ADR 0043): it emits its colors, tinted, as
+    /// bright as this where they are white. Zero, the default, for an image that only reflects the light; a
+    /// marker that must read in the dark (an aim, a pickup) glows. Emission lights nothing around it.
+    pub emission_nits: f32,
 }
 
 impl Component for Sprite {}
@@ -58,7 +62,7 @@ impl Sprite {
     pub const BOTTOM_CENTER: Vec2 = Vec2::new(0.5, 0.0);
 
     /// The whole of `texture`, `size` meters wide and high, standing on its [`BOTTOM_CENTER`](Self::BOTTOM_CENTER),
-    /// untinted.
+    /// untinted, not glowing.
     #[must_use]
     pub fn new(texture: Handle<Texture>, size: Vec2) -> Self {
         Self {
@@ -67,6 +71,7 @@ impl Sprite {
             size,
             anchor: Self::BOTTOM_CENTER,
             tint: Color::WHITE,
+            emission_nits: 0.0,
         }
     }
 }

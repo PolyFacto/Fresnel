@@ -41,7 +41,7 @@ closed after it).
 | Resource | Gives |
 |---|---|
 | `LastFrameProfile` | With the `profiling` feature: `profile()`, what the profiler measured during the previous frame (zones of every thread, counters such as `render.sprites`), refilled by the runner after each frame |
-| `WindowState` | `width()`, `height()`: drawable size in physical pixels; `scale_factor()`: physical pixels per logical pixel (1.5 at 150 %); `mode()`; `is_visible()`: `false` while minimized or occluded; `cursor_position()`: the cursor in physical pixels from the top-left corner, y down, or `None` outside the window (convert it to the world with the camera, [rendering.md](rendering.md#camera)) |
+| `WindowState` | `width()`, `height()`: drawable size in physical pixels; `scale_factor()`: physical pixels per logical pixel (1.5 at 150 %); `mode()`; `is_visible()`: `false` while minimized or occluded. Where the cursor is, the player's actions tell: `Actions::cursor()` ([input.md](input.md)) |
 
 ### What the presentation changes
 
@@ -64,7 +64,7 @@ adding any system. Simulation systems never read these resources
 | F3 | With the `profiling` feature: shows or hides the profiling overlay ([profiling.md](profiling.md#overlay)); key repeat ignored |
 | F4 | With the `dev` feature: shows the next debug view, a layer of the G-buffer ([rendering.md](rendering.md#debug-view)); key repeat ignored |
 | Minimize, occlusion | `is_visible()` turns `false`; frames keep running at a 60 Hz pace |
-| Cursor moves over the window, or leaves it | `cursor_position()` follows |
+| Cursor moves over the window, or leaves it | Reported to the game's `Actions`, if it has some: `cursor()` follows, and a move makes the keyboard and mouse the last device ([input.md](input.md)) |
 | Key or mouse button goes down or up | Reported to the game's `Actions`, if it has some ([input.md](input.md)); the presses of Alt+Enter and, in profiled builds, F3, and in development builds, F4, are not; a press makes the keyboard and mouse the last device |
 | Gamepad plugged in or out, button or stick moved | With the `dev` feature: logged, and reported to `Actions` before the next frame ([input.md](input.md#gamepads)) |
 | Focus lost | Every button held is released in `Actions`: the window will not hear them go up; gamepads are ignored until the focus comes back |
@@ -123,7 +123,7 @@ duration ([profiling.md](profiling.md#overlay)).
 ## Verification
 
 - Unit tests: frame durations (first frame, measured laps, a clock going backwards), visibility (minimized,
-  zero height, occluded, restored), the cursor position (unknown until it moves, gone when it leaves), the Alt+Enter shortcut (either Enter key, without Alt, release, repeat,
+  zero height, occluded, restored), the Alt+Enter shortcut (either Enter key, without Alt, release, repeat,
   other keys), mode toggling, the frame limiter's deadlines (no limit, first frame, steady rate without drift, slow
   frame without burst, limit removed), the F3 shortcut of the profiling overlay and the F4 shortcut of the debug view (press only, repeat, other keys).
 - Opening a real window is not tested in CI: Linux runners have no display, and the event loop must own the
@@ -134,7 +134,7 @@ duration ([profiling.md](profiling.md#overlay)).
   the next pacing (VSync on; off without limit; off at most 144 FPS; on at most 30 FPS): the frame rate logged
   must follow. `FRESNEL_GPU_BACKEND=vulkan` or `dx12` picks the graphics API.
 - Input demo (`--example input --features dev`, [input.md](input.md#verification)): keys, mouse buttons and
-  gamepads reach the game's actions at every frame pacing, and none stays held after the window loses the focus
+  gamepads reach the game's actions at every frame pacing, the cursor too (each click leaves a cross under it), and none stays held after the window loses the focus
   or a gamepad is unplugged.
 - Camera demo (`--example camera`, [rendering.md](rendering.md#verification)): the cursor position, converted to
   the world, must land exactly under the cursor at every window size.
@@ -149,5 +149,4 @@ duration ([profiling.md](profiling.md#overlay)).
   would avoid it; not worth it until a game suffers from it.
 - No exclusive fullscreen; Alt+Enter cannot be rebound; no way yet for the game to switch modes from a settings
   menu (with the first settings menu).
-- Gamepads in development builds only (`dev` feature): [input.md](input.md#gamepads). The cursor position is the
-  window's, for aiming and pointing; the game's input schedule converts it to the world.
+- Gamepads in development builds only (`dev` feature): [input.md](input.md#gamepads).

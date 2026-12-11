@@ -5,9 +5,9 @@
 //! displayed frame with the frame's real duration, and renders it through the window's
 //! [`Renderer`](fresnel_render::Renderer), until the window is closed. The app's simulation keeps its fixed
 //! timestep; its presentation reads the window through the [`WindowState`] resource, and sets VSync and the
-//! frame rate limit through the [`FramePacing`] resource. The window's keys and mouse buttons go to the game's
-//! [`Actions`](fresnel_input::Actions), if it has some ([`fresnel_input::add_actions`]), and the gamepads' with
-//! the `dev` feature.
+//! frame rate limit through the [`FramePacing`] resource. The window's keys, mouse buttons and cursor go to the
+//! game's [`Actions`](fresnel_input::Actions), if it has some ([`fresnel_input::add_actions`]), and the gamepads'
+//! with the `dev` feature.
 //!
 //! ```no_run
 //! use fresnel_app::{App, AppSettings};
@@ -78,7 +78,7 @@ use crate::runner::Runner;
 /// ([`add_render_systems`](fresnel_render::add_render_systems)), and the world holds the [`WindowState`]
 /// resource, kept up to date as the window changes, and the [`FramePacing`] resource, applied after each frame
 /// that changes it. Keys and mouse buttons are reported to the [`Actions`](fresnel_input::Actions) resource, if
-/// the world holds it, as they go down and up, and so are the gamepads' buttons and sticks with the `dev` feature;
+/// the world holds it, as they go down and up, the cursor as it moves, and so are the gamepads' buttons and sticks with the `dev` feature;
 /// losing the focus releases them all. With the `profiling` feature, the world also holds `LastFrameProfile`,
 /// refilled after each frame.
 ///

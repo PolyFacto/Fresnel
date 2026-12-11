@@ -72,7 +72,7 @@ the 16:9 area and nobody sees less of it. The same amount of world shows at ever
 
 **Screen ↔ world.** `camera.view(viewport)` gives a `CameraView` for a viewport of that many physical pixels (the
 window, `WindowState::width()` × `height()`; later an editor panel). Screen positions are physical pixels from the
-top-left corner, y going down, as the window reports the cursor (`WindowState::cursor_position()`).
+top-left corner, y going down, as the player's actions give the cursor (`Actions::cursor()`, [input.md](input.md)).
 
 | `CameraView` method | Gives |
 |---|---|
@@ -111,7 +111,7 @@ the device requires it, like block-compressed textures ([GPU choice](#gpu-choice
   shows elsewhere: edges are hard. Translucency waits for the forward pass.
 - **Plain sprites** (`Sprite`, from a PNG or made in code) have the **default material**: their texture as base
   color, the normal facing the camera, flat at their anchor's depth, ambient occlusion 1, roughness 1 (matte),
-  metallic 0, no emission. They look as before, edges aside.
+  metallic 0, and their tinted colors as emission, as bright as `Sprite::emission_nits` (0 by default: none).
 - **Packed sprites** bring every layer of their page: normals, depth, back depth, ORM and emission, sampled at the
   same place. The back depth, less the depth, gives the thickness the ORM target's alpha holds.
 - **Motion.** Every sprite writes how far its pixels moved on the screen since the previous frame: the camera's
@@ -168,7 +168,9 @@ world.insert_resource(Exposure { ev100: 1.5 });
   never count.
 - **Emission**: an animated sprite's emission layer gives the color; `AnimatedSprite::emission_nits` its
   brightness, the luminance of the layer's white (100 cd/m² by default, a glow for torch-lit scenes; thousands to
-  show in daylight). Emission lights nothing around it: give a fire a `PointLight`.
+  show in daylight). A plain sprite emits its own tinted colors, as bright as `Sprite::emission_nits`: markers made
+  in code that must read in the dark, such as the mini golf demo's ball and aim. Emission lights nothing around it:
+  give a fire a `PointLight`.
 - **Scene files** write the lights ([scenes.md](scenes.md#the-engines-components)).
 
 The presentation system `render.lights` (stage `render.prepare`, after `render.sprites`) gathers them each frame:
@@ -646,6 +648,7 @@ app.world_mut().spawn((
 | `size` | Width (across the screen) and height (up the screen), meters, whatever the camera's angle | (given) |
 | `anchor` | The point of the image at the entity's position, fractions of the size from its bottom-left corner | `Sprite::BOTTOM_CENTER` (0.5, 0): a character's feet |
 | `tint` | Multiplies the image's colors, each component from 0 to 1 (clamped beyond) | `Color::WHITE` |
+| `emission_nits` | How bright the image glows, in candelas per square meter: it emits its colors, tinted, as bright as this where they are white. For markers that must read in the dark (an aim, a pickup); emission lights nothing around it | 0: no glow |
 
 **Textures** are assets ([assets.md](assets.md#loading), [ADR 0034](../decisions/0034-asset-loading.md)): colors
 sRGB-encoded as image files store them, alpha not premultiplied, 1 to 8192 pixels a side (`Error::TextureSize`
@@ -729,6 +732,7 @@ sprite.face(stride);    // a direction of the ground
 | `time_secs` | Seconds since the animation started: the renderer advances it each frame, looping | 0 |
 | `heading` | The direction the entity faces, radians, like the camera's yaw: 0 faces +Y, π/2 faces +X | 0 |
 | `tint` | Multiplies the image's colors, each component from 0 to 1 (clamped beyond) | `Color::WHITE` |
+| `emission_nits` | How bright the image glows, in candelas per square meter: it emits its colors, tinted, as bright as this where they are white. For markers that must read in the dark (an aim, a pickup); emission lights nothing around it | 0: no glow |
 
 Scene files write `Sprite` and `AnimatedSprite` with assets by path and the heading in degrees
 ([scenes.md](scenes.md#the-engines-components)).
@@ -843,7 +847,7 @@ graph's steps; the panel holding everything; the window-pixel view), the backend
 shaders' validity, the sprites' preparation (a draw call per texture whatever the depths, plain materials
 before packed ones, 5,000 sprites on four workers in a draw call per texture, the order of sprites sharing a
 texture kept when the world changes, interpolation between ticks, the motion since the previous frame, what
-reaches the GPU, plain sprites flat,
+reaches the GPU, their glow included, plain sprites flat,
 sprites without a position left out), animated sprites (the frame following the time and looping, before the
 start too; the direction nearest the heading, whatever the turns; a frame's page, region, size, anchor and depth
 range; empty frames and frames without a page left out; a page listed once; playing, facing and looping; and

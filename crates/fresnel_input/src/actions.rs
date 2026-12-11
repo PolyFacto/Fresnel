@@ -21,9 +21,12 @@ use crate::gamepad::{GamepadStick, InputDevice};
 ///
 /// The simulation never reads it: it receives the commands the input schedule sends it.
 ///
+/// It also knows where the mouse's cursor is ([`cursor`](Self::cursor)), which the presentation and the input
+/// schedule read alike.
+///
 /// The platform layer reports the buttons ([`press`](Self::press), [`release`](Self::release)), the sticks
-/// ([`set_stick`](Self::set_stick)) and the device the player uses ([`set_last_device`](Self::set_last_device));
-/// a game may too, for virtual buttons or tests.
+/// ([`set_stick`](Self::set_stick)), the cursor ([`set_cursor`](Self::set_cursor)) and the device the player uses
+/// ([`set_last_device`](Self::set_last_device)); a game may too, for virtual buttons or tests.
 #[derive(Clone, Debug)]
 pub struct Actions {
     bindings: Bindings,
@@ -31,6 +34,7 @@ pub struct Actions {
     held: Vec<ButtonInput>,
     /// The direction of each gamepad stick, by [`GamepadStick::index`].
     sticks: [Vec2; GamepadStick::COUNT],
+    cursor: Option<Vec2>,
     last_device: InputDevice,
     /// One per button action of the bindings, in the order first bound.
     buttons: Vec<ButtonState>,
@@ -50,6 +54,7 @@ impl Actions {
             bindings: Bindings::new(),
             held: Vec::new(),
             sticks: [Vec2::ZERO; GamepadStick::COUNT],
+            cursor: None,
             last_device: InputDevice::default(),
             buttons: Vec::new(),
             binding_states: Vec::new(),
@@ -125,6 +130,16 @@ impl Actions {
             .clamp_length_max(1.0)
     }
 
+    /// Where the mouse's cursor is over the window's drawable area, in physical pixels from its top-left corner,
+    /// y going down: what `fresnel_render`'s `CameraView` converts to the world. `None` while the cursor is
+    /// outside the window, or has not moved over it since it opened.
+    ///
+    /// The same in the input schedule and in the presentation: where the cursor was when the frame began.
+    #[must_use]
+    pub fn cursor(&self) -> Option<Vec2> {
+        self.cursor
+    }
+
     /// The device the player used last, as the platform reports it: the game shows the glyphs of its buttons.
     /// The keyboard and the mouse until a gamepad is used.
     #[must_use]
@@ -156,7 +171,14 @@ impl Actions {
         self.sticks[stick.index()] = direction;
     }
 
-    /// The player used `device`: reported by the platform when a button of it is pressed, or a stick pushed.
+    /// The cursor moved to `cursor`, in physical pixels from the top-left corner of the window's drawable area,
+    /// y going down, or left the window (`None`).
+    pub fn set_cursor(&mut self, cursor: Option<Vec2>) {
+        self.cursor = cursor;
+    }
+
+    /// The player used `device`: reported by the platform when a button of it is pressed, a stick pushed, or the
+    /// mouse moved.
     pub fn set_last_device(&mut self, device: InputDevice) {
         self.last_device = device;
     }
@@ -423,6 +445,17 @@ mod tests {
         let gamepad = InputDevice::Gamepad(GamepadKind::PlayStation);
         actions.set_last_device(gamepad);
         assert_eq!(actions.last_device(), gamepad);
+    }
+
+    #[test]
+    fn the_cursor_is_unknown_until_the_platform_reports_it() {
+        let mut actions = Actions::new(bindings());
+        assert_eq!(actions.cursor(), None);
+        let cursor = Vec2::new(12.5, 40.0);
+        actions.set_cursor(Some(cursor));
+        assert_eq!(actions.cursor(), Some(cursor));
+        actions.set_cursor(None);
+        assert_eq!(actions.cursor(), None);
     }
 
     #[test]
