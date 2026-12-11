@@ -3,9 +3,10 @@
 //! shows the directions the ball will take, not where it stops.
 //!
 //! A sphere of the ball's radius walks the path in short steps over the hole's static world. At each step it rises,
-//! moves on level, then settles back onto the ground: it climbs and runs down slopes up to [`STEEPEST_GROUND`], and
-//! anything steeper it runs into (a rail, the post, the back of the kicker) is a wall, off which its direction is
-//! reflected about the wall's normal, flattened to the ground. Over a drop steeper than that (the cup, the far side
+//! moves on level, then settles back onto the ground: it climbs and runs down slopes up to [`STEEPEST_GROUND`] (one
+//! it runs into while level, at the foot of a slope, it moves on along), and anything steeper it runs into (a rail,
+//! the post, the back of the kicker) is a wall, off which its direction is reflected about the wall's normal,
+//! flattened to the ground. Over a drop steeper than that (the cup, the far side
 //! of the kicker), it keeps its height instead of falling: the aim passes over the cup rather than bouncing off the
 //! cup's wall inside it.
 
@@ -55,25 +56,32 @@ impl<'w> AimPath<'w> {
         self.center
     }
 
-    /// Walks `length_m` further: rises by as much as the steepest ground would, moves on level, bouncing off the
-    /// walls it runs into, then settles back onto the ground, or stays level over a drop.
+    /// Walks `length_m` further: rises by as much as the steepest ground would, moves on level, moving on along the
+    /// ground it runs into and bouncing off the walls, then settles back onto the ground, or stays level over a drop.
     fn step(&mut self, length_m: f32) {
         let rise_m = length_m * STEEPEST_GROUND;
         let mut center = self.center + Vec3::Z * rise_m;
-        let mut left_m = length_m;
+        let mut motion = self.direction.extend(0.0) * length_m;
         for _ in 0..MAX_HITS_PER_STEP {
-            let motion = self.direction.extend(0.0) * left_m;
             let Some(hit) = self.world.sweep_sphere(center, self.radius_m, motion) else {
                 center += motion;
                 break;
             };
             center += motion * hit.time;
-            left_m *= 1.0 - hit.time;
-            // Moving level into the wall, its normal leans against the motion: it is never vertical.
-            let Some(wall) = hit.normal.truncate().try_normalize() else {
+            let left = motion * (1.0 - hit.time);
+            let across = hit.normal.truncate();
+            if across.length() <= STEEPEST_GROUND * hit.normal.z {
+                // Ground, met at the foot of a slope or resting a hair into it after settling (a very short step
+                // rises too little to clear it): the sphere moves on along it, its direction unchanged.
+                motion = left - hit.normal * left.dot(hit.normal);
+                continue;
+            }
+            // Moving into a wall, its normal leans against the motion: it is never vertical.
+            let Some(wall) = across.try_normalize() else {
                 break;
             };
             self.direction -= 2.0 * self.direction.dot(wall) * wall;
+            motion = self.direction.extend(0.0) * left.truncate().length();
         }
         self.center = self.settle(center, rise_m);
     }

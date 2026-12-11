@@ -1,5 +1,5 @@
 -- The hole's sounds (presentation): every ball rolls, hits and drops into the cup with sounds placed where it is,
--- heard from where the camera looks. The simulation never plays a sound: its events reach this script, which plays
+-- heard from where the camera looks; a calm music plays all along. The simulation never plays a sound: its events reach this script, which plays
 -- them. Edit and save while the demo runs (the volumes, the speeds, the sounds of each surface): the next sounds
 -- take the new values.
 
@@ -17,6 +17,11 @@ local HITS = {
 local PUTT = "sounds/putt.wav"
 local CUP = "sounds/cup.wav"
 local BUS = "SFX"
+local MUSIC = "sounds/music.wav"
+local MUSIC_BUS = "Music"
+-- The music is heard everywhere, quietly, under the hole's sounds; it fades in over a few seconds.
+local MUSIC_VOLUME = 0.35
+local MUSIC_FADE_IN_SECS = 4
 
 -- Rolling: silent when still, loudest and highest from this speed on, in meters per second.
 local ROLL_FULL_SPEED_M_PER_S = 2
@@ -54,7 +59,7 @@ local sounds = {}
 function sounds.start(state)
     state.rolls = {} -- each ball's rolling sound: { voice, path }
     state.in_cup = {} -- each ball in a cup's zone: the zone, and whether it sank already
-    for _, paths in { ROLLS, HITS, { PUTT, CUP } } do
+    for _, paths in { ROLLS, HITS, { PUTT, CUP, MUSIC } } do
         for _, path in paths do
             audio.load(path)
         end
@@ -113,7 +118,21 @@ local function drop(state, ball)
     end
 end
 
+-- Once loaded, the music starts, then loops until the demo ends.
+local function music(state)
+    if not state.music then
+        state.music = audio.play(MUSIC, {
+            bus = MUSIC_BUS,
+            volume = MUSIC_VOLUME,
+            looping = true,
+            fade_in_secs = MUSIC_FADE_IN_SECS,
+            priority = 255,
+        })
+    end
+end
+
 function sounds.tick(state)
+    music(state)
     for _, ball in world.query("Ball") do
         roll(state, ball)
         drop(state, ball)

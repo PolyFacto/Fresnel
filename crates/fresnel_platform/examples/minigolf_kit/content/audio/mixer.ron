@@ -6,5 +6,6 @@ Mixer(
     buses: [
         (name: "Master", volume: 0.5),
         (name: "SFX", parent: "Master"),
+        (name: "Music", parent: "Master", volume: 0.5),
     ],
 )

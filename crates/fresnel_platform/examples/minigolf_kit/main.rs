@@ -63,7 +63,8 @@
 //!
 //! **Sounds** (`sounds.rs`, `content/scripts/sounds.luau`, docs/architecture/audio.md#sounds-in-the-world): the
 //! ball rolls, louder and higher the faster it goes, with the sound of the surface it rolls on, silent in the air;
-//! it knocks on the rails and lands on the felt as hard as it hits them, clicks when shot and plonks into the cup.
+//! it knocks on the rails and lands on the felt as hard as it hits them, clicks when shot and plonks into the cup;
+//! a calm music (`music.rs`) plays quietly under it all.
 //! Every sound is placed at its ball, heard from where the camera looks: on the left or the right of the screen,
 //! fainter the farther. The rain (B) plays more sounds than the mixer's limit allows: the least important are cut.
 //! The demo plays quietly, but mind the volume in headphones. The sounds are made by code at each start into
@@ -82,6 +83,7 @@ mod ball;
 mod collision_view;
 #[path = "../test_content/content.rs"]
 mod content;
+mod music;
 mod path_view;
 mod scripting;
 mod sounds;

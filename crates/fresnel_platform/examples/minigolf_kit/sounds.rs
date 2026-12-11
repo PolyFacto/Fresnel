@@ -1,4 +1,4 @@
-//! The hole's sounds (docs/architecture/audio.md): made by code at each start, since no game audio lives in the
+//! The hole's sounds and music (docs/architecture/audio.md): made by code at each start, since no game audio lives in the
 //! engine's repository, and played by the presentation's script `content/scripts/sounds.luau`, which the founder
 //! tunes while the demo runs. The listener stands where the camera looks, its right the screen's right.
 
@@ -13,6 +13,7 @@ use fresnel_core::math::Vec2;
 use fresnel_ecs::{Res, ResMut};
 use fresnel_render::Camera;
 
+use crate::music::music;
 use crate::synth::{SAMPLE_RATE, mono, samples, sine, write_file};
 
 /// Where the sounds are written, then mounted under the demo's own content: a WAV or Ogg file of the same name in
@@ -41,7 +42,7 @@ const WOOD_ROLL_HIGH_HZ: f32 = 2_500.0;
 pub fn mount(content: &mut VirtualFileSystem) -> Result<(), Box<dyn Error>> {
     let directory = Path::new(SOUNDS_DIR);
     let mut noise = Rng::new(NOISE_SEED, 0);
-    let sounds: [(&str, SoundData); 7] = [
+    let sounds: [(&str, SoundData); 8] = [
         ("sounds/roll_felt.wav", roll_felt(&mut noise)),
         ("sounds/roll_wood.wav", roll_wood(&mut noise)),
         ("sounds/hit_felt.wav", hit_felt(&mut noise)),
@@ -49,6 +50,7 @@ pub fn mount(content: &mut VirtualFileSystem) -> Result<(), Box<dyn Error>> {
         ("sounds/hit_stone.wav", hit_stone(&mut noise)),
         ("sounds/putt.wav", putt(&mut noise)),
         ("sounds/cup.wav", cup()),
+        ("sounds/music.wav", music()),
     ];
     for (path, sound) in &sounds {
         write_file(directory, path, &encode_wav(sound))?;
@@ -145,7 +147,7 @@ fn cup() -> SoundData {
 }
 
 /// `exp(-t / secs)`: a sound dying away, by a factor e every `secs` seconds.
-fn decay(t: f32, secs: f32) -> f32 {
+pub fn decay(t: f32, secs: f32) -> f32 {
     (-t / secs).exp()
 }
 
@@ -155,7 +157,7 @@ fn white(noise: &mut Rng) -> f32 {
 }
 
 /// `samples` brought to [`PEAK`], as a sound.
-fn peaking(mut samples: Vec<f32>) -> SoundData {
+pub fn peaking(mut samples: Vec<f32>) -> SoundData {
     let loudest = samples
         .iter()
         .fold(0.0_f32, |loudest, sample| loudest.max(sample.abs()));
