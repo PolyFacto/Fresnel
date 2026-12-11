@@ -1,9 +1,8 @@
 //! The `.fcol` file of a [`CollisionMesh`]: one definition, which `fresnel_tools` writes through and the engine
 //! reads through (docs/asset-pipeline.md#the-fcol-format).
 
-use fresnel_core::math::Vec3;
-
 use super::{CollisionMesh, CollisionProblem, CollisionTriangle};
+use crate::binary::{ByteReader, CORNERS_BYTES, VEC3_BYTES, put_corners, put_vec3};
 
 /// The first bytes of every `.fcol` file.
 const MAGIC: [u8; 4] = *b"FCOL";
@@ -11,10 +10,8 @@ const MAGIC: [u8; 4] = *b"FCOL";
 pub(super) const VERSION: u16 = 1;
 /// Bytes of the header: magic, version, surfaces, vertices, triangles.
 const HEADER_BYTES: usize = 16;
-/// Bytes of a vertex: three `f32`.
-const VERTEX_BYTES: usize = 12;
 /// Bytes of a triangle: three `u32` corners and a `u16` surface.
-const TRIANGLE_BYTES: usize = 14;
+const TRIANGLE_BYTES: usize = CORNERS_BYTES + 2;
 
 impl CollisionMesh {
     /// Reads a `.fcol` file, and checks the mesh it holds.
@@ -25,7 +22,7 @@ impl CollisionMesh {
     /// length that does not match the header, or a mesh that is not whole and consistent
     /// ([`CollisionMesh::new`]).
     pub fn decode(bytes: &[u8]) -> Result<Self, CollisionProblem> {
-        let mut reader = Reader { bytes, at: 0 };
+        let mut reader = ByteReader::new(bytes);
         if reader.take(MAGIC.len()) != Some(&MAGIC[..]) {
             return Err(CollisionProblem::NotCollision);
         }
@@ -48,7 +45,8 @@ impl CollisionMesh {
                 std::str::from_utf8(name).map_err(|_| CollisionProblem::NotText { surface })?;
             surfaces.push(name.to_owned());
         }
-        let expected = reader.at + vertex_count * VERTEX_BYTES + triangle_count * TRIANGLE_BYTES;
+        let expected =
+            reader.position() + vertex_count * VEC3_BYTES + triangle_count * TRIANGLE_BYTES;
         if bytes.len() != expected {
             return Err(CollisionProblem::Length {
                 found: bytes.len(),
@@ -61,13 +59,13 @@ impl CollisionMesh {
             expected: Some(expected),
         };
         let positions = (0..vertex_count)
-            .map(|_| Some(Vec3::new(reader.f32()?, reader.f32()?, reader.f32()?)))
+            .map(|_| reader.vec3())
             .collect::<Option<_>>()
             .ok_or_else(long)?;
         let triangles = (0..triangle_count)
             .map(|_| {
                 Some(CollisionTriangle {
-                    corners: [reader.u32()?, reader.u32()?, reader.u32()?],
+                    corners: reader.corners()?,
                     surface: reader.u16()?,
                 })
             })
@@ -95,7 +93,7 @@ impl CollisionMesh {
                     .iter()
                     .map(|name| 1 + name.len())
                     .sum::<usize>()
-                + self.positions.len() * VERTEX_BYTES
+                + self.positions.len() * VEC3_BYTES
                 + self.triangles.len() * TRIANGLE_BYTES,
         );
         bytes.extend_from_slice(&MAGIC);
@@ -109,53 +107,14 @@ impl CollisionMesh {
             bytes.push(u8::try_from(name.len()).expect("surface names are shorter than 256 bytes"));
             bytes.extend_from_slice(name.as_bytes());
         }
-        for position in &self.positions {
-            for value in position.to_array() {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
+        for &position in &self.positions {
+            put_vec3(&mut bytes, position);
         }
         for triangle in &self.triangles {
-            for corner in triangle.corners {
-                bytes.extend_from_slice(&corner.to_le_bytes());
-            }
+            put_corners(&mut bytes, triangle.corners);
             bytes.extend_from_slice(&triangle.surface.to_le_bytes());
         }
         bytes
-    }
-}
-
-/// Reads little-endian values from the start of bytes, one after the other.
-struct Reader<'a> {
-    bytes: &'a [u8],
-    at: usize,
-}
-
-impl<'a> Reader<'a> {
-    /// The next `length` bytes, if there are that many.
-    fn take(&mut self, length: usize) -> Option<&'a [u8]> {
-        let taken = self.bytes.get(self.at..self.at.checked_add(length)?)?;
-        self.at += length;
-        Some(taken)
-    }
-
-    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
-        self.take(N)?.try_into().ok()
-    }
-
-    fn u8(&mut self) -> Option<u8> {
-        self.array().map(u8::from_le_bytes)
-    }
-
-    fn u16(&mut self) -> Option<u16> {
-        self.array().map(u16::from_le_bytes)
-    }
-
-    fn u32(&mut self) -> Option<u32> {
-        self.array().map(u32::from_le_bytes)
-    }
-
-    fn f32(&mut self) -> Option<f32> {
-        self.array().map(f32::from_le_bytes)
     }
 }
 

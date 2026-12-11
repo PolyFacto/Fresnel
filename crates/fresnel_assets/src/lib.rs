@@ -59,6 +59,12 @@
 //! from its `.fcol` file and checked, refused with a [`CollisionProblem`]. The game's surfaces are listed in a
 //! data file of its content, which the tools check every model against.
 //!
+//! # Shadows
+//!
+//! [`ShadowMesh`] is a static model's shadow geometry, exported by `fresnel_tools render` and carried next to its
+//! packed sprite: the triangles of what is rendered and collides, which the renderer draws into its shadow maps.
+//! It is an [`Asset`], read from its `.fshm` file and checked, refused with a [`ShadowMeshProblem`].
+//!
 //! # Features
 //!
 //! - `dev`: hot reload, through `notify`. Release builds leave it off: shipped games never reload.
@@ -71,6 +77,7 @@
 
 mod asset;
 mod assets;
+mod binary;
 #[cfg(feature = "dev")]
 mod burst;
 mod collision;
@@ -87,6 +94,7 @@ mod project;
 mod report;
 mod ron_syntax;
 mod scene;
+mod shadow_mesh;
 mod sprite;
 mod surfaces;
 mod value_range;
@@ -110,6 +118,7 @@ pub use scene::{
     SaveProblem, Scene, SceneComponent, SceneLoadContext, SceneProblem, SceneRegistry,
     SceneSaveContext, SceneSpawner, save_scene, spawn_scenes,
 };
+pub use shadow_mesh::{ShadowMesh, ShadowMeshProblem};
 pub use sprite::{
     FrameLocation, PackedAnimation, PackedFrame, PackedSprite, SpriteLayer, SpriteProblem,
 };

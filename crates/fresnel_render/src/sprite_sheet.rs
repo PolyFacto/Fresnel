@@ -1,12 +1,13 @@
 //! Packed sprites ready to draw: each frame of each animation and direction as the sprite it shows, cut from
-//! the layers of its atlas page.
+//! the layers of its atlas page; and the mesh casting the shadows of those whose model has one (ADR 0061).
 
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 
 use fresnel_app::Turn;
 use fresnel_assets::{
-    Assets, Handle, PackedFrame, PackedSprite, ProjectSettings, SpriteLayer, VirtualFileSystem,
+    Assets, Handle, PackedFrame, PackedSprite, ProjectSettings, ShadowMesh, SpriteLayer,
+    VirtualFileSystem, VirtualPath,
 };
 use fresnel_core::log::Level;
 use fresnel_core::math::Vec2;
@@ -50,6 +51,17 @@ pub(crate) struct SpriteSheet {
     /// What messages call it: its description's path.
     name: String,
     animations: Vec<SheetAnimation>,
+    /// The mesh casting its model's shadows, if it has one.
+    shadow_mesh: Option<Handle<ShadowMesh>>,
+}
+
+/// A mesh casting the shadows of a sprite drawn this frame: the sprite's model, as the direction it is seen from
+/// shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ShadowCaster {
+    pub(crate) mesh: Handle<ShadowMesh>,
+    /// Radians the model is turned by about Z, counterclockwise seen from above, from how it stands in its file.
+    pub(crate) rotation: f32,
 }
 
 /// An animation of a [`SpriteSheet`].
@@ -65,13 +77,14 @@ pub(crate) struct SheetAnimation {
 }
 
 impl SpriteSheet {
-    /// The sheet of `packed`, called `name`, whose page `p` is `pages[p]`, at `pixels_per_meter`. Frames on
-    /// pages `pages` lacks are not drawn.
+    /// The sheet of `packed`, called `name`, whose page `p` is `pages[p]`, at `pixels_per_meter`, casting its
+    /// shadows through `shadow_mesh` if any. Frames on pages `pages` lacks are not drawn.
     fn new(
         name: String,
         packed: &PackedSprite,
         pages: &[SpritePage],
         pixels_per_meter: f32,
+        shadow_mesh: Option<Handle<ShadowMesh>>,
     ) -> Self {
         let depth_range_m = Vec2::from(packed.depth_range_m);
         let frame_sprite = |frame: &PackedFrame| {
@@ -99,7 +112,11 @@ impl SpriteSheet {
                     .collect(),
             })
             .collect();
-        Self { name, animations }
+        Self {
+            name,
+            animations,
+            shadow_mesh,
+        }
     }
 
     /// The animation called `name`.
@@ -123,12 +140,23 @@ impl SheetAnimation {
             (time_secs * self.frames_per_second).floor(),
             self.frames_per_direction,
         );
-        let direction = wrapped(
+        let index =
+            self.direction(heading) as usize * self.frames_per_direction as usize + frame as usize;
+        self.frames.get(index)?.as_ref()
+    }
+
+    /// The direction nearest `heading`, which shows the sprite facing it.
+    fn direction(&self, heading: f32) -> u32 {
+        wrapped(
             (heading / TAU * self.directions as f32).round(),
             self.directions,
-        );
-        let index = direction as usize * self.frames_per_direction as usize + frame as usize;
-        self.frames.get(index)?.as_ref()
+        )
+    }
+
+    /// Radians the model is turned by, counterclockwise about Z, in the direction nearest `heading`: the model
+    /// faces -Y in its file (heading π), and turning it counterclockwise lowers its heading.
+    fn model_rotation(&self, heading: f32) -> f32 {
+        PI - self.direction(heading) as f32 * TAU / self.directions as f32
     }
 }
 
@@ -188,11 +216,12 @@ impl SpriteSheets {
     }
 
     /// Makes the sheets of the packed sprites that became ready, or were reloaded, since the previous call: loads
-    /// every layer of their pages, next to their description in `files`, into `textures`.
+    /// every layer of their pages, next to their description in `files`, into `textures`, and their shadow mesh
+    /// into `meshes`.
     fn update(
         &mut self,
         packed: &Assets<PackedSprite>,
-        textures: &mut Assets<Texture>,
+        (textures, meshes): (&mut Assets<Texture>, &mut Assets<ShadowMesh>),
         files: &VirtualFileSystem,
         pixels_per_meter: f32,
     ) {
@@ -208,21 +237,32 @@ impl SpriteSheets {
                     sprite,
                     &[],
                     pixels_per_meter,
+                    None,
                 );
             };
             let directory = path.parent();
+            let beside = |name: &str| -> VirtualPath {
+                directory
+                    .join(name)
+                    .expect("the files of a packed sprite follow the path rules")
+            };
             let pages: Vec<SpritePage> = (0..sprite.page_sizes_px.len() as u32)
                 .map(|page| {
-                    let layers = SpriteLayer::ALL.map(|layer| {
-                        let file = directory
-                            .join(&layer.page_file(page))
-                            .expect("page file names follow the path rules");
-                        textures.load(files, &file)
-                    });
+                    let layers = SpriteLayer::ALL
+                        .map(|layer| textures.load(files, &beside(&layer.page_file(page))));
                     page_of(known_pages, layers)
                 })
                 .collect();
-            SpriteSheet::new(format!("`{path}`"), sprite, &pages, pixels_per_meter)
+            let shadow_mesh = sprite
+                .shadow_mesh
+                .then(|| meshes.load(files, &beside(PackedSprite::SHADOW_MESH_FILE)));
+            SpriteSheet::new(
+                format!("`{path}`"),
+                sprite,
+                &pages,
+                pixels_per_meter,
+                shadow_mesh,
+            )
         });
     }
 
@@ -255,7 +295,35 @@ impl SpriteSheets {
         turn: Option<&Turn>,
     ) -> Option<DrawnSprite> {
         let animation = self.animation(sprite)?;
-        let heading = turn.map_or(sprite.heading, |turn| {
+        let frame = animation.sprite(sprite.time_secs, Self::heading(animation, sprite, turn))?;
+        Some(DrawnSprite {
+            tint: sprite.tint,
+            emission_nits: sprite.emission_nits,
+            ..*frame
+        })
+    }
+
+    /// The mesh casting the shadows of `sprite`, on an entity turned by `turn` if any, turned as the direction it
+    /// is seen from shows its model; `None` if its model has none, or until its packed sprite is ready.
+    pub(crate) fn shadow_caster_of(
+        &self,
+        sprite: &AnimatedSprite,
+        turn: Option<&Turn>,
+    ) -> Option<ShadowCaster> {
+        let Some(Mirrored::Ready(sheet)) = self.sheets.get(sprite.sprite) else {
+            return None;
+        };
+        let mesh = sheet.shadow_mesh?;
+        let animation = self.animation(sprite)?;
+        Some(ShadowCaster {
+            mesh,
+            rotation: animation.model_rotation(Self::heading(animation, sprite, turn)),
+        })
+    }
+
+    /// The heading `sprite` of `animation` is seen from: its own, or the one its entity's `turn` gives.
+    fn heading(animation: &SheetAnimation, sprite: &AnimatedSprite, turn: Option<&Turn>) -> f32 {
+        turn.map_or(sprite.heading, |turn| {
             if !animation.directions.is_multiple_of(QUARTERS) {
                 log_every!(
                     REPORT_INTERVAL,
@@ -266,12 +334,6 @@ impl SpriteSheets {
                 );
             }
             turn.heading()
-        });
-        let frame = animation.sprite(sprite.time_secs, heading)?;
-        Some(DrawnSprite {
-            tint: sprite.tint,
-            emission_nits: sprite.emission_nits,
-            ..*frame
         })
     }
 }
@@ -297,10 +359,16 @@ pub(crate) fn build_sprite_sheets(
     mut sheets: ResMut<SpriteSheets>,
     packed: Res<Assets<PackedSprite>>,
     mut textures: ResMut<Assets<Texture>>,
+    mut meshes: ResMut<Assets<ShadowMesh>>,
     files: Res<VirtualFileSystem>,
     settings: Res<ProjectSettings>,
 ) {
-    sheets.update(&packed, &mut textures, &files, settings.pixels_per_meter);
+    sheets.update(
+        &packed,
+        (&mut textures, &mut meshes),
+        &files,
+        settings.pixels_per_meter,
+    );
 }
 
 #[cfg(test)]
@@ -308,6 +376,7 @@ mod tests {
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
     use fresnel_assets::PackedAnimation;
+    use fresnel_core::math::Vec3;
 
     use super::*;
 
@@ -338,6 +407,7 @@ mod tests {
                     .map(|direction| (0..4).map(|index| frame(direction, index)).collect())
                     .collect(),
             }],
+            shadow_mesh: false,
         }
     }
 
@@ -358,7 +428,13 @@ mod tests {
     }
 
     fn sheet() -> SpriteSheet {
-        SpriteSheet::new("test".to_owned(), &packed(), &[PAGE], PIXELS_PER_METER)
+        SpriteSheet::new(
+            "test".to_owned(),
+            &packed(),
+            &[PAGE],
+            PIXELS_PER_METER,
+            None,
+        )
     }
 
     #[test]
@@ -410,6 +486,23 @@ mod tests {
     }
 
     #[test]
+    fn the_model_is_turned_as_the_direction_shown_shows_it() {
+        let sheet = sheet();
+        let walk = walk(&sheet);
+        // A turned model's mesh turns as `Turn` turns its collision: by its quarter turns.
+        for turns in 0..4 {
+            let rotation = walk.model_rotation(Turn::new(turns).heading());
+            let expected = Turn::new(turns).apply(Vec3::X);
+            let turned = Vec3::new(rotation.cos(), rotation.sin(), 0.0);
+            assert!(turned.abs_diff_eq(expected, 1.0e-6), "{turns}: {turned}");
+        }
+        // Facing +Y (heading 0), its back to the camera of the file: half a turn. A heading between two directions
+        // turns it as the nearest shows it.
+        assert!((walk.model_rotation(0.0) - PI).abs() < 1.0e-6);
+        assert!((walk.model_rotation(FRAC_PI_4 + 0.01) - FRAC_PI_2).abs() < 1.0e-6);
+    }
+
+    #[test]
     fn a_frame_is_cut_from_its_page_and_stands_on_its_anchor() {
         let sheet = sheet();
         let sprite = walk(&sheet).sprite(0.125, FRAC_PI_2).expect("shows");
@@ -439,10 +532,11 @@ mod tests {
     fn empty_frames_and_frames_without_a_page_show_nothing() {
         let mut packed = packed();
         packed.animations[0].frames[0][1].size_px = (0, 0);
-        let sheet = SpriteSheet::new("test".to_owned(), &packed, &[PAGE], PIXELS_PER_METER);
+        let sheet = SpriteSheet::new("test".to_owned(), &packed, &[PAGE], PIXELS_PER_METER, None);
         assert!(walk(&sheet).sprite(0.125, 0.0).is_none(), "empty");
         assert!(walk(&sheet).sprite(0.0, 0.0).is_some());
-        let without_pages = SpriteSheet::new("test".to_owned(), &packed, &[], PIXELS_PER_METER);
+        let without_pages =
+            SpriteSheet::new("test".to_owned(), &packed, &[], PIXELS_PER_METER, None);
         assert!(walk(&without_pages).sprite(0.0, 0.0).is_none(), "no page");
     }
 }

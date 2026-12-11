@@ -15,11 +15,12 @@ const HEADER: &str = "// Packed into atlases by `fresnel_tools pack` (docs/asset
 const LINES_DEPTH: usize = 5;
 
 /// The description of `rendered` packed as `layout` says: `frames` are the rendered sprite's, in the order of
-/// [`RenderedSprite::frames`], with their coverage.
+/// [`RenderedSprite::frames`], with their coverage; `shadow_mesh` says whether its shadow mesh is carried with it.
 pub(super) fn describe(
     rendered: &RenderedSprite,
     frames: &[Frame<'_>],
     layout: &Layout,
+    shadow_mesh: bool,
 ) -> PackedSprite {
     let (anchor_x, anchor_y) = rendered.packed_anchor_px();
     let mut packed = frames
@@ -55,6 +56,7 @@ pub(super) fn describe(
         depth_range_m: rendered.depth_range_m,
         directions: rendered.directions,
         animations,
+        shadow_mesh,
     }
 }
 
@@ -155,7 +157,7 @@ mod tests {
                 }),
             ],
         };
-        let packed = describe(&rendered, &frames, &layout);
+        let packed = describe(&rendered, &frames, &layout, false);
         let walk = &packed.animations[0];
         assert_eq!(walk.frames.len(), 2);
         assert_eq!(
@@ -201,7 +203,7 @@ mod tests {
                 frames.len()
             ],
         };
-        let packed = describe(&rendered, &frames, &layout);
+        let packed = describe(&rendered, &frames, &layout, false);
         let text = to_text(&packed);
         assert!(text.starts_with(HEADER));
         let frame_lines = text

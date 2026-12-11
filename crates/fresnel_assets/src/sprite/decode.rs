@@ -303,6 +303,7 @@ mod tests {
             depth_range_m: (-1.0, 1.0),
             directions: 2,
             animations: vec![animation("walk")],
+            shadow_mesh: false,
         }
     }
 

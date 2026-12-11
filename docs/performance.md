@@ -818,3 +818,28 @@ What it means for the games:
 - **It grows with the sprites on screen**, which it draws all again, not with the steps or the lights.
 - **At full resolution (Ultra) it costs seven to ten times as much** (+0.1 to 0.15 ms at 1080p, +0.3 ms at 4K): why
   the layer is peeled at the shadows' resolution rather than the screen's.
+
+### Shadow meshes ([#126](https://github.com/PolyFacto/Fresnel/issues/126), December 2026)
+
+Same machine and builds as [#83](#shadow-pass-83-december-2026). The shadow maps of
+[ADR 0061](decisions/0061-shadow-meshes.md): the mini golf demo (`minigolf_kit`, ten pieces of the test kit, 23
+sprites, 620 caster triangles), at 1920×1080, High (maps 2,048/512), read from the profiling overlay (one run each,
+its averages over the last second), against `main` at #132 with the kit rendered by `main`'s tools. Here the ball's
+light casts shadows too: the dusk sun and the ball hold a channel each, where `main` gave one to the sun only.
+
+| | `render.shadows` before | after | `render.shadow_maps` | GPU frame before | after |
+|---|---|---|---|---|---|
+| The ball still: no map drawn after the first frame | 0.080 | 0.086 | none | 0.381 | 0.388 |
+| The ball rolling: its six faces drawn each frame | 0.080 | 0.087 | 0.009 | 0.381 | 0.398 |
+
+GPU memory: 16 MB for the sun's map and 25 MB for the point lights' faces at High (4 to 64 MB and 6 to 25 MB from
+Low to Ultra, [rendering.md](architecture/rendering.md#shadows)), allocated once a mesh casts.
+
+What it means for the games:
+
+- **The shadows of a still level cost one read of a map per pixel and channel**: +0.006 ms here, the maps drawn
+  once. A light moving among the casters adds its six faces: 0.009 ms for 620 triangles, six draw calls.
+- **The cost of drawing grows with the casters' triangles times the moving lights**, not with the screen: why the
+  tool warns above 2,000 triangles a model.
+- On the minimum tier, by estimate (ten to twenty times slower), 0.1 to 0.3 ms at 1080p with one moving light: within
+  the shadows' budget. To measure on the reference GPU (#105).

@@ -12,10 +12,11 @@ pub(crate) const USAGE: &str = "usage:
                        [--blender <executable>]
       Renders a Blender model into sprite layers, at the angle and scale of the project's settings
       (`project.ron` in the working directory by default), and exports its collision, checked against the
-      game's surfaces (`content/physics/surfaces.ron` by default: without it, no collision is exported).
+      game's surfaces (`content/physics/surfaces.ron` by default: without it, no collision is exported), and,
+      for a static model, the shadow mesh of what is rendered and collides.
   fresnel_tools pack <rendered directory> --output <directory>
       Packs the frames of a rendered sprite into atlases, one image per layer, and a description of where
-      each frame lies.
+      each frame lies; carries its collision and shadow mesh.
   fresnel_tools test-model <model.blend> [--blender <executable>]
       Builds the test model, a small animated character, into a new Blender file.
   fresnel_tools test-scene <directory> [--blender <executable>]

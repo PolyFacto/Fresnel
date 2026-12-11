@@ -79,12 +79,24 @@ pub struct PackedSprite {
     pub directions: u32,
     /// The animations, at least one.
     pub animations: Vec<PackedAnimation>,
+    /// Whether its model casts shadows through a [`ShadowMesh`](crate::ShadowMesh), in the file
+    /// [`SHADOW_MESH_FILE`](Self::SHADOW_MESH_FILE) next to the description (ADR 0061): its pixels showing what
+    /// that mesh holds then cast none in screen space. Left out of the description when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shadow_mesh: bool,
 }
 
 impl PackedSprite {
     /// The animation of a sprite rendered from a model without animation (a pillar, a crate): one frame, seen from
     /// every direction. Named so by the Blender render script (docs/asset-pipeline.md).
     pub const STATIC_ANIMATION: &'static str = "static";
+    /// Name of the file of its [`ShadowMesh`](crate::ShadowMesh), next to its description, rendered or packed.
+    pub const SHADOW_MESH_FILE: &'static str = "shadow.fshm";
+}
+
+/// Whether `value` is `false`: what is left out of a description.
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// One animation of a packed sprite.
@@ -142,6 +154,7 @@ mod tests {
                 frames_per_second: 12.0,
                 frames: vec![vec![frame], vec![frame]],
             }],
+            shadow_mesh: true,
         };
         let text = ron::to_string(&sprite).expect("a packed sprite can be written");
         let read: PackedSprite = ron::from_str(&text).expect("a packed sprite can be read");

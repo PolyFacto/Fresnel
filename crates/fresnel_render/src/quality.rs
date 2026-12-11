@@ -70,6 +70,15 @@ impl QualityPreset {
             ),
             Self::Ultra => (ShadowResolution::Full, 24, MAX_SHADOWED_LIGHTS),
         };
+        let (sun_map_px, point_map_px) = match self {
+            Self::Low => (1_024, 256),
+            Self::Medium => (2_048, 256),
+            Self::High => (
+                ShadowQuality::DEFAULT_SUN_MAP_PX,
+                ShadowQuality::DEFAULT_POINT_MAP_PX,
+            ),
+            Self::Ultra => (4_096, ShadowQuality::DEFAULT_POINT_MAP_PX),
+        };
         RenderQuality {
             anti_aliasing,
             bloom: Some(bloom),
@@ -82,6 +91,8 @@ impl QualityPreset {
                 resolution: shadow_resolution,
                 steps: shadow_steps,
                 max_lights: shadowed_lights,
+                sun_map_px,
+                point_map_px,
             }),
         }
     }
@@ -223,6 +234,8 @@ mod tests {
             assert!(cheaper.steps <= finer.steps);
             assert!(cheaper.max_lights <= finer.max_lights);
             assert!(cheaper.resolution.scale() >= finer.resolution.scale());
+            assert!(cheaper.sun_map_px <= finer.sun_map_px);
+            assert!(cheaper.point_map_px <= finer.point_map_px);
         }
     }
 
@@ -251,11 +264,11 @@ mod tests {
         };
         assert_eq!(
             shadows(QualityPreset::High).to_string(),
-            "1/2, 16 steps, 4 lights"
+            "1/2, 16 steps, 4 lights, maps 2048/512"
         );
         assert_eq!(
             shadows(QualityPreset::Ultra).to_string(),
-            "full, 24 steps, 4 lights"
+            "full, 24 steps, 4 lights, maps 4096/512"
         );
     }
 

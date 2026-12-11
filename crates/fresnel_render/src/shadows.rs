@@ -1,5 +1,6 @@
-//! Shadows found in screen space: each pixel looks towards the lights casting shadows through the depth of what the
-//! camera sees, and is in shadow when something stands in front of the way (ADR 0052, ADR 0053).
+//! Shadows: the static models' meshes drawn into shadow maps (ADR 0061), and everything else found in screen space:
+//! each pixel looks towards the lights casting shadows through the depth of what the camera sees, and is in shadow
+//! when something stands in front of the way (ADR 0052, ADR 0053).
 
 use std::fmt;
 
@@ -13,12 +14,14 @@ pub const MAX_SHADOWED_LIGHTS: u32 = 4;
 /// How sprites cast shadows, a resource of the game: the look of the shadows of the directional light and of the
 /// [`PointLight`](crate::PointLight)s that [cast shadows](crate::PointLight::casts_shadows).
 ///
-/// Sprites exist only as seen from the camera: each pixel looks towards the light through the depth of what the
-/// frame shows, and is in shadow when something stands in front of the way, between its front and its back. Packed
-/// sprites know where their back is (their back depth layer); for plain sprites it is taken to be
+/// What a static model renders and collides casts its shadows through its mesh, exported from Blender (ADR 0061):
+/// exactly, wherever the camera looks. Everything else (characters, animated models, decor, plain sprites) exists
+/// only as seen from the camera: each pixel looks towards the light through the depth of what the frame shows, and
+/// is in shadow when something stands in front of the way, between its front and its back. Packed sprites know
+/// where their back is (their back depth layer); for plain sprites it is taken to be
 /// [`thickness_m`](Self::thickness_m) behind their front. Something hidden behind one nearer sprite (a pillar behind
-/// a character passing in front of it) still casts its shadow; what the camera does not see further casts nothing:
-/// something out of the screen, or behind two nearer surfaces.
+/// a character passing in front of it) still casts its shadow; what the camera does not see further casts nothing
+/// in screen space: something out of the screen, or behind two nearer surfaces.
 ///
 /// What the shadows cost, how many lights cast them at once, and whether the player turned them off, are the
 /// player's settings: [`RenderQuality`](crate::RenderQuality)'s `shadows`. Without the resource,
@@ -79,26 +82,39 @@ pub struct ShadowQuality {
     /// lighting most where the camera looks. Each costs as much as the others; the others' light passes through
     /// what stands in its way.
     pub max_lights: u32,
+    /// Pixels along each side of the directional light's shadow map, which spans every mesh casting shadows: finer
+    /// edges, more memory (4 bytes a pixel).
+    pub sun_map_px: u32,
+    /// Pixels along each side of each of the six faces of a point light's shadow map: finer edges, more memory
+    /// (4 bytes a pixel, for [`MAX_SHADOWED_LIGHTS`] lights).
+    pub point_map_px: u32,
 }
 
 impl ShadowQuality {
     /// Default [`steps`](Self::steps): High's.
     pub const DEFAULT_STEPS: u32 = 16;
+    /// Default [`sun_map_px`](Self::sun_map_px): High's, a texel under a centimeter across a 16 m course.
+    pub const DEFAULT_SUN_MAP_PX: u32 = 2_048;
+    /// Default [`point_map_px`](Self::point_map_px): High's, a texel of 4 mm at 1 m from the light.
+    pub const DEFAULT_POINT_MAP_PX: u32 = 512;
 }
 
 impl Default for ShadowQuality {
-    /// Half the resolution, [`DEFAULT_STEPS`](Self::DEFAULT_STEPS), [`MAX_SHADOWED_LIGHTS`]: High's.
+    /// Half the resolution, [`DEFAULT_STEPS`](Self::DEFAULT_STEPS), [`MAX_SHADOWED_LIGHTS`], the default maps:
+    /// High's.
     fn default() -> Self {
         Self {
             resolution: ShadowResolution::default(),
             steps: Self::DEFAULT_STEPS,
             max_lights: MAX_SHADOWED_LIGHTS,
+            sun_map_px: Self::DEFAULT_SUN_MAP_PX,
+            point_map_px: Self::DEFAULT_POINT_MAP_PX,
         }
     }
 }
 
 impl fmt::Display for ShadowQuality {
-    /// As the profiling overlay and the logs show it: the resolution, the steps and the lights.
+    /// As the profiling overlay and the logs show it: the resolution, the steps, the lights and the maps' sides.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let resolution = match self.resolution {
             ShadowResolution::Half => "1/2",
@@ -106,8 +122,8 @@ impl fmt::Display for ShadowQuality {
         };
         write!(
             formatter,
-            "{resolution}, {} steps, {} lights",
-            self.steps, self.max_lights
+            "{resolution}, {} steps, {} lights, maps {}/{}",
+            self.steps, self.max_lights, self.sun_map_px, self.point_map_px
         )
     }
 }

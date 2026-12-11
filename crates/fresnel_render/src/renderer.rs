@@ -39,6 +39,7 @@ use crate::light_culling_pass::LightCullingPass;
 use crate::light_list::LightList;
 use crate::lighting_pass::LightingPass;
 use crate::line_pass::LinePass;
+use crate::mesh_casters::MeshCasters;
 use crate::mipmap_bias::MipmapBias;
 use crate::output_pass::{OutputPass, OutputReads, OutputTarget, OutputView};
 use crate::profiling_overlay::ProfilingOverlay;
@@ -364,6 +365,7 @@ impl Renderer {
         quality: Option<ShadowQuality>,
         camera: &CameraView,
     ) {
+        let no_meshes = MeshCasters::default();
         self.shadows.prepare(
             &self.gpu.device,
             &self.gpu.queue,
@@ -373,6 +375,7 @@ impl Renderer {
                 screen: self.gbuffer.size(),
                 depth_per_meter: camera.clip_depth_per_meter(),
                 casters: self.lights.casters(),
+                meshes: world.resource::<MeshCasters>().unwrap_or(&no_meshes),
             },
         );
     }

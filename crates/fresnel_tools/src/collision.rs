@@ -4,19 +4,17 @@
 
 mod error;
 mod source;
-mod weld;
 mod winding;
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use fresnel_assets::{Asset, CollisionMesh, CollisionTriangle, Surfaces};
-use fresnel_core::math::Vec3;
-
 use crate::error::Error;
+use crate::exported;
+use crate::triangles::{Welder, compact, is_collapsed, is_sliver};
+use fresnel_assets::{Asset, CollisionMesh, CollisionTriangle, Surfaces};
 use source::{CollisionSource, Face};
-use weld::Welder;
 
 pub(crate) use error::CollisionError;
 pub(crate) use source::FaceProblem;
@@ -29,9 +27,6 @@ pub(crate) const SOURCE_FILE: &str = "collision_source.ron";
 /// The game's list of surfaces when the command line names none: in the content, at the root of the game's
 /// repository, where the tools run from.
 pub(crate) const DEFAULT_SURFACES_FILE: &str = "content/physics/surfaces.ron";
-/// Triangles smaller than this are dropped, in square meters: a hundredth of a square millimeter, slivers left by
-/// booleans, which no ball can touch.
-const MIN_TRIANGLE_AREA_M2: f32 = 1.0e-8;
 /// Triangles of a model above which a warning suggests simplifying its collision: six times the most of the test
 /// kit's pieces (the cup, 164 triangles). A hole is tens of pieces; every triangle near the ball is tested at
 /// each substep.
@@ -50,16 +45,24 @@ const TRIANGLE_BUDGET: usize = 1_000;
 /// file cannot be written or removed.
 pub(crate) fn export(directory: &Path, surfaces: Option<&Path>) -> Result<(), Error> {
     let collision = directory.join(COLLISION_FILE);
-    let Some(text) = take(&directory.join(SOURCE_FILE))? else {
+    let source_file = directory.join(SOURCE_FILE);
+    let Some(text) = exported::take(&source_file, |source| {
+        CollisionError::Read {
+            path: source_file.clone(),
+            source,
+        }
+        .into()
+    })?
+    else {
         fresnel_core::info!("nothing collides: no collision file");
-        return remove(&collision);
+        return exported::remove(&collision);
     };
     let Some((surfaces_file, surfaces)) = load_surfaces(surfaces)? else {
         fresnel_core::warn!(
             "the model collides, but the game lists no surfaces in `{DEFAULT_SURFACES_FILE}`: its collision is not \
              exported (`--surfaces <file>` names another list; objects of the `Decor` collection do not collide)"
         );
-        return remove(&collision);
+        return exported::remove(&collision);
     };
     let source: CollisionSource =
         ron::from_str(&text).map_err(|error| CollisionError::InvalidSource {
@@ -76,12 +79,9 @@ pub(crate) fn export(directory: &Path, surfaces: Option<&Path>) -> Result<(), Er
     let built = build(&faces);
     let Some(mesh) = built.mesh else {
         fresnel_core::warn!("every collided triangle is degenerate: no collision file");
-        return remove(&collision);
+        return exported::remove(&collision);
     };
-    fs::write(&collision, mesh.encode()).map_err(|source| Error::WriteOutput {
-        path: collision.clone(),
-        source,
-    })?;
+    exported::write(&collision, &mesh.encode())?;
     fresnel_core::info!(
         "collision: {} triangles, {} vertices, of {}; {} degenerate triangle(s) dropped, {} turned to agree with \
          their neighbors",
@@ -108,42 +108,13 @@ pub(crate) fn export(directory: &Path, surfaces: Option<&Path>) -> Result<(), Er
 /// [`Error::Collision`] if it cannot be read, or is not a valid [`CollisionMesh`].
 pub(crate) fn rendered(directory: &Path) -> Result<Option<Vec<u8>>, Error> {
     let path = directory.join(COLLISION_FILE);
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+    let bytes = match exported::read(&path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
         Err(source) => return Err(CollisionError::Read { path, source }.into()),
     };
     CollisionMesh::decode(&bytes).map_err(|problem| CollisionError::Invalid { path, problem })?;
     Ok(Some(bytes))
-}
-
-/// The text of the file at `path`, which is then removed; `None` if there is none.
-fn take(path: &Path) -> Result<Option<String>, Error> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => {
-            return Err(CollisionError::Read {
-                path: path.to_owned(),
-                source,
-            }
-            .into());
-        }
-    };
-    remove(path)?;
-    Ok(Some(text))
-}
-
-/// Removes the file at `path`, if there is one.
-pub(crate) fn remove(path: &Path) -> Result<(), Error> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(Error::WriteOutput {
-            path: path.to_owned(),
-            source,
-        }),
-    }
 }
 
 /// The game's list of surfaces, from `named`, or from [`DEFAULT_SURFACES_FILE`] if `None`, with its path: `None`
@@ -225,33 +196,6 @@ fn build(faces: &[Face<'_>]) -> Built {
     }
 }
 
-/// Whether two corners of a triangle were welded into one.
-fn is_collapsed([a, b, c]: [u32; 3]) -> bool {
-    a == b || b == c || c == a
-}
-
-/// Whether the triangle of `corners`, indices into `positions`, is smaller than [`MIN_TRIANGLE_AREA_M2`]: too
-/// thin for a ball to touch.
-fn is_sliver(positions: &[Vec3], corners: [u32; 3]) -> bool {
-    let [a, b, c] = corners.map(|corner| positions[corner as usize]);
-    let twice_area = (b - a).cross(c - a).length();
-    twice_area < 2.0 * MIN_TRIANGLE_AREA_M2
-}
-
-/// The vertices of `positions` that `triangles` use, in the order they first use them, with the triangles'
-/// corners renumbered.
-fn compact(positions: &[Vec3], triangles: &mut [[u32; 3]]) -> Vec<Vec3> {
-    let mut renumbered = vec![None; positions.len()];
-    let mut used = Vec::new();
-    for corner in triangles.iter_mut().flatten() {
-        *corner = *renumbered[*corner as usize].get_or_insert_with(|| {
-            used.push(positions[*corner as usize]);
-            u32::try_from(used.len() - 1).expect("fewer than 2^32 vertices")
-        });
-    }
-    used
-}
-
 /// The text of a list of surfaces named `names`, each with the same valid values: the game's surfaces in tests.
 #[cfg(test)]
 pub(crate) fn surfaces_text(names: &[&str]) -> String {
@@ -266,6 +210,8 @@ pub(crate) fn surfaces_text(names: &[&str]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use fresnel_core::math::Vec3;
+
     use super::*;
     use crate::test_support::TemporaryDirectory;
 

@@ -1,5 +1,5 @@
 //! Welding: corners closer than a tenth of a millimeter become one vertex, so that the triangles of a model share
-//! their edges, across its objects too (ADR 0056).
+//! their edges, across its objects too (ADR 0056), and its meshes hold each vertex once.
 
 use std::collections::HashMap;
 
@@ -12,7 +12,7 @@ const WELD_DISTANCE_M: f32 = 1.0e-4;
 /// The vertices of a mesh being built: each corner given to it is a vertex already met within
 /// [`WELD_DISTANCE_M`], or a new one.
 #[derive(Debug, Default)]
-pub(super) struct Welder {
+pub(crate) struct Welder {
     positions: Vec<Vec3>,
     /// The vertices of each cell of a grid of [`WELD_DISTANCE_M`]: a vertex near a corner lies in the corner's
     /// cell or one next to it.
@@ -22,7 +22,7 @@ pub(super) struct Welder {
 impl Welder {
     /// The vertex at `corner`: the first one met within [`WELD_DISTANCE_M`] of it, or a new one there. The
     /// result depends only on the order corners come in.
-    pub(super) fn vertex(&mut self, corner: Vec3) -> u32 {
+    pub(crate) fn vertex(&mut self, corner: Vec3) -> u32 {
         let cell = cell_of(corner);
         let mut nearest = None;
         for dx in -1..=1 {
@@ -52,7 +52,7 @@ impl Welder {
     }
 
     /// The vertices, in the order they were met.
-    pub(super) fn into_positions(self) -> Vec<Vec3> {
+    pub(crate) fn into_positions(self) -> Vec<Vec3> {
         self.positions
     }
 }
