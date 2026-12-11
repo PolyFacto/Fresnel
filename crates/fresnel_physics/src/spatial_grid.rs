@@ -90,19 +90,22 @@ impl SpatialGrid {
         center: GroundPoint,
         radius_m: f32,
     ) -> impl Iterator<Item = &[GroundPoint]> {
-        let (first_column, first_row) = self.layout.cell_of(GroundPoint {
-            x_m: center.x_m - radius_m,
-            y_m: center.y_m - radius_m,
-        });
-        let (last_column, last_row) = self.layout.cell_of(GroundPoint {
-            x_m: center.x_m + radius_m,
-            y_m: center.y_m + radius_m,
-        });
-        let columns = self.layout.columns;
-        (first_row..=last_row).map(move |row| {
+        let cells = self.layout.cells;
+        let rect = cells.covering(
+            GroundPoint {
+                x_m: center.x_m - radius_m,
+                y_m: center.y_m - radius_m,
+            },
+            GroundPoint {
+                x_m: center.x_m + radius_m,
+                y_m: center.y_m + radius_m,
+            },
+        );
+        let (first_column, last_column) = (*rect.columns.start(), *rect.columns.end());
+        rect.rows.map(move |row| {
             // The cells of a row are consecutive in `points`: the cells of the run are one slice.
-            let first = self.cell_starts[row * columns + first_column] as usize;
-            let end = self.cell_starts[row * columns + last_column + 1] as usize;
+            let first = self.cell_starts[cells.index(first_column, row)] as usize;
+            let end = self.cell_starts[cells.index(last_column, row) + 1] as usize;
             &self.points[first..end]
         })
     }

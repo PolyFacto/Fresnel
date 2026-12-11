@@ -72,7 +72,8 @@ pub fn draw(
     }
 }
 
-fn surface_color(name: &str) -> Color {
+/// The color the demo draws the surface `name` in.
+pub fn surface_color(name: &str) -> Color {
     SURFACE_COLORS
         .iter()
         .find(|(known, _)| *known == name)

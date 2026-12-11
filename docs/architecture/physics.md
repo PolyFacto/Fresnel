@@ -1,9 +1,10 @@
 # Physics
 
 > Living document. Implemented in `fresnel_physics`, following [ADR 0021](../decisions/0021-physics-crate-and-parallel-spatial-grid.md).
-> For now the broadphase only ([issue #27](https://github.com/PolyFacto/Fresnel/issues/27)); collisions v1 come
+> The broadphase of crowds ([issue #27](https://github.com/PolyFacto/Fresnel/issues/27)), and collisions v1, built
 > with milestone M6, designed in [ADR 0056](../decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md)
-> ([below](#collisions-v1)).
+> ([below](#collisions-v1)): for now the static world and its queries
+> ([ADR 0058](../decisions/0058-static-world-bake.md)).
 
 ## Goals
 
@@ -46,7 +47,8 @@ for run in grid.runs_near(position, RADIUS_M) {
 
 - **Layout**: every point in one array, grouped by cell (cells in row-major order), and the index of each cell's
   first point in another, plus a last entry holding the number of points. The cells of a row are consecutive, so
-  a row of cells is one slice.
+  a row of cells is one slice. The cells' geometry (the cell of a point, the cells of a rectangle) is shared with
+  the static world's grid.
 - **Rebuild**: two passes, each a stable counting sort run in parallel with `JobSystem::parallel_for_split`.
   1. **Stage** (`physics.grid_stage`): the points are cut into chunks of 2,048. Each chunk sorts its points by
      band (a power of two of whole rows of cells, at least 32 bands when the grid has the rows) into its own part
@@ -76,14 +78,14 @@ and both passes take 88 µs at 10,000 enemies and 301 µs at 100,000 on 16 worke
 
 ## Collisions v1
 
-Being built. Designed in [ADR 0056](../decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md) for the first game,
+Designed in [ADR 0056](../decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md) for the first game,
 a mini golf ([ADR 0055](../decisions/0055-first-game-mini-golf-in-the-dark.md)): a rolling ball (a sphere) against
 the course's static triangles, exported from Blender. Built in three steps:
 
 | Step | Issue | Delivers |
 |---|---|---|
 | Collision geometry (done) | [#115](https://github.com/PolyFacto/Fresnel/issues/115) | Each model's collision exported from Blender next to its sprite, loaded and hot reloaded; a mini golf test kit |
-| Static world and queries | [#116](https://github.com/PolyFacto/Fresnel/issues/116) | Placed pieces baked into one set of triangles; sphere contacts, swept sphere, ray |
+| Static world and queries (done) | [#116](https://github.com/PolyFacto/Fresnel/issues/116) | Placed pieces baked into one set of triangles; sphere contacts, swept sphere, ray |
 | Rolling ball | [#117](https://github.com/PolyFacto/Fresnel/issues/117) | The ball's motion, surfaces, rest, the cup; tuning as data |
 
 - **From Blender**: what is visible collides; the `Decor` collection is rendered and not collided, the
@@ -93,31 +95,127 @@ the course's static triangles, exported from Blender. Built in three steps:
   [assets.md](assets.md#collision)).
 - **Placed pieces**: an entity with a `StaticCollider` (its model's `CollisionMesh`), a `Position` and a `Turn`
   (0 to 3 quarter turns counterclockwise, `fresnel_app`, which turns its sprite too,
-  [ADR 0057](../decisions/0057-collision-file-and-turned-pieces.md)). The mini golf kit demo draws every piece's
-  collision over its sprite, colored by surface (`examples/minigolf_kit`).
-- **Static world**: placed pieces (position, 0 to 3 quarter turns) baked into one set of world-space triangles,
-  welded across seams, edges split where a neighbor's vertex lies on them. Edges between triangles meeting at a
-  few degrees or less are inactive: a contact there takes the triangle's normal, so seams cause no bump. Triangles
-  collide on both sides. A fixed 2D grid lists each cell's triangles, sharing its cell geometry with
-  `SpatialGrid`.
-- **The ball**: a rigid sphere (velocity and angular velocity) that slides then rolls, with the surface's sliding
-  friction, rolling resistance and restitution; moved by sweeping at each substep of the tick, so that it never
-  goes through a surface; asleep, its velocities exactly zero, when at rest. The cup is geometry.
+  [ADR 0057](../decisions/0057-collision-file-and-turned-pieces.md)).
+- **The ball** (#117): a rigid sphere (velocity and angular velocity) that slides then rolls, with the surface's
+  sliding friction, rolling resistance and restitution; moved by sweeping at each substep of the tick, so that it
+  never goes through a surface; asleep, its velocities exactly zero, when at rest. The cup is geometry.
 - **Rust, data, Luau**: the physics in Rust; surfaces and the ball's values as hot-reloaded data; the shot, added
   forces and reactions to contacts in Luau.
+
+### The static world
+
+`fresnel_physics::add_static_world(&mut app)` adds a `StaticWorld` resource, baked at the start of a tick (stage and
+system `physics.static_world`, the bake itself in the zone `physics.bake`) whenever a piece was spawned, moved,
+turned, despawned, or its mesh loaded or reloaded. It
+also loads and reloads the collision meshes once per frame (`physics.collision_meshes`), and registers the scene
+components the bake reads (`StaticCollider`, `Position`, `Turn`). A game calls it before adding its own simulation
+stages, which then query the world baked from the tick's pieces.
+
+```rust
+let mut app = App::new(AppSettings::new(seed));
+fresnel_physics::add_static_world(&mut app);
+// In a system of the simulation:
+fn roll(world: Res<StaticWorld>, mut balls: Query<&mut Ball>) {
+    for mut ball in balls.iter_mut() {
+        if let Some(hit) = world.sweep_sphere(ball.center, ball.radius_m, ball.motion) {
+            // hit.time, hit.point, hit.normal, world.surface_name(hit.surface)
+        }
+    }
+}
+```
+
+| Query | Gives |
+|---|---|
+| `sphere_contacts(center, radius_m, &mut contacts)` | Every triangle a sphere touches: point, normal (from the triangle towards the sphere), depth, surface |
+| `sweep_sphere(center, radius_m, motion)` | The first place a sphere moving by `motion` touches the world, moving into it: time (0 to 1 of the motion), point, normal, surface |
+| `cast_ray(ray)` | Where a ray first meets the world: distance, point, normal turned towards the ray's origin, surface (the ground under the cursor) |
+
+- **No allocation per query**: the contacts go into a vector the caller keeps from one call to the next.
+- **Both sides collide**: whichever way a face was modeled, nothing goes through it.
+- **A sweep reports only what the sphere moves into**: a ball resting on the felt and rolling along it hits
+  nothing; touching a triangle and moving into it, it hits it at time 0.
+- **Surfaces** are named as the models' materials name them (`world.surface_name(hit.surface)`); #117 gives them
+  their values.
+- `StaticWorld::bake(pieces)` bakes pieces given directly, without the ECS (tests, benchmarks, tools). It returns
+  what it did: pieces, triangles, vertices welded, edges split, faces inside left out (logged by the system:
+  `` static world baked: 10 pieces, 491 triangles, 90 vertices welded, 12 edges split, 149 faces inside left out ``).
+
+### How the bake works
+
+1. **Placing**: each piece's vertices turned by its `Turn` (coordinates swapped and negated, exactly), then moved
+   by its `Position`. Pieces in the order of their scenes and their numbers in them (`SceneSpawner::spawned`), then
+   those spawned otherwise in the query's order: the same level always gives the same world, reloaded or not.
+2. **Welding**: vertices closer than 0.5 mm become the first of them (looked up by cubes of that side). Pieces
+   meeting exactly, as their sprites must, then share their seam's vertices.
+3. **Splitting**: a vertex lying on another triangle's edge, inside its ends (within the weld tolerance), splits
+   that triangle in two from the vertex to the opposite corner, keeping its winding: pieces need not cut their
+   shared edges alike.
+4. **Faces inside** ([ADR 0058](../decisions/0058-static-world-bake.md)): pieces are solids, so where two meet, the
+   end of one lies against the end of the other, turned the other way. A face with an edge shared by more than two
+   triangles, covered whole by faces of its plane turned the other way (their common areas found by clipping), is
+   left out. Otherwise the felt's edge along each seam would border four triangles and stay active: a bump at every
+   seam.
+5. **Active edges**: an edge is inactive when exactly two triangles share it and their normals differ by 1° or
+   less (after turning one over if the two are wound apart); a corner is inactive when all its edges are. Measured
+   on the test hole: seams and quads' diagonals meet at 0.03° at most, the slope's foot and top at 5.7°, the
+   kicker at 7.6°, the cup's wall at 11.25°. A contact on an inactive edge or corner takes the triangle's normal:
+   a ball crosses a seam or a diagonal without a bump, and still pivots over the top of a ramp, where the contact's
+   normal turns from one face's to the other's.
+6. **Grid**: cells of 0.25 m over X and Y (larger if a level is so spread out that it would need more than a
+   million), each listing the triangles whose box overlaps it, laid out as `SpatialGrid`'s points. A query visits
+   the cells of its box, and each triangle once: in the cell holding the lowest corner of the overlap of the two
+   boxes.
+
+### Performance
+
+`cargo bench -p fresnel_physics --bench static_world`, on the test kit's pieces. Intel Core i9-9900K, Windows 11,
+December 2026.
+
+| Measure | Time |
+|---|---|
+| Bake: the test hole (10 pieces, 491 triangles) | 0.92 ms |
+| Bake: a field of 16 × 16 pieces (a full course and more: 20,252 triangles placed, 13,061 baked) | 44 ms |
+| `sweep_sphere`: a ball moving 2 cm (a substep of a fast shot) | 0.28 µs |
+| `sphere_contacts` | 0.20 µs |
+| `cast_ray`: a camera's ray at 40° | 2.2 µs |
+
+The queries are measured at 1,000 places picked at random over the field. A ball takes a few sweeps per substep:
+the queries cost nothing next to a tick. The bake runs when a level spawns and when a piece changes; most of its
+time goes to finding faces inside and splitting edges.
+
+### Tests
+
+- Geometry (`static_world/geometry.rs`): closest points on each feature, a sphere meeting a face from either side,
+  an edge inside its ends, a corner, and at once when rounding leaves it a hair inside them; a line crossing a
+  triangle.
+- Bake: active edges (a flat diagonal, a fold, a triangle turned over, a vertex among flat edges), faces inside
+  (pressed together however cut, turned alike or apart, covered in part), the cells of the grids.
+- Integration (`tests/static_world`), on the test kit's files as Blender exported them (`tests/kit`): a ball
+  dropped onto every piece's lane, turned every way, lands on its felt; beside a piece it falls past; the rails
+  stop it, the closing rail where its piece is turned, the post, the cup's bottom; rolling across seams and
+  diagonals, resting or a little sunk, it hits nothing, and every contact there is straight up; over the crest of
+  a hump the contact's normal turns through straight up; pressed onto the hump step by step as a shot's substeps
+  press it, sliding along the felt, it never sinks into it nor meets a wall there; a ray finds the felt under a camera, and triangles from
+  below; a headless app bakes its world again when a piece is turned, moved or despawned.
+- Demo: `examples/minigolf_kit` (`fresnel_platform`) draws a shot's path from the tee towards the cursor, swept
+  over the hole, each hit's normal colored by surface (P shows or hides it).
 
 ### Determinism rules
 
 The ball must stop at the same point, bit for bit, on every machine. Simulation code, physics and everything
 feeding it:
 
-- computes in `f32` with `+`, `−`, `×`, `÷` and `sqrt` only, which IEEE 754 rounds the same on every x86-64 CPU;
+- computes in `f32` with `+`, `−`, `×`, `÷` and `sqrt` only, which IEEE 754 rounds the same on every x86-64 CPU,
+  besides operations that do not round (comparisons, `min` and `max`, `floor`, conversions to integers);
 - never calls the standard library's transcendental functions (`sin`, `cos`, `exp`, `powf`, `atan2`…), nor `glam`
   functions built on them (`Quat::from_rotation_z`): they come from each platform's C library and may differ in
   the last bit; `fresnel_core` provides deterministic versions where needed;
 - never uses `mul_add` or approximate SIMD instructions (reciprocal square root), which differ between Intel and
   AMD; `glam` 0.34 uses neither;
-- never lets the threads decide an order: sums in a fixed order, the static world baked in scene order.
+- never lets the threads decide an order: sums in a fixed order, the static world baked in scene order; a hash map
+  is only looked up, never iterated.
+
+The static world follows them, and its module's documentation (`fresnel_physics::static_world`) repeats them.
 
 ## Not covered yet
 

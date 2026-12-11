@@ -6,3 +6,6 @@
 
 # Raw data embedded in the binaries: never normalized.
 *.bin binary
+
+# Collision meshes (ADR 0057), test fixtures of the physics: never normalized.
+*.fcol binary

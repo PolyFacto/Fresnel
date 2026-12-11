@@ -217,8 +217,11 @@ Blender file as the sprite, so that what the player sees is what the ball meets.
   neighbors` (the test kit's cup). Above 1,000 triangles a warning suggests a simpler `Collision` stand-in.
 - **Pack** carries `collision.fcol` into the packed sprite, unchanged, and removes it from a packed sprite whose
   model no longer collides. The engine loads it as a `CollisionMesh` asset, reloaded when it changes
-  ([assets.md](architecture/assets.md#collision)), placed by the `StaticCollider` component
-  ([physics.md](architecture/physics.md#collisions-v1)).
+  ([assets.md](architecture/assets.md#collision)), placed by the `StaticCollider` component and baked with the
+  other pieces into the level's static world ([physics.md](architecture/physics.md#the-static-world)).
+- **Pieces meet exactly**, as their sprites already must: the bake welds the vertices of neighbors closer than half
+  a millimeter and splits an edge where a neighbor's vertex lies on it, so that pieces need not cut their shared
+  edges alike. Pieces are modeled as solids: where two meet, their ends pressed together are left out of the bake.
 - **Deterministic**: the same model gives the same bytes; vertices, triangles and surfaces keep the order Blender
   gives them, objects sorted by name.
 
@@ -265,7 +268,9 @@ Surfaces: felt, wood and stone (`examples/minigolf_kit/content/physics/surfaces.
 in a scene (the `Turn` component, [scenes.md](architecture/scenes.md#the-engines-components)), their sprite and
 collision together. Rendering the eight pieces takes about a minute (128 px/m, 8 directions), packing them about
 30 s; the commands are at the top of the demo assembling a hole from them, `examples/minigolf_kit/main.rs`, which
-draws each piece's collision over its sprite, colored by surface. They are rendered in 8 directions where 4 would
+draws each piece's collision over its sprite, colored by surface, and a shot's path over the hole's static world.
+The physics' tests keep the pieces' collision files as Blender exported them (`crates/fresnel_physics/tests/kit`):
+built and rendered again, they are copied there from `target/minigolf_kit/content/sprites/<piece>/collision.fcol`. They are rendered in 8 directions where 4 would
 do: a count of directions per sprite is #73.
 
 ## Rendered sprites: the contract

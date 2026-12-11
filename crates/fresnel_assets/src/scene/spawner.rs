@@ -79,6 +79,17 @@ impl SceneSpawner {
         self.entities(scene)?.get(&id).copied()
     }
 
+    /// Every entity the scenes spawned, in a stable order: scenes in the order they were asked for, the entities
+    /// of each by number in its file. A scene's file reloaded gives its entities the same order as if it had
+    /// been loaded so the first time: what depends on the order of a level's entities (the static world's bake)
+    /// follows it.
+    pub fn spawned(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.scenes
+            .iter()
+            .filter_map(|spawned| spawned.entities.as_ref())
+            .flat_map(|entities| entities.values().copied())
+    }
+
     /// The entities of `scene`, by number in its file, once it was spawned.
     pub(super) fn entities(&self, scene: Handle<Scene>) -> Option<&BTreeMap<u32, Entity>> {
         self.find(scene)?.entities.as_ref()

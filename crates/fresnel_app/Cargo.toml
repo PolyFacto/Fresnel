@@ -34,7 +34,9 @@ profiling = ["fresnel_core/profiling"]
 criterion.workspace = true
 # The turn's tests read and write it as scene files do.
 ron.workspace = true
-# The stress scene's spatial grid (examples, benchmarks and tests only: the app itself has no physics).
+# The stress scene's spatial grid (examples, benchmarks and integration tests only: the app itself has no physics).
+# The physics depends on the app, which Cargo allows through a dev-dependency; the app's unit tests must not use
+# it, or they would see two copies of the app's types.
 fresnel_physics.workspace = true
 
 # Benchmarks use criterion's harness (ADR 0016), not libtest's.

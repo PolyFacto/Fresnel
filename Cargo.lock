@@ -655,6 +655,7 @@ name = "fresnel_physics"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "fresnel_app",
  "fresnel_assets",
  "fresnel_core",
  "fresnel_ecs",

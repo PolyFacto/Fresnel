@@ -89,8 +89,9 @@ Scene files end with **`.scene.ron`**: the type reads in the name, and every too
 ([ADR 0057](../decisions/0057-collision-file-and-turned-pieces.md)): its animated sprite shows it from the direction
 its front then faces, its own `heading_deg` ignored, and its collision turns with it, exactly. A piece is placed with
 its `Turn`, even 0: without one, its sprite shows its `heading_deg`, 0 facing +Y, its back, while its collision stays
-as modeled. `StaticCollider` (`fresnel_physics`, [physics.md](physics.md#collisions-v1)) is registered by the
-game, with `fresnel_physics::register_scene_components`, before its scenes spawn.
+as modeled. `StaticCollider` (`fresnel_physics`, [physics.md](physics.md#collisions-v1)) is registered with
+`Position` and `Turn` by `fresnel_physics::add_static_world` (or `register_scene_components`), before the scenes
+spawn.
 
 An animated sprite starts its animation when spawned: its time is not written. Lights are described in
 [rendering.md](rendering.md#lighting): a scene carries its sun and its ambient light on any entity.
@@ -158,7 +159,10 @@ impl SceneComponent for Badge {
    `` scene `scenes/arena.scene.ron`: 20 entities spawned ``.
 
 A scene asked for twice is spawned once. Entities spawned by a scene carry nothing that marks them: the
-`SceneSpawner` knows which entity each number became (`entity(scene, number)`).
+`SceneSpawner` knows which entity each number became (`entity(scene, number)`). `spawned()` gives every entity the
+scenes spawned in a stable order, scenes in the order they were asked for, each one's entities by number, whatever
+order they were spawned in by reloads: the static world is baked in that order
+([physics.md](physics.md#how-the-bake-works)).
 
 ### Hot reload
 
