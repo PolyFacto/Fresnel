@@ -110,6 +110,12 @@ script API exposes it ([scripting.md](scripting.md)).
   ([physics.md](physics.md#determinism-rules)).
 - **The aim drawn** glows: sprites made in code with an `emission_nits` ([rendering.md](rendering.md#sprites))
   read on the darkest course, and the course's rails hide them as they hide the ball.
+- **The aim bends off the rails**, as the ball will: a sphere of the ball's radius walks the aimed direction in
+  1 cm steps over the static world (`sweep_sphere`), climbing and running down slopes up to 45°; anything steeper
+  it runs into (a rail, a post, the back of a kicker) reflects its direction about the hit's normal, flattened to
+  the ground, as many times as the aim's length holds. Over a steeper drop (the cup, the far side of a kicker) it
+  keeps its height: the aim passes over the cup instead of bouncing inside it. A geometric path, not the physics'
+  prediction: it shows the directions, not where the ball stops.
 
 ## How it works
 
@@ -202,7 +208,8 @@ measured in `platform.event`, polling the gamepads in `platform.gamepads`, the i
   the marker, pushed slightly must move it slowly.
 - Aiming demo: the mini golf kit (`cargo run -p fresnel_platform --example minigolf_kit --features dev`,
   [physics.md](physics.md#tests)). Pulling the ball back with the mouse or aiming with the left stick and
-  holding A / ✕ shows the aim's beads, longer and warmer the stronger the shot; releasing shoots the ball
+  holding A / ✕ shows the aim's beads, longer and warmer the stronger the shot, bending off every rail they meet
+  at the mirror angle, while aiming along the lane keeps them straight; releasing shoots the ball
   away; R or Y / △ replays the last shot, which must log that it came to rest at the same place, bit for bit.
 
 ## Limits
