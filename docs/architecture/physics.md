@@ -186,14 +186,16 @@ time goes to finding faces inside and splitting edges.
 ### Tests
 
 - Geometry (`static_world/geometry.rs`): closest points on each feature, a sphere meeting a face from either side,
-  an edge inside its ends, a corner; a line crossing a triangle.
+  an edge inside its ends, a corner, and at once when rounding leaves it a hair inside them; a line crossing a
+  triangle.
 - Bake: active edges (a flat diagonal, a fold, a triangle turned over, a vertex among flat edges), faces inside
   (pressed together however cut, turned alike or apart, covered in part), the cells of the grids.
 - Integration (`tests/static_world`), on the test kit's files as Blender exported them (`tests/kit`): a ball
   dropped onto every piece's lane, turned every way, lands on its felt; beside a piece it falls past; the rails
   stop it, the closing rail where its piece is turned, the post, the cup's bottom; rolling across seams and
   diagonals, resting or a little sunk, it hits nothing, and every contact there is straight up; over the crest of
-  a hump the contact's normal turns through straight up; a ray finds the felt under a camera, and triangles from
+  a hump the contact's normal turns through straight up; pressed onto the hump step by step as a shot's substeps
+  press it, sliding along the felt, it never sinks into it nor meets a wall there; a ray finds the felt under a camera, and triangles from
   below; a headless app bakes its world again when a piece is turned, moved or despawned.
 - Demo: `examples/minigolf_kit` (`fresnel_platform`) draws a shot's path from the tee towards the cursor, swept
   over the hole, each hit's normal colored by surface (P shows or hides it).

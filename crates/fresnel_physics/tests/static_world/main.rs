@@ -219,15 +219,19 @@ fn a_ball_on_a_seam_or_a_diagonal_feels_the_felt_flat() {
     }
 }
 
+/// Up a slope and down the next, turned around: the crest runs along X at y = 0.5, between faces leaning forward
+/// and back by 5.7°.
+fn hump(kit: &Kit) -> StaticWorld {
+    kit.world(&[
+        (Piece::Slope, kit::tile_center((0, 0)), Turn::new(0)),
+        (Piece::Slope, kit::tile_center((0, 1)), Turn::new(2)),
+    ])
+}
+
 #[test]
 fn a_ball_pivots_over_the_crest_of_a_hump() {
     let kit = Kit::load();
-    // Up a slope and down the next, turned around: the crest runs along X at y = 0.5, between faces leaning
-    // forward and back by 5.7°.
-    let world = kit.world(&[
-        (Piece::Slope, kit::tile_center((0, 0)), Turn::new(0)),
-        (Piece::Slope, kit::tile_center((0, 1)), Turn::new(2)),
-    ]);
+    let world = hump(&kit);
     let crest_m = FELT_M + SLOPE_RISE_M;
     let mut contacts = Vec::new();
     // Over the crest, touching it: the contact pushes the ball from the crest, along a normal that turns from
@@ -248,6 +252,53 @@ fn a_ball_pivots_over_the_crest_of_a_hump() {
     assert!(normals_y.is_sorted(), "{normals_y:?}");
     assert!(normals_y[0] < 0.0 && normals_y[20] > 0.0, "{normals_y:?}");
     assert!(normals_y[10].abs() < PRECISION, "{normals_y:?}");
+}
+
+/// How far a ball pressed onto the hump rolls, and falls, at each step, in meters: a shot's substep.
+const STEP_M: f32 = 0.02;
+const FALL_PER_STEP_M: f32 = 0.01;
+/// How many times a step slides along what it meets before it ends.
+const MAX_SLIDES: usize = 4;
+/// How deep a ball may sink into the felt by rounding, in meters.
+const ROUNDING_DEPTH_M: f32 = 1e-5;
+
+#[test]
+fn a_ball_pressed_onto_a_hump_never_sinks_into_it() {
+    let kit = Kit::load();
+    let world = hump(&kit);
+    let mut contacts = Vec::new();
+    // Dropped onto the foot of the hump, then rolling over it and down, straight or aslant, each step pressed
+    // down onto the felt and sliding along it, as a shot's substeps do: a sphere touching the felt to a rounding
+    // error must not go through it.
+    for start_x in [-0.15, 0.0, 0.1] {
+        for sideways in [-0.1, -0.04, 0.0, 0.06] {
+            let heading = Vec3::new(sideways, 1.0, 0.0).normalize();
+            let mut center = Vec3::new(start_x, -0.45, FELT_M + SLOPE_RISE_M + BALL_RADIUS_M);
+            while center.y < 1.4 {
+                let mut motion = heading * STEP_M - Vec3::Z * FALL_PER_STEP_M;
+                for _ in 0..MAX_SLIDES {
+                    let Some(hit) = world.sweep_sphere(center, BALL_RADIUS_M, motion) else {
+                        center += motion;
+                        break;
+                    };
+                    assert!(
+                        hit.normal.z > 0.9,
+                        "a wall on the felt at {center}: {hit:?}"
+                    );
+                    center += motion * hit.time;
+                    let rest = motion * (1.0 - hit.time);
+                    motion = rest - hit.normal * rest.dot(hit.normal);
+                }
+                world.sphere_contacts(center, BALL_RADIUS_M, &mut contacts);
+                for contact in &contacts {
+                    assert!(
+                        contact.depth_m < ROUNDING_DEPTH_M,
+                        "sunk into the felt at {center}: {contact:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

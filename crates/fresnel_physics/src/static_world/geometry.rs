@@ -67,8 +67,9 @@ pub(super) fn is_inside(q: Vec3, corners: [Vec3; 3], normal: Vec3) -> bool {
 
 /// The earliest fraction `t` of `motion`, from 0 to 1, at which a sphere of radius `radius_m` centered on
 /// `center + motion × t` touches the plane of `corners` (unit normal `normal`) from the side it starts on, and
-/// the point it touches there, if that point lies inside the triangle. Nothing for a sphere already straddling
-/// the plane, or moving along it or away from it.
+/// the point it touches there, if that point lies inside the triangle; 0 for a sphere a rounding error inside the
+/// plane, which [`WorldTriangle::sweep`](super::triangle::WorldTriangle::sweep) found not touching the triangle.
+/// Nothing for a sphere moving along the plane or away from it.
 pub(super) fn sweep_face(
     center: Vec3,
     radius_m: f32,
@@ -84,10 +85,12 @@ pub(super) fn sweep_face(
         (-height, -normal)
     };
     let approach = -motion.dot(towards_sphere);
-    if distance < radius_m || approach <= 0.0 {
+    if approach <= 0.0 {
         return None;
     }
-    let time = (distance - radius_m) / approach;
+    // A sphere the caller found not touching the triangle may still lie a rounding error inside its plane: it
+    // touches it at once, or the motion would carry it through.
+    let time = (distance - radius_m).max(0.0) / approach;
     if time > 1.0 {
         return None;
     }
@@ -143,10 +146,14 @@ pub(super) fn sweep_point(center: Vec3, radius_m: f32, motion: Vec3, point: Vec3
 }
 
 /// The smaller root of `a t² + 2 b t + c`, `a` positive, when it lies from 0 to 1 and the quadratic decreases
-/// there: the moment a moving sphere starting outside a shape (`c` positive) enters it.
+/// there: the moment a moving sphere starting outside a shape (`c` positive) enters it. A sphere starting a
+/// rounding error inside (`c` negative), its caller having found it not touching, enters at once.
 fn first_root(a: f32, b: f32, c: f32) -> Option<f32> {
-    if c < 0.0 || b >= 0.0 {
+    if b >= 0.0 {
         return None;
+    }
+    if c <= 0.0 {
+        return Some(0.0);
     }
     let discriminant = b * b - a * c;
     if discriminant < 0.0 {
@@ -261,6 +268,33 @@ mod tests {
         );
     }
 
+    /// How far inside a plane, a segment or a point rounding may leave a sphere its caller found not touching.
+    const ROUNDING_M: f32 = 1.0 / 1_048_576.0;
+
+    #[test]
+    fn a_sphere_a_rounding_error_inside_meets_at_once() {
+        let down = -Vec3::Z;
+        let on_the_face = Vec3::new(0.25, 0.25, RADIUS_M - ROUNDING_M);
+        assert_eq!(
+            sweep_face(on_the_face, RADIUS_M, down, GROUND, Vec3::Z).map(|(time, _)| time),
+            Some(0.0)
+        );
+        let on_the_edge = Vec3::new(0.5, 0.0, RADIUS_M - ROUNDING_M);
+        assert_eq!(
+            sweep_segment(on_the_edge, RADIUS_M, down, Vec3::ZERO, Vec3::X),
+            Some((0.0, Vec3::new(0.5, 0.0, 0.0)))
+        );
+        // Moving away, it meets nothing.
+        assert_eq!(
+            sweep_face(on_the_face, RADIUS_M, Vec3::Z, GROUND, Vec3::Z),
+            None
+        );
+        assert_eq!(
+            sweep_segment(on_the_edge, RADIUS_M, Vec3::Z, Vec3::ZERO, Vec3::X),
+            None
+        );
+    }
+
     #[test]
     fn a_sphere_meets_a_segment_inside_its_ends() {
         let across = Vec3::new(0.0, 2.0, 0.0);
@@ -297,8 +331,13 @@ mod tests {
             sweep_point(start, RADIUS_M, Vec3::X * 2.0, Vec3::ZERO),
             Some(0.375)
         );
+        // Starting inside, moving further in or out.
         let inside = Vec3::new(0.125, 0.0, 0.0);
-        assert_eq!(sweep_point(inside, RADIUS_M, -Vec3::X, Vec3::ZERO), None);
+        assert_eq!(
+            sweep_point(inside, RADIUS_M, -Vec3::X, Vec3::ZERO),
+            Some(0.0)
+        );
+        assert_eq!(sweep_point(inside, RADIUS_M, Vec3::X, Vec3::ZERO), None);
         assert_eq!(
             sweep_point(start, RADIUS_M, Vec3::X * 0.5, Vec3::ZERO),
             None
