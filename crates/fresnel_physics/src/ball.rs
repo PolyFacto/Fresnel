@@ -54,13 +54,17 @@ pub struct Ball {
     /// How long it has been still, in seconds.
     still_secs: f32,
     is_asleep: bool,
+    /// Whether it was shot since its last tick: reported at its next.
+    was_shot: bool,
 }
 
 impl Component for Ball {}
 
-/// What happened to a ball during a tick.
+/// What happened to a ball during a tick, in order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BallEvent {
+    /// It was [shot](Ball::shoot), since the previous tick: the first event of the tick it starts moving.
+    Shot,
     /// It bounced off a surface (a landing, a rail): what for a sound.
     Contact {
         /// What it hit.
@@ -102,6 +106,7 @@ impl Ball {
     /// does. A shot is a command of the player, sent to the simulation, so that it can be replayed.
     pub fn shoot(&mut self, velocity_change: Vec3) {
         self.velocities.linear += velocity_change;
+        self.was_shot = true;
         self.wake();
     }
 
@@ -126,6 +131,9 @@ impl Ball {
         let Some(settings) = tuning.settings().filter(|_| tuning.is_ready()) else {
             return;
         };
+        if mem::take(&mut self.was_shot) {
+            on_event(BallEvent::Shot);
+        }
         // Lossless: a few substeps.
         let substeps = settings.substeps.get() as f32;
         let substep = Substep {

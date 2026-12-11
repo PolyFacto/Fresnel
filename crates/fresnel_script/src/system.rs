@@ -1,73 +1,120 @@
-//! Scripts added to an app: loaded and run at each tick of its simulation.
+//! Scripts added to an app: loaded and run at each tick of its simulation, or each frame of its presentation.
 
-use fresnel_app::{App, RngStream, RngStreamName};
-use fresnel_assets::{Assets, VirtualFileSystem, VirtualPath, update_assets};
-use fresnel_ecs::{Res, ResMut};
+use fresnel_app::{App, Position, RngStream};
+use fresnel_assets::{Assets, SceneRegistry, VirtualFileSystem, VirtualPath, update_assets};
+use fresnel_ecs::World;
+use fresnel_jobs::JobSystem;
 
-use crate::{Error, Script, Scripts};
+use crate::event::ScriptEvents;
+use crate::registry::register_component;
+use crate::side::{Presentation, PresentationScript, Script, Side, Simulation};
+use crate::tags::Tags;
+use crate::{Error, ScriptFile, Scripts};
 
 /// Name of the simulation stage loading and reloading the script files, and of its system.
 const SCRIPT_FILES: &str = "script.files";
-/// Name of the simulation stage running the scripts, and of its system.
-const SCRIPTS: &str = "script.run";
 
-/// The random stream `math.random` starts from.
-struct ScriptRng;
-
-impl RngStreamName for ScriptRng {
-    const NAME: &'static str = "script.random";
-}
-
-/// Runs the script at `path` of the app's `VirtualFileSystem` at each tick of the simulation, from the tick its
-/// file and the modules it requires are loaded; adding it again changes nothing.
+/// Runs the script at `path` of the app's `VirtualFileSystem` as a game script of the simulation, at each tick,
+/// from the tick its file and the modules it requires are loaded; adding it again changes nothing.
 ///
-/// The first call adds scripting to the app: the [`Scripts`] resource, and two stages of the simulation, one
-/// loading and reloading the script files ([`Assets<Script>`]), one running the scripts. They run at each tick,
-/// so that a headless server runs scripts too. Call it before adding the game's own simulation stages, which then
-/// see what the scripts did in the tick.
+/// The first call adds the simulation's scripting to the app ([`add_scripting`]). Call it before adding the
+/// game's own simulation stages, which then see what the scripts did in the tick, and after the engine's that
+/// report events to scripts (`fresnel_physics::add_balls`), whose events the scripts then handle in the tick.
 ///
 /// # Errors
 ///
 /// [`Error`] if scripting cannot be set up: the app then runs no script.
 pub fn add_script(app: &mut App, path: &VirtualPath) -> Result<(), Error> {
-    match app.world_mut().resource_mut::<Scripts>() {
-        Some(scripts) => scripts.add(path),
-        None => add_scripting(app, path),
-    }
+    add_side_script::<Simulation>(app, path)
 }
 
-/// Adds the [`Scripts`] resource, running the script at `first`, and the stages running them.
-fn add_scripting(app: &mut App, first: &VirtualPath) -> Result<(), Error> {
-    app.add_rng_stream::<ScriptRng>();
+/// Runs the script at `path` as a game script of the presentation, once per frame after its ticks; adding it again
+/// changes nothing. The first call adds the presentation's scripting to the app ([`add_scripting`]).
+///
+/// # Errors
+///
+/// [`Error`] if scripting cannot be set up: the app then runs no presentation script.
+pub fn add_presentation_script(app: &mut App, path: &VirtualPath) -> Result<(), Error> {
+    add_side_script::<Presentation>(app, path)
+}
+
+/// Adds scripting on side `S` to `app`, if it lacks it: the [`Scripts<S>`] resource and its [`ScriptEvents<S>`],
+/// the stage running the scripts (an exclusive system: scripts reach any component), and what both sides share:
+/// the stage loading and reloading script files ([`Assets<ScriptFile>`]) at each tick, so that a headless server
+/// loads them too, and the engine's components scripts see (`Position`, `Tags`, `Script`,
+/// `PresentationScript`), registered in the [`ScriptApi`](crate::ScriptApi) and in the scenes' registry.
+///
+/// Entities attaching a script ([`Script`] or [`PresentationScript`] components) run it from then on.
+///
+/// # Errors
+///
+/// [`Error`] if scripting cannot be set up: the app then runs no script on that side.
+pub fn add_scripting<S: Side>(app: &mut App) -> Result<(), Error> {
+    if app.world().resource::<Scripts<S>>().is_some() {
+        return Ok(());
+    }
+    if app.world().resource::<Assets<ScriptFile>>().is_none() {
+        add_shared(app);
+    }
+    let seed = first_draw::<S>(app);
     let world = app.world_mut();
-    let seed = world
-        .resource_mut::<RngStream<ScriptRng>>()
-        .expect("the stream was just added")
-        .next_u64();
-    let mut scripts = Scripts::new(seed)?;
-    scripts.add(first)?;
-    world.insert_resource(scripts);
-    if world.resource::<VirtualFileSystem>().is_none() {
-        world.insert_resource(VirtualFileSystem::new());
-    }
-    if world.resource::<Assets<Script>>().is_none() {
-        world.insert_resource(Assets::<Script>::new());
-    }
-    let (schedule, world) = app.simulation_mut();
-    let stage = schedule.add_stage(SCRIPT_FILES);
-    schedule.add_system(world, stage, SCRIPT_FILES, update_assets::<Script>);
-    let stage = schedule.add_stage(SCRIPTS);
-    schedule.add_system(world, stage, SCRIPTS, run_scripts);
+    world.insert_resource(Scripts::<S>::new(seed)?);
+    world.insert_resource(ScriptEvents::<S>::default());
+    let (schedule, _) = S::schedule(app);
+    let stage = schedule.add_stage(S::STAGE);
+    schedule.add_exclusive_system(stage, S::STAGE, run_scripts::<S>);
     Ok(())
 }
 
-/// Runs every script for the tick.
-fn run_scripts(
-    mut scripts: ResMut<Scripts>,
-    mut assets: ResMut<Assets<Script>>,
-    files: Res<VirtualFileSystem>,
-) {
-    scripts.tick(&files, &mut assets);
+/// The first number of side `S`'s random stream, added to `app`: the seed of its scripts' `math.random`.
+fn first_draw<S: Side>(app: &mut App) -> u64 {
+    app.add_rng_stream::<S::Random>();
+    app.world_mut()
+        .resource_mut::<RngStream<S::Random>>()
+        .expect("the stream was just added")
+        .next_u64()
+}
+
+/// Adds scripting on side `S` if needed, then the game script at `path`.
+fn add_side_script<S: Side>(app: &mut App, path: &VirtualPath) -> Result<(), Error> {
+    add_scripting::<S>(app)?;
+    app.world_mut()
+        .resource_mut::<Scripts<S>>()
+        .expect("scripting was just added")
+        .add(path)
+}
+
+/// Adds what both sides share: the script files, loaded at each tick, and the engine's components.
+fn add_shared(app: &mut App) {
+    let world = app.world_mut();
+    if world.resource::<VirtualFileSystem>().is_none() {
+        world.insert_resource(VirtualFileSystem::new());
+    }
+    world.insert_resource(Assets::<ScriptFile>::new());
+    register_component::<Position>(world);
+    register_component::<Tags>(world);
+    register_component::<Script>(world);
+    register_component::<PresentationScript>(world);
+    if world.resource::<SceneRegistry>().is_none() {
+        world.insert_resource(SceneRegistry::new());
+    }
+    world
+        .resource_mut::<SceneRegistry>()
+        .expect("inserted above")
+        .register::<Tags>()
+        .register::<Script>()
+        .register::<PresentationScript>();
+    let (schedule, world) = app.simulation_mut();
+    let stage = schedule.add_stage(SCRIPT_FILES);
+    schedule.add_system(world, stage, SCRIPT_FILES, update_assets::<ScriptFile>);
+}
+
+/// Runs side `S`'s scripts once.
+fn run_scripts<S: Side>(world: &mut World, _: &JobSystem) {
+    if let Some(mut scripts) = world.remove_resource::<Scripts<S>>() {
+        scripts.run(world);
+        world.insert_resource(scripts);
+    }
 }
 
 #[cfg(test)]
@@ -129,7 +176,7 @@ mod tests {
             }
         }
 
-        fn scripts(&self) -> &Scripts {
+        fn scripts(&self) -> &Scripts<Simulation> {
             self.app.world().resource().expect("scripting was added")
         }
 
@@ -169,7 +216,7 @@ mod tests {
             self.tick_until(|game| {
                 game.app
                     .world()
-                    .resource::<Assets<Script>>()
+                    .resource::<Assets<ScriptFile>>()
                     .is_some_and(|assets| assets.pending() == 0)
             });
         }

@@ -41,6 +41,8 @@ profiling = ["fresnel_core/profiling", "fresnel_app/profiling", "fresnel_render/
 [dev-dependencies]
 fresnel_assets.workspace = true
 fresnel_physics.workspace = true
+# The mini golf kit demo runs scripts (ADR 0060).
+fresnel_script.workspace = true
 
 # Reports the renderer's counters, which only the profiled build measures.
 [[example]]

@@ -24,6 +24,7 @@ fresnel_app = { path = "crates/fresnel_app" }
 fresnel_input = { path = "crates/fresnel_input" }
 fresnel_render = { path = "crates/fresnel_render" }
 fresnel_assets = { path = "crates/fresnel_assets" }
+fresnel_script = { path = "crates/fresnel_script" }
 
 # Math (ADR 0022), re-exported as `fresnel_core::math`: nothing else names it. `bytemuck` lets its types be uploaded
 # to the GPU as they are; `serde` lets scene files hold vectors, as `(2.0, 3.0, 0.0)` (ADR 0040).

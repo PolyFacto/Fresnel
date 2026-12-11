@@ -130,6 +130,7 @@ mod render_target;
 mod renderer;
 mod scene;
 mod screen_pass;
+mod scripting;
 mod shadow_casters;
 mod shadow_markers;
 mod shadow_pass;

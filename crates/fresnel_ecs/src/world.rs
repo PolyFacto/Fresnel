@@ -122,6 +122,13 @@ impl World {
         self.entities.location(entity).is_some()
     }
 
+    /// The live entity whose [index](Entity::index) is `index`, if any: how a handle stored outside Rust, as its
+    /// index and some of its generation, is found again.
+    #[must_use]
+    pub fn entity_at(&self, index: u32) -> Option<Entity> {
+        self.entities.live_at(index)
+    }
+
     /// Number of live entities.
     #[must_use]
     pub fn len(&self) -> usize {

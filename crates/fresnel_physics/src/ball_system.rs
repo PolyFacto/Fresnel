@@ -6,14 +6,22 @@ use fresnel_assets::{
     Asset, Assets, Handle, Surfaces, VirtualFileSystem, VirtualPath, update_assets,
 };
 use fresnel_ecs::{Entity, Query, Res, ResMut, Resource, World};
+use fresnel_script::{register_component, register_events};
 
-use crate::{Ball, BallEvent, BallSettings, BallTuning, StaticWorld, add_static_world};
+use crate::scripting::{EVENTS, report_events};
+use crate::trigger::cross_triggers;
+use crate::{
+    Ball, BallEvent, BallSettings, BallTuning, StaticWorld, Trigger, TriggerEvents,
+    add_static_world,
+};
 
 /// Name of the simulation stage keeping the balls' tuning in step with their files and the static world, and of
 /// its system.
 const BALL_TUNING: &str = "physics.ball_tuning";
 /// Name of the simulation stage moving the balls, and of its system.
 const BALLS: &str = "physics.balls";
+/// Name of the simulation stage finding the balls crossing trigger zones, and of its system.
+const TRIGGERS: &str = "physics.triggers";
 /// Name of the presentation stage loading and reloading the balls' files.
 const BALL_FILES: &str = "physics.ball_files";
 /// Names of the systems of [`BALL_FILES`].
@@ -50,10 +58,14 @@ impl BallEvents {
 /// [`BallTuning`] read from `settings` (the ball's [`BallSettings`], `physics/ball.ron` by convention) and
 /// `surfaces` (the game's [`Surfaces`], `physics/surfaces.ron`), in the app's `VirtualFileSystem`. Both are loaded
 /// and reloaded once per frame; balls wait where they are until both are loaded. What happens to them is in the
-/// [`BallEvents`] resource.
+/// [`BallEvents`] resource; the balls entering and leaving [`Trigger`] zones, in the [`TriggerEvents`] resource.
 ///
-/// Call it before adding the game's simulation stages: they then see the balls moved, and their events, in the
-/// tick, and their shots and pushes move the balls from the next tick. Calling it again does nothing.
+/// Scripts see balls and zones (`Ball`, `Trigger`), and handle their events (`on_ball_shot`, `on_ball_contact`,
+/// `on_ball_rest`, `on_trigger_entered`, `on_trigger_left`).
+///
+/// Call it before adding the game's simulation stages and scripts: they then see the balls moved, and their
+/// events, in the tick, and their shots and pushes move the balls from the next tick. Calling it again does
+/// nothing.
 pub fn add_balls(app: &mut App, settings: &VirtualPath, surfaces: &VirtualPath) {
     if app.world().resource::<BallTuning>().is_some() {
         return;
@@ -67,11 +79,17 @@ pub fn add_balls(app: &mut App, settings: &VirtualPath, surfaces: &VirtualPath) 
     world.insert_resource(files);
     world.insert_resource(BallTuning::default());
     world.insert_resource(BallEvents::default());
+    world.insert_resource(TriggerEvents::default());
+    register_component::<Ball>(world);
+    register_component::<Trigger>(world);
+    register_events(world, report_events, &EVENTS);
     let (schedule, world) = app.simulation_mut();
     let stage = schedule.add_stage(BALL_TUNING);
     schedule.add_system(world, stage, BALL_TUNING, update_tuning);
     let stage = schedule.add_stage(BALLS);
     schedule.add_system(world, stage, BALLS, move_balls);
+    let stage = schedule.add_stage(TRIGGERS);
+    schedule.add_system(world, stage, TRIGGERS, cross_triggers);
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage(BALL_FILES);
     schedule.add_system(

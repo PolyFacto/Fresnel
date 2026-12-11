@@ -71,6 +71,7 @@
 
 #![forbid(unsafe_code)]
 
+mod action_snapshot;
 mod app;
 mod input;
 mod phase;
@@ -81,6 +82,7 @@ mod time;
 mod timestep;
 mod turn;
 
+pub use action_snapshot::{ActionSnapshot, ButtonSnapshot};
 pub use app::{App, AppSettings};
 pub use input::InputCommands;
 pub use phase::{Phase, PhaseHook};

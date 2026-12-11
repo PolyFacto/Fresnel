@@ -38,12 +38,13 @@ impl SceneComponent for StaticCollider {
     }
 }
 
-/// Makes the components the physics reads known to scene files: [`StaticCollider`], and the `Position` and `Turn`
-/// that place it. A game simulating collisions calls it before its scenes spawn;
+/// Makes the components the physics reads known to scene files: [`StaticCollider`] and
+/// [`Trigger`](crate::Trigger), and the `Position` and `Turn` that place them. A game simulating collisions calls it before its scenes spawn;
 /// [`add_static_world`](crate::add_static_world) does.
 pub fn register_scene_components(registry: &mut SceneRegistry) {
     registry
         .register::<StaticCollider>()
+        .register::<crate::Trigger>()
         .register::<Position>()
         .register::<Turn>();
 }

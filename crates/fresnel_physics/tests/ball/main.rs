@@ -85,7 +85,7 @@ fn a_ball_on_flat_felt_stops_after_the_distance_its_surface_gives() {
     );
     assert_eq!(rolled.center.y, start.y);
     assert!((rolled.center.z - start.z).abs() < ROUNDING);
-    assert_eq!(rolled.events, [BallEvent::Rest]);
+    assert_eq!(rolled.events, [BallEvent::Shot, BallEvent::Rest]);
 }
 
 #[test]
@@ -169,6 +169,7 @@ fn a_ball_bounces_off_a_border_at_the_angle_its_restitution_gives() {
     assert!(after.z.abs() < ROUNDING, "{after}");
     match contacts.as_slice() {
         [
+            BallEvent::Shot,
             BallEvent::Contact {
                 surface,
                 impact_speed_m_per_s,

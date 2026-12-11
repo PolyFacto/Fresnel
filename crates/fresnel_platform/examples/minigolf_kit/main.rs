@@ -21,6 +21,8 @@
 //! | R | Y / △ | Replays the last shot from its command: the ball goes back where it left from and is shot again |
 //! | T | X / □ | Puts the ball back on the tee |
 //! | P | | Shows or hides the path of the shot being aimed |
+//! | O | | Adds an orb (a script) |
+//! | L | | Sets a lamp down where the ball stands (a script) |
 //! | C | | Hides or shows the collision |
 //!
 //! The aim is a row of glowing beads, longer and warmer the stronger the shot: the strongest leaves at 5 m/s. The
@@ -48,6 +50,11 @@
 //! packed pieces are read from `target/minigolf_kit/content` unless another directory is given, over the demo's
 //! own content (the hole, the surfaces, the ball).
 //!
+//! **Scripts** (`scripting.rs`, `content/scripts/`): the hole's rules count the strokes; orbs, spawned and moved by a
+//! script, circle the hole, O adding one; L sets a lamp down where the ball stands; the cup's trigger zone lights the
+//! torches around the cup while a ball is in it. Edit a script and save it while the demo runs, with the `dev`
+//! feature: it runs on with its state and the entities it made.
+//!
 //! **Hot reload**, with the `dev` feature: move or turn a piece in the hole's scene and save it, or change a piece
 //! in Blender (or `crates/fresnel_tools/blender/test_kit.py` and build the kit again), render and pack it again
 //! while the demo runs: the sprite and its collision change on screen together, and the shot's path follows the
@@ -60,6 +67,7 @@ mod collision_view;
 #[path = "../test_content/content.rs"]
 mod content;
 mod path_view;
+mod scripting;
 
 use std::error::Error;
 
@@ -120,6 +128,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     aim::bind(&mut bindings);
     collision_view::bind(&mut bindings);
     path_view::bind(&mut bindings);
+    scripting::bind(&mut bindings);
     fresnel_input::add_actions(&mut app, bindings);
     let world = app.world_mut();
     world.insert_resource(content);
@@ -149,6 +158,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         &VirtualPath::new(BALL_SETTINGS)?,
         &VirtualPath::new(SURFACES)?,
     );
+    scripting::add(&mut app)?;
     let (schedule, world) = app.input_mut();
     let stage = schedule.add_stage("demo.input");
     schedule.add_system(world, stage, "demo.send_shots", aim::send_shots);
@@ -168,6 +178,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     schedule.add_system(world, stage, "demo.path_view", path_view::draw);
     schedule.add_system(world, stage, "demo.aim_view", aim_view::draw);
     schedule.add_system(world, stage, "demo.ball_size", ball::size_sprites);
+
+    scripting::write_type_definitions(&mut app)?;
 
     info!("a mini golf hole of the test kit's pieces, with their collision");
     fresnel_platform::run(

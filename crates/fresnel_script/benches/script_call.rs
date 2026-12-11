@@ -12,6 +12,10 @@
 //!   times `count`, over the baseline.
 //! - `script_call/loop_tick/<iterations>`: one script whose `tick` adds up `iterations` numbers in a loop: what
 //!   Luau code itself costs, the watchdog adding nothing to its loops.
+//! - `script_call/position_each/<count>`: one script moving `count` entities, `Position[entity] += step` for each:
+//!   the cost of reading and writing a component, times `count`.
+//! - `script_call/position_many/<count>`: the same move with `Position.get_many` and `Position.set_many`: what
+//!   batching saves (ADR 0060).
 
 use std::fs;
 use std::hint::black_box;
@@ -19,10 +23,11 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use fresnel_app::{App, AppSettings};
+use fresnel_app::{App, AppSettings, Position};
 use fresnel_assets::{VirtualFileSystem, VirtualPath};
+use fresnel_core::math::Vec3;
 use fresnel_jobs::JobSystem;
-use fresnel_script::{ScriptStatus, Scripts, add_script};
+use fresnel_script::{ScriptStatus, Scripts, Simulation, Tags, add_script};
 
 /// Seed of the benchmarks' apps.
 const SEED: u64 = 7;
@@ -35,6 +40,31 @@ const NO_FUNCTIONS: &str = "return {}";
 /// A script whose `tick` does nothing.
 const EMPTY_TICK: &str = "return { tick = function(state) end }";
 
+/// Entity counts of `position_each` and `position_many`.
+const ENTITY_COUNTS: [usize; 2] = [10, 1_000];
+/// The tag of the entities the `position_*` scripts move.
+const MOVED: &str = "moved";
+/// A script moving every entity tagged `moved` one by one.
+const POSITION_EACH: &str = r#"return {
+    start = function(state) state.moved = world.tagged("moved") end,
+    tick = function(state)
+        for _, entity in state.moved do
+            Position[entity] += vector.create(0.01, 0, 0)
+        end
+    end,
+}"#;
+/// A script moving every entity tagged `moved` in one batch.
+const POSITION_MANY: &str = r#"return {
+    start = function(state) state.moved = world.tagged("moved") end,
+    tick = function(state)
+        local points = Position.get_many(state.moved)
+        for index, point in points do
+            points[index] = point + vector.create(0.01, 0, 0)
+        end
+        Position.set_many(state.moved, points)
+    end,
+}"#;
+
 /// A script whose `tick` adds up `iterations` numbers.
 fn loop_tick(iterations: u32) -> String {
     format!(
@@ -42,8 +72,9 @@ fn loop_tick(iterations: u32) -> String {
     )
 }
 
-/// An app running `count` copies of `source`, written to the benchmark's own directory, once they are all loaded.
-fn app_running(name: &str, source: &str, count: usize, jobs: &JobSystem) -> App {
+/// An app running `count` copies of `source`, written to the benchmark's own directory, once they are all loaded,
+/// with `entities` entities tagged `moved`.
+fn app_running(name: &str, source: &str, count: usize, entities: usize, jobs: &JobSystem) -> App {
     let root = std::env::temp_dir().join("fresnel_script_bench").join(name);
     let paths: Vec<VirtualPath> = (0..count)
         .map(|index| {
@@ -60,11 +91,15 @@ fn app_running(name: &str, source: &str, count: usize, jobs: &JobSystem) -> App 
         .expect("the benchmark's scripts can be mounted");
     let mut app = App::new(AppSettings::new(SEED));
     app.world_mut().insert_resource(files);
+    for _ in 0..entities {
+        app.world_mut()
+            .spawn((Position::new(Vec3::ZERO), Tags(vec![MOVED.to_owned()])));
+    }
     for path in &paths {
         add_script(&mut app, path).expect("scripting can be set up");
     }
     let is_running = |app: &App| {
-        let scripts: &Scripts = app.world().resource().expect("scripting was added");
+        let scripts: &Scripts<Simulation> = app.world().resource().expect("scripting was added");
         paths
             .iter()
             .all(|path| scripts.status(path) == Some(ScriptStatus::Running))
@@ -80,10 +115,10 @@ fn bench_tick(c: &mut Criterion) {
     let mut group = c.benchmark_group("script_call");
     let tick = |app: &mut App| app.run_ticks(black_box(1), &jobs).expect("a tick runs");
 
-    let mut app = app_running("no_script", NO_FUNCTIONS, 1, &jobs);
+    let mut app = app_running("no_script", NO_FUNCTIONS, 1, 0, &jobs);
     group.bench_function("no_script", |b| b.iter(|| tick(&mut app)));
     for count in SCRIPT_COUNTS {
-        let mut app = app_running(&format!("empty_{count}"), EMPTY_TICK, count, &jobs);
+        let mut app = app_running(&format!("empty_{count}"), EMPTY_TICK, count, 0, &jobs);
         group.bench_function(BenchmarkId::new("empty_tick", count), |b| {
             b.iter(|| tick(&mut app));
         });
@@ -93,11 +128,23 @@ fn bench_tick(c: &mut Criterion) {
             &format!("loop_{iterations}"),
             &loop_tick(iterations),
             1,
+            0,
             &jobs,
         );
         group.bench_function(BenchmarkId::new("loop_tick", iterations), |b| {
             b.iter(|| tick(&mut app));
         });
+    }
+    for (name, source) in [
+        ("position_each", POSITION_EACH),
+        ("position_many", POSITION_MANY),
+    ] {
+        for count in ENTITY_COUNTS {
+            let mut app = app_running(&format!("{name}_{count}"), source, 1, count, &jobs);
+            group.bench_function(BenchmarkId::new(name, count), |b| {
+                b.iter(|| tick(&mut app));
+            });
+        }
     }
     group.finish();
 }

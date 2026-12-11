@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fresnel_assets::{Assets, Handle, LoadState, VirtualFileSystem, VirtualPath};
 
-use crate::Script;
+use crate::ScriptFile;
 use crate::modules::ModuleCode;
 
 /// Every script file asked for, as a script run by the game or as a module required by one.
 #[derive(Debug, Default)]
 pub(crate) struct ScriptFiles {
-    handles: BTreeMap<VirtualPath, Handle<Script>>,
+    handles: BTreeMap<VirtualPath, Handle<ScriptFile>>,
     /// The files required as modules.
     modules: BTreeSet<VirtualPath>,
     /// How many entries of [`Assets::reloaded`] were already seen.
@@ -32,8 +32,8 @@ impl ScriptFiles {
         &mut self,
         path: &VirtualPath,
         files: &VirtualFileSystem,
-        assets: &mut Assets<Script>,
-    ) -> Handle<Script> {
+        assets: &mut Assets<ScriptFile>,
+    ) -> Handle<ScriptFile> {
         *self
             .handles
             .entry(path.clone())
@@ -45,7 +45,7 @@ impl ScriptFiles {
         &mut self,
         path: &VirtualPath,
         files: &VirtualFileSystem,
-        assets: &mut Assets<Script>,
+        assets: &mut Assets<ScriptFile>,
     ) -> LoadState {
         self.modules.insert(path.clone());
         let handle = self.request(path, files, assets);
@@ -58,7 +58,7 @@ impl ScriptFiles {
     /// that reloaded.
     pub(crate) fn update(
         &mut self,
-        assets: &Assets<Script>,
+        assets: &Assets<ScriptFile>,
         code: &mut ModuleCode,
     ) -> ChangedFiles {
         let mut changed = ChangedFiles::default();

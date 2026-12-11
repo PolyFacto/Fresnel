@@ -4,8 +4,10 @@ use fresnel_assets::VirtualPath;
 use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, LuaOptions, StdLib, Table, Variadic};
 
+use crate::api::{ComponentGlobals, RunContext, replace_transcendental_functions, set_globals};
 use crate::failure::location;
 use crate::modules::{ContentRequirer, SharedModuleCode};
+use crate::side::Side;
 
 /// What Luau's chunk names start with when they name a file: `@scripts/hole.luau`. Error messages and tracebacks
 /// show the path without it.
@@ -31,15 +33,16 @@ const REMOVED_GLOBALS: [&str; 3] = ["loadstring", "getfenv", "setfenv"];
 /// Separator of the values `print` writes on one line, as Lua's own `print` does.
 const PRINT_SEPARATOR: &str = "\t";
 
-/// A sandboxed virtual machine for the scripts of a game, whose `math.random` starts from `seed`, and whose
-/// `require` reads modules from `code`.
+/// A sandboxed virtual machine for the scripts of side `S` of a game, whose `math.random` starts from `seed`, and
+/// whose `require` reads modules from `code`.
 ///
 /// Scripts see Luau's pure libraries (`math`, `string`, `table`, `buffer`, `vector`, `bit32`, `utf8`,
-/// `coroutine`), and:
+/// `coroutine`), the engine's API ([`set_globals`], and the components' globals, [`ComponentGlobals`]), and:
 /// - `print`, which writes to the engine's log, with the script's path and line;
 /// - `require`, which reads other scripts from the game's content ([`ContentRequirer`]);
 /// - `math.random`, seeded from the game's seed: the same seed gives the same numbers. `math.randomseed` is
-///   removed, so that no script reseeds the others' numbers.
+///   removed, so that no script reseeds the others' numbers;
+/// - `math.sin` and Luau's other transcendental functions, replaced by deterministic ones.
 ///
 /// Built-in globals and libraries are read-only: a script cannot change what another one sees. Each script has
 /// globals of its own ([`load_code`]).
@@ -47,7 +50,7 @@ const PRINT_SEPARATOR: &str = "\t";
 /// # Errors
 ///
 /// An error of the virtual machine if it cannot be set up, which only a lack of memory causes.
-pub(crate) fn new_vm(seed: u64, code: SharedModuleCode) -> mlua::Result<Lua> {
+pub(crate) fn new_vm<S: Side>(seed: u64, code: SharedModuleCode) -> mlua::Result<Lua> {
     let libraries = LIBRARIES
         .into_iter()
         .fold(StdLib::NONE, |all, library| all | library);
@@ -62,8 +65,17 @@ pub(crate) fn new_vm(seed: u64, code: SharedModuleCode) -> mlua::Result<Lua> {
         lua.create_require_function(ContentRequirer::new(code))?,
     )?;
     seed_random(&lua, seed)?;
+    replace_transcendental_functions(&lua)?;
+    set_globals::<S>(&lua, &globals)?;
     lua.set_memory_limit(MEMORY_LIMIT_BYTES)?;
     lua.sandbox(true)?;
+    // Created once Luau's globals are read-only, and written by the engine only: scripts' globals read it first.
+    let components = lua.create_table()?;
+    let lookup = lua.create_table()?;
+    lookup.raw_set("__index", lua.globals())?;
+    components.set_metatable(Some(lookup))?;
+    lua.set_app_data(ComponentGlobals::new(components));
+    lua.set_app_data(RunContext::idle());
     Ok(lua)
 }
 
@@ -82,11 +94,16 @@ pub(crate) fn load_code(lua: &Lua, path: &VirtualPath, bytecode: &[u8]) -> mlua:
         .into_function()
 }
 
-/// Globals of a script's own: names it sets stay in them, names it reads and never set come from Luau's.
+/// Globals of a script's own: names it sets stay in them, names it reads and never set come from the components'
+/// globals, then Luau's.
 fn script_globals(lua: &Lua) -> mlua::Result<Table> {
     let globals = lua.create_table()?;
     let lookup = lua.create_table()?;
-    lookup.raw_set("__index", lua.globals())?;
+    let components = lua
+        .app_data_ref::<ComponentGlobals>()
+        .map(|components| components.table.clone())
+        .expect("the virtual machine is made with its component globals");
+    lookup.raw_set("__index", components)?;
     globals.set_metatable(Some(lookup))?;
     // Lets Luau resolve its libraries' functions once per script rather than at each use, as it does for the
     // globals of a sandboxed thread: they cannot change, being read-only.

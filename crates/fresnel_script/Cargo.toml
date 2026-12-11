@@ -44,3 +44,7 @@ harness = false
 [[example]]
 name = "script_demo"
 required-features = ["dev"]
+
+[[test]]
+name = "api"
+path = "tests/api/main.rs"

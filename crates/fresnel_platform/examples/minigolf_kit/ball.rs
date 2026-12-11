@@ -9,6 +9,7 @@ use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Entity, Query, Res, ResMut, Resource, World};
 use fresnel_physics::{Ball, BallEvent, BallEvents, BallTuning};
 use fresnel_render::{Color, PointLight, Sprite, Texture};
+use fresnel_script::Tags;
 
 /// Above the middle of the tee mat of the hole's start piece, at the origin: where the ball is put, to drop onto the
 /// mat and come to rest there.
@@ -16,6 +17,8 @@ const TEE: Vec3 = Vec3::new(0.0, -0.2, 0.15);
 /// Speed of the strongest shot, in meters per second: harder than a real putt, so that it feels strong. From the tee,
 /// it flies off the kicker and bounces off the turn's far rail; even faster, nothing leaves the hole.
 const MAX_SPEED_M_PER_S: f32 = 5.0;
+/// The ball's tag, which the demo's scripts find it by.
+const BALL_TAG: &str = "ball";
 /// Height under which the ball has fallen off the hole, in meters.
 const FALLEN_M: f32 = -1.0;
 
@@ -87,6 +90,8 @@ pub fn spawn(world: &mut World, texture: Handle<Texture>) {
             ..Sprite::new(texture, Vec2::ZERO)
         },
         LIGHT,
+        // How the demo's scripts find it.
+        Tags(vec![BALL_TAG.to_owned()]),
     ));
 }
 

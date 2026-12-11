@@ -30,6 +30,13 @@ impl Entity {
         self.index
     }
 
+    /// How many times the entity's slot was reused before it, plus one: two handles with the same index and
+    /// different generations name different entities, at most one of them alive.
+    #[must_use]
+    pub fn generation(self) -> u32 {
+        self.generation.get()
+    }
+
     /// The slot of this entity in its world's allocator.
     fn slot(self) -> usize {
         self.index as usize
@@ -137,6 +144,15 @@ impl Entities {
         }
     }
 
+    /// The live entity in slot `index`, if any.
+    pub(crate) fn live_at(&self, index: u32) -> Option<Entity> {
+        let slot = self.slots.get(index as usize)?;
+        slot.location.map(|_| Entity {
+            index,
+            generation: slot.generation,
+        })
+    }
+
     /// Records that the live `entity` is now stored at `location`.
     pub(crate) fn set_location(&mut self, entity: Entity, location: Location) {
         let slot = &mut self.slots[entity.slot()];
@@ -188,6 +204,19 @@ mod tests {
         assert_ne!(first.generation, second.generation);
         assert_eq!(entities.location(first), None);
         assert_eq!(entities.location(second), Some(location()));
+    }
+
+    #[test]
+    fn a_slot_gives_its_live_entity_only() {
+        let mut entities = Entities::default();
+        let first = entities.alloc(location());
+        assert_eq!(entities.live_at(first.index), Some(first));
+        entities.free(first);
+        assert_eq!(entities.live_at(first.index), None);
+        let second = entities.alloc(location());
+        assert_eq!(entities.live_at(first.index), Some(second));
+        assert_eq!(second.generation(), first.generation() + 1);
+        assert_eq!(entities.live_at(second.index + 1), None);
     }
 
     #[test]

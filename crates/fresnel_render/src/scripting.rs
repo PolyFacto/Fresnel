@@ -1,0 +1,123 @@
+//! What scripts see of the rendering (ADR 0060): colors, lights and the look of sprites.
+
+use fresnel_core::math::Vec3;
+use fresnel_ecs::World;
+use fresnel_script::{
+    ComponentDescription, ScriptComponent, ScriptType, ScriptValue, register_component,
+};
+
+use crate::{AnimatedSprite, Color, PointLight, Sprite};
+
+/// A light a script spawns before giving it its fields: white, and dark until given its intensity.
+const SCRIPTED_LIGHT: PointLight = PointLight::new(Color::WHITE, 0.0, SCRIPTED_LIGHT_RANGE_M);
+/// The range of a light a script spawns, until it gives another, in meters: a lamp's.
+const SCRIPTED_LIGHT_RANGE_M: f32 = 5.0;
+
+/// Makes the rendering's components known to scripts: [`PointLight`], [`Sprite`] and [`AnimatedSprite`].
+pub(crate) fn register_script_components(world: &mut World) {
+    register_component::<PointLight>(world);
+    register_component::<Sprite>(world);
+    register_component::<AnimatedSprite>(world);
+}
+
+/// A color is a `vector` to scripts: red, green and blue, linear.
+impl ScriptType for Color {
+    const LUAU_TYPE: &'static str = "vector";
+
+    fn to_script(&self) -> ScriptValue {
+        ScriptValue::Vector(Vec3::new(self.red, self.green, self.blue))
+    }
+
+    fn from_script(value: &ScriptValue, world: &World) -> Option<Self> {
+        Vec3::from_script(value, world).map(|color| Self::new(color.x, color.y, color.z))
+    }
+}
+
+/// `PointLight[torch].intensity_lm = 800`; `world.spawn({ Position = p, PointLight = { intensity_lm = 800 } })`
+/// lights a new one, white and reaching 5 m unless given its `color` and `range_m`.
+impl ScriptComponent for PointLight {
+    const NAME: &'static str = "PointLight";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        description
+            .field(
+                "color",
+                |light| light.color,
+                |light, color| light.color = color,
+            )
+            .field(
+                "intensity_lm",
+                |light| light.intensity_lm,
+                |light, intensity| light.intensity_lm = intensity,
+            )
+            .field(
+                "range_m",
+                |light| light.range_m,
+                |light, range| light.range_m = range,
+            )
+            .field(
+                "casts_shadows",
+                |light| light.casts_shadows,
+                |light, casts_shadows| light.casts_shadows = casts_shadows,
+            )
+            .constructed_by(|| SCRIPTED_LIGHT);
+    }
+}
+
+/// `Sprite[marker].tint` and `.emission_nits`: its image is the scene's.
+impl ScriptComponent for Sprite {
+    const NAME: &'static str = "Sprite";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        description
+            .field(
+                "tint",
+                |sprite| sprite.tint,
+                |sprite, tint| sprite.tint = tint,
+            )
+            .field(
+                "emission_nits",
+                |sprite| sprite.emission_nits,
+                |sprite, nits| sprite.emission_nits = nits,
+            );
+    }
+}
+
+/// `AnimatedSprite[orb].heading` (radians), `.tint` and `.emission_nits`: its sprite and animation are the scene's.
+impl ScriptComponent for AnimatedSprite {
+    const NAME: &'static str = "AnimatedSprite";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        description
+            .field(
+                "heading",
+                |sprite| sprite.heading,
+                |sprite, heading| sprite.heading = heading,
+            )
+            .field(
+                "tint",
+                |sprite| sprite.tint,
+                |sprite, tint| sprite.tint = tint,
+            )
+            .field(
+                "emission_nits",
+                |sprite| sprite.emission_nits,
+                |sprite, nits| sprite.emission_nits = nits,
+            );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_color_is_a_vector_to_scripts_and_back() {
+        let world = World::new();
+        let color = Color::new(1.0, 0.6, 0.3);
+        let value = color.to_script();
+        assert_eq!(value, ScriptValue::Vector(Vec3::new(1.0, 0.6, 0.3)));
+        assert_eq!(Color::from_script(&value, &world), Some(color));
+        assert_eq!(Color::from_script(&ScriptValue::Number(1.0), &world), None);
+    }
+}

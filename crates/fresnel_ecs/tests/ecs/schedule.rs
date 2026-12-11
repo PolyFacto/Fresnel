@@ -354,6 +354,37 @@ fn a_stage_sees_the_commands_of_the_stages_before_it() {
 }
 
 #[test]
+fn exclusive_systems_run_after_their_stage_s_systems_and_commands() {
+    let mut world = World::new();
+    let mut schedule = Schedule::new();
+    let stage = schedule.add_stage("test.stage");
+    let later = schedule.add_stage("test.later");
+    schedule.add_exclusive_system(stage, "test.first", |world: &mut World, _: &JobSystem| {
+        assert_eq!(world.len(), 1, "the stage's commands applied");
+        world.spawn((Health(1),));
+        world.resource_mut::<Log>().expect("a log").0.push("first");
+    });
+    schedule.add_exclusive_system(stage, "test.second", |world: &mut World, _: &JobSystem| {
+        world.resource_mut::<Log>().expect("a log").0.push("second");
+    });
+    schedule.add_system(
+        &mut world,
+        stage,
+        "test.parallel",
+        |mut log: ResMut<Log>, mut commands: Commands| {
+            log.0.push("parallel");
+            commands.spawn((Health(2),));
+        },
+    );
+    schedule.add_system(&mut world, later, "test.later", logging("later"));
+    assert_eq!(
+        log_of_one_run(&mut schedule, &mut world),
+        ["parallel", "first", "second", "later"]
+    );
+    assert_eq!(world.len(), 2);
+}
+
+#[test]
 fn a_missing_resource_stops_the_run_at_its_stage() {
     let jobs = pool(2);
     let mut world = World::new();

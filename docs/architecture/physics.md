@@ -221,9 +221,22 @@ fn play(events: Res<BallEvents>, mut balls: Query<&mut Ball>) {
         if ball.is_at_rest() { ball.shoot(Vec3::new(0.0, 2.0, 0.0)); } // a command of the player
         ball.add_acceleration(Vec3::new(0.3, 0.0, 0.0));               // wind, for the next tick
     }
-    for (entity, event) in events.iter() { /* BallEvent::Contact { surface, impact_speed_m_per_s }, BallEvent::Rest */ }
+    for (entity, event) in events.iter() { /* BallEvent::Shot, Contact { surface, impact_speed_m_per_s }, Rest */ }
 }
 ```
+
+A ball's events in a tick, in order: `Shot` first when it was shot since the previous tick, then its `Contact`s, then
+`Rest`. Scripts handle them as `ball_shot`, `ball_contact` and `ball_rest` ([scripting.md](scripting.md#events)), and
+see `Ball` ([ADR 0060](../decisions/0060-script-api.md)).
+
+#### Trigger zones
+
+An entity with a `Trigger { size_m }` and a `Position` is a box of the world, its edges along the axes, centered on
+the position: at each tick, after the balls move, the stage `physics.triggers` reports each ball whose center
+entered or left it in the `TriggerEvents` resource, sorted by zone, then ball, entering before leaving. A ball
+despawned inside a zone leaves it. Zones stop nothing; every ball is tested against every zone, few of both in a
+game of balls. Scene files write them `Trigger: (size_m: (0.5, 0.5, 0.4))`; scripts handle `trigger_entered` and
+`trigger_left`, targeting the zone, and read or write `Trigger[zone].size_m`.
 
 | `Ball` | Does |
 |---|---|
@@ -317,10 +330,11 @@ i9-9900K, Windows 11, December 2026.
   slope gentler than the rolling resistance holds it, a steeper one rolls it down at the acceleration physics gives;
   the cup takes slow balls and lets fast ones run over; 20 m/s into a rail never goes through it; a strong
   shot (3.5 m/s) on the test hole rests at a point stored bit for bit, compared on both CI runners (Windows and Linux) and
-  in debug and release; a headless app loads the files, rests the ball, and rolls it when shot.
+  in debug and release; a headless app loads the files, rests the ball, and rolls it when shot, through a trigger
+  zone it enters then leaves, its first event `Shot`.
 - Demo: `examples/minigolf_kit`: the ball shot along the hole, its path predicted by `Ball::advance` (P), a shot
   replayed from its command (R) coming to rest at the same point, bit for bit; the tuning files reloaded while it
-  runs.
+  runs; the cup's trigger zone lighting the torches through a script.
 
 ### Determinism rules
 
@@ -331,7 +345,8 @@ feeding it:
   besides operations that do not round (comparisons, `min` and `max`, `floor`, conversions to integers);
 - never calls the standard library's transcendental functions (`sin`, `cos`, `exp`, `powf`, `atan2`…), nor `glam`
   functions built on them (`Quat::from_rotation_z`): they come from each platform's C library and may differ in
-  the last bit; `fresnel_core` provides deterministic versions where needed;
+  the last bit; `fresnel_core::math::deterministic` provides `f64` versions (fdlibm's algorithms), which scripts'
+  `math` uses;
 - never uses `mul_add` or approximate SIMD instructions (reciprocal square root), which differ between Intel and
   AMD; `glam` 0.34 uses neither;
 - never lets the threads decide an order: sums in a fixed order, the static world baked in scene order; a hash map
