@@ -1,0 +1,290 @@
+//! The ball against the figures physics gives (ADR 0056): it stops on flat felt after the distance its friction
+//! and rolling resistance give, keeps its speed on ice, bounces off a border at the angle its restitution gives,
+//! skids then rolls at 5/7 of its speed, rests where a slope holds it; it drops into the cup when slow and runs
+//! over it when fast, never goes through a rail, and stops at the same point, bit for bit, on every machine.
+
+mod content;
+#[path = "../static_world/kit.rs"]
+mod kit;
+mod system;
+mod world;
+
+use content::TICK_SECS;
+use fresnel_core::math::Vec3;
+use fresnel_physics::{Ball, BallEvent, BallTuning, StaticWorld};
+use kit::{BALL_RADIUS_M, FELT_M, Kit, Piece};
+use world::{Slope, flat, gravity, tuning, values, walled};
+
+/// Seconds a ball is given to come to rest before a test fails.
+const MAX_ROLL_SECS: f32 = 60.0;
+/// Precision of figures that the ball's motion should give exactly, but for rounding.
+const ROUNDING: f32 = 1e-5;
+
+/// A ball rolled until it rests: where, and what happened to it.
+struct Rolled {
+    center: Vec3,
+    ball: Ball,
+    events: Vec<BallEvent>,
+    ticks: u32,
+}
+
+/// Rolls `ball`, centered on `center`, tick by tick until it comes to rest.
+fn roll_to_rest(
+    world: &StaticWorld,
+    tuning: &BallTuning,
+    mut ball: Ball,
+    mut center: Vec3,
+) -> Rolled {
+    let mut events = Vec::new();
+    let mut ticks = 0;
+    while !ball.is_at_rest() {
+        assert!(
+            ticks as f32 * TICK_SECS < MAX_ROLL_SECS,
+            "the ball never comes to rest, at {center} moving at {}",
+            ball.velocity()
+        );
+        ball.advance(&mut center, world, tuning, TICK_SECS, &mut |event| {
+            events.push(event);
+        });
+        ticks += 1;
+    }
+    Rolled {
+        center,
+        ball,
+        events,
+        ticks,
+    }
+}
+
+/// A ball resting on a flat floor at height `floor_m`, at `(x, y)`, shot with `velocity`.
+fn shot_from(x: f32, y: f32, floor_m: f32, velocity: Vec3) -> (Ball, Vec3) {
+    let mut ball = Ball::new();
+    ball.shoot(velocity);
+    (ball, Vec3::new(x, y, floor_m + BALL_RADIUS_M))
+}
+
+#[test]
+fn a_ball_on_flat_felt_stops_after_the_distance_its_surface_gives() {
+    let world = flat("felt");
+    let tuning = tuning(&world);
+    let felt = values("felt");
+    let speed = 2.0;
+    let (ball, start) = shot_from(0.0, 0.0, 0.0, Vec3::new(speed, 0.0, 0.0));
+    let rolled = roll_to_rest(&world, &tuning, ball, start);
+
+    // It skids until it rolls at 5/7 of its speed, braked by its sliding friction, then rolls to a stop, slowed
+    // by 5/7 of its rolling resistance.
+    let rolling = speed * 5.0 / 7.0;
+    let skid_m = (speed * speed - rolling * rolling) / (2.0 * felt.sliding_friction * gravity());
+    let roll_m = rolling * rolling / (2.0 * 5.0 / 7.0 * felt.rolling_resistance * gravity());
+    let expected = skid_m + roll_m;
+    let travelled = rolled.center.x - start.x;
+    assert!(
+        (travelled - expected).abs() < expected * 0.01,
+        "{travelled} m instead of {expected} m"
+    );
+    assert_eq!(rolled.center.y, start.y);
+    assert!((rolled.center.z - start.z).abs() < ROUNDING);
+    assert_eq!(rolled.events, [BallEvent::Rest]);
+}
+
+#[test]
+fn a_hard_shot_skids_then_rolls_at_five_sevenths_of_its_speed() {
+    let world = flat("felt");
+    let tuning = tuning(&world);
+    let felt = values("felt");
+    let speed = 3.5;
+    let (mut ball, mut center) = shot_from(0.0, 0.0, 0.0, Vec3::new(speed, 0.0, 0.0));
+    let skid_secs = 2.0 * speed / (7.0 * felt.sliding_friction * gravity());
+    let mut secs = 0.0;
+    while slip(&ball) > ROUNDING {
+        ball.advance(&mut center, &world, &tuning, TICK_SECS, &mut |_| {});
+        secs += TICK_SECS;
+    }
+    assert!(
+        (secs - skid_secs).abs() <= TICK_SECS,
+        "rolls after {secs} s instead of {skid_secs} s"
+    );
+    // Rolling since less than a tick, slowed by its rolling resistance only since.
+    let rolling = speed * 5.0 / 7.0;
+    let slowing = 5.0 / 7.0 * felt.rolling_resistance * gravity() * TICK_SECS;
+    let rolls_at = ball.velocity().x;
+    assert!(
+        rolls_at <= rolling && rolls_at >= rolling - slowing - ROUNDING,
+        "rolls at {rolls_at} m/s instead of {rolling} m/s"
+    );
+}
+
+/// The speed of the point of `ball` touching a flat floor: its skid.
+fn slip(ball: &Ball) -> f32 {
+    (ball.velocity()
+        + ball
+            .angular_velocity()
+            .cross(Vec3::new(0.0, 0.0, -BALL_RADIUS_M)))
+    .length()
+}
+
+#[test]
+fn a_ball_on_ice_keeps_its_speed() {
+    let world = flat("ice");
+    let tuning = tuning(&world);
+    let velocity = Vec3::new(1.5, -0.5, 0.0);
+    let (mut ball, mut center) = shot_from(0.0, 0.0, 0.0, velocity);
+    let start = center;
+    let ticks = 120;
+    for _ in 0..ticks {
+        ball.advance(&mut center, &world, &tuning, TICK_SECS, &mut |_| {});
+    }
+    assert!((ball.velocity() - velocity).length() < ROUNDING);
+    let travelled = center - start;
+    let expected = velocity * (ticks as f32 * TICK_SECS);
+    assert!(
+        (travelled - expected).length() < ROUNDING * 10.0,
+        "{travelled} instead of {expected}"
+    );
+    assert_eq!(ball.angular_velocity(), Vec3::ZERO);
+}
+
+#[test]
+fn a_ball_bounces_off_a_border_at_the_angle_its_restitution_gives() {
+    // On ice, against a frictionless rail at x = 1: nothing spins the ball, the rail keeps the restitution of the
+    // speed into it and all of the speed along it.
+    let world = walled("ice", "rail");
+    let tuning = tuning(&world);
+    let rail = values("rail");
+    let velocity = Vec3::new(1.0, 1.0, 0.0);
+    let (mut ball, mut center) = shot_from(0.0, 0.0, 0.0, velocity);
+    let mut contacts = Vec::new();
+    for _ in 0..60 {
+        ball.advance(&mut center, &world, &tuning, TICK_SECS, &mut |event| {
+            contacts.push(event);
+        });
+    }
+    let after = ball.velocity();
+    assert!(
+        (after.x + velocity.x * rail.restitution).abs() < ROUNDING,
+        "{after}"
+    );
+    assert!((after.y - velocity.y).abs() < ROUNDING, "{after}");
+    assert!(after.z.abs() < ROUNDING, "{after}");
+    match contacts.as_slice() {
+        [
+            BallEvent::Contact {
+                surface,
+                impact_speed_m_per_s,
+            },
+        ] => {
+            assert_eq!(world.surface_name(*surface), "rail");
+            assert!((impact_speed_m_per_s - velocity.x).abs() < ROUNDING);
+        }
+        other => panic!("expected one contact with the rail, got {other:?}"),
+    }
+    assert!(center.x < world::WALL_X_M - BALL_RADIUS_M + ROUNDING);
+}
+
+#[test]
+fn a_ball_at_rest_on_flat_felt_never_moves() {
+    let world = flat("felt");
+    let tuning = tuning(&world);
+    let rolled = roll_to_rest(
+        &world,
+        &tuning,
+        Ball::new(),
+        Vec3::new(0.3, 0.2, BALL_RADIUS_M),
+    );
+    assert_eq!(rolled.events, [BallEvent::Rest]);
+    let (mut ball, mut center) = (rolled.ball, rolled.center);
+    for _ in 0..600 {
+        ball.advance(&mut center, &world, &tuning, TICK_SECS, &mut |event| {
+            panic!("a ball at rest saw {event:?}")
+        });
+    }
+    assert_eq!(
+        center.to_array().map(f32::to_bits),
+        rolled.center.to_array().map(f32::to_bits)
+    );
+    assert_eq!(ball.velocity(), Vec3::ZERO);
+    assert_eq!(ball.angular_velocity(), Vec3::ZERO);
+    assert!(ball.is_at_rest());
+}
+
+#[test]
+fn a_gentle_slope_holds_a_ball_and_a_steep_one_rolls_it_down() {
+    let felt = values("felt");
+    // A rise over run under the felt's rolling resistance holds the ball; above it, the ball rolls down.
+    let gentle = Slope::new("felt", felt.rolling_resistance * 0.8);
+    let start = gentle.resting_at(0.0, 0.0);
+    let held = roll_to_rest(&gentle.world, &tuning(&gentle.world), Ball::new(), start);
+    assert!(held.ticks < 60, "held after {} ticks", held.ticks);
+    assert!(
+        (held.center - start).length() < 1e-3,
+        "{} from {start}",
+        held.center
+    );
+
+    let steep = Slope::new("felt", felt.rolling_resistance * 1.5);
+    let tuning = tuning(&steep.world);
+    let (mut ball, mut center) = (Ball::new(), steep.resting_at(0.0, 0.0));
+    let ticks = 60;
+    for _ in 0..ticks {
+        ball.advance(&mut center, &steep.world, &tuning, TICK_SECS, &mut |_| {});
+    }
+    assert!(!ball.is_at_rest());
+    // Down the slope at 5/7 of gravity's pull along it, less 5/7 of its rolling resistance.
+    let cos = 1.0 / (1.0 + steep.rise * steep.rise).sqrt();
+    let accel = 5.0 / 7.0 * gravity() * (steep.rise - felt.rolling_resistance) * cos;
+    let expected = accel * ticks as f32 * TICK_SECS;
+    let speed = ball.velocity().length();
+    assert!(
+        (speed - expected).abs() < expected * 0.02,
+        "{speed} m/s instead of {expected} m/s"
+    );
+    assert!(ball.velocity().x < 0.0, "it rolls down, towards -X");
+}
+
+#[test]
+fn the_cup_takes_a_slow_ball_and_lets_a_fast_one_run_over() {
+    let kit = Kit::load();
+    let world = kit.world(&[(Piece::Cup, Vec3::ZERO, fresnel_app::Turn::new(0))]);
+    let tuning = tuning(&world);
+    for (speed, drops_in) in [(0.6, true), (1.0, true), (2.5, false), (3.5, false)] {
+        let (mut ball, mut center) = shot_from(0.0, -0.2, FELT_M, Vec3::new(0.0, speed, 0.0));
+        for _ in 0..120 {
+            ball.advance(&mut center, &world, &tuning, TICK_SECS, &mut |_| {});
+        }
+        let is_in = center.truncate().length() < world::CUP_RADIUS_M && center.z < FELT_M;
+        assert_eq!(is_in, drops_in, "at {speed} m/s, the ball ends at {center}");
+    }
+}
+
+#[test]
+fn the_strongest_shot_never_goes_through_a_rail() {
+    let kit = Kit::load();
+    let world = kit.world(&[(Piece::End, Vec3::ZERO, fresnel_app::Turn::new(0))]);
+    let tuning = tuning(&world);
+    // Far faster than a shot: 20 m/s, a third of a meter per tick.
+    let (mut ball, mut center) = shot_from(0.0, -0.3, FELT_M, Vec3::new(0.0, 20.0, 0.0));
+    for _ in 0..120 {
+        ball.advance(&mut center, &world, &tuning, TICK_SECS, &mut |_| {});
+        assert!(
+            center.y < world::END_RAIL_Y_M - BALL_RADIUS_M + ROUNDING,
+            "through, at {center}"
+        );
+    }
+}
+
+#[test]
+fn a_shot_on_the_test_hole_rests_at_the_same_point_bit_for_bit() {
+    let kit = Kit::load();
+    let world = kit.world(&kit::hole());
+    let tuning = tuning(&world);
+    let (ball, start) = shot_from(0.0, -0.2, world::TEE_M, Vec3::new(0.0, 3.5, 0.0));
+    let rolled = roll_to_rest(&world, &tuning, ball, start);
+    // Stored from a run on Windows, compared on every CI runner.
+    assert_eq!(
+        rolled.center.to_array().map(f32::to_bits),
+        world::HOLE_REST_BITS,
+        "rested at {}",
+        rolled.center
+    );
+}

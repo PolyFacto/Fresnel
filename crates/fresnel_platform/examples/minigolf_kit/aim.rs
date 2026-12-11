@@ -16,10 +16,11 @@ use fresnel_input::{
     Actions, AxisAction, Bindings, ButtonAction, ButtonInput, GamepadButton, GamepadStick,
     InputDevice, KeyCode, MouseButton,
 };
+use fresnel_physics::Ball;
 use fresnel_platform::WindowState;
 use fresnel_render::{Camera, CameraView};
 
-use crate::ball::{Ball, BallCommand, Shot};
+use crate::ball::{BallCommand, Shot};
 
 const DRAG: ButtonAction = ButtonAction::new("aim.drag");
 const CHARGE: ButtonAction = ButtonAction::new("aim.charge");

@@ -1,6 +1,6 @@
 [package]
 name = "fresnel_physics"
-description = "Physics of the Fresnel engine: spatial partitioning of the ground plane, rebuilt in parallel every tick, and the static world's collision: its pieces baked into one set of triangles, and the sphere and ray queries against it."
+description = "Physics of the Fresnel engine: spatial partitioning of the ground plane, rebuilt in parallel every tick; the static world's collision: its pieces baked into one set of triangles, and the sphere and ray queries against it; and the rolling ball."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -25,6 +25,8 @@ fresnel_app.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
+# The ball's settings are a data file of the game's content (ADR 0056).
+serde.workspace = true
 
 [features]
 # Zones of the grid rebuild's phases and of the static world's bake (docs/architecture/physics.md), through
@@ -41,4 +43,8 @@ harness = false
 
 [[bench]]
 name = "static_world"
+harness = false
+
+[[bench]]
+name = "ball"
 harness = false

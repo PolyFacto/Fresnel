@@ -1,6 +1,10 @@
-//! Where RON text the crate reads goes wrong: the description of the problems it reports.
+//! Where RON text the crate reads goes wrong: the description of the problems it reports, and the decoding of
+//! the game's data files.
+
+use std::fmt;
 
 use ron::error::SpannedError;
+use serde::de::DeserializeOwned;
 
 /// A place in a text: its line and column, from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +49,46 @@ impl TextPosition {
             }
         }
     }
+}
+
+/// RON text that does not read as the value expected: where it goes wrong, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RonProblem {
+    /// Line of the problem, from 1.
+    pub line: usize,
+    /// Column of the problem, from 1.
+    pub column: usize,
+    /// What is wrong.
+    pub message: String,
+}
+
+impl fmt::Display for RonProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "line {}, column {}: {}",
+            self.line, self.column, self.message
+        )
+    }
+}
+
+impl std::error::Error for RonProblem {}
+
+/// Reads a `T` from the RON text `bytes`: the decoding of a data file of the game's content (the surfaces, the
+/// ball's tuning). A field `T` refuses (`#[serde(deny_unknown_fields)]`) is a problem, placed in the text.
+///
+/// # Errors
+///
+/// If the text is not RON, or not a `T`.
+pub fn decode_ron<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, RonProblem> {
+    ron::de::from_bytes(bytes).map_err(|error| {
+        let (line, column, message) = locate(&error);
+        RonProblem {
+            line,
+            column,
+            message,
+        }
+    })
 }
 
 /// Where `error` lies in the text and what it is: its line and column, from 1, and its message.

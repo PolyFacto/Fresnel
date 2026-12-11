@@ -11,7 +11,6 @@ use fresnel_platform::WindowState;
 use fresnel_render::{Camera, Color, Sprite, Texture};
 
 use crate::aim::Aim;
-use crate::ball::RADIUS_M;
 
 /// Beads of the strongest shot.
 const MAX_BEADS: usize = 12;
@@ -19,8 +18,8 @@ const MAX_BEADS: usize = 12;
 const DIRECTION_BEADS: usize = 3;
 /// Meters between two beads: the strongest shot's row is 1.2 m long.
 const BEAD_SPACING_M: f32 = 0.1;
-/// Meters from the ball's center to the first bead: just clear of the ball.
-const FIRST_BEAD_M: f32 = 3.0 * RADIUS_M;
+/// Meters from the ball's center to the first bead: just clear of a ball of the rules, 42.7 mm across.
+const FIRST_BEAD_M: f32 = 0.064;
 /// A bead's width, in meters.
 const BEAD_SIZE_M: f32 = 0.03;
 /// The beads' color for a touch, and for the strongest shot, linear red, green and blue.

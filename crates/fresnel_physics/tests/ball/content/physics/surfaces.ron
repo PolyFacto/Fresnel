@@ -1,0 +1,9 @@
+// The surfaces of the tests: the test kit's (felt, wood, stone), and ice and a frictionless rail, whose figures are
+// simple. Changing them changes the figures the tests expect, and the test hole's rest point.
+Surfaces([
+    (name: "felt", sliding_friction: 0.3, rolling_resistance: 0.065, restitution: 0.3),
+    (name: "wood", sliding_friction: 0.25, rolling_resistance: 0.04, restitution: 0.7),
+    (name: "stone", sliding_friction: 0.4, rolling_resistance: 0.04, restitution: 0.5),
+    (name: "ice", sliding_friction: 0.0, rolling_resistance: 0.0, restitution: 0.5),
+    (name: "rail", sliding_friction: 0.0, rolling_resistance: 0.0, restitution: 0.7),
+])

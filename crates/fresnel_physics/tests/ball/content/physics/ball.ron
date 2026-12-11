@@ -1,0 +1,10 @@
+// The ball of the tests: a ball of the rules on Earth. Changing it changes the figures the tests expect, and the
+// test hole's rest point.
+Ball(
+    radius_m: 0.02135,
+    gravity_m_per_s2: 9.81,
+    substeps: 4,
+    min_bounce_speed_m_per_s: 0.15,
+    rest_speed_m_per_s: 0.02,
+    rest_secs: 0.25,
+)

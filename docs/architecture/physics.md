@@ -3,8 +3,8 @@
 > Living document. Implemented in `fresnel_physics`, following [ADR 0021](../decisions/0021-physics-crate-and-parallel-spatial-grid.md).
 > The broadphase of crowds ([issue #27](https://github.com/PolyFacto/Fresnel/issues/27)), and collisions v1, built
 > with milestone M6, designed in [ADR 0056](../decisions/0056-collisions-v1-rolling-sphere-and-blender-collision.md)
-> ([below](#collisions-v1)): for now the static world and its queries
-> ([ADR 0058](../decisions/0058-static-world-bake.md)).
+> ([below](#collisions-v1)): the static world and its queries
+> ([ADR 0058](../decisions/0058-static-world-bake.md)), and the rolling ball.
 
 ## Goals
 
@@ -86,7 +86,7 @@ the course's static triangles, exported from Blender. Built in three steps:
 |---|---|---|
 | Collision geometry (done) | [#115](https://github.com/PolyFacto/Fresnel/issues/115) | Each model's collision exported from Blender next to its sprite, loaded and hot reloaded; a mini golf test kit |
 | Static world and queries (done) | [#116](https://github.com/PolyFacto/Fresnel/issues/116) | Placed pieces baked into one set of triangles; sphere contacts, swept sphere, ray |
-| Rolling ball | [#117](https://github.com/PolyFacto/Fresnel/issues/117) | The ball's motion, surfaces, rest, the cup; tuning as data |
+| Rolling ball (done) | [#117](https://github.com/PolyFacto/Fresnel/issues/117) | The ball's motion, surfaces, rest, the cup; tuning as data |
 
 - **From Blender**: what is visible collides; the `Decor` collection is rendered and not collided, the
   `Collision` collection collided and not rendered. A face's surface is its material's name up to the first dot
@@ -96,9 +96,10 @@ the course's static triangles, exported from Blender. Built in three steps:
 - **Placed pieces**: an entity with a `StaticCollider` (its model's `CollisionMesh`), a `Position` and a `Turn`
   (0 to 3 quarter turns counterclockwise, `fresnel_app`, which turns its sprite too,
   [ADR 0057](../decisions/0057-collision-file-and-turned-pieces.md)).
-- **The ball** (#117): a rigid sphere (velocity and angular velocity) that slides then rolls, with the surface's
-  sliding friction, rolling resistance and restitution; moved by sweeping at each substep of the tick, so that it
-  never goes through a surface; asleep, its velocities exactly zero, when at rest. The cup is geometry.
+- **The ball** ([below](#the-ball)): a rigid sphere (velocity and angular velocity) that slides then rolls, with
+  the surface's sliding friction, rolling resistance and restitution; moved by sweeping at each substep of the
+  tick, so that it never goes through a surface; asleep, its velocities exactly zero, when at rest. The cup is
+  geometry.
 - **Rust, data, Luau**: the physics in Rust; surfaces and the ball's values as hot-reloaded data; the shot, added
   forces and reactions to contacts in Luau.
 
@@ -134,8 +135,8 @@ fn roll(world: Res<StaticWorld>, mut balls: Query<&mut Ball>) {
 - **Both sides collide**: whichever way a face was modeled, nothing goes through it.
 - **A sweep reports only what the sphere moves into**: a ball resting on the felt and rolling along it hits
   nothing; touching a triangle and moving into it, it hits it at time 0.
-- **Surfaces** are named as the models' materials name them (`world.surface_name(hit.surface)`); #117 gives them
-  their values.
+- **Surfaces** are named as the models' materials name them (`world.surface_name(hit.surface)`,
+  `world.surface_names()`); the game's surfaces file gives them their values ([the ball](#the-ball)).
 - `StaticWorld::bake(pieces)` bakes pieces given directly, without the ECS (tests, benchmarks, tools). It returns
   what it did: pieces, triangles, vertices welded, edges split, faces inside left out (logged by the system:
   `` static world baked: 10 pieces, 491 triangles, 90 vertices welded, 12 edges split, 149 faces inside left out ``).
@@ -197,11 +198,129 @@ time goes to finding faces inside and splitting edges.
   a hump the contact's normal turns through straight up; pressed onto the hump step by step as a shot's substeps
   press it, sliding along the felt, it never sinks into it nor meets a wall there; a ray finds the felt under a camera, and triangles from
   below; a headless app bakes its world again when a piece is turned, moved or despawned.
-- Demo: `examples/minigolf_kit` (`fresnel_platform`): a glowing marker aimed with the mouse or a gamepad
-  ([input.md](input.md#aiming)) and shot along the hole, swept over the static world, sliding along the felt and
-  bouncing off the rails (not #117's ball: its speed only drops steadily). P draws the path of the shot being
-  aimed, computed by the simulation's own code, each hit's normal colored by surface: the marker follows it
-  exactly. R replays the last shot from its command, which must come to rest at the same point, bit for bit.
+- Demo: `examples/minigolf_kit` (`fresnel_platform`): the hole's collision drawn over its sprites, colored by
+  surface, and the ball ([below](#the-ball)) aimed with the mouse or a gamepad ([input.md](input.md#aiming)).
+
+### The ball
+
+`fresnel_physics::add_balls(&mut app, &settings, &surfaces)` moves every entity with a `Ball` and a `Position` (its
+center) at each tick of the simulation, on the static world (which it adds first), with a `BallTuning` read from
+two data files of the game's content. A game calls it before adding its own simulation stages: they see the balls
+moved in their tick, and the tick's `BallEvents`; their shots and pushes move the balls from the next tick.
+
+```rust
+fresnel_physics::add_balls(
+    &mut app,
+    &VirtualPath::new("physics/ball.ron")?,
+    &VirtualPath::new("physics/surfaces.ron")?,
+);
+app.world_mut().spawn((Ball::new(), Position::new(tee)));
+// In a system of the game's simulation:
+fn play(events: Res<BallEvents>, mut balls: Query<&mut Ball>) {
+    for ball in balls.iter_mut() {
+        if ball.is_at_rest() { ball.shoot(Vec3::new(0.0, 2.0, 0.0)); } // a command of the player
+        ball.add_acceleration(Vec3::new(0.3, 0.0, 0.0));               // wind, for the next tick
+    }
+    for (entity, event) in events.iter() { /* BallEvent::Contact { surface, impact_speed_m_per_s }, BallEvent::Rest */ }
+}
+```
+
+| `Ball` | Does |
+|---|---|
+| `Ball::new()` | A still ball, awake: placed, it settles where it stands, then comes to rest |
+| `shoot(velocity_change)` | Changes its velocity, in m/s, without spin, as a putter does; wakes it |
+| `add_acceleration(acceleration)` | Pushes it during the next tick, in m/s², a force per unit of mass (a cup's pull, wind, a booster); wakes it if its surface does not hold it against the push |
+| `velocity()`, `angular_velocity()`, `is_at_rest()` | Its state, for scripts and the presentation; its center is its `Position`, drawn interpolated between ticks |
+| `advance(&mut center, &world, &tuning, step_secs, &mut on_event)` | Moves it for one tick without the ECS: tests, and the presentation predicting a shot's path with the simulation's own code |
+
+**Motion**, at each substep of the tick (`ball/substep.rs`, `ball/rigid.rs`):
+
+1. **Support**: of the surfaces the ball touches or nearly (within half a millimeter), the one gravity and the pushes
+   press it hardest on, unless it leaves it faster than a bounce.
+2. **Forces**: gravity and the tick's pushes change its velocity.
+3. **Friction**, on its support: the contact point slips while the ball skids; an impulse against the slip, at most
+   the surface's sliding friction times the press, slows the ball and turns it. Cancelling the slip takes 2/7 of
+   it (a solid sphere's moment of inertia is 2/5 of its mass times its radius squared): a ball shot without spin
+   rolls at 5/7 of its speed, and gravity down a slope speeds a rolling ball by 5/7 of what it speeds a skidding
+   one, from the model alone.
+4. **Rolling resistance**, once it rolls: a force at its center, the surface's rolling resistance times the press,
+   against its motion; a rolling ball takes 5/7 of it in speed, its turning slowing with it. A slope steeper than
+   the coefficient (rise over run) keeps a ball rolling down; a gentler one holds it.
+5. **Move**: swept against the static world. At the first hit, the ball bounces if it moves into the surface faster
+   than `min_bounce_speed_m_per_s` (not counting what the substep's own gravity gave it, so that a resting ball
+   never hops, whatever the number of substeps): it keeps the surface's restitution of that speed, and the
+   surface's friction spins it (a ball rolling into a rail hops a little); a `Contact` event reports it. Slower, it
+   slides along the surface. It then moves on for the time left, 4 hits at most: it never goes through a surface.
+
+**Rest**: slower than `rest_speed_m_per_s` for `rest_secs`, on a support whose rolling resistance holds it against
+gravity and the pushes, the ball sleeps, its velocities set to exactly zero, with a `Rest` event; asleep, it costs
+nothing and never moves. A shot wakes it; a push wakes it only if its surface does not hold it against it.
+
+**The cup** is a hole in the felt: a slow ball drops in, a fast one runs over it, from the cup's shape alone. On the
+test kit's cup, shot from 20 cm before it: at 0.6 and 1 m/s it drops in, at 2.5 and 3.5 m/s it runs over.
+
+**Tuning** (`BallTuning`, a resource, readable by the presentation), from two RON files of the game's content,
+loaded and reloaded once per frame; balls wait where they are until both are loaded. Unknown fields and values out
+of range are refused, the file named, and the previous values kept.
+
+- `physics/ball.ron` (`BallSettings`):
+
+  ```ron
+  Ball(
+      radius_m: 0.02135,             // a ball of the rules, 42.7 mm across
+      gravity_m_per_s2: 9.81,
+      substeps: 4,                   // steps per tick (1/60 s)
+      min_bounce_speed_m_per_s: 0.15,
+      rest_speed_m_per_s: 0.02,
+      rest_secs: 0.25,
+  )
+  ```
+
+- `physics/surfaces.ron` (`fresnel_assets::Surfaces`, the list the tools check exported models against): each
+  surface's coefficients, without unit ([asset-pipeline.md](../asset-pipeline.md#collision)). A surface of the
+  static world the game does not list rolls like the first it lists, with an error logged.
+
+**Substeps**, measured ([`tests/ball`](#tests-1), with the tests' tuning, December 2026): how far a ball shot on
+flat felt stops from where physics says.
+
+| Substeps | 1 m/s (0.64 m) | 2 m/s (2.57 m) | 3.5 m/s (7.88 m) | A tick (benchmark below) |
+|---|---|---|---|---|
+| 1 | −18 mm | −32 mm | −45 mm | 0.56 µs |
+| 2 | −8 mm | −12 mm | −31 mm | 0.96 µs |
+| 4 | −3 mm | −8 mm | −13 mm | 1.8 µs |
+| 8 | −2 mm | −3 mm | −4 mm | 3.7 µs |
+
+4 is the default: within 0.4 %, at 1.8 µs a tick, nothing next to a 16.7 ms frame. A path with bounces (the test
+hole's strongest shot: the hump, the kicker, the turn's rails) is sensitive: the rest point moves by a few
+centimeters to 10 cm with the number of substeps, as a real ball's would with a hair more speed. A given number
+always gives the same point.
+
+#### Performance
+
+`cargo bench -p fresnel_physics --bench ball`: a tick of a ball rolling at 3.5 m/s on the test hole. Intel Core
+i9-9900K, Windows 11, December 2026.
+
+| Measure | Time |
+|---|---|
+| A tick, 1 / 2 / 4 / 8 substeps | 0.56 / 0.96 / 1.8 / 3.7 µs |
+| A tick of a ball at rest | 21 ns |
+
+#### Tests
+
+- Unit (`ball/rigid.rs`, `ball/settings.rs`): friction turns a skid into a roll at 5/7 of the speed, or only slows
+  it when weak; rolling resistance keeps the ball rolling to a stop; a bounce keeps its restitution; the settings
+  refuse unknown fields, no substep and values out of range.
+- Integration (`tests/ball`, with the tests' own `ball.ron` and `surfaces.ron` in `tests/ball/content`): on flat
+  felt a ball stops within 1 % of the distance its friction and rolling resistance give; a hard shot skids for the
+  time sliding friction gives, then rolls at 5/7 of its speed; on ice it keeps its speed; off a frictionless rail it
+  bounces at the angle its restitution gives, with one contact event; at rest it never moves again, bit for bit; a
+  slope gentler than the rolling resistance holds it, a steeper one rolls it down at the acceleration physics gives;
+  the cup takes slow balls and lets fast ones run over; 20 m/s into a rail never goes through it; the strongest
+  shot on the test hole rests at a point stored bit for bit, compared on both CI runners (Windows and Linux) and
+  in debug and release; a headless app loads the files, rests the ball, and rolls it when shot.
+- Demo: `examples/minigolf_kit`: the ball shot along the hole, its path predicted by `Ball::advance` (P), a shot
+  replayed from its command (R) coming to rest at the same point, bit for bit; the tuning files reloaded while it
+  runs.
 
 ### Determinism rules
 
@@ -218,12 +337,17 @@ feeding it:
 - never lets the threads decide an order: sums in a fixed order, the static world baked in scene order; a hash map
   is only looked up, never iterated.
 
-The static world follows them, and its module's documentation (`fresnel_physics::static_world`) repeats them.
+The static world and the ball follow them, and their modules' documentation (`fresnel_physics::static_world`,
+`fresnel_physics::ball`) repeats them.
 
 ## Not covered yet
 
 - Shapes for characters and crowds (circles, capsules, boxes) with height, entity handles in the grid, separation
   and sliding: with the game that needs them. Capsules will reuse collisions v1's triangle routines.
 - Moving obstacles (a windmill, gates): kinematic triangle sets with a transform per tick, after collisions v1.
+- Spin given by the player (a chip, a draw): the ball's model takes it, a shot gives none in v1.
+- `BallEvents` holds the running tick's events: the presentation, run once per frame after one or several ticks,
+  sees only the last tick's. Sounds in the world ([#120](https://github.com/PolyFacto/Fresnel/issues/120)) will
+  gather them across the frame's ticks.
 - Grids whose cells hold very different numbers of points (a crowd in one corner of a large map): the bands
   are equal in rows, not in points, so one band can hold most of the work. To measure with a real level first.

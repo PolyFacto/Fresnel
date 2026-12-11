@@ -154,7 +154,8 @@ mod tests {
     use super::*;
 
     fn surfaces() -> Surfaces {
-        Surfaces::decode(b"Surfaces([\"felt\", \"wood\"])").expect("the list is valid")
+        Surfaces::decode(crate::collision::surfaces_text(&["felt", "wood"]).as_bytes())
+            .expect("the list is valid")
     }
 
     /// An object of one triangle per slot of `materials`, each made of that slot's material.

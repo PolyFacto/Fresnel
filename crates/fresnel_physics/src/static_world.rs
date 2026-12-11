@@ -40,6 +40,13 @@ const MAX_CELLS: usize = 1 << 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SurfaceId(u16);
 
+impl SurfaceId {
+    /// Its index among the world's surfaces, as [`StaticWorld::surface_names`] lists them.
+    pub(crate) fn index(self) -> usize {
+        usize::from(self.0)
+    }
+}
+
 /// Where a sphere touches the static world: on a triangle, at a point, along a normal.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Contact {
@@ -246,7 +253,13 @@ impl StaticWorld {
     /// If `surface` is not one of the world's: one from a world baked since.
     #[must_use]
     pub fn surface_name(&self, surface: SurfaceId) -> &str {
-        &self.surfaces[usize::from(surface.0)]
+        &self.surfaces[surface.index()]
+    }
+
+    /// The names of its surfaces, by [`SurfaceId`]: those of the pieces' materials, up to the first dot.
+    #[must_use]
+    pub fn surface_names(&self) -> &[String] {
+        &self.surfaces
     }
 
     /// Replaces `contacts` with every place where a sphere of radius `radius_m` centered on `center` touches the
@@ -255,9 +268,22 @@ impl StaticWorld {
     pub fn sphere_contacts(&self, center: Vec3, radius_m: f32, contacts: &mut Vec<Contact>) {
         profile_scope!("physics.sphere_contacts");
         contacts.clear();
+        self.for_each_contact(center, radius_m, |contact| contacts.push(contact));
+    }
+
+    /// Calls `visit` with each place where a sphere of radius `radius_m` centered on `center` touches the world,
+    /// one per triangle it touches, in a fixed order: [`sphere_contacts`](Self::sphere_contacts) without a vector.
+    pub(crate) fn for_each_contact(
+        &self,
+        center: Vec3,
+        radius_m: f32,
+        mut visit: impl FnMut(Contact),
+    ) {
         let reach = Vec3::splat(radius_m);
         self.for_each_near(center - reach, center + reach, |triangle| {
-            contacts.extend(triangle.contact(center, radius_m));
+            if let Some(contact) = triangle.contact(center, radius_m) {
+                visit(contact);
+            }
         });
     }
 
