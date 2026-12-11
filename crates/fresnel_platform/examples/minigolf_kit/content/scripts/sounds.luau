@@ -20,7 +20,8 @@ local BUS = "SFX"
 
 -- Rolling: silent when still, loudest and highest from this speed on, in meters per second.
 local ROLL_FULL_SPEED_M_PER_S = 2
-local ROLL_VOLUME = 0.7
+-- Far below the hits: the roll plays all along, the hits only for an instant, so the same volume sounds much louder.
+local ROLL_VOLUME = 0.12
 local ROLL_SLOW_PITCH = 0.6
 local ROLL_FAST_PITCH = 1.5
 -- How long the rolling sound takes to follow the ball's speed, and to fade out when it comes to rest, in seconds.
@@ -96,7 +97,8 @@ local function roll(state, ball)
     if current then
         local amount = math.min(vector.magnitude(moving.velocity) / ROLL_FULL_SPEED_M_PER_S, 1)
         -- Silent in the air, between two bounces.
-        local volume = if moving.ground then ROLL_VOLUME * amount else 0
+        -- Squared: a slow roll fades out well before the ball stops, as a real one does.
+        local volume = if moving.ground then ROLL_VOLUME * amount * amount else 0
         audio.set_volume(current.voice, volume, ROLL_SMOOTHING_SECS)
         audio.set_pitch(current.voice, ROLL_SLOW_PITCH + (ROLL_FAST_PITCH - ROLL_SLOW_PITCH) * amount, ROLL_SMOOTHING_SECS)
     end
