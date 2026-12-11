@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use fresnel_ecs::{Res, ResMut, Resource};
+use fresnel_ecs::{Res, ResMut, Resource, World};
 use fresnel_jobs::JobSystem;
 
 use crate::load::{LoadRequest, Loaded, spawn_load};
@@ -191,6 +191,12 @@ impl<T: Asset> Assets<T> {
         self.slots.get(handle.index() as usize)?.path.as_ref()
     }
 
+    /// The handle of the asset of `path`, if it was [loaded](Self::load).
+    #[must_use]
+    pub fn find(&self, path: &VirtualPath) -> Option<Handle<T>> {
+        self.by_path.get(path).copied()
+    }
+
     /// Every handle given so far, in the order they were given.
     pub fn handles(&self) -> impl Iterator<Item = Handle<T>> + use<T> {
         (0..self.slots.len() as u32).map(Handle::from_index)
@@ -307,6 +313,25 @@ impl<T: Asset> Assets<T> {
         });
         Handle::from_index(index)
     }
+}
+
+/// Loads the asset of `path` into `world`'s [`Assets<T>`] (added if it lacks them), from its
+/// [`VirtualFileSystem`]: its handle, or `None` if the world has no file system. A path loaded before gives its
+/// handle at once, without changing the world.
+pub fn load_asset<T: Asset>(world: &mut World, path: &VirtualPath) -> Option<Handle<T>> {
+    if let Some(handle) = world
+        .resource::<Assets<T>>()
+        .and_then(|assets| assets.find(path))
+    {
+        return Some(handle);
+    }
+    world.resource::<VirtualFileSystem>()?;
+    let mut assets = world.remove_resource::<Assets<T>>().unwrap_or_default();
+    let handle = world
+        .resource::<VirtualFileSystem>()
+        .map(|files| assets.load(files, path));
+    world.insert_resource(assets);
+    handle
 }
 
 /// System updating the [`Assets<T>`] resource once per frame: collects the loads finished in the background,

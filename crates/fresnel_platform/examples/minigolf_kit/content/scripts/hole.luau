@@ -1,7 +1,9 @@
--- The hole's rules (simulation): counts the strokes, and tells when a ball reaches the cup.
+-- The hole's rules (simulation): counts the strokes, and tells when the player's ball reaches the cup (the rain's
+-- balls, `rain.luau`, play no part).
 -- Edit and save while the demo runs: the count goes on from where it was.
 
 local CUP_TAG = "cup"
+local RAIN_TAG = "rain"
 local RESET_ACTION = "demo.reset"
 
 local hole = {}
@@ -24,7 +26,7 @@ function hole.on_ball_shot(state, event)
 end
 
 function hole.on_trigger_entered(state, event)
-    if table.find(Tags[event.trigger] or {}, CUP_TAG) then
+    if table.find(Tags[event.trigger] or {}, CUP_TAG) and not table.find(Tags[event.ball] or {}, RAIN_TAG) then
         print(`the ball reached the cup after {state.strokes} strokes`)
     end
 end

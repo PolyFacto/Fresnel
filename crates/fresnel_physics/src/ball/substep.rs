@@ -37,6 +37,15 @@ pub(super) struct Support {
     press: f32,
 }
 
+/// Where a substep leaves a ball.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Footing {
+    /// The surface it rolled, slid or rested on; `None` in the air.
+    pub(super) ground: Option<SurfaceId>,
+    /// Whether its surface holds it, rolling: it may come to rest there.
+    pub(super) is_held: bool,
+}
+
 impl Substep<'_> {
     /// The surface a ball centered on `center`, moving at `velocity`, rests or rolls on: of all those it touches
     /// or nearly, not leaving them faster than a bounce, the one it presses hardest on.
@@ -67,19 +76,22 @@ impl Substep<'_> {
         pull.length() <= values.rolling_resistance * support.press
     }
 
-    /// Moves a ball centered on `center` for the substep, reporting its bounces to `on_event`. Returns whether
-    /// its surface holds it, rolling: the ball may come to rest there.
+    /// Moves a ball centered on `center` for the substep, reporting its bounces to `on_event`. Returns the surface
+    /// it moved on, and whether that surface holds it.
     pub(super) fn run(
         &self,
         center: &mut Vec3,
         velocities: &mut Velocities,
         on_event: &mut impl FnMut(BallEvent),
-    ) -> bool {
+    ) -> Footing {
         let support = self.support(*center, velocities.linear);
         velocities.linear += self.acceleration * self.secs;
         let is_held = support.is_some_and(|support| self.roll(velocities, &support));
         self.travel(center, velocities, on_event);
-        is_held
+        Footing {
+            ground: support.map(|support| support.surface),
+            is_held,
+        }
     }
 
     /// Rolls the ball on its support: its friction and rolling resistance work on it. Its move then meets the

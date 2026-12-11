@@ -3,6 +3,11 @@
 
 use crate::shared::Shared;
 
+/// Bits of a voice's number that hold its slot, below its generation: voice slots fit in 16 bits.
+const SLOT_BITS: u32 = 16;
+/// Every voice's number is below it: exact in a Luau number (an `f64`, exact up to 2⁵³).
+const NUMBER_LIMIT: f64 = (1_u64 << (SLOT_BITS + u32::BITS)) as f64;
+
 /// A sound playing, as the game names it to change or stop it: given by [`Audio::play`](crate::Audio::play).
 ///
 /// Once its sound is over, or it was stopped or cut, it names nothing: what is asked of it does nothing, even
@@ -21,6 +26,24 @@ impl Voice {
 
     pub(crate) fn generation(self) -> u32 {
         self.generation
+    }
+
+    /// The number scripts see the voice as: a whole number, the same for the same voice.
+    pub(crate) fn to_number(self) -> f64 {
+        f64::from(self.generation) * f64::from(1_u32 << SLOT_BITS) + f64::from(self.slot)
+    }
+
+    /// The voice a script's number names, if it is the number of a voice.
+    pub(crate) fn from_number(number: f64) -> Option<Self> {
+        if !(0.0..NUMBER_LIMIT).contains(&number) || number.fract() != 0.0 {
+            return None;
+        }
+        // Exact: a whole number below 2⁴⁸.
+        let bits = number as u64;
+        Some(Self {
+            slot: (bits & u64::from(u16::MAX)) as u16,
+            generation: u32::try_from(bits >> SLOT_BITS).ok()?,
+        })
     }
 }
 
@@ -184,14 +207,22 @@ impl VoiceTable {
 
     /// Whether `voice` plays, and is counted in the limit.
     pub(crate) fn is_playing(&self, voice: Voice) -> bool {
-        let slot = &self.slots[voice.slot()];
-        slot.generation == voice.generation && matches!(slot.state, SlotState::Playing { .. })
+        self.slot_of(voice)
+            .is_some_and(|slot| matches!(slot.state, SlotState::Playing { .. }))
     }
 
     /// Whether `voice` is still heard: playing, or fading out.
     pub(crate) fn is_alive(&self, voice: Voice) -> bool {
-        let slot = &self.slots[voice.slot()];
-        slot.generation == voice.generation && slot.state != SlotState::Free
+        self.slot_of(voice)
+            .is_some_and(|slot| slot.state != SlotState::Free)
+    }
+
+    /// The slot of `voice`, if it holds it still; `None` too for a voice of a slot the table lacks, which a
+    /// script may name.
+    fn slot_of(&self, voice: Voice) -> Option<&Slot> {
+        self.slots
+            .get(voice.slot())
+            .filter(|slot| slot.generation == voice.generation)
     }
 
     /// `voice` now plays at `volume`, which ranks it when a voice must be cut.
@@ -271,6 +302,18 @@ mod tests {
         assert_eq!(second.slot(), first.slot());
         assert!(!table.is_playing(first));
         assert!(table.is_playing(second));
+    }
+
+    #[test]
+    fn a_voice_is_named_by_its_number_and_other_numbers_name_nothing() {
+        let mut table = VoiceTable::new(4, 4);
+        let voice = voice(table.allocate(0, 1.0));
+        assert_eq!(Voice::from_number(voice.to_number()), Some(voice));
+        for number in [-1.0, 0.5, NUMBER_LIMIT, f64::NAN] {
+            assert_eq!(Voice::from_number(number), None, "{number}");
+        }
+        let elsewhere = Voice::from_number(f64::from(u16::MAX)).expect("a voice's number");
+        assert!(!table.is_alive(elsewhere));
     }
 
     #[test]

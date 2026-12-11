@@ -4,7 +4,7 @@ use fresnel_assets::VirtualPath;
 use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, LuaOptions, StdLib, Table, Variadic};
 
-use crate::api::{ComponentGlobals, RunContext, replace_transcendental_functions, set_globals};
+use crate::api::{RegisteredGlobals, RunContext, replace_transcendental_functions, set_globals};
 use crate::failure::location;
 use crate::modules::{ContentRequirer, SharedModuleCode};
 use crate::side::Side;
@@ -37,7 +37,7 @@ const PRINT_SEPARATOR: &str = "\t";
 /// whose `require` reads modules from `code`.
 ///
 /// Scripts see Luau's pure libraries (`math`, `string`, `table`, `buffer`, `vector`, `bit32`, `utf8`,
-/// `coroutine`), the engine's API ([`set_globals`], and the components' globals, [`ComponentGlobals`]), and:
+/// `coroutine`), the engine's API ([`set_globals`], and the components' and libraries' globals, [`RegisteredGlobals`]), and:
 /// - `print`, which writes to the engine's log, with the script's path and line;
 /// - `require`, which reads other scripts from the game's content ([`ContentRequirer`]);
 /// - `math.random`, seeded from the game's seed: the same seed gives the same numbers. `math.randomseed` is
@@ -74,7 +74,7 @@ pub(crate) fn new_vm<S: Side>(seed: u64, code: SharedModuleCode) -> mlua::Result
     let lookup = lua.create_table()?;
     lookup.raw_set("__index", lua.globals())?;
     components.set_metatable(Some(lookup))?;
-    lua.set_app_data(ComponentGlobals::new(components));
+    lua.set_app_data(RegisteredGlobals::new(components));
     lua.set_app_data(RunContext::idle());
     Ok(lua)
 }
@@ -100,9 +100,9 @@ fn script_globals(lua: &Lua) -> mlua::Result<Table> {
     let globals = lua.create_table()?;
     let lookup = lua.create_table()?;
     let components = lua
-        .app_data_ref::<ComponentGlobals>()
+        .app_data_ref::<RegisteredGlobals>()
         .map(|components| components.table.clone())
-        .expect("the virtual machine is made with its component globals");
+        .expect("the virtual machine is made with its registered globals");
     lookup.raw_set("__index", components)?;
     globals.set_metatable(Some(lookup))?;
     // Lets Luau resolve its libraries' functions once per script rather than at each use, as it does for the

@@ -6,7 +6,7 @@ use fresnel_ecs::World;
 
 use crate::component::ComponentAccess;
 use crate::event::EventType;
-use crate::registry::ScriptApi;
+use crate::registry::{RegisteredLibrary, ScriptApi};
 use crate::side::{Clock, Presentation, Side, Simulation};
 
 /// The engine's own declarations, the same in every game.
@@ -51,8 +51,8 @@ declare script: {
 }
 "#;
 
-/// The type definitions of the scripts' API in `world`: the engine's globals, every component and event the
-/// app's [`ScriptApi`] exposes, and both sides' clocks. A game writes them to a file (`fresnel.d.luau`) that
+/// The type definitions of the scripts' API in `world`: the engine's globals, every component, event and library
+/// the app's [`ScriptApi`] exposes, and both sides' clocks. A game writes them to a file (`fresnel.d.luau`) that
 /// luau-lsp reads (its `definitionFiles` setting), so that editors check and complete its scripts.
 #[must_use]
 pub fn type_definitions(world: &World) -> String {
@@ -65,6 +65,9 @@ pub fn type_definitions(world: &World) -> String {
         }
         for event in &api.events {
             write_event(&mut text, event);
+        }
+        for library in &api.libraries {
+            write_library(&mut text, library);
         }
     }
     text
@@ -103,7 +106,13 @@ fn write_component(text: &mut String, component: &ComponentAccess) {
                 } else {
                     ""
                 };
-                writeln!(text, "    {}: {}{note}", field.name, field.luau_type).ok();
+                let optional = if field.is_optional { "?" } else { "" };
+                writeln!(
+                    text,
+                    "    {}: {}{optional}{note}",
+                    field.name, field.luau_type
+                )
+                .ok();
             }
             text.push_str("end\n");
             format!("{name}View")
@@ -121,6 +130,27 @@ fn write_component(text: &mut String, component: &ComponentAccess) {
     text.push_str("    get_many: (entities: { Entity }, field: string?) -> { any },\n");
     text.push_str("    set_many: (entities: { Entity }, values: { any }, field: string?) -> (),\n");
     writeln!(text, "    [Entity]: {item}?,\n}}").ok();
+}
+
+/// A library's global, after the types its functions name, saying its side.
+fn write_library(text: &mut String, registered: &RegisteredLibrary) {
+    let library = registered.library;
+    writeln!(
+        text,
+        "\n-- {} ({} only)\n{}",
+        library.description, registered.side, library.types
+    )
+    .ok();
+    writeln!(text, "declare {}: {{", library.name).ok();
+    for function in library.functions {
+        writeln!(
+            text,
+            "    -- {}\n    {}: {},",
+            function.description, function.name, function.signature
+        )
+        .ok();
+    }
+    text.push_str("}\n");
 }
 
 /// An event's type, `BallRestEvent` for `ball_rest`, for its handlers' second parameter.
@@ -160,9 +190,9 @@ fn write_event(text: &mut String, event: &EventType) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{register_component, register_events};
+    use crate::registry::{register_component, register_events, register_library};
     use crate::tags::Tags;
-    use crate::{EventType, ScriptEvents};
+    use crate::{EventType, Library, LibraryFunction, ScriptEvents, ScriptValue};
 
     const RESTED: EventType = EventType {
         name: "ball_rest",
@@ -170,6 +200,27 @@ mod tests {
         fields: &[("ball", "Entity")],
         is_targeted: true,
     };
+
+    const BELLS: Library = Library {
+        name: "bells",
+        description: "Bells to ring.",
+        types: "type Ring = { loud: boolean? }",
+        functions: &[LibraryFunction {
+            name: "ring",
+            description: "Rings a bell.",
+            signature: "(bell: string, ring: Ring?) -> ()",
+            call: |_, _| Ok(ScriptValue::Nil),
+        }],
+    };
+
+    #[test]
+    fn definitions_declare_libraries_with_their_side() {
+        let mut world = World::new();
+        register_library::<Presentation>(&mut world, &BELLS);
+        let text = type_definitions(&world);
+        let expected = "-- Bells to ring. (presentation only)\ntype Ring = { loud: boolean? }\ndeclare bells: {\n    -- Rings a bell.\n    ring: (bell: string, ring: Ring?) -> (),\n}";
+        assert!(text.contains(expected), "{expected}\nin:\n{text}");
+    }
 
     #[test]
     fn definitions_declare_components_and_events() {

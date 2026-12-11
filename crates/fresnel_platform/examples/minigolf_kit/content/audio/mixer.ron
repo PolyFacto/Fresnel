@@ -1,0 +1,11 @@
+// The hole's mixer (docs/architecture/audio.md): reloaded while the demo runs. Quiet on purpose: the demo is heard
+// in headphones. The voice limit is low enough for the rain of balls (B) to reach it: the least important sounds
+// are cut, the quietest (the farthest) first.
+Mixer(
+    voice_limit: 16,
+    buses: [
+        (name: "Master", volume: 0.5),
+        (name: "SFX", parent: "Master"),
+        (name: "Music", parent: "Master", volume: 0.5),
+    ],
+)

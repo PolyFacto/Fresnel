@@ -46,6 +46,11 @@ impl Buses {
         self.layout.root()
     }
 
+    /// The name of the bus that goes to the speakers.
+    pub(crate) fn root_name(&self) -> &str {
+        &self.settings.buses[self.root()].name
+    }
+
     /// Replaces the settings with `settings`, for a reload: the change of the mixer's tree, each bus at its gain,
     /// the voices of a bus that is gone moved to the root.
     pub(crate) fn apply(&mut self, settings: &MixerSettings) -> Result<LayoutChange, MixerProblem> {

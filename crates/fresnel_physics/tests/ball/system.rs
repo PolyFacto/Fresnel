@@ -44,12 +44,15 @@ fn until_rest(app: &mut App, jobs: &JobSystem, ball: Entity) -> Happened {
         frame(app, jobs);
         let world = app.world();
         let events = world.resource::<BallEvents>().expect("added by add_balls");
-        happened.balls.extend(events.iter().copied());
+        happened.balls.extend(events.current().copied());
         let crossings = world
             .resource::<TriggerEvents>()
             .expect("added by add_balls");
-        happened.triggers.extend(crossings.iter().copied());
-        if events.iter().any(|&event| event == (ball, BallEvent::Rest)) {
+        happened.triggers.extend(crossings.current().copied());
+        if events
+            .current()
+            .any(|&event| event == (ball, BallEvent::Rest))
+        {
             return happened;
         }
     }

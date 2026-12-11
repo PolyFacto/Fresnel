@@ -102,7 +102,7 @@ mod value_range;
 mod watch;
 
 pub use asset::Asset;
-pub use assets::{Assets, update_assets};
+pub use assets::{Assets, load_asset, update_assets};
 pub use collision::{CollisionMesh, CollisionProblem, CollisionTriangle};
 pub use error::Error;
 pub use file::VirtualFile;

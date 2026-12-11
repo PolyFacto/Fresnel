@@ -115,7 +115,7 @@ local levels = PointLight.get_many(torches, "intensity_lm") -- batched, one fiel
 | `Position` | `fresnel_script` (`fresnel_app`'s) | A `vector`, in meters; writing it moves the entity, drawn sliding there between ticks. `Position.teleport(e, p)` moves it at once. |
 | `Tags` | `fresnel_script` | A list of strings: `Tags: ["torch"]` in scenes, found with `world.tagged` |
 | `Script`, `PresentationScript` | `fresnel_script` | The path of the entity's script |
-| `Ball` | `fresnel_physics` | `velocity`, `angular_velocity` (vectors) and `is_at_rest`, read only; `Ball.shoot(e, v)`, `Ball.add_acceleration(e, a)`; `Ball = {}` places a new ball |
+| `Ball` | `fresnel_physics` | `velocity`, `angular_velocity` (vectors), `is_at_rest` and `ground` (the name of the surface it rolls on, nil in the air), read only; `Ball.shoot(e, v)`, `Ball.add_acceleration(e, a)`; `Ball = {}` places a new ball |
 | `Trigger` | `fresnel_physics` | `size_m` (vector) |
 | `PointLight` | `fresnel_render` | `color` (vector: red, green, blue), `intensity_lm`, `range_m`, `casts_shadows`; spawned white, dark and reaching 5 m until given its fields |
 | `Sprite` | `fresnel_render` | `tint` (vector), `emission_nits` |
@@ -142,7 +142,8 @@ impl ScriptComponent for Probe {
 ```
 
 A component is a single value (`value(get, set, new)`, like `Position`) or has fields; a component without
-constructor cannot be added by scripts. Field types are those implementing `ScriptType`: `f32`, `bool`, `String`,
+constructor cannot be added by scripts. `read_only_in_world(name, get)` gives a field computed from the component
+and the world (`Ball.ground`: the surface's name, from the static world), nil when `get` gives `None`. Field types are those implementing `ScriptType`: `f32`, `bool`, `String`,
 `Vec3` (`vector`), `Entity`, `VirtualPath`, `Vec<String>`, `fresnel_render::Color`.
 
 ### Events
@@ -181,6 +182,21 @@ receive every event the simulation's handled.
 
 The simulation reads input through commands (`InputCommands<ActionSnapshot>`, sent by `fresnel_input` before each
 tick), as all gameplay does: a replay plays the same. An unknown action's name stops the script with an error.
+
+### Libraries
+
+An engine service reaches the scripts of one side as a library: a global table of functions, typed in the
+definitions file with the side that has it ([ADR 0063](../decisions/0063-sounds-in-the-world.md)).
+
+| Library | Crate | Side | Does |
+|---|---|---|---|
+| `audio` | `fresnel_audio` | Presentation | Plays sounds, placed in the world ([audio.md](audio.md#from-luau)) |
+
+A crate registers a `Library` (a name, a description, its types, its `LibraryFunction`s) with
+`register_library::<Presentation>(world, &LIBRARY)` (or `Simulation`). Each function receives the world and its
+`Arguments`: plain values by position (`get::<T>(index, world)`, `optional`), and a last table of named options
+(`option::<T>(name, world)`), whose names it checks (`check_options`): a misspelt option stops the script at its
+line, as an error does. A library's name must differ from every component's.
 
 ## Sandboxing and authority
 
@@ -271,7 +287,8 @@ The Luau virtual machine adds about 70 s to a clean build of the engine (C++, co
 
 - `cargo run -p fresnel_platform --example minigolf_kit --release --features dev,profiling` (its pieces built first,
   see the example): the hole's rules count strokes, orbs spawned and moved by a script patrol the lane (O adds one),
-  L sets a lamp down by the ball, the cup's trigger zone lights the torches around it while the ball is inside, and
+  L sets a lamp down by the ball, the cup's trigger zone lights the torches around it while the ball is inside, B
+  drops a rain of balls, a presentation script plays the hole's sounds (`sounds.luau`, the `audio` library), and
   every script in `crates/fresnel_platform/examples/minigolf_kit/content/scripts` can be edited while it runs. It
   writes the type definitions to `target/minigolf_kit/fresnel.d.luau`.
 - `cargo run -p fresnel_script --example script_demo --release --features dev,profiling` runs three scripts in the

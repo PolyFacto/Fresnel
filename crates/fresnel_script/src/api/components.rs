@@ -12,6 +12,7 @@ use mlua::{Function, Lua, MetaMethod, Table, UserData, UserDataMethods, Value};
 
 use super::context::{script_error, with_world};
 use super::convert::{fields, from_lua, to_lua};
+use super::libraries::library_table;
 use crate::component::{Assigned, ComponentAccess};
 use crate::registry::ApiContents;
 use crate::value::ScriptValue;
@@ -21,34 +22,47 @@ const GET_MANY: &str = "get_many";
 /// Name of the function writing a value, or a field, of many entities.
 const SET_MANY: &str = "set_many";
 
-/// The component globals of a virtual machine, kept in its app data: where they are set, and the functions of
-/// each.
-pub(crate) struct ComponentGlobals {
-    /// The table scripts' globals read before Luau's, where component globals are set.
+/// The globals of what the game registered, kept in a virtual machine's app data: its components' and its
+/// libraries', where they are set, and the functions of each component.
+pub(crate) struct RegisteredGlobals {
+    /// The table scripts' globals read before Luau's, where these globals are set.
     pub(crate) table: Table,
     /// The functions of each component installed, by the component's index in the API.
     functions: Vec<Table>,
+    /// How many of the API's libraries were seen, those of the other side included.
+    libraries_seen: usize,
 }
 
-impl ComponentGlobals {
+impl RegisteredGlobals {
     pub(crate) fn new(table: Table) -> Self {
         Self {
             table,
             functions: Vec::new(),
+            libraries_seen: 0,
         }
     }
 
-    /// Sets the globals of the components registered since the previous call.
+    /// Sets the globals of the components, and of the libraries of side `side`, registered since the previous
+    /// call.
     ///
     /// # Errors
     ///
     /// An error of the virtual machine if it lacks memory.
-    pub(crate) fn install(&mut self, lua: &Lua, api: &ApiContents) -> mlua::Result<()> {
+    pub(crate) fn install(&mut self, lua: &Lua, api: &ApiContents, side: &str) -> mlua::Result<()> {
         for (index, component) in api.components.iter().enumerate().skip(self.functions.len()) {
             self.functions.push(functions(lua, index, component)?);
             self.table
                 .raw_set(component.name, ComponentGlobal { index })?;
         }
+        for registered in api.libraries.iter().skip(self.libraries_seen) {
+            if registered.side == side {
+                self.table.raw_set(
+                    registered.library.name,
+                    library_table(lua, registered.library)?,
+                )?;
+            }
+        }
+        self.libraries_seen = api.libraries.len();
         Ok(())
     }
 }
@@ -64,7 +78,7 @@ impl UserData for ComponentGlobal {
         methods.add_meta_method(MetaMethod::Index, |lua, global, key: Value| {
             if let Value::String(name) = &key {
                 let functions = lua
-                    .app_data_ref::<ComponentGlobals>()
+                    .app_data_ref::<RegisteredGlobals>()
                     .and_then(|globals| globals.functions.get(global.index).cloned());
                 return match functions {
                     Some(functions) => functions.raw_get::<Value>(name.clone()),

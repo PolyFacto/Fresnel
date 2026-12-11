@@ -2,9 +2,10 @@
 
 use fresnel_assets::Asset;
 use fresnel_audio::{
-    Audio, BusSettings, Channels, MixerSettings, OfflineOutput, PlaySettings, Sound, SoundData,
-    StreamedSound,
+    Attenuation, Audio, BusSettings, Channels, Listener, MixerSettings, OfflineOutput, Place,
+    PlaySettings, Sound, SoundData, StreamedSound,
 };
+use fresnel_core::math::Vec3;
 
 const RATE: u32 = 48_000;
 /// A tenth of a second of output: longer than any smoothing of the mixer.
@@ -54,10 +55,14 @@ fn render(output: &mut OfflineOutput, frames: usize) -> Vec<f32> {
 
 /// The left channel once the mix has settled.
 fn settled(output: &mut OfflineOutput) -> f32 {
-    render(output, SETTLE_FRAMES)
-        .last()
-        .copied()
-        .unwrap_or_default()
+    settled_frame(output)[0]
+}
+
+/// Both channels once the mix has settled.
+fn settled_frame(output: &mut OfflineOutput) -> [f32; 2] {
+    let mut out = vec![[0.0; 2]; SETTLE_FRAMES];
+    output.render(&mut out);
+    out.last().copied().unwrap_or_default()
 }
 
 fn assert_near(actual: f32, expected: f32) {
@@ -228,6 +233,63 @@ fn beyond_the_voice_limit_the_least_important_voice_is_cut() {
             .is_none(),
         "every voice playing matters more"
     );
+}
+
+/// Full volume within 2 m, silent from 20 m: 10 m away, a sound plays at (2 / 10 - 2 / 20) / (1 - 2 / 20).
+const ATTENUATION: Attenuation = Attenuation {
+    near_m: 2.0,
+    far_m: 20.0,
+};
+/// The gain of a sound 10 m away with [`ATTENUATION`].
+const GAIN_AT_10_M: f32 = 0.1 / 0.9;
+
+#[test]
+fn a_placed_sound_fades_with_its_distance_and_is_heard_on_its_side() {
+    let (mut audio, mut output) = audio(8);
+    audio.set_listener(Listener {
+        position: Vec3::new(5.0, 5.0, 0.0),
+        right: Vec3::Y,
+    });
+    let sound = constant(0.5, 1.0);
+    let at = |position: Vec3| PlaySettings {
+        place: Place::At(position),
+        attenuation: ATTENUATION,
+        ..PlaySettings::new("SFX")
+    };
+    let voice = audio
+        .play(&sound, &at(Vec3::new(5.0, 15.0, 0.0)))
+        .expect("the voice plays");
+    // On the listener's right, as far as a sound goes: its left ear hears a fifth of it.
+    let [left, right] = settled_frame(&mut output);
+    assert_near(right, 0.5 * GAIN_AT_10_M);
+    assert_near(left, 0.5 * GAIN_AT_10_M * 0.2);
+    // Its own volume is lowered by its distance too.
+    audio.set_volume(voice, 0.5, 0.0);
+    assert_near(settled_frame(&mut output)[1], 0.25 * GAIN_AT_10_M);
+    audio.stop(voice, 0.0);
+    // In front, within its near distance: both ears, at full volume.
+    audio.play(&sound, &at(Vec3::new(6.0, 5.0, 0.0)));
+    let [left, right] = settled_frame(&mut output);
+    assert_near(left, 0.5);
+    assert_near(right, 0.5);
+}
+
+#[test]
+fn among_voices_that_matter_as_much_the_farthest_is_cut() {
+    let (mut audio, mut output) = audio(2);
+    let sound = constant(0.1, 1.0);
+    let at = |x: f32| PlaySettings {
+        place: Place::At(Vec3::new(x, 0.0, 0.0)),
+        attenuation: ATTENUATION,
+        ..PlaySettings::new("SFX")
+    };
+    let near = audio.play(&sound, &at(1.0)).expect("the voice plays");
+    let far = audio.play(&sound, &at(10.0)).expect("the voice plays");
+    let newest = audio.play(&sound, &at(0.0)).expect("the voice plays");
+    settled(&mut output);
+    audio.update();
+    assert!(!audio.is_playing(far));
+    assert!(audio.is_playing(near) && audio.is_playing(newest));
 }
 
 #[test]

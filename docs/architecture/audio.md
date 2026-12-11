@@ -1,6 +1,7 @@
 # Audio
 
-> Crate `fresnel_audio`. Decisions: [ADR 0062](../decisions/0062-audio-output-mixer-and-voices.md).
+> Crate `fresnel_audio`. Decisions: [ADR 0062](../decisions/0062-audio-output-mixer-and-voices.md),
+> [ADR 0063](../decisions/0063-sounds-in-the-world.md).
 
 ## Goals
 
@@ -65,7 +66,65 @@ Mixer(
 Each sound playing is a voice, with a priority (0–255, 128 by default). When the limit is reached, a new voice cuts
 the voice of lowest priority (then the quietest, then the oldest) with a 10 ms fade, unless every voice playing
 matters more than the new one, which is then not played. Music and voices the player must hear go high; a crowd's
-footsteps low. Voices fading out after a stop or a cut are no longer counted.
+footsteps low. Voices fading out after a stop or a cut are no longer counted. A sound placed in the world counts at
+the volume it is heard at: among voices that matter as much, the farthest is cut first.
+
+## Sounds in the world
+
+A sound plays from a `Place`, and fades with its distance to the `Listener` as its `Attenuation` says:
+
+```rust
+audio.set_listener(Listener { position: camera.target, right: camera_right }); // each frame
+audio.play(roll, &PlaySettings {
+    place: Place::Following { entity: ball, from: ball_position },
+    attenuation: Attenuation { near_m: 3.0, far_m: 30.0 },
+    looping: true,
+    ..PlaySettings::new("SFX")
+});
+```
+
+- `Place::Everywhere` (the default): the same wherever the listener stands, in both ears: music, the interface.
+  `Place::At(point)`: a point of the world. `Place::Following { entity, from }`: an entity, followed where the frame
+  draws it (its interpolated `Position`) while the sound plays; it stays where the entity last stood once the
+  entity is gone.
+- The **listener** is placed by the game, once per frame: in a game seen from far above, the point of the ground the
+  camera looks at and the camera's right, so that what is on the right of the screen is heard on the right; or the
+  character the player follows. One listener.
+- **Attenuation**: full volume within `near_m`, silence from `far_m`, and between them falling inversely to the
+  distance, as real sounds do (2 m and 40 m by default). The sound's own volume (`set_volume`) multiplies it.
+- **Pan**: the side of the listener's right the sound is on, gradual within `near_m` so that a sound passing the
+  listener moves across rather than jumping; at most 0.8, so that a sound fully on one side still reaches the other
+  ear at a fifth (sounds in one ear only tire players in headphones).
+- Each frame, after the presentation's systems (call `add_audio` after adding them), the placed voices are heard
+  again; only those heard audibly differently are sent to the mixer, gliding there over the frame's duration.
+
+The simulation never plays sounds: it sends events (`BallEvents`, `TriggerEvents`, the game's own as tick events,
+[app.md](app.md#tick-events)), which the presentation reads with `of_frame()`, every tick's once, and plays. A
+headless run has no audio and nothing to do.
+
+### From Luau
+
+The presentation's scripts have the `audio` library ([scripting.md](scripting.md#libraries)); the simulation's do
+not:
+
+```lua
+audio.load("sounds/roll.wav") -- in `start`: plays at once when first asked for
+local voice = audio.play("sounds/roll.wav", { at = ball, looping = true, bus = "SFX", near_m = 3, far_m = 30 })
+audio.set_volume(voice, 0.5, 0.05) -- over 0.05 s
+audio.set_pitch(voice, 1.2, 0.05)
+audio.stop(voice, 0.15) -- faded out over 0.15 s
+```
+
+| `audio.` | Does |
+|---|---|
+| `load(path)` | Starts loading a sound of the content |
+| `play(path, options?)` | Plays it: its `Voice`, or nil while it loads or when every voice playing matters more |
+| `set_volume(voice, volume, secs?)`, `set_pitch(voice, pitch, secs?)` | Moves its own volume or its pitch, over `secs` |
+| `stop(voice, secs?)` | Fades it out over `secs`, then ends it |
+| `is_playing(voice)` | Whether it is still heard (not cut, not over) |
+
+Options: `bus` (the root if left out), `volume`, `pitch`, `looping`, `priority` (0–255), `fade_in_secs`, `at` (an
+entity, followed, or a point), `near_m`, `far_m`. A misspelt option stops the script at its line.
 
 ## Sounds
 
@@ -127,13 +186,15 @@ volume, pitch or gain is ramped over at least 5 ms.
   --release loom_tests`) and run under Miri (`cargo +nightly miri test -p fresnel_audio --lib queue::`) in CI's
   Concurrency job.
 - Benchmarks: `cargo bench -p fresnel_audio --bench mix`.
-- Demo: `cargo run -p fresnel_platform --example audio --features dev,profiling`.
+- Placing is tested offline too: a sound fading with its distance and heard on its side, following an entity,
+  the farthest cut first; the `audio` library from a script.
+- Demos: `cargo run -p fresnel_platform --example audio --features dev,profiling` (buses, voices, streams), and the
+  mini golf hole, `--example minigolf_kit` (sounds in the world: the ball's roll, impacts, the cup; B drops a rain
+  of balls beyond the voice limit).
 
 ## Still to come
 
-- **Spatial audio** (#120): distance attenuation curves, stereo panning relative to a listener the game places
-  (camera ground point or player, as isometric cameras are far from the action); sounds triggered by the simulation's
-  events and by Luau.
+- **Distance filtering, occlusion, Doppler**: with a game that needs them, through the effects on buses.
 - **Effects on buses** (reverb, filters), driven by volumes.
 - Bus definitions edited in the editor, exposed to Luau and to the game UI.
 - Adaptive music ([open questions](../open-questions.md)).

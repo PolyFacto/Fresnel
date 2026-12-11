@@ -9,10 +9,10 @@ use fresnel_app::{ActionSnapshot, ButtonSnapshot, Position};
 use fresnel_assets::{Assets, Scene, SceneSpawner, VirtualFileSystem, spawn_scenes, update_assets};
 use fresnel_core::math::Vec3;
 use fresnel_core::math::deterministic;
-use fresnel_ecs::World;
+use fresnel_ecs::{Entity, World};
 use fresnel_script::{
-    EventType, Presentation, Script, ScriptEvent, ScriptEvents, ScriptStatus, ScriptValue,
-    Simulation, Tags, register_events,
+    EventType, Library, LibraryFunction, Presentation, Script, ScriptEvent, ScriptEvents,
+    ScriptStatus, ScriptValue, Simulation, Tags, register_events, register_library,
 };
 use game::{Counter, Game, LOAD_TIMEOUT, Probe, path};
 
@@ -511,6 +511,87 @@ return {
             .is_some(),
         "each side has its events"
     );
+}
+
+/// A library of the presentation: `counters.add(entity, amount, { twice = true })` adds to an entity's counter;
+/// `counters.has_content()` tells whether the game's content is in reach, as libraries loading files need.
+const COUNTERS: Library = Library {
+    name: "counters",
+    description: "Counters, for the tests.",
+    types: "",
+    functions: &[
+        LibraryFunction {
+            name: "add",
+            description: "Adds `amount` to the entity's counter, twice if told so; returns the new value.",
+            signature: "(entity: Entity, amount: number, options: { twice: boolean? }?) -> number",
+            call: |world, arguments| {
+                arguments.check_options(&["twice"])?;
+                let entity = arguments.get::<Entity>(0, world)?;
+                let amount = arguments.get::<f32>(1, world)?;
+                let times = if arguments.option::<bool>("twice", world)? == Some(true) {
+                    2.0
+                } else {
+                    1.0
+                };
+                let counter = world
+                    .get_mut::<Counter>(entity)
+                    .ok_or("the entity has no counter")?;
+                counter.0 += amount * times;
+                Ok(ScriptValue::Number(f64::from(counter.0)))
+            },
+        },
+        LibraryFunction {
+            name: "has_content",
+            description: "Whether the game's content is in reach.",
+            signature: "() -> boolean",
+            call: |world, _| {
+                Ok(ScriptValue::Boolean(
+                    world.resource::<VirtualFileSystem>().is_some(),
+                ))
+            },
+        },
+    ],
+};
+
+#[test]
+fn libraries_are_called_by_the_scripts_of_their_side_only() {
+    let (rules, look) = (RULES, "scripts/look.luau");
+    let calls = r#"
+return {
+    tick = function(state)
+        local counter = world.tagged("counted")[1]
+        assert(counters.has_content())
+        assert(counters.add(counter, 1) == Counter[counter])
+        counters.add(counter, 10, { twice = true })
+    end,
+}
+"#;
+    let mut game = Game::new("libraries", &[(rules, calls), (look, calls)]);
+    let counter = game
+        .world()
+        .spawn((Counter(0.0), Tags(vec!["counted".to_owned()])));
+    register_library::<Presentation>(game.world(), &COUNTERS);
+    game.add_script(rules);
+    game.add_presentation_script(look);
+    game.frame_until_running(look);
+    let before = game.counter(counter);
+    game.frame();
+    assert_eq!(game.counter(counter), before + 21.0);
+    game.tick_until(rules, ScriptStatus::Stopped);
+
+    let misspelt = r#"
+return {
+    tick = function(state) counters.add(world.tagged("counted")[1], 1, { twise = true }) end,
+}
+"#;
+    let mut game = Game::new("library_mistakes", &[(look, misspelt)]);
+    game.world()
+        .spawn((Counter(0.0), Tags(vec!["counted".to_owned()])));
+    register_library::<Presentation>(game.world(), &COUNTERS);
+    game.add_presentation_script(look);
+    game.run_until(Game::frame, |game| {
+        game.status::<Presentation>(look) == Some(ScriptStatus::Stopped)
+    });
 }
 
 #[cfg(feature = "dev")]

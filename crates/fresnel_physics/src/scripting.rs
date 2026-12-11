@@ -61,6 +61,11 @@ impl ScriptComponent for Ball {
             .read_only("velocity", Ball::velocity)
             .read_only("angular_velocity", Ball::angular_velocity)
             .read_only("is_at_rest", Ball::is_at_rest)
+            .read_only_in_world("ground", |ball, world| {
+                let static_world = world.resource::<StaticWorld>()?;
+                ball.ground()
+                    .map(|surface| static_world.surface_name(surface).to_owned())
+            })
             .method("shoot", Ball::shoot)
             .method("add_acceleration", Ball::add_acceleration)
             .constructed_by(Ball::new);
@@ -70,7 +75,7 @@ impl ScriptComponent for Ball {
 /// Reports the tick's ball and trigger events to the simulation's scripts, each targeting its ball or its zone.
 pub(crate) fn report_events(world: &World, events: &mut ScriptEvents<Simulation>) {
     if let Some(balls) = world.resource::<BallEvents>() {
-        for &(ball, event) in balls.iter() {
+        for &(ball, event) in balls.current() {
             let reported = match event {
                 BallEvent::Shot => ScriptEvent::new(SHOT.name),
                 BallEvent::Contact {
@@ -95,7 +100,7 @@ pub(crate) fn report_events(world: &World, events: &mut ScriptEvents<Simulation>
         }
     }
     if let Some(triggers) = world.resource::<TriggerEvents>() {
-        for event in triggers.iter() {
+        for event in triggers.current() {
             let name = match event.crossing {
                 Crossing::Entered => ENTERED.name,
                 Crossing::Left => LEFT.name,

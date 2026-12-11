@@ -7,7 +7,7 @@ use fresnel_core::{profile_count, profile_scope};
 use mlua::{Function, IntoLuaMulti, Lua, Table, Value};
 
 use crate::Error;
-use crate::api::ComponentGlobals;
+use crate::api::RegisteredGlobals;
 use crate::failure::describe;
 use crate::modules::{self, ModuleCode, SharedModuleCode};
 use crate::registry::ApiContents;
@@ -62,17 +62,18 @@ impl ScriptVm {
         &self.lua
     }
 
-    /// Sets the globals of the components `api` exposes that are not set yet.
+    /// Sets the globals of the components `api` exposes, and of its libraries of side `side`, that are not set
+    /// yet.
     ///
     /// # Errors
     ///
     /// An error of the virtual machine if it lacks memory.
-    pub(crate) fn install(&self, api: &ApiContents) -> mlua::Result<()> {
+    pub(crate) fn install(&self, api: &ApiContents, side: &str) -> mlua::Result<()> {
         let mut globals = self
             .lua
-            .app_data_mut::<ComponentGlobals>()
-            .expect("the virtual machine is made with its component globals");
-        globals.install(&self.lua, api)
+            .app_data_mut::<RegisteredGlobals>()
+            .expect("the virtual machine is made with its registered globals");
+        globals.install(&self.lua, api, side)
     }
 
     /// Runs the file of the script at `path`, whose code must be loaded, and returns the table of functions it

@@ -6,7 +6,7 @@ use fresnel_app::{InputCommands, Position};
 use fresnel_assets::Handle;
 use fresnel_core::info;
 use fresnel_core::math::{Vec2, Vec3};
-use fresnel_ecs::{Entity, Query, Res, ResMut, Resource, World};
+use fresnel_ecs::{Component, Entity, Query, Res, ResMut, Resource, With, World};
 use fresnel_physics::{Ball, BallEvent, BallEvents, BallTuning};
 use fresnel_render::{Color, PointLight, Sprite, Texture};
 use fresnel_script::Tags;
@@ -29,6 +29,11 @@ const GLOW_NITS: f32 = 30.0;
 /// The ball's light: a candle's worth of warm light around it, as in the game, where it lights the course; the rails
 /// and the post cast its shadows, through their shadow meshes (ADR 0061).
 const LIGHT: PointLight = PointLight::new(Color::new(1.0, 0.85, 0.65), 15.0, 1.5).with_shadows();
+
+/// The ball the player shoots, a component: the rain's balls (`rain.luau`) roll on their own.
+pub struct PlayerBall;
+
+impl Component for PlayerBall {}
 
 /// A shot: where the ball goes on the ground and how hard it is hit. What the input schedule sends, and what a replay
 /// sends again.
@@ -83,6 +88,7 @@ pub fn spawn(world: &mut World, texture: Handle<Texture>) {
     world.spawn((
         Position::new(TEE),
         Ball::new(),
+        PlayerBall,
         Sprite {
             anchor: Vec2::splat(0.5),
             tint: GLOW,
@@ -102,11 +108,11 @@ pub fn simulate(
     events: Res<BallEvents>,
     commands: Res<InputCommands<BallCommand>>,
     mut record: ResMut<ShotRecord>,
-    mut balls: Query<(Entity, &mut Ball, &mut Position)>,
+    mut balls: Query<(Entity, &mut Ball, &mut Position), With<PlayerBall>>,
 ) {
     for (entity, ball, position) in balls.iter_mut() {
         if events
-            .iter()
+            .current()
             .any(|&event| event == (entity, BallEvent::Rest))
         {
             record.land(position.current);
