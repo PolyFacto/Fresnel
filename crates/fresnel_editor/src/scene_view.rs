@@ -1,12 +1,13 @@
 //! The scene view: the central panel, showing the scene through the editor's own camera, which the developer pans
 //! (dragging with the middle button), zooms (the wheel, towards the cursor) and frames (F, or the View menu); where
 //! the developer selects what to edit (`scene_view/selecting.rs`), places prefabs and copies on the grid
-//! (`scene_view/placing.rs`, `scene_view/grid.rs`), and raises the selection (`scene_view/height_handle.rs`). While
+//! (`scene_view/placing.rs`, `scene_view/grid.rs`), and moves, turns and sizes the selection with gizmos
+//! (`scene_view/gizmos.rs`). While
 //! playing, it shows the game through the game's camera, framed in the accent color, and the game hears the pointer
 //! over it (ADR 0068).
 
+mod gizmos;
 mod grid;
-mod height_handle;
 mod placing;
 mod selecting;
 
@@ -23,9 +24,9 @@ use crate::paint::SCENE_TEXTURE;
 use crate::panels::{Action, PanelState};
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
+use gizmos::{Gizmos, Sight};
 pub(crate) use grid::Grid;
 pub use grid::GridSettings;
-use height_handle::HeightHandle;
 pub(crate) use placing::Placement;
 use selecting::Selecting;
 
@@ -66,7 +67,7 @@ pub(crate) struct SceneView {
     grid: Grid,
     /// What is being placed, if anything.
     placement: Option<Placement>,
-    height_handle: HeightHandle,
+    gizmos: Gizmos,
 }
 
 impl SceneView {
@@ -81,7 +82,7 @@ impl SceneView {
             selecting: Selecting::default(),
             grid: Grid::new(grid),
             placement: None,
-            height_handle: HeightHandle::default(),
+            gizmos: Gizmos::default(),
         }
     }
 
@@ -141,7 +142,7 @@ impl SceneView {
     }
 
     /// Shows the scene of `state` in the space `ui` has left, on whole pixels; moves the camera, frames, changes
-    /// `selection`, places and raises as the developer asks, the edits added to `actions`. While playing, shows the
+    /// `selection`, places, moves, turns and sizes as the developer asks, the edits added to `actions`. While playing, shows the
     /// game through its camera, and nothing else.
     pub(crate) fn show(
         &mut self,
@@ -226,11 +227,21 @@ impl SceneView {
                 .paint(&ui.painter_at(rect), place, (center, None), color);
         }
         let scene = (state.world, state.entities);
-        self.selecting
-            .show(ui, &response, scene, place, selection, !is_placing);
+        let sight = Sight::new(place, &self.grid, camera.target);
+        let has_pointer = !is_placing
+            && self
+                .gizmos
+                .update(ui, &response, scene, selection, &sight, actions);
+        self.selecting.show(
+            ui,
+            &response,
+            scene,
+            place,
+            selection,
+            !is_placing && !has_pointer,
+        );
         if !is_placing {
-            self.height_handle
-                .show(ui, scene, selection, (&self.grid, place), actions);
+            self.gizmos.paint(&ui.painter_at(rect));
         }
         self.panel = Some(ScenePanel {
             camera: self.camera.camera(),

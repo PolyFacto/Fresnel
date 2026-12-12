@@ -4,6 +4,8 @@
 
 mod glyphs;
 
+pub(crate) use glyphs::{LIGHT_COLOR, TRIGGER_COLOR};
+
 use egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2 as Size, vec2};
 use fresnel_app::Position;
 use fresnel_core::math::Vec2;

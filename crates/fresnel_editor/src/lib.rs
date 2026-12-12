@@ -73,6 +73,7 @@ mod paint;
 mod panels;
 mod play;
 mod preview;
+mod saved_values;
 mod scene_edits;
 mod scene_entities;
 mod scene_view;
@@ -80,6 +81,7 @@ mod selection;
 #[cfg(test)]
 mod test_support;
 mod thumbnails;
+mod turning;
 
 use std::fmt;
 use std::path::PathBuf;

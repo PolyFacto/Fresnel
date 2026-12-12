@@ -112,8 +112,8 @@ and after, by entity number. Ctrl+Z gives them back their values from before, Ct
   picker until the pointer is released.
 - While a text field is being typed in, Ctrl+Z undoes its typing, not the scene's edits.
 - Placing, pasting, duplicating and deleting entities are steps too: undoing a placement removes what it placed,
-  undoing a deletion brings the entities back under their numbers; a height handle drag is one step. Gizmos
-  ([issue #142](https://github.com/PolyFacto/Fresnel/issues/142)) will record their edits the same way.
+  undoing a deletion brings the entities back under their numbers. A [gizmo](#gizmos) drag is one step, whatever
+  the entities it changed.
 - Opening another scene starts a new history.
 
 ## Saving
@@ -178,22 +178,21 @@ flag's light). A placed prefab is a **copy**: the scene holds its entities, whic
 changing the prefab's file later does not change them. The test kit's prefabs are in
 `crates/fresnel_platform/examples/minigolf_hole/content/prefabs`.
 
-In isometric, one screen point maps to a whole line in depth: what is placed lands **on a horizontal plane**, and a
-separate **height handle** moves it up and down.
+In isometric, one screen point maps to a whole line in depth: what is placed lands **on a horizontal plane**, and the
+gizmos' vertical arrow moves it up and down ([Gizmos](#gizmos)).
 
 - **Placing**: a click on a prefab or a sprite of the assets panel; it follows the cursor on the plane, **R** turns
-  it a quarter turn, a click places it (and placing goes on), **Escape** or a right click stops. What was placed is
+  it a quarter turn (as the [rotation gizmo](#gizmos) turns entities), a click places it (and placing goes on), **Escape** or a right click stops. What was placed is
   selected; new entities take numbers no entity of the scene ever had.
 - **Grid**: shown while placing (or always, from the tool bar), with the cell under the cursor outlined. **Snap**
   (**G**, or the tool bar) puts what is placed at the center of a cell; the **cell** and the **height step** are set
   in the tool bar, and come from the game's editor binary (`EditorSettings::grid`: the mini golf's 1 m tiles, 10 cm
   steps). The **plane height** is set in the tool bar too. The grid is an editing aid, not a game constraint.
-- **Height handle**: a stem and a knob over the selection; dragging the knob moves the selected entities up or down,
-  by height steps while snapping.
 - **Copy** (Ctrl+C), **paste** (Ctrl+V): the selected entities go to the system's clipboard as a prefab's text;
   pasting places them as a prefab, in this scene or another one (or another editor). **Duplicate** (Ctrl+D) places a
   copy of the selection, from its height. **Delete** (Delete) removes the selected entities.
-- Moving placed pieces by dragging them comes with the gizmos ([issue #142](https://github.com/PolyFacto/Fresnel/issues/142)).
+- Placed pieces move, turn and resize with the [gizmos](#gizmos). A drag starting on a sprite draws a selection
+  box: it does not move the sprite.
 
 ## New files
 
@@ -204,10 +203,46 @@ directory of the open scene, never replacing a file. The hole's demo plays anoth
 
 ## Gizmos
 
-- Translation arrows along the 3 world axes, drawn in isometric projection
-- Rotation around the vertical axis
-- Resize handles on volume faces; point-by-point polygon editing
-- Dedicated gizmos: light radius, spotlight cone, volume blend margin, trigger areas
+Handles drawn over the scene view change the selected entities by hand. They keep their size on the screen whatever
+the zoom, are drawn thicker than the debug lines, and brighten under the cursor; a drag starting on one moves the
+handle instead of drawing a selection box. A drag changes **every selected entity** it applies to, shows what it
+changes beside the cursor, and is one step of the [history](#undo-and-redo). Gizmos hide while placing and playing.
+
+The gizmos stand on the selected entity nearest the selection's middle (the first in number among equals): a
+selection of pieces standing on cells turns around one of them, and stays on cells.
+
+- **Moving**: an arrow along each axis of the world, drawn as the projection shows it, in Blender's colors (X red,
+  Y green, Z blue), and a square on the ground between the X and Y arrows. An arrow moves the selection along its
+  axis; the square, across the ground under the cursor. While the grid snaps, by whole cells along the ground and
+  height steps upwards: every entity moves by as much, so pieces standing on cells' centers stay there and a
+  lantern keeps its torch over its post. An axis pointing at the camera has no arrow.
+- **Turning**: a ring on the ground, shown when a selected entity can face another way (a piece with a `Turn`, a
+  sprite with a heading). Dragging it around turns the selection by the angle swept: positions turn around the
+  gizmos, pieces turn their `Turn`, trigger zones swap their sides, sprites without a `Turn` face the new way
+  (`heading_deg`). By quarter turns when a piece with a `Turn` is selected, as pieces only turn so; else freely, by
+  15° steps while the grid snaps.
+- **Point lights**: the sphere the range reaches, drawn as isometric shows it: its equator (the circle around the
+  light at its height) with a knob, its outline faint, and the pool where it meets the ground (the grid's plane
+  height), veiled. Dragging the equator sizes the range; the other selected lights' ranges grow by as much. By
+  height steps while snapping.
+- **The sun** (a directional light): a dome over the ground, around the entity, or around the view's center if it
+  stands nowhere. The knob is the sun in the sky, its line to the dome's center the way its light goes, and a line
+  drops to its foot on the ground. Dragging the knob moves the foot across the ground: its direction from the center
+  is the sun's heading, and the nearer the center, the higher the sun (`heading_deg`, `elevation_deg`, by 15° steps
+  while snapping).
+- **Trigger zones**: the box, its faces towards the camera veiled and what lies behind it faint (a wire box alone
+  reads both ways in isometric), its footprint on the ground (the grid's plane height), and a knob on each face.
+  Dragging a knob moves its face and the opposite one as much the other way: the box keeps its center, the entity's
+  position, which a torch's light shares with its zone. With **Shift** held, the dragged face alone moves and the
+  opposite one stays: the entity's position moves half as far, and everything it holds with it (a torch's light).
+  The other selected zones grow by as much along that axis; by height steps while snapping.
+
+Handles are drawn over the guides (veils, outlines, footprints). Where handles cross (a torch's zone and the arrows
+on its light), the one drawn on top, the knob, is grabbed.
+
+Entities have no scale: a sprite shows at the size it was rendered at ([ADR 0026](decisions/0026-sprite-renderer.md)).
+Later, with the features they handle: spotlight cones, volume blend margins, point-by-point polygon editing, decals'
+and effects' boxes.
 
 ## Visual debugging
 
