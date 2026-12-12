@@ -66,6 +66,20 @@ fn a_path_no_layer_holds_as_a_file_fails_at_once() {
     }
 }
 
+/// What a component added in the editor holds until its file is chosen: no file is opened, and the empty path stays
+/// to be written back.
+#[test]
+fn the_empty_path_names_no_file_and_fails_at_once() {
+    let (_content, files) = numbers("load_empty_path");
+    let jobs = pool(1);
+    let mut assets = Assets::<Number>::new();
+    let none = assets.load(&files, &path(""));
+    assert_eq!(assets.state(none), Some(LoadState::Failed));
+    assert_eq!(assets.path(none), Some(&path("")));
+    assert_eq!(assets.load(&files, &path("")), none, "asked again");
+    assert_eq!(settle(&mut assets, &files, &jobs, none), LoadState::Failed);
+}
+
 #[test]
 fn invalid_content_and_panicking_decoders_fail_without_stopping_other_loads() {
     let (_content, files) = numbers("load_invalid");
