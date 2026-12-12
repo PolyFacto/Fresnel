@@ -86,25 +86,26 @@
             Tags: ["cup"],
             PresentationScript: "scripts/cup_zone.luau",
         ),
-        // The torches, off until a ball reaches the cup, at the corners of its piece, casting shadows once lit.
+        // The torches, at the corners of its piece, casting shadows: lit here, which the cup's zone scales, out until a
+        // ball reaches the cup.
         13: (
             Position: (1.6, 4.6, 0.45),
-            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 1.5, casts_shadows: true),
+            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 250.0, range_m: 1.5, casts_shadows: true),
             Tags: ["torch"],
         ),
         14: (
             Position: (2.4, 4.6, 0.45),
-            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 1.5, casts_shadows: true),
+            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 250.0, range_m: 1.5, casts_shadows: true),
             Tags: ["torch"],
         ),
         15: (
             Position: (1.6, 5.4, 0.45),
-            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 1.5, casts_shadows: true),
+            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 250.0, range_m: 1.5, casts_shadows: true),
             Tags: ["torch"],
         ),
         16: (
             Position: (2.4, 5.4, 0.45),
-            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 1.5, casts_shadows: true),
+            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 250.0, range_m: 1.5, casts_shadows: true),
             Tags: ["torch"],
         ),
     },

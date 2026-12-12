@@ -1,27 +1,29 @@
 -- The hole's lights (presentation): what the screen shows of the dark, never the simulation. The ball's light and
 -- glow; each torch's light, fading in once the simulation lit it (`torches.luau`) and flickering, and the glow of
 -- its lantern, an ember while it is out; the flag's light over the cup, brighter once the ball is in.
+-- The scene owns the torches', the lanterns' and the flag's lights: their color, range and shadows are the scene's, and
+-- this script only scales their brightness (`scene_values.luau`, the kit's). A torch's light in the scene is the torch
+-- lit, a lantern's glow the lantern lit, the flag's light the flag before the ball is in.
 -- Edit and save while the demo runs: the lights take the new values at once.
 
--- The ball: a candle's worth of warm light around it, its rails' shadows cast; how bright its disc glows (cd/m²).
+local scene_values = require("./scene_values")
+
+-- The ball, spawned by the game rather than placed in the scene: a candle's worth of warm light around it, its rails'
+-- shadows cast; how bright its disc glows (cd/m²).
 local BALL_LIGHT = { color = vector.create(1, 0.85, 0.65), intensity_lm = 15, range_m = 1.5, casts_shadows = true }
 local BALL_GLOW_NITS = 30
 
--- A lit torch, at its fullest; how long it takes to light up and to go out, in seconds.
-local TORCH_LIGHT = { color = vector.create(1, 0.6, 0.3), range_m = 2.5, casts_shadows = true }
-local TORCH_LM = 60
+-- How long a torch takes to light up and to go out, in seconds.
 local LIGHT_UP_SECS = 1.2
 local GO_OUT_SECS = 0.4
 -- Its flicker: how far its brightness strays, as a share, and how often it changes course, in seconds.
 local FLICKER = 0.15
 local FLICKER_SECS = 0.09
--- Its lantern's glow (cd/m²): an ember while out, so that it shows in the dark, and lit.
-local EMBER_NITS = 3
-local LANTERN_NITS = 120
+-- Its lantern's glow while out, an ember that shows in the dark: a share of its glow lit.
+local EMBER = 0.025
 
--- The flag's light over the cup, so that the goal shows from afar, and once the ball is in.
-local FLAG_LM = 4
-local FLAG_HOLED_LM = 40
+-- How much brighter the flag's light grows once the ball is in, and in how long, in seconds.
+local FLAG_HOLED = 10
 local FLAG_SECS = 0.8
 
 local BALL_TAG = "ball"
@@ -36,7 +38,7 @@ function lights.start(state)
     state.levels = {} -- each torch's brightness, from 0 (out) to 1 (lit)
     state.flickers = {} -- each torch's flicker: where it is, where it goes
     state.lanterns = {} -- each torch's lantern
-    state.flag_lm = FLAG_LM
+    state.flag = 1 -- the flag's brightness, a factor of the scene's
 end
 
 -- `now` moved towards `target` by at most `step`.
@@ -79,12 +81,11 @@ local function light_torch(state, torch, frame_secs)
     level = approach(level, if is_lit then 1 else 0, step)
     state.levels[torch] = level
     local brightness = level * flicker(state, torch, frame_secs)
-    PointLight[torch] = TORCH_LIGHT
-    PointLight[torch].intensity_lm = TORCH_LM * brightness
+    scene_values.scale(state, PointLight, torch, "intensity_lm", brightness)
     local lantern = state.lanterns[torch] or nearest_lantern(torch)
     state.lanterns[torch] = lantern
     if lantern and AnimatedSprite[lantern] then
-        AnimatedSprite[lantern].emission_nits = EMBER_NITS + (LANTERN_NITS - EMBER_NITS) * brightness
+        scene_values.scale(state, AnimatedSprite, lantern, "emission_nits", EMBER + (1 - EMBER) * brightness)
     end
 end
 
@@ -100,10 +101,10 @@ function lights.tick(state)
         light_torch(state, torch, frame_secs)
     end
     local card = world.query("Scorecard")[1]
-    local target_lm = if card and Scorecard[card].is_holed then FLAG_HOLED_LM else FLAG_LM
-    state.flag_lm = approach(state.flag_lm, target_lm, (FLAG_HOLED_LM - FLAG_LM) * frame_secs / FLAG_SECS)
+    local target = if card and Scorecard[card].is_holed then FLAG_HOLED else 1
+    state.flag = approach(state.flag, target, (FLAG_HOLED - 1) * frame_secs / FLAG_SECS)
     for _, flag in world.tagged(FLAG_TAG) do
-        PointLight[flag].intensity_lm = state.flag_lm
+        scene_values.scale(state, PointLight, flag, "intensity_lm", state.flag)
     end
 end
 

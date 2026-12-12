@@ -73,6 +73,29 @@ Each entity has its own instance: its own `state`, where `state.entity` is its e
 script runs while the entity exists; a despawned entity's instance is dropped. An entity's scripts handle the events
 targeting it only (a zone's `on_trigger_entered`); game scripts handle every event.
 
+### The scene owns what is placed
+
+**A script animates what the scene placed, it never replaces it.** What the founder sets in the editor (a torch's
+color, range, brightness, a lantern's glow) is what plays: a presentation script modulates the scene's values, a
+share of them, and keeps no constants of its own for them. The scene holds an animated value at its fullest, as it
+is meant to be seen while editing (a torch lit); the script scales it down (out, flickering, fading in). What the
+game spawns in code (the ball and its light) has no scene values: its script gives them.
+
+Writing a whole component (`PointLight[torch] = TORCH_LIGHT`) or a field with a script's constant
+(`.intensity_lm = 60`) breaks the rule: the editor's values are saved, then overwritten as soon as the game runs.
+The mini golf demos scale fields with a module, `scene_values.luau` (in `examples/minigolf_kit/content/scripts`):
+
+```lua
+local scene_values = require("./scene_values")
+
+-- The torch at `brightness` (0 to 1) times the intensity its scene gave it; its color and range untouched.
+scene_values.scale(state, PointLight, torch, "intensity_lm", brightness)
+```
+
+It reads the scene's value the first time, and again whenever the field no longer holds what it last wrote: the
+scene's file reloaded while the game runs. A field whose new value is exactly what it last wrote is not seen as
+changed until the game starts again.
+
 ## The API
 
 Decided in [ADR 0060](../decisions/0060-script-api.md). The engine writes the type definitions of everything below,
@@ -291,7 +314,8 @@ The Luau virtual machine adds about 70 s to a clean build of the engine (C++, co
   was shot from with a stroke added, ends the hole when the ball rests in the cup (taking it out of play), and starts
   again on Enter or Start; `torches.luau` lights a torch when the ball enters its zone, all of them once it is in the
   cup, and sends them out for a new round, through events the scripts send each other (`ball_holed`,
-  `hole_started`) and a tag; `lights.luau` (presentation) fades the torches in and flickers them. The rules write the
+  `hole_started`) and a tag; `lights.luau` (presentation) fades the torches in and flickers them, scaling the lights
+  the scene gave them ([The scene owns what is placed](#the-scene-owns-what-is-placed)). The rules write the
   `Scorecard`, a component the demo exposes to scripts and shows with the screen text.
 - `cargo run -p fresnel_platform --example minigolf_kit --release --features dev,profiling` (its pieces built first,
   see the example): the hole's rules count strokes, orbs spawned and moved by a script patrol the lane (O adds one),
