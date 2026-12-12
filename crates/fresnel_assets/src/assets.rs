@@ -143,12 +143,17 @@ impl<T: Asset> Assets<T> {
     ///
     /// A path asked for again gives the same handle, whatever its state: a file is loaded once, and an asset
     /// that failed stays failed.
+    ///
+    /// The empty path, the root, names no file yet: what a component holds when added in the editor, until its
+    /// file is chosen. Its asset is failed at once, quietly, and keeps the empty path, which scene files write
+    /// back as it was.
     pub fn load(&mut self, files: &VirtualFileSystem, path: &VirtualPath) -> Handle<T> {
         if let Some(&handle) = self.by_path.get(path) {
             return handle;
         }
-        let handle = match files.open(path) {
-            Ok(file) => {
+        let handle = match (!path.is_root()).then(|| files.open(path)) {
+            None => self.push(SlotState::Failed, Some(path.clone())),
+            Some(Ok(file)) => {
                 let handle = self.push(SlotState::Loading, Some(path.clone()));
                 self.waiting.push_back(LoadRequest {
                     index: handle.index(),
@@ -157,7 +162,7 @@ impl<T: Asset> Assets<T> {
                 });
                 handle
             }
-            Err(error) => {
+            Some(Err(error)) => {
                 report_failure(path, &error);
                 self.push(SlotState::Failed, Some(path.clone()))
             }

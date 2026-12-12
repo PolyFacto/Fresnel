@@ -142,6 +142,9 @@ match textures.state(hero) {                            // in a later frame
   holds no valid asset, or whose decoder panics fails in the background. Each logs an error naming the virtual
   path and why. A failed asset stays failed until its file changes: hot reload loads it again
   ([below](#hot-reload)).
+- **The empty path names no file yet**: what a component added in the editor holds (its blank value) until its
+  file is chosen. `load` fails it at once, quietly: no file is opened, no error logged. It keeps the empty path,
+  which scene files write back as it was.
 - **In the background**: `load` finds the file and queues it. `Assets::update`, once per frame through the
   presentation system `update_assets::<T>` (the renderer adds the textures' one), collects the loads finished
   since the last update, asks to reload the assets whose file changed in the `VirtualFileSystem` resource, then
