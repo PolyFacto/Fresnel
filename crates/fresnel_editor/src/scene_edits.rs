@@ -1,11 +1,14 @@
-//! The edits that create and delete the open scene's entities: placing a group, deleting the selection; and the
-//! group the selection makes, to copy, duplicate or make a prefab of (ADR 0069).
+//! The edits that create and delete the open scene's entities: placing a group, making a new entity, deleting the
+//! selection; and the group the selection makes, to copy, duplicate or make a prefab of (ADR 0069).
 
-use fresnel_assets::{Handle, Scene, SceneRegistry, SceneSpawner};
+use fresnel_app::Position;
+use fresnel_assets::{BlankForm, Handle, Scene, SceneComponent, SceneRegistry, SceneSpawner};
+use fresnel_core::math::Vec3;
 use fresnel_ecs::World;
 
 use crate::group::Group;
-use crate::history::{Edit, EntityChange};
+use crate::history::{Components, Edit, EntityChange};
+use crate::saved_values::set_point;
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::Placement;
 use crate::selection::Selection;
@@ -18,9 +21,41 @@ pub(crate) fn place(
     placement: &Placement,
 ) -> Option<(Edit, Vec<u32>)> {
     let at = placement.at?;
+    create(world, scene, placement.group.all_placed(at, placement.turn))
+}
+
+/// The edit creating a new entity in `scene` of `world`, holding only a position at `at`, numbered after every
+/// number the scene ever used, and its number.
+///
+/// # Errors
+///
+/// Why it cannot be made: the scene is not open, or the game registered no position.
+pub(crate) fn new_entity(
+    world: &World,
+    scene: Handle<Scene>,
+    at: Vec3,
+) -> Result<(Edit, u32), String> {
+    let mut position = world
+        .resource::<SceneRegistry>()
+        .and_then(|registry| registry.blank(Position::NAME, BlankForm::Empty))
+        .ok_or("the game registered no position")??;
+    set_point(&mut position, at);
+    let (edit, numbers) =
+        create(world, scene, [vec![(Position::NAME, position)]]).ok_or("the scene is not open")?;
+    let number = *numbers.first().expect("one entity is created");
+    Ok((edit, number))
+}
+
+/// The edit creating entities holding `components` in `scene` of `world`, numbered after every number the scene
+/// ever used, and their numbers. `None` while the scene is not open.
+fn create(
+    world: &World,
+    scene: Handle<Scene>,
+    components: impl IntoIterator<Item = Components>,
+) -> Option<(Edit, Vec<u32>)> {
     let first = world.resource::<SceneSpawner>()?.first_unused(scene)?;
     let entities: Vec<EntityChange> = (first..)
-        .zip(placement.group.all_placed(at, placement.turn))
+        .zip(components)
         .map(|(number, components)| EntityChange {
             number,
             before: None,
@@ -105,6 +140,42 @@ mod tests {
     use crate::test_support::scene_world;
 
     const SCENE: &str = "(entities: {1: (Height: 1, Position: (1.0, 1.0, 0.0)), 4: (Height: 4, Position: (2.0, 1.0, 0.0))})";
+
+    #[test]
+    fn a_new_entity_holds_only_a_position_under_a_new_number_and_is_undone() {
+        let (mut world, scene) = scene_world(SCENE, |registry| {
+            registry.register::<Position>();
+        });
+        let at = Vec3::new(3.0, -2.0, 0.5);
+        let (edit, number) = new_entity(&world, scene, at).expect("made");
+        assert_eq!(number, 5, "after every number used");
+        let mut history = History::default();
+        history.record(crate::history::make(&mut world, scene, &edit));
+        let entity = scene_entity(&world, scene, number).expect("created");
+        assert_eq!(
+            world
+                .get::<Position>(entity)
+                .map(|position| position.current),
+            Some(at)
+        );
+        let registry = world.resource::<SceneRegistry>().expect("registered");
+        let names: Vec<_> = registry
+            .values_of(&world, entity)
+            .expect("read")
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, [Position::NAME], "nothing else");
+
+        history.undo(&mut world, scene);
+        assert_eq!(scene_entity(&world, scene, number), None);
+    }
+
+    #[test]
+    fn a_new_entity_needs_positions_registered() {
+        let (world, scene) = scene_world(SCENE, |_| {});
+        assert!(new_entity(&world, scene, Vec3::ZERO).is_err());
+    }
 
     #[test]
     fn a_selection_copied_and_placed_makes_new_numbers_and_deleting_it_is_undone() {

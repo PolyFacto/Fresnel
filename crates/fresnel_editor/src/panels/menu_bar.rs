@@ -1,5 +1,5 @@
-//! The menu bar: File (a new scene, open a scene of the content, save it, the project settings, quit), Edit (undo, redo; copy,
-//! duplicate, delete the selection, make a prefab of it) and View (frame the scene or the selection, the overlays and
+//! The menu bar: File (a new scene, open a scene of the content, save it, the project settings, quit), Edit (undo, redo; a new entity;
+//! copy, duplicate, delete the selection, make a prefab of it) and View (frame the scene or the selection, the overlays and
 //! the grid, the debug views), then the play bar. Opening, saving and editing wait for the game to stop.
 
 use egui::{MenuBar, Ui};
@@ -125,6 +125,17 @@ fn edit_menu(
         .clicked()
     {
         actions.push(Action::Redo);
+    }
+    ui.separator();
+    let has_scene = state.document.scene().is_some();
+    if ui
+        .add_enabled(
+            is_editing && has_scene,
+            egui::Button::new("New entity").shortcut_text("Ctrl+Shift+N"),
+        )
+        .clicked()
+    {
+        actions.push(Action::NewEntity);
     }
     ui.separator();
     let has_selection = is_editing && !selection.is_empty();

@@ -1,7 +1,7 @@
 //! The editor as the window's host: egui sees the window's events first, lays out the panels each frame, and the
 //! renderer draws the scene into the scene view and the panels around it (ADR 0065). The edits the panels ask for
 //! are made here, and recorded in the open scene's history (ADR 0067): components changed, entities placed,
-//! pasted, duplicated, deleted (ADR 0069). The project settings are edited apart, saved to their own file (ADR
+//! pasted, duplicated, made new, deleted (ADR 0069). The project settings are edited apart, saved to their own file (ADR
 //! 0071). Play puts the game's app in place of the edited one, and the game hears
 //! the pointer over the scene view (ADR 0068).
 
@@ -283,6 +283,7 @@ impl EditorHost {
                 Action::Paste(text) => self.paste(world, text),
                 Action::Duplicate => self.duplicate(world),
                 Action::Delete => self.delete(world),
+                Action::NewEntity => self.new_entity(world),
                 Action::NewFile(kind, name) => flow = self.new_file(world, *kind, name),
                 Action::OpenInSystem(path) => {
                     if let Err(problem) = new_files::open_in_system(world, path) {
@@ -603,6 +604,22 @@ impl EditorHost {
             self.scene_view.grid_mut().plane_m = origin.z;
         }
         self.place_group(world, group, "a copy of the selection".to_owned());
+    }
+
+    /// Makes a new entity in the open scene of `world`, holding only a position at the center of the scene view, on
+    /// the grid's plane, in place of what was being placed; selects it, for the inspector to add its components.
+    fn new_entity(&mut self, world: &mut World) {
+        let Some((scene, _)) = self.document.scene() else {
+            return;
+        };
+        self.stop_placing(world);
+        match scene_edits::new_entity(world, scene, self.scene_view.center_place()) {
+            Ok((edit, number)) => {
+                self.edit(world, &edit);
+                self.selection.apply(SelectMode::Replace, [number]);
+            }
+            Err(problem) => error!("cannot make a new entity: {problem}"),
+        }
     }
 
     /// Deletes the selected entities of `world`.
