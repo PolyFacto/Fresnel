@@ -150,6 +150,8 @@ pub(super) struct Registration {
     /// The component of the entity as its saved form's value, every field included, or `None` if it holds none.
     pub(super) value: fn(&World, Entity) -> Option<Result<SceneValue, SaveProblem>>,
     /// Reads the component's form from its RON text, and gives it back as a value, every field included.
+    pub(super) read_value: fn(&str) -> Result<SceneValue, SpannedError>,
+    /// As `read_value`, the problem as text.
     pub(super) normalize: Normalize,
     /// The form's blank value, its fields with a default value at zero too.
     blank: fn(BlankForm) -> Result<SceneValue, String>,
@@ -167,6 +169,7 @@ impl Registration {
             insert: insert::<C>,
             remove: remove::<C>,
             value: value_of::<C>,
+            read_value: read_value::<C>,
             normalize: normalize::<C>,
             blank: blank::<C>,
             has: has::<C>,
@@ -225,9 +228,20 @@ fn value_of<C: SceneComponent>(
     )
 }
 
+fn read_value<C: SceneComponent>(ron: &str) -> Result<SceneValue, SpannedError> {
+    let saved = ron::from_str::<C::Saved>(ron)?;
+    // A form that reads always writes, but for a `Serialize` of its own refusing what its `Deserialize` took.
+    value::capture(&saved).map_err(|error| SpannedError {
+        code: ron::Error::Message(error.to_string()),
+        span: ron::error::Span {
+            start: ron::error::Position { line: 1, col: 1 },
+            end: ron::error::Position { line: 1, col: 1 },
+        },
+    })
+}
+
 fn normalize<C: SceneComponent>(ron: &str) -> Result<SceneValue, String> {
-    let saved = ron::from_str::<C::Saved>(ron).map_err(|error| error.to_string())?;
-    value::capture(&saved).map_err(|error| error.to_string())
+    read_value::<C>(ron).map_err(|error| error.to_string())
 }
 
 fn blank<C: SceneComponent>(form: BlankForm) -> Result<SceneValue, String> {

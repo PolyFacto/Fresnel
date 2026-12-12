@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use fresnel_core::profile_scope;
 use fresnel_ecs::{Commands, Entity, Res, Resource, World};
 
-use super::Scene;
 use super::registry::SceneRegistry;
 use super::sync::{SyncCounts, sync};
+use super::{FIRST_NUMBER, Scene};
 use crate::{Assets, Handle, LoadState, VirtualFileSystem, VirtualPath};
 
 /// The scenes to spawn into the world, and the entity each of their entities became: a resource.
@@ -51,6 +51,8 @@ struct SpawnedScene {
     scene: Handle<Scene>,
     /// Its entities, by number in the file, once it was first spawned or tried to be; `None` before.
     entities: Option<BTreeMap<u32, Entity>>,
+    /// The lowest number none of its entities ever had, in its file or added since.
+    first_unused: u32,
 }
 
 impl Resource for SceneSpawner {}
@@ -69,6 +71,7 @@ impl SceneSpawner {
             self.scenes.push(SpawnedScene {
                 scene,
                 entities: None,
+                first_unused: FIRST_NUMBER,
             });
         }
     }
@@ -97,6 +100,16 @@ impl SceneSpawner {
             .flat_map(|entities| entities.values().copied())
     }
 
+    /// The number the next entity added to `scene` takes ([`spawn_scene_entity`]): above every number its entities
+    /// ever had, in its file or added since, so that what refers to one never finds another. `None` until the scene
+    /// spawned.
+    #[must_use]
+    pub fn first_unused(&self, scene: Handle<Scene>) -> Option<u32> {
+        let spawned = self.find(scene)?;
+        spawned.entities.as_ref()?;
+        Some(spawned.first_unused)
+    }
+
     /// Stops spawning `scene` and keeping it in step with its file; returns the entities it spawned, by number.
     fn remove(&mut self, scene: Handle<Scene>) -> Option<BTreeMap<u32, Entity>> {
         let position = self
@@ -113,6 +126,12 @@ impl SceneSpawner {
 
     fn find(&self, scene: Handle<Scene>) -> Option<&SpawnedScene> {
         self.scenes.iter().find(|spawned| spawned.scene == scene)
+    }
+
+    fn find_mut(&mut self, scene: Handle<Scene>) -> Option<&mut SpawnedScene> {
+        self.scenes
+            .iter_mut()
+            .find(|spawned| spawned.scene == scene)
     }
 
     /// Whether a scene is to be spawned, or updated, now.
@@ -164,6 +183,9 @@ impl SceneSpawner {
             let is_first = spawned.entities.is_none();
             let entities = spawned.entities.get_or_insert_default();
             let result = sync(world, registry, files, &scene, entities);
+            if result.is_ok() {
+                spawned.first_unused = spawned.first_unused.max(scene.first_unused);
+            }
             report(path.as_ref(), is_first, &result);
         }
     }
@@ -219,6 +241,46 @@ pub fn despawn_scene(world: &mut World, scene: Handle<Scene>) {
         // An entity the game despawned already is no error.
         let _ = world.despawn(entity);
     }
+}
+
+/// Spawns an entity with no component as the entity numbered `number` of `scene`, in `world`: saved with the
+/// scene from then on, and despawned with it. Numbers are never reused: later entities of the scene take higher ones
+/// ([`SceneSpawner::first_unused`]). The editor adds the entities it creates this way.
+///
+/// `None`, and nothing spawned, if the world's [`SceneSpawner`] has not spawned `scene`, or a live entity of it
+/// already has the number.
+pub fn spawn_scene_entity(world: &mut World, scene: Handle<Scene>, number: u32) -> Option<Entity> {
+    // Out of the world while the entity is spawned, and put back after.
+    let mut spawner = world.remove_resource::<SceneSpawner>()?;
+    let spawned = spawner.find_mut(scene).and_then(|spawned| {
+        let entities = spawned.entities.as_mut()?;
+        if entities
+            .get(&number)
+            .is_some_and(|&held| world.is_alive(held))
+        {
+            return None;
+        }
+        let entity = world.spawn(());
+        entities.insert(number, entity);
+        spawned.first_unused = spawned.first_unused.max(number.saturating_add(1));
+        Some(entity)
+    });
+    world.insert_resource(spawner);
+    spawned
+}
+
+/// Despawns the entity numbered `number` of `scene` from `world`, and forgets it: no longer saved with the scene,
+/// its number never given to another entity. Returns whether the scene had such an entity, alive.
+pub fn despawn_scene_entity(world: &mut World, scene: Handle<Scene>, number: u32) -> bool {
+    let Some(entity) = world
+        .resource_mut::<SceneSpawner>()
+        .and_then(|spawner| spawner.find_mut(scene))
+        .and_then(|spawned| spawned.entities.as_mut())
+        .and_then(|entities| entities.remove(&number))
+    else {
+        return false;
+    };
+    world.despawn(entity).is_ok()
 }
 
 /// System spawning the scenes the [`SceneSpawner`] resource asks for once they are loaded, and updating their

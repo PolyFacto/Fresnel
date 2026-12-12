@@ -43,13 +43,33 @@ fn encoded_color(input: VertexOutput) -> vec4<f32> {
     return input.color * vec4<f32>(srgb_encode(texel.rgb), texel.a);
 }
 
+// As `encoded_color`, for a texture whose colors are not premultiplied (a sprite's albedo): premultiplied as read.
+fn straight_color(input: VertexOutput) -> vec4<f32> {
+    let texel = textureSample(image, image_sampler, input.uv);
+    return input.color * vec4<f32>(srgb_encode(texel.rgb) * texel.a, texel.a);
+}
+
+// Into an sRGB image: decoded for the hardware to encode it again.
+fn decoded(color: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(srgb_decode(color.rgb), color.a);
+}
+
 @fragment
 fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let color = encoded_color(input);
-    return vec4<f32>(srgb_decode(color.rgb), color.a);
+    return decoded(encoded_color(input));
 }
 
 @fragment
 fn fragment_encoded(input: VertexOutput) -> @location(0) vec4<f32> {
     return encoded_color(input);
+}
+
+@fragment
+fn fragment_straight(input: VertexOutput) -> @location(0) vec4<f32> {
+    return decoded(straight_color(input));
+}
+
+@fragment
+fn fragment_straight_encoded(input: VertexOutput) -> @location(0) vec4<f32> {
+    return straight_color(input);
 }

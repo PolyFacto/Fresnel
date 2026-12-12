@@ -3,12 +3,16 @@
 
 use egui::epaint::{ImageDelta, Primitive};
 use egui::{ClippedPrimitive, ImageData, Rect, TextureFilter, TextureId, TexturesDelta};
+use fresnel_assets::Handle;
 use fresnel_core::math::{UVec2, Vec2};
 use fresnel_core::warn;
-use fresnel_render::{UiFilter, UiFrame, UiImage, UiRect, UiTexture, UiVertex};
+use fresnel_render::{Texture, UiFilter, UiFrame, UiImage, UiRect, UiTexture, UiVertex};
 
 /// The texture egui shows the scene's image through, drawn by the renderer each frame.
 pub(crate) const SCENE_TEXTURE: TextureId = TextureId::User(0);
+/// The first of the textures egui shows the world's textures through (thumbnails): the texture of handle index `i`
+/// is `User(FIRST_WORLD_TEXTURE + i)`.
+const FIRST_WORLD_TEXTURE: u64 = 1;
 
 /// Fills `frame` with egui's output: the changes of `textures`, then the triangles of `primitives`, at
 /// `pixels_per_point`. Callbacks and clears, which the editor never paints, are left out.
@@ -56,13 +60,21 @@ pub(crate) fn fill_frame(
     }
 }
 
-/// The renderer's texture egui's `id` names: its own images, or the scene's. `None` for a texture of the editor
-/// that does not exist.
+/// The texture egui shows the world's texture of `handle` through: a sprite's albedo, as a thumbnail.
+pub(crate) fn texture_id(handle: Handle<Texture>) -> TextureId {
+    TextureId::User(FIRST_WORLD_TEXTURE + u64::from(handle.index()))
+}
+
+/// The renderer's texture egui's `id` names: its own images, the scene's, or a texture of the world. `None` for a
+/// texture of the editor that does not exist.
 fn ui_texture(id: TextureId) -> Option<UiTexture> {
     match id {
         TextureId::Managed(id) => Some(UiTexture::Image(id)),
         _ if id == SCENE_TEXTURE => Some(UiTexture::Scene),
-        TextureId::User(_) => None,
+        TextureId::User(user) => {
+            let index = u32::try_from(user.checked_sub(FIRST_WORLD_TEXTURE)?).ok()?;
+            Some(UiTexture::Texture(Handle::from_index(index)))
+        }
     }
 }
 
@@ -70,7 +82,7 @@ fn ui_texture(id: TextureId) -> Option<UiTexture> {
 fn image_id(id: TextureId) -> Option<u64> {
     match ui_texture(id)? {
         UiTexture::Image(id) => Some(id),
-        UiTexture::Scene => None,
+        UiTexture::Scene | UiTexture::Texture(_) => None,
     }
 }
 
@@ -132,11 +144,21 @@ mod tests {
     }
 
     #[test]
-    fn egui_textures_are_images_and_the_scene_is_its_own() {
+    fn egui_textures_are_images_the_scene_is_its_own_and_the_world_s_follow() {
         assert_eq!(ui_texture(TextureId::Managed(4)), Some(UiTexture::Image(4)));
         assert_eq!(ui_texture(SCENE_TEXTURE), Some(UiTexture::Scene));
-        assert_eq!(ui_texture(TextureId::User(7)), None);
+        let albedo = Handle::from_index(6);
+        assert_eq!(
+            ui_texture(texture_id(albedo)),
+            Some(UiTexture::Texture(albedo))
+        );
+        assert_eq!(
+            ui_texture(TextureId::User(u64::MAX)),
+            None,
+            "no such handle"
+        );
         assert_eq!(image_id(SCENE_TEXTURE), None);
+        assert_eq!(image_id(texture_id(albedo)), None);
     }
 
     #[test]
@@ -158,7 +180,7 @@ mod tests {
     #[test]
     fn meshes_become_triangles_in_points_unless_their_texture_is_unknown() {
         let mut frame = UiFrame::new();
-        let primitives = [clipped(TextureId::User(9)), clipped(SCENE_TEXTURE)];
+        let primitives = [clipped(TextureId::User(u64::MAX)), clipped(SCENE_TEXTURE)];
         fill_frame(&mut frame, &TexturesDelta::default(), &primitives, 1.5);
         let red = Color32::RED.to_array();
         let corner = |x, y| UiVertex {

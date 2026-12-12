@@ -26,6 +26,7 @@ let mut settings = EditorSettings::new("My game editor", "target/editor/layout.r
 settings.scene = Some(VirtualPath::new("scenes/level.scene.ron")?);
 settings.hints.field("Health", "points").range(0.0, 100.0).slider();   // optional: see Inspector
 settings.game = Some(Box::new(game::make));   // Play: the game's app, without its first scene
+settings.grid = GridSettings { step_m: 1.0, height_step_m: 0.1 };   // the kit's tile, its smallest rise
 fresnel_editor::run(&mut app, &jobs, settings)?;
 ```
 
@@ -39,13 +40,15 @@ The engine's own editor opens the test kit's hole: build, render and pack the ki
   drag pans, the wheel zooms toward the cursor, **F** (cursor over the view) frames the selection, or the whole scene
   when nothing is selected (View › Frame scene, Frame selection). The editor camera is not the game's: saving a scene
   never saves where the editor looked.
-- **Menu bar**: File › Open scene (the content's `.scene.ron` files), Save scene (Ctrl+S, see [Saving](#saving)),
-  Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z); View › Frame scene, and the debug view shown
+- **Menu bar**: File › New scene… (see [New files](#new-files)), Open scene (the content's `.scene.ron` files), Save
+  scene (Ctrl+S, see [Saving](#saving)), Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), Copy, Duplicate,
+  Delete, Make prefab… ([Placement](#placement)); View › Frame scene, and the debug view shown
   ([rendering.md](architecture/rendering.md#debug-view)); then the play bar ([Play mode](#play-mode)).
-- **Entities** (left: see [Selection](#selection)), **Inspector** (right), **Assets** (bottom: the content's tree, a double click on a scene opens
-  it; an explorer that moves and renames files, their references following, comes with
-  [issue #148](https://github.com/PolyFacto/Fresnel/issues/148)), **status bar** (the scene open, marked `•` while it has unsaved changes, and the frame time). Panels are resized by their edges; their sizes are kept
-  between sessions in the settings' layout file.
+- **Tool bar**, under the menus while editing: the grid and what is being placed ([Placement](#placement)).
+- **Entities** (left: see [Selection](#selection)), **Inspector** (right), **Assets** (bottom: see
+  [Assets panel](#assets-panel)), **status bar** (the scene open, marked `•` while it has unsaved changes, and the
+  frame time). Panels are resized by their edges; their sizes are kept between sessions in the settings' layout
+  file.
 - **Edit mode runs no game**: no game system ticks, no rules script runs; the scene shows what its file says, and
   saving the file elsewhere (by hand, from another tool) reloads it in the view. Scripts take effect with
   [Play](#play-mode).
@@ -108,8 +111,9 @@ and after, by entity number. Ctrl+Z gives them back their values from before, Ct
 - A gesture is one step: a value dragged from press to release, a value typed until the field is left, the color
   picker until the pointer is released.
 - While a text field is being typed in, Ctrl+Z undoes its typing, not the scene's edits.
-- Placement and gizmos ([issue #141](https://github.com/PolyFacto/Fresnel/issues/141),
-  [#142](https://github.com/PolyFacto/Fresnel/issues/142)) record their edits the same way.
+- Placing, pasting, duplicating and deleting entities are steps too: undoing a placement removes what it placed,
+  undoing a deletion brings the entities back under their numbers; a height handle drag is one step. Gizmos
+  ([issue #142](https://github.com/PolyFacto/Fresnel/issues/142)) will record their edits the same way.
 - Opening another scene starts a new history.
 
 ## Saving
@@ -153,12 +157,50 @@ scripts, its camera, its input, its sounds ([ADR 0068](decisions/0068-play-mode-
 - Not yet: the entities the game spawns in code (the hole's ball, its aim) are not in the entity list
   ([issue #153](https://github.com/PolyFacto/Fresnel/issues/153)).
 
-## Isometric placement
+## Assets panel
 
-In isometric, one screen point maps to a whole line in depth. Hence:
-- placement **on the ground** (optional isometric grid, toggleable snapping);
-- a separate **height handle**;
-- the grid is an editing aid, not a game constraint.
+The bottom panel shows the game's content by kind, every layer merged:
+
+- **Prefabs** (`.prefab.ron`) and **Sprites** (packed sprites, their `sprite.ron`): tiles with a thumbnail, the
+  sprite's first frame facing the camera (a prefab's: its first sprite's). A click starts placing it.
+- **Scenes**: a double click opens one. **Scripts** (`.luau`): a double click opens one in the system's text editor.
+- **All files**: the content's tree; a double click opens a scene, or a script in the system's editor.
+
+An explorer that moves and renames files, their references following, comes with
+[issue #148](https://github.com/PolyFacto/Fresnel/issues/148).
+
+## Placement
+
+Levels are built from **prefabs**: files in the scene's form, `prefabs/<name>.prefab.ron`, whose entities stand
+around the point they are placed at ([ADR 0069](decisions/0069-prefabs-copied-and-numbers-never-reused.md)). A
+lantern is two entities (its post, its torch's light above it), the cup three (the piece, its trigger zone, the
+flag's light). A placed prefab is a **copy**: the scene holds its entities, which can be changed one by one, and
+changing the prefab's file later does not change them. The test kit's prefabs are in
+`crates/fresnel_platform/examples/minigolf_hole/content/prefabs`.
+
+In isometric, one screen point maps to a whole line in depth: what is placed lands **on a horizontal plane**, and a
+separate **height handle** moves it up and down.
+
+- **Placing**: a click on a prefab or a sprite of the assets panel; it follows the cursor on the plane, **R** turns
+  it a quarter turn, a click places it (and placing goes on), **Escape** or a right click stops. What was placed is
+  selected; new entities take numbers no entity of the scene ever had.
+- **Grid**: shown while placing (or always, from the tool bar), with the cell under the cursor outlined. **Snap**
+  (**G**, or the tool bar) puts what is placed at the center of a cell; the **cell** and the **height step** are set
+  in the tool bar, and come from the game's editor binary (`EditorSettings::grid`: the mini golf's 1 m tiles, 10 cm
+  steps). The **plane height** is set in the tool bar too. The grid is an editing aid, not a game constraint.
+- **Height handle**: a stem and a knob over the selection; dragging the knob moves the selected entities up or down,
+  by height steps while snapping.
+- **Copy** (Ctrl+C), **paste** (Ctrl+V): the selected entities go to the system's clipboard as a prefab's text;
+  pasting places them as a prefab, in this scene or another one (or another editor). **Duplicate** (Ctrl+D) places a
+  copy of the selection, from its height. **Delete** (Delete) removes the selected entities.
+- Moving placed pieces by dragging them comes with the gizmos ([issue #142](https://github.com/PolyFacto/Fresnel/issues/142)).
+
+## New files
+
+File › New scene… and Edit › Make prefab… ask for a name, then write `scenes/<name>.scene.ron` (an empty scene,
+then opened) or `prefabs/<name>.prefab.ron` (the selected entities, around the first one's position) in the content
+directory of the open scene, never replacing a file. The hole's demo plays another scene with `--scene=`:
+`cargo run -p fresnel_platform --example minigolf_hole --release --features dev -- --scene=scenes/<name>.scene.ron`.
 
 ## Gizmos
 

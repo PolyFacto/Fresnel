@@ -117,10 +117,7 @@ fn component_section(
                 after: None,
             })
             .collect();
-        actions.push(Action::Edit(Edit {
-            changes,
-            target: None,
-        }));
+        actions.push(Action::Edit(Edit::components(changes, None)));
     }
 }
 
@@ -152,7 +149,7 @@ fn field_edit(
         component,
         path: edit.path,
     });
-    Edit { changes, target }
+    Edit::components(changes, target)
 }
 
 /// The menu adding a component the selected entities do not all hold, starting blank, to those lacking it; and the
@@ -191,10 +188,7 @@ fn add_menu(
                             after: Some(blank.clone()),
                         })
                         .collect();
-                    actions.push(Action::Edit(Edit {
-                        changes,
-                        target: None,
-                    }));
+                    actions.push(Action::Edit(Edit::components(changes, None)));
                     ui.data_mut(|data| data.remove::<String>(problem_id));
                 }
                 Some(Err(problem)) => {

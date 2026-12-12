@@ -1,12 +1,14 @@
-//! The open scene's history: every edit the editor made, as the components it changed, before and after, by entity
-//! number (ADR 0067). Undoing an edit gives its components back their values from before; redoing it, from after.
-//! The history also knows whether the scene changed since it was last saved.
+//! The open scene's history: every edit the editor made, as the components it changed, before and after, and the
+//! entities it created or deleted, by entity number (ADR 0067). Undoing an edit gives its components back their
+//! values from before, and its entities their existence; redoing it, from after. The history also knows whether
+//! the scene changed since it was last saved.
 
-use fresnel_assets::{SceneValue, ValueStep, remove_component, set_component};
+use fresnel_assets::{
+    Handle, Scene, SceneRegistry, SceneSpawner, SceneValue, ValueStep, despawn_scene_entity,
+    remove_component, set_component, spawn_scene_entity,
+};
 use fresnel_core::warn;
-use fresnel_ecs::World;
-
-use crate::scene_entities::SceneEntities;
+use fresnel_ecs::{Entity, World};
 
 /// A component of an entity changed by an edit: its saved form's value before and after, `None` where the entity
 /// did not hold it.
@@ -20,11 +22,40 @@ pub(crate) struct ComponentChange {
     pub(crate) after: Option<SceneValue>,
 }
 
-/// An edit asked for: the components it changes, and what it changes if a gesture going on may add to it.
+/// An entity's components by name, each as its saved form's value.
+pub(crate) type Components = Vec<(&'static str, SceneValue)>;
+
+/// An entity created or deleted by an edit: its components before and after, `None` where it did not exist.
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EntityChange {
+    /// The entity's number in the scene file.
+    pub(crate) number: u32,
+    pub(crate) before: Option<Components>,
+    pub(crate) after: Option<Components>,
+}
+
+/// An edit asked for: the entities it creates or deletes, the components it changes, and what it changes if a
+/// gesture going on may add to it.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Edit {
+    pub(crate) entities: Vec<EntityChange>,
     pub(crate) changes: Vec<ComponentChange>,
     pub(crate) target: Option<EditTarget>,
+}
+
+impl Edit {
+    /// An edit changing components only: `changes`, made by a gesture going on if `target` is given.
+    pub(crate) fn components(changes: Vec<ComponentChange>, target: Option<EditTarget>) -> Self {
+        Self {
+            entities: Vec::new(),
+            changes,
+            target,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entities.is_empty() && self.changes.is_empty()
+    }
 }
 
 /// What an edit going on changes, continuously: a value dragged, a color picked. Successive changes of the same
@@ -38,18 +69,11 @@ pub(crate) struct EditTarget {
     pub(crate) path: Vec<ValueStep>,
 }
 
-/// One step of the history: what one edit changed.
-#[derive(Debug)]
-struct Step {
-    changes: Vec<ComponentChange>,
-    /// What the edit was changing, if a gesture going on may add to it.
-    target: Option<EditTarget>,
-}
-
 /// The edits of the open scene, undone and redone in order.
 #[derive(Debug)]
 pub(crate) struct History {
-    steps: Vec<Step>,
+    /// What each step changed. Their targets tell whether a gesture going on may add to them.
+    steps: Vec<Edit>,
     /// How many steps are applied: those after are undone, waiting to be redone.
     done: usize,
     /// How many steps were applied when the scene was last saved or opened; `None` if that state was lost (an
@@ -95,27 +119,31 @@ impl History {
         self.done < self.steps.len()
     }
 
-    /// Records `changes`, already made to the world. If `target` is the target of the last step, and the gesture
-    /// that made it goes on, they join it: its values before stay, its values after are theirs. Steps undone are
-    /// forgotten.
-    pub(crate) fn record(&mut self, changes: Vec<ComponentChange>, target: Option<EditTarget>) {
-        if changes.is_empty() {
+    /// Records `edit`, already made to the world. If its target is the target of the last step, and the gesture
+    /// that made it goes on, it joins it: its values before stay, its values after are the edit's. Steps undone
+    /// are forgotten.
+    pub(crate) fn record(&mut self, edit: Edit) {
+        if edit.is_empty() {
             return;
         }
         let joins = self.is_open
             && self.done == self.steps.len()
-            && target.is_some()
-            && self.steps.last().is_some_and(|last| last.target == target);
-        self.is_open = target.is_some();
+            && edit.target.is_some()
+            && edit.entities.is_empty()
+            && self
+                .steps
+                .last()
+                .is_some_and(|last| last.target == edit.target);
+        self.is_open = edit.target.is_some();
         if joins && let Some(last) = self.steps.last_mut() {
-            merge(&mut last.changes, changes);
+            merge(&mut last.changes, edit.changes);
             return;
         }
         self.steps.truncate(self.done);
         if self.saved_at.is_some_and(|saved_at| saved_at > self.done) {
             self.saved_at = None;
         }
-        self.steps.push(Step { changes, target });
+        self.steps.push(edit);
         self.done = self.steps.len();
     }
 
@@ -124,41 +152,31 @@ impl History {
         self.is_open = false;
     }
 
-    /// Undoes the last step applied, in `world`, whose scene's entities are `entities`; returns whether there was one.
-    pub(crate) fn undo(&mut self, world: &mut World, entities: &SceneEntities) -> bool {
+    /// Undoes the last step applied, in `world`, to the entities of `scene`; returns whether there was one.
+    pub(crate) fn undo(&mut self, world: &mut World, scene: Handle<Scene>) -> bool {
         if !self.can_undo() {
             return false;
         }
         self.is_open = false;
         self.done -= 1;
-        apply(
-            world,
-            entities,
-            self.steps[self.done].changes.iter().rev(),
-            Side::Before,
-        );
+        undo_step(world, scene, &self.steps[self.done]);
         true
     }
 
-    /// Redoes the first step undone, in `world`, whose scene's entities are `entities`; returns whether there was one.
-    pub(crate) fn redo(&mut self, world: &mut World, entities: &SceneEntities) -> bool {
+    /// Redoes the first step undone, in `world`, to the entities of `scene`; returns whether there was one.
+    pub(crate) fn redo(&mut self, world: &mut World, scene: Handle<Scene>) -> bool {
         if !self.can_redo() {
             return false;
         }
         self.is_open = false;
-        apply(
-            world,
-            entities,
-            self.steps[self.done].changes.iter(),
-            Side::After,
-        );
+        make(world, scene, &self.steps[self.done]);
         self.done += 1;
         true
     }
 
-    /// Makes the edits not saved again, in `world` whose scene's entities are `entities`: its file just reloaded,
-    /// as it was last saved, or as changed by another tool. Edits made since the last save would otherwise be lost.
-    pub(crate) fn reapply_unsaved(&self, world: &mut World, entities: &SceneEntities) {
+    /// Makes the edits not saved again, in `world`, to the entities of `scene`: its file just reloaded, as it was
+    /// last saved, or as changed by another tool. Edits made since the last save would otherwise be lost.
+    pub(crate) fn reapply_unsaved(&self, world: &mut World, scene: Handle<Scene>) {
         let Some(saved_at) = self.saved_at else {
             warn!(
                 "the scene's file reloaded: edits undone past its last save are not applied again"
@@ -166,16 +184,13 @@ impl History {
             return;
         };
         if saved_at <= self.done {
-            let steps = &self.steps[saved_at..self.done];
-            let changes = steps.iter().flat_map(|step| step.changes.iter());
-            apply(world, entities, changes, Side::After);
+            for step in &self.steps[saved_at..self.done] {
+                make(world, scene, step);
+            }
         } else {
-            let steps = &self.steps[self.done..saved_at];
-            let changes = steps
-                .iter()
-                .rev()
-                .flat_map(|step| step.changes.iter().rev());
-            apply(world, entities, changes, Side::Before);
+            for step in self.steps[self.done..saved_at].iter().rev() {
+                undo_step(world, scene, step);
+            }
         }
     }
 }
@@ -187,37 +202,127 @@ enum Side {
     After,
 }
 
-/// Gives each component of `changes`, in order, its value on `side`, in `world` whose scene's entities are
-/// `entities`. A change that cannot be made (its entity gone, changed by hand) is logged and skipped.
-fn apply<'a>(
+/// Makes `edit` in `world`, to the entities of `scene`: its entities first, then its components. A change that
+/// cannot be made (its entity gone, changed by hand) is logged and left out of what is returned: the edit as made.
+pub(crate) fn make(world: &mut World, scene: Handle<Scene>, edit: &Edit) -> Edit {
+    let entities = edit
+        .entities
+        .iter()
+        .filter(|change| apply_entity(world, scene, change, Side::After))
+        .cloned()
+        .collect();
+    let changes = edit
+        .changes
+        .iter()
+        .filter(|change| apply_component(world, scene, change, Side::After))
+        .cloned()
+        .collect();
+    Edit {
+        entities,
+        changes,
+        target: edit.target.clone(),
+    }
+}
+
+/// Undoes `edit` in `world`, to the entities of `scene`: its components first, then its entities, each in the
+/// reverse order.
+fn undo_step(world: &mut World, scene: Handle<Scene>, edit: &Edit) {
+    for change in edit.changes.iter().rev() {
+        apply_component(world, scene, change, Side::Before);
+    }
+    for change in edit.entities.iter().rev() {
+        apply_entity(world, scene, change, Side::Before);
+    }
+}
+
+/// The live entity numbered `number` of `scene` in `world`.
+pub(crate) fn scene_entity(world: &World, scene: Handle<Scene>, number: u32) -> Option<Entity> {
+    world
+        .resource::<SceneSpawner>()?
+        .entity(scene, number)
+        .filter(|&entity| world.is_alive(entity))
+}
+
+/// Gives the component of `change`, in `world`, its value on `side`; returns whether it could. A change that cannot
+/// be made is logged.
+fn apply_component(
     world: &mut World,
-    entities: &SceneEntities,
-    changes: impl Iterator<Item = &'a ComponentChange>,
+    scene: Handle<Scene>,
+    change: &ComponentChange,
     side: Side,
-) {
-    for change in changes {
-        let Some(entity) = entities.entity(change.number) else {
+) -> bool {
+    let Some(entity) = scene_entity(world, scene, change.number) else {
+        warn!(
+            "cannot change `{}` of entity {}: the scene has no such entity",
+            change.component, change.number
+        );
+        return false;
+    };
+    let value = match side {
+        Side::Before => &change.before,
+        Side::After => &change.after,
+    };
+    let result = match value {
+        Some(value) => set_component(world, entity, change.component, value),
+        None => remove_component(world, entity, change.component),
+    };
+    if let Err(problem) = &result {
+        warn!(
+            "cannot change `{}` of entity {}: {problem}",
+            change.component, change.number
+        );
+    }
+    result.is_ok()
+}
+
+/// Makes the entity of `change`, in `world`, as it is on `side`: deleted, or holding exactly its components there,
+/// created if it does not exist; returns whether it could. A component that cannot be given is logged.
+fn apply_entity(
+    world: &mut World,
+    scene: Handle<Scene>,
+    change: &EntityChange,
+    side: Side,
+) -> bool {
+    let components = match side {
+        Side::Before => &change.before,
+        Side::After => &change.after,
+    };
+    let Some(components) = components else {
+        despawn_scene_entity(world, scene, change.number);
+        return true;
+    };
+    let entity = match scene_entity(world, scene, change.number) {
+        Some(entity) => entity,
+        None => match spawn_scene_entity(world, scene, change.number) {
+            Some(entity) => entity,
+            None => {
+                warn!(
+                    "cannot create entity {}: the scene is not open",
+                    change.number
+                );
+                return false;
+            }
+        },
+    };
+    let held: Vec<&'static str> = world
+        .resource::<SceneRegistry>()
+        .map(|registry| registry.names_of(world, entity).collect())
+        .unwrap_or_default();
+    for name in held {
+        if !components.iter().any(|(component, _)| *component == name) {
+            // Registered and held: removing it cannot fail.
+            let _ = remove_component(world, entity, name);
+        }
+    }
+    for (component, value) in components {
+        if let Err(problem) = set_component(world, entity, component, value) {
             warn!(
-                "cannot change `{}` of entity {}: the scene has no such entity",
-                change.component, change.number
-            );
-            continue;
-        };
-        let value = match side {
-            Side::Before => &change.before,
-            Side::After => &change.after,
-        };
-        let result = match value {
-            Some(value) => set_component(world, entity, change.component, value),
-            None => remove_component(world, entity, change.component),
-        };
-        if let Err(problem) = result {
-            warn!(
-                "cannot change `{}` of entity {}: {problem}",
-                change.component, change.number
+                "cannot give entity {} `{component}`: {problem}",
+                change.number
             );
         }
     }
+    true
 }
 
 /// Adds `changes` to `step`'s: a component the step changed already keeps its value before and takes the new value
@@ -236,42 +341,31 @@ fn merge(step: &mut Vec<ComponentChange>, changes: Vec<ComponentChange>) {
 
 #[cfg(test)]
 mod tests {
-    use fresnel_assets::{
-        Number, SaveProblem, SceneComponent, SceneLoadContext, SceneRegistry, SceneSaveContext,
-    };
-    use fresnel_ecs::Component;
+    use fresnel_assets::{Number, SceneComponent};
 
     use super::*;
-
-    /// A component written as a number: `Height: 3`.
-    #[derive(Debug, PartialEq)]
-    struct Height(u32);
-    impl Component for Height {}
-
-    impl SceneComponent for Height {
-        const NAME: &'static str = "Height";
-        type Saved = u32;
-
-        fn from_saved(saved: u32, _: &mut SceneLoadContext<'_>) -> Self {
-            Self(saved)
-        }
-
-        fn to_saved(&self, _: &SceneSaveContext<'_>) -> Result<u32, SaveProblem> {
-            Ok(self.0)
-        }
-    }
+    use crate::test_support::{Height, scene_world};
 
     fn height(value: u32) -> Option<SceneValue> {
         Some(SceneValue::Number(Number::U32(value)))
     }
 
-    fn change(before: Option<SceneValue>, after: Option<SceneValue>) -> Vec<ComponentChange> {
-        vec![ComponentChange {
+    fn change(before: Option<SceneValue>, after: Option<SceneValue>) -> Edit {
+        change_target(before, after, None)
+    }
+
+    fn change_target(
+        before: Option<SceneValue>,
+        after: Option<SceneValue>,
+        target: Option<EditTarget>,
+    ) -> Edit {
+        let change = ComponentChange {
             number: 1,
             component: Height::NAME,
             before,
             after,
-        }]
+        };
+        Edit::components(vec![change], target)
     }
 
     fn target() -> Option<EditTarget> {
@@ -283,61 +377,58 @@ mod tests {
     }
 
     /// A world holding entity 1 of a scene, with a height of `value`.
-    fn world(value: u32) -> (World, SceneEntities) {
-        let mut registry = SceneRegistry::new();
-        registry.register::<Height>();
-        let mut world = World::new();
-        world.insert_resource(registry);
-        let entity = world.spawn((Height(value),));
-        (world, SceneEntities::from_numbered(vec![(1, entity)]))
+    fn world(value: u32) -> (World, Handle<Scene>) {
+        scene_world(&format!("(entities: {{1: (Height: {value})}})"), |_| {})
     }
 
-    fn height_of<'a>(world: &'a World, entities: &SceneEntities) -> Option<&'a Height> {
-        world.get::<Height>(entities.entity(1).expect("numbered"))
+    fn height_of(world: &World, scene: Handle<Scene>, number: u32) -> Option<&Height> {
+        world.get::<Height>(scene_entity(world, scene, number)?)
+    }
+
+    fn set_height(world: &mut World, scene: Handle<Scene>, value: u32) {
+        let entity = scene_entity(world, scene, 1).expect("numbered");
+        world.insert(entity, Height(value)).expect("alive");
     }
 
     #[test]
     fn edits_are_undone_and_redone_in_order() {
-        let (mut world, entities) = world(3);
+        let (mut world, scene) = world(3);
         let mut history = History::default();
         assert!(!history.is_dirty());
         // Each edit is made to the world first, then recorded.
-        history.record(change(height(3), height(5)), None);
-        history.record(change(height(5), None), None);
-        let entity = entities.entity(1).expect("numbered");
-        world.remove::<Height>(entity).expect("alive");
+        history.record(make(&mut world, scene, &change(height(3), height(5))));
+        history.record(make(&mut world, scene, &change(height(5), None)));
         assert!(history.is_dirty());
+        assert_eq!(height_of(&world, scene, 1), None);
 
-        assert!(history.undo(&mut world, &entities));
-        assert_eq!(height_of(&world, &entities), Some(&Height(5)));
-        assert!(history.undo(&mut world, &entities));
-        assert_eq!(height_of(&world, &entities), Some(&Height(3)));
+        assert!(history.undo(&mut world, scene));
+        assert_eq!(height_of(&world, scene, 1), Some(&Height(5)));
+        assert!(history.undo(&mut world, scene));
+        assert_eq!(height_of(&world, scene, 1), Some(&Height(3)));
         assert!(!history.is_dirty(), "back as opened");
-        assert!(!history.undo(&mut world, &entities));
+        assert!(!history.undo(&mut world, scene));
 
-        assert!(history.redo(&mut world, &entities));
-        assert!(history.redo(&mut world, &entities));
-        assert_eq!(height_of(&world, &entities), None);
-        assert!(!history.redo(&mut world, &entities));
+        assert!(history.redo(&mut world, scene));
+        assert!(history.redo(&mut world, scene));
+        assert_eq!(height_of(&world, scene, 1), None);
+        assert!(!history.redo(&mut world, scene));
     }
 
     #[test]
     fn a_gesture_makes_one_step_until_it_ends() {
-        let (mut world, entities) = world(3);
+        let (mut world, scene) = world(3);
         let mut history = History::default();
-        history.record(change(height(3), height(4)), target());
-        history.record(change(height(4), height(5)), target());
+        history.record(change_target(height(3), height(4), target()));
+        history.record(change_target(height(4), height(5), target()));
         history.end_gesture();
-        history.record(change(height(5), height(6)), target());
-        world
-            .insert(entities.entity(1).expect("numbered"), Height(6))
-            .expect("alive");
+        history.record(change_target(height(5), height(6), target()));
+        set_height(&mut world, scene, 6);
 
-        assert!(history.undo(&mut world, &entities));
-        assert_eq!(height_of(&world, &entities), Some(&Height(5)));
-        assert!(history.undo(&mut world, &entities));
+        assert!(history.undo(&mut world, scene));
+        assert_eq!(height_of(&world, scene, 1), Some(&Height(5)));
+        assert!(history.undo(&mut world, scene));
         assert_eq!(
-            height_of(&world, &entities),
+            height_of(&world, scene, 1),
             Some(&Height(3)),
             "4 and 5 were one gesture"
         );
@@ -345,19 +436,19 @@ mod tests {
 
     #[test]
     fn the_saved_state_is_known_until_lost() {
-        let (mut world, entities) = world(3);
+        let (mut world, scene) = world(3);
         let mut history = History::default();
-        history.record(change(height(3), height(4)), None);
+        history.record(change(height(3), height(4)));
         history.mark_saved();
         assert!(!history.is_dirty());
-        history.undo(&mut world, &entities);
+        history.undo(&mut world, scene);
         assert!(history.is_dirty());
-        history.redo(&mut world, &entities);
+        history.redo(&mut world, scene);
         assert!(!history.is_dirty(), "back as saved");
-        history.undo(&mut world, &entities);
-        history.record(change(height(3), height(9)), None);
+        history.undo(&mut world, scene);
+        history.record(change(height(3), height(9)));
         assert!(history.is_dirty());
-        history.undo(&mut world, &entities);
+        history.undo(&mut world, scene);
         assert!(
             history.is_dirty(),
             "the saved state was undone, then replaced"
@@ -366,28 +457,72 @@ mod tests {
 
     #[test]
     fn edits_not_saved_are_made_again_after_the_file_reloads() {
-        let (mut world, entities) = world(3);
+        let (mut world, scene) = world(3);
         let mut history = History::default();
-        history.record(change(height(3), height(4)), None);
+        history.record(change(height(3), height(4)));
         history.mark_saved();
-        history.record(change(height(4), height(7)), None);
+        history.record(change(height(4), height(7)));
         // The file, saved at 4, reloads.
-        world
-            .insert(entities.entity(1).expect("numbered"), Height(4))
-            .expect("alive");
-        history.reapply_unsaved(&mut world, &entities);
-        assert_eq!(height_of(&world, &entities), Some(&Height(7)));
+        set_height(&mut world, scene, 4);
+        history.reapply_unsaved(&mut world, scene);
+        assert_eq!(height_of(&world, scene, 1), Some(&Height(7)));
 
-        history.undo(&mut world, &entities);
-        history.undo(&mut world, &entities);
-        world
-            .insert(entities.entity(1).expect("numbered"), Height(4))
-            .expect("alive");
-        history.reapply_unsaved(&mut world, &entities);
+        history.undo(&mut world, scene);
+        history.undo(&mut world, scene);
+        set_height(&mut world, scene, 4);
+        history.reapply_unsaved(&mut world, scene);
         assert_eq!(
-            height_of(&world, &entities),
+            height_of(&world, scene, 1),
             Some(&Height(3)),
             "undone past the save"
         );
+    }
+
+    #[test]
+    fn entities_created_and_deleted_are_undone_and_redone() {
+        let (mut world, scene) = world(3);
+        let mut history = History::default();
+        let tall = vec![(Height::NAME, SceneValue::Number(Number::U32(8)))];
+        let create = Edit {
+            entities: vec![EntityChange {
+                number: 2,
+                before: None,
+                after: Some(tall.clone()),
+            }],
+            ..Edit::default()
+        };
+        history.record(make(&mut world, scene, &create));
+        assert_eq!(height_of(&world, scene, 2), Some(&Height(8)));
+        let delete = Edit {
+            entities: vec![EntityChange {
+                number: 2,
+                before: Some(tall),
+                after: None,
+            }],
+            ..Edit::default()
+        };
+        history.record(make(&mut world, scene, &delete));
+        assert_eq!(scene_entity(&world, scene, 2), None);
+
+        history.undo(&mut world, scene);
+        assert_eq!(height_of(&world, scene, 2), Some(&Height(8)), "back");
+        history.undo(&mut world, scene);
+        assert_eq!(scene_entity(&world, scene, 2), None, "never created");
+        history.redo(&mut world, scene);
+        assert_eq!(height_of(&world, scene, 2), Some(&Height(8)), "made again");
+        let spawner = world.resource::<SceneSpawner>().expect("inserted");
+        assert_eq!(
+            spawner.first_unused(scene),
+            Some(3),
+            "2 is never given again"
+        );
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_made_is_left_out() {
+        let (mut world, scene) = world(3);
+        let mut edit = change(height(3), height(4));
+        edit.changes[0].number = 9;
+        assert!(make(&mut world, scene, &edit).is_empty());
     }
 }

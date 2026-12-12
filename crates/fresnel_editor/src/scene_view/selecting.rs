@@ -8,8 +8,9 @@
 use egui::{Color32, Key, PointerButton, Pos2, Rect, Response, Stroke, StrokeKind, Ui};
 use fresnel_core::math::{UVec2, Vec2};
 use fresnel_ecs::World;
-use fresnel_render::{CameraView, PickArea};
+use fresnel_render::PickArea;
 
+use super::ViewPlace;
 use crate::icons::{PlacedIcon, icon_at, icons_within, paint_icons, place_icons};
 use crate::scene_entities::SceneEntities;
 use crate::selection::{SelectMode, Selection};
@@ -43,12 +44,9 @@ struct WaitingPick {
     icons: Vec<u32>,
 }
 
-/// Where the scene view is: its camera, its rectangle in points, and the pixels in a point.
-type ViewPlace<'a> = (&'a CameraView, Rect, f32);
-
 impl Selecting {
-    /// Places and paints the icons of the `entities` of `world` in the view at `place`; changes `selection`, or asks
-    /// for a pick, as the developer clicks or drags in the view's `response`.
+    /// Places and paints the icons of the `entities` of `world` in the view at `place`; if `is_selecting`, changes
+    /// `selection`, or asks for a pick, as the developer clicks or drags in the view's `response`.
     pub(super) fn show(
         &mut self,
         ui: &Ui,
@@ -56,10 +54,15 @@ impl Selecting {
         (world, entities): (&World, &SceneEntities),
         place: ViewPlace<'_>,
         selection: &mut Selection,
+        is_selecting: bool,
     ) {
         let (_, rect, _) = place;
         place_icons(&mut self.icons, world, entities, place);
         paint_icons(&ui.painter_at(rect), &self.icons, selection);
+        if !is_selecting {
+            self.box_start = None;
+            return;
+        }
         let mode = SelectMode::of(ui.input(|input| input.modifiers));
         if response.clicked_by(PointerButton::Primary)
             && let Some(point) = response.interact_pointer_pos()
@@ -150,7 +153,7 @@ fn pixel_area(area: Rect, (_, rect, pixels_per_point): ViewPlace<'_>) -> PickAre
 #[cfg(test)]
 mod tests {
     use egui::pos2;
-    use fresnel_render::Camera;
+    use fresnel_render::{Camera, CameraView};
 
     use super::*;
 

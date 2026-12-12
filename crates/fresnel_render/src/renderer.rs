@@ -312,7 +312,14 @@ impl Renderer {
             });
             let size = renderer.surface.size();
             ui_pass.prepare(&renderer.gpu.device, &renderer.gpu.queue, ui, size);
-            scene_draws + ui_pass.draw(encoder, target, size, ui, &mut renderer.timer)
+            scene_draws
+                + ui_pass.draw(
+                    encoder,
+                    (target, size),
+                    ui,
+                    &renderer.textures,
+                    &mut renderer.timer,
+                )
         });
         ui_pass.free_images(ui);
         self.ui = Some(ui_pass);

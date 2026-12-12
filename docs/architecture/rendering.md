@@ -872,7 +872,9 @@ types of its own, so that `fresnel_render` knows nothing of egui. Each frame, th
 `Renderer::render_ui(world, scene, &selection, &ui)` instead of `render(world)`:
 
 - **The UI**: triangles of `UiVertex` (position in points, texture coordinates, an sRGB-encoded premultiplied
-  color), each mesh with its clip rectangle and texture (`UiTexture::Image(id)` or `UiTexture::Scene`); and the
+  color), each mesh with its clip rectangle and texture (`UiTexture::Image(id)`, `UiTexture::Scene`, or
+  `UiTexture::Texture(handle)`, a texture of the world's `Assets<Texture>` such as a sprite's albedo shown as a
+  thumbnail, its straight alpha premultiplied by the shader, not drawn while it loads); and the
   texture changes since the last frame (`set_texture`, whole or a part, `free_texture`), in RGBA8 sRGB with a
   `UiFilter`. Colors are blended in sRGB, premultiplied, as egui expects; on an sRGB surface the shader decodes
   the result first.

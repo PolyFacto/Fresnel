@@ -19,7 +19,7 @@ use wgpu::{
 };
 
 use crate::frame_buffer::{BufferContents, FrameBuffer};
-use crate::gpu_textures::{GpuTextures, create_sampler};
+use crate::gpu_textures::{GpuTextures, TextureBinding, create_sampler};
 use crate::gpu_timer::GpuTimer;
 use crate::pipeline::shader_and_layout;
 use crate::ui::{UiFilter, UiFrame, UiTexture, UiVertex};
@@ -65,9 +65,12 @@ struct GpuScreen {
     padding: Vec2,
 }
 
-/// The interface's pipeline, buffers and images, and the scene's image it shows.
+/// The interface's pipelines, buffers and images, and the scene's image it shows.
 pub(crate) struct UiPass {
+    /// Draws with textures whose colors are premultiplied: the interface's images, the scene's.
     pipeline: RenderPipeline,
+    /// Draws with textures whose colors are not: the world's.
+    straight_pipeline: RenderPipeline,
     screen: Buffer,
     screen_group: BindGroup,
     images: UiImages,
@@ -111,8 +114,10 @@ impl UiPass {
             }],
         });
         let texture_layout = textures.layout().clone();
+        let layouts = (&screen_layout, &texture_layout);
         Self {
-            pipeline: create_pipeline(device, format, &screen_layout, &texture_layout),
+            pipeline: create_pipeline(device, format, layouts, Alpha::Premultiplied),
+            straight_pipeline: create_pipeline(device, format, layouts, Alpha::Straight),
             screen,
             screen_group,
             images: UiImages::new(
@@ -170,15 +175,15 @@ impl UiPass {
     }
 
     /// Records the pass drawing the triangles of `frame`, [`prepare`](Self::prepare)d, into `target`, of `size`
-    /// pixels, cleared first, timed by `timer`; returns its draw calls. Draw calls reading an image the interface
-    /// never gave, or the scene's when it was not drawn, are left out; so is everything if the frame did not fit
-    /// in the GPU's buffers.
+    /// pixels, cleared first, timed by `timer`, the world's textures read from `textures`; returns its draw calls.
+    /// Draw calls reading an image the interface never gave, the scene's when it was not drawn, or a texture of the
+    /// world still loading, are left out; so is everything if the frame did not fit in the GPU's buffers.
     pub(crate) fn draw(
         &self,
         encoder: &mut CommandEncoder,
-        target: &TextureView,
-        size: UVec2,
+        (target, size): (&TextureView, UVec2),
         frame: &UiFrame,
+        textures: &GpuTextures,
         timer: &mut GpuTimer,
     ) -> u32 {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -200,15 +205,22 @@ impl UiPass {
         if !is_complete {
             return 0;
         }
-        pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.screen_group, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice());
         pass.set_index_buffer(self.indices.slice(), IndexFormat::Uint32);
         let mut draws = 0;
+        let mut alpha = None;
         for draw in frame.draws() {
-            let texture = match draw.texture {
-                UiTexture::Image(id) => self.images.get(id),
-                UiTexture::Scene => self.scene.as_ref().map(SceneImage::bind_group),
+            let (texture, texture_alpha) = match draw.texture {
+                UiTexture::Image(id) => (self.images.get(id), Alpha::Premultiplied),
+                UiTexture::Scene => (
+                    self.scene.as_ref().map(SceneImage::bind_group),
+                    Alpha::Premultiplied,
+                ),
+                UiTexture::Texture(handle) => match textures.binding(handle) {
+                    TextureBinding::Ready(group) => (Some(group), Alpha::Straight),
+                    TextureBinding::Loading | TextureBinding::Unknown => (None, Alpha::Straight),
+                },
             };
             let Some(texture) = texture else {
                 continue;
@@ -216,6 +228,13 @@ impl UiPass {
             let Some((origin, extent)) = draw.clip.to_pixels(frame.pixels_per_point(), size) else {
                 continue;
             };
+            if alpha != Some(texture_alpha) {
+                alpha = Some(texture_alpha);
+                pass.set_pipeline(match texture_alpha {
+                    Alpha::Premultiplied => &self.pipeline,
+                    Alpha::Straight => &self.straight_pipeline,
+                });
+            }
             pass.set_scissor_rect(origin.x, origin.y, extent.x, extent.y);
             pass.set_bind_group(TEXTURE_GROUP, texture, &[]);
             pass.draw_indexed(draw.indices.clone(), draw.base_vertex, 0..1);
@@ -225,20 +244,31 @@ impl UiPass {
     }
 }
 
-/// The UI pipeline drawing into images of `format`: triangles of [`UiVertex`], the window's size in group 0, a
-/// texture in group 1, blended over what is there with colors premultiplied by alpha.
+/// Whether a texture's colors are premultiplied by its alpha.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Alpha {
+    /// They are: the interface's images, the scene's.
+    Premultiplied,
+    /// They are not: the world's textures, a sprite's albedo.
+    Straight,
+}
+
+/// The UI pipeline drawing into images of `format`: triangles of [`UiVertex`], the window's size in group 0 of
+/// `screen`, a texture in group 1 of `texture`, whose colors are as `alpha` says, blended over what is there with
+/// colors premultiplied by alpha.
 fn create_pipeline(
     device: &Device,
     format: TextureFormat,
-    screen: &BindGroupLayout,
-    texture: &BindGroupLayout,
+    (screen, texture): (&BindGroupLayout, &BindGroupLayout),
+    alpha: Alpha,
 ) -> RenderPipeline {
     let (shader, layout) = shader_and_layout(device, LABEL, SHADER, &[screen, texture]);
     // Into an sRGB image, the hardware encodes what the shader writes: the shader decodes its encoded colors first.
-    let fragment = if format.has_srgb_suffix() {
-        "fragment_main"
-    } else {
-        "fragment_encoded"
+    let fragment = match (alpha, format.has_srgb_suffix()) {
+        (Alpha::Premultiplied, true) => "fragment_main",
+        (Alpha::Premultiplied, false) => "fragment_encoded",
+        (Alpha::Straight, true) => "fragment_straight",
+        (Alpha::Straight, false) => "fragment_straight_encoded",
     };
     device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(LABEL),

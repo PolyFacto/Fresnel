@@ -1,0 +1,13 @@
+(
+    entities: {
+        1: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, 0.0, 0.0),
+            StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 0,
+        ),
+    },
+)

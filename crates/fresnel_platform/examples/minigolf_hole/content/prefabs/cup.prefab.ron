@@ -1,0 +1,38 @@
+(
+    entities: {
+        1: (
+            AnimatedSprite: (
+                sprite: "sprites/cup/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, 0.0, 0.0),
+            StaticCollider: "sprites/cup/collision.fcol",
+            Turn: 0,
+        ),
+        2: (
+            Position: (0.0, 0.0, 0.0),
+            Tags: [
+                "cup",
+            ],
+            Trigger: (
+                size_m: (0.5, 0.5, 0.4),
+            ),
+        ),
+        3: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.85,
+                    blue: 0.6,
+                ),
+                intensity_lm: 0.0,
+                range_m: 2.0,
+                casts_shadows: true,
+            ),
+            Position: (0.0, 0.0, 0.7),
+            Tags: [
+                "flag",
+            ],
+        ),
+    },
+)

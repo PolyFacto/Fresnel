@@ -5,8 +5,8 @@ use std::thread;
 
 use fresnel_assets::{
     Assets, Error, Handle, SaveProblem, Scene, SceneComponent, SceneLoadContext, SceneRegistry,
-    SceneSaveContext, SceneSpawner, VirtualPath, despawn_scene, save_scene, spawn_scenes,
-    update_assets,
+    SceneSaveContext, SceneSpawner, VirtualPath, despawn_scene, despawn_scene_entity, save_scene,
+    spawn_scene_entity, spawn_scenes, update_assets,
 };
 use fresnel_ecs::{Component, Entity, Schedule, World};
 use fresnel_jobs::JobSystem;
@@ -332,6 +332,47 @@ fn a_despawned_scene_leaves_the_world_and_can_be_spawned_again() {
         .spawn(scene);
     game.settle();
     assert_eq!(game.world.len(), 3, "spawned again from its file");
+}
+
+#[test]
+fn entities_added_and_removed_by_number_never_share_a_number() {
+    let mut game = Game::new(&content("scene_entities_by_number", CANONICAL));
+    let scene = game.scene;
+    let first_unused = |game: &Game| {
+        game.world
+            .resource::<SceneSpawner>()
+            .expect("inserted")
+            .first_unused(scene)
+    };
+    assert_eq!(first_unused(&game), Some(6), "after the file's last entity");
+    let added = spawn_scene_entity(&mut game.world, scene, 6).expect("a number not held");
+    game.world.insert(added, Health(9)).expect("alive");
+    assert_eq!(game.entity(6), Some(added));
+    assert_eq!(first_unused(&game), Some(7));
+    assert_eq!(
+        spawn_scene_entity(&mut game.world, scene, 1),
+        None,
+        "held by a live entity"
+    );
+    assert!(despawn_scene_entity(&mut game.world, scene, 6));
+    assert!(despawn_scene_entity(&mut game.world, scene, 5));
+    assert!(!despawn_scene_entity(&mut game.world, scene, 5), "gone");
+    assert_eq!(first_unused(&game), Some(7), "numbers are never reused");
+
+    let saved = game.save().expect("the scene can be saved");
+    assert!(
+        saved.ends_with("    },\n    next_entity: 7,\n)\n"),
+        "{saved}"
+    );
+    let reopened = Game::new(&content("scene_entities_next_number", &saved));
+    assert_eq!(first_unused(&reopened), Some(7));
+    assert_eq!(reopened.save().expect("saved"), saved, "unchanged");
+    let other = Handle::<Scene>::from_index(1);
+    assert_eq!(
+        spawn_scene_entity(&mut game.world, other, 1),
+        None,
+        "never spawned"
+    );
 }
 
 #[cfg(feature = "dev")]
