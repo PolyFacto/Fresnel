@@ -106,7 +106,7 @@ pub struct Renderer {
     overlay: ProfilingOverlay,
     /// The painter of an interface's triangles, made when one is first drawn ([`render_ui`](Self::render_ui)).
     ui: Option<UiPass>,
-    /// The id layer, the outline and the picks of an editor's scene view, made when one is first drawn
+    /// The picking layers, the outline and the picks of an editor's scene view, made when one is first drawn
     /// ([`render_ui`](Self::render_ui)).
     picking: Option<ScenePicking>,
 }

@@ -290,7 +290,7 @@ impl HiddenStage {
                 },
                 groups: &[&layout],
                 targets: &[Some(ColorTargetState::from(HIDDEN.format))],
-                depth_stencil: depth_stencil_state(),
+                depth_stencil: Some(depth_stencil_state()),
             },
         );
         Self { pipelines, layout }

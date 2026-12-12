@@ -1,11 +1,19 @@
-// The entity id layer of an editor's scene view (`picking.rs`, ADR 0066): the sprites drawn again, each pixel
-// keeping the entity whose sprite shows there, as the G-buffer keeps its colors: the same coverage, the same depth
-// per pixel, the nearest kept. Drawn without the temporal anti-aliasing's jitter: the ids stay still from frame to
-// frame, where the picture settles. Follows `view.wgsl`, `octahedral.wgsl`, `thickness.wgsl` and `sprites.wgsl`.
+// The picking layers of an editor's scene view (`picking/sprite_layer.rs`, ADR 0066): the sprites drawn again
+// without the temporal anti-aliasing's jitter, so that the layers stay still from frame to frame where the picture
+// settles. The id layer keeps, at each pixel, the entity whose sprite shows there, as the G-buffer keeps its
+// colors: the same coverage, the same depth per pixel, the nearest kept (`fragment_ids_*`). The selection mask
+// marks every pixel a selected entity's sprite covers, hidden or not (`fragment_mask_*`). Follows `view.wgsl`,
+// `octahedral.wgsl`, `thickness.wgsl` and `sprites.wgsl`.
 
 // The entity of each sprite of the frame's list, in its order: its index in the world, plus one.
 @group(2) @binding(0)
 var<storage, read> entities: array<u32>;
+// The selected entities, by index: bit `index % 32` of word `index / 32`.
+@group(2) @binding(1)
+var<storage, read> selected: array<u32>;
+
+// Bits of a word of `selected`.
+const WORD_BITS: u32 = 32u;
 
 // The corner of a sprite's quad as the id layer draws it: the sprite's `Fragment` (`sprites.wgsl`), without the
 // jitter, and its entity.
@@ -65,4 +73,37 @@ fn fragment_ids_packed(fragment: Fragment, @location(6) @interpolate(flat) entit
         discard;
     }
     return IdPixel(entity, place.depth);
+}
+
+// Whether the entity of id `entity` (its index plus one) is selected.
+fn is_selected(entity: u32) -> bool {
+    if entity == 0u {
+        return false;
+    }
+    let index = entity - 1u;
+    let word = index / WORD_BITS;
+    if word >= arrayLength(&selected) {
+        return false;
+    }
+    return ((selected[word] >> (index % WORD_BITS)) & 1u) == 1u;
+}
+
+// A plain sprite of a selected entity.
+@fragment
+fn fragment_mask_plain(fragment: Fragment, @location(6) @interpolate(flat) entity: u32) -> @location(0) u32 {
+    let albedo = textureSample(albedo_texture, sprite_sampler, fragment.uv);
+    if albedo.a < COVERAGE_THRESHOLD || !is_selected(entity) {
+        discard;
+    }
+    return 1u;
+}
+
+// A packed sprite of a selected entity.
+@fragment
+fn fragment_mask_packed(fragment: Fragment, @location(6) @interpolate(flat) entity: u32) -> @location(0) u32 {
+    let albedo = sample_page(albedo_texture, fragment);
+    if albedo.a < COVERAGE_THRESHOLD || !is_selected(entity) {
+        discard;
+    }
+    return 1u;
 }

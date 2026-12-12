@@ -1,4 +1,4 @@
-# 0066 — Editor selection: picking at the pixel from an id layer, outlined, kept by scene number
+# 0066 — Editor selection: picking at the pixel from an id layer, outlined from a mask, kept by scene number
 
 - **Status**: Accepted
 - **Date**: 2026-12-12
@@ -12,8 +12,8 @@ shows is computed per pixel, from the packed sprites' depth layers. Entities tha
 zones, a point where the ball is put) must be selectable too. The selected entities must show in the view.
 
 ## Decision
-- **An id layer, in the editor only.** When the editor draws its scene (`Renderer::render_ui`) and something is
-  selected or picked, the renderer draws the frame's sprites a second time into an `R32Uint` image the size of the
+- **An id layer, in the editor only.** When the editor draws its scene (`Renderer::render_ui`) and picks
+  something, the renderer draws the frame's sprites a second time into an `R32Uint` image the size of the
   scene view, each pixel keeping the index of the entity whose sprite shows there, plus one (0: none). It uses the
   sprite shader's own coverage test and per-pixel depth, against a depth buffer of its own, so that it shows what
   the picture shows. It is drawn without the temporal anti-aliasing's jitter: the ids stay still from frame to
@@ -25,8 +25,12 @@ zones, a point where the ball is put) must be selectable too. The selected entit
   drag: `SceneSelection::pick`); the renderer copies it into a buffer mapped once the frame is done, and gives the
   entities found a few frames later (`Renderer::take_picked`), without anyone waiting. One pick is on its way at a
   time: a new one replaces it.
-- **The outline is drawn from the id layer.** A screen pass blends an orange outline, 2 pixels wide, over the
-  scene's image around the pixels showing a selected entity (a bit per entity index in a storage buffer).
+- **The outline is drawn around a selection mask.** While something is selected, the sprites are drawn again,
+  the same way but without a depth test, into an `R8Uint` mask: 1 wherever a selected entity's sprite covers the
+  pixel (a bit per entity index in a storage buffer), hidden or not. A screen pass blends an orange outline, 2
+  pixels wide, over the scene's image around the mask. The id layer was first used for this: neighbouring tiles
+  touching at the same depth share their edge pixels unevenly through the depth test, which hatched the outline
+  along those edges.
 - **Icons for entities that draw nothing**, drawn by the editor over the view with egui's painter, as shapes (egui's
   default fonts hold no symbols), picked on the CPU before the id layer: a bulb for a point light, a sun, the sky
   over the ground for the ambient light, a dashed square for a trigger zone, a page for a script, a cross for a
@@ -42,13 +46,13 @@ zones, a point where the ball is put) must be selectable too. The selected entit
 ## Consequences
 - What is picked is exactly what shows: transparency, per-pixel depth, the nearest sprite. A box picks what shows
   within it, not what lies hidden behind.
-- While something is selected or picked, the editor draws its sprites twice: one more pass at the view's size, a
-  storage buffer of 4 bytes per sprite, an id image and a depth buffer of 8 bytes per pixel. Nothing changes for
-  games.
+- While something is selected, the editor draws its sprites once more into the mask (1 byte per pixel); on the
+  frame of a pick, once more into the id layer (an id and a depth, 8 bytes per pixel); the sprites' entities take
+  4 bytes per sprite. Nothing changes for games.
 - A pick answers a few frames late (tens of milliseconds): unnoticeable on a click.
-- An entity hidden entirely behind another shows no outline and cannot be clicked; the list selects it.
-- Neighbouring tiles that touch at the same depth share their edge pixels from frame to frame as the G-buffer does:
-  the outline shows those edges hatched.
+- The outline shows the whole selected sprite, the parts hidden behind others included: what is selected is found
+  even when it stands behind a wall. An entity hidden entirely behind another cannot be clicked; the list selects
+  it.
 - Gizmos ([issue #142](https://github.com/PolyFacto/Fresnel/issues/142)) will take a drag starting on a handle
   before the box.
 

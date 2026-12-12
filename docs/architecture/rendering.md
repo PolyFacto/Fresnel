@@ -884,14 +884,15 @@ types of its own, so that `fresnel_render` knows nothing of egui. Each frame, th
   a warning. It is created on the first `render_ui`: a game never builds it.
 
 - **The selection** (`SceneSelection`: the entities to outline, an area of the scene to pick,
-  [ADR 0066](../decisions/0066-editor-selection-and-picking.md)): while either is asked for, the sprites are drawn
-  a second time into the **id layer** (`render.picking.ids`, `picking_ids.wgsl`): an `R32Uint` image the scene's
-  size, each pixel the index of the entity shown there plus one (0: none), with the sprite shader's coverage test
-  and per-pixel depth against a depth buffer of its own, without the jitter. Each sprite's entity comes from the
-  sprite list's draw order (`SpriteList::entity_indices`), read by `instance_index` from a storage buffer. The
-  **outline** (`render.picking.outline`, `picking_outline.wgsl`) blends an orange edge, 2 pixels wide, over the
-  scene's image around the selected entities' pixels (a bit per entity index in a storage buffer). A **pick**
-  copies its area of the id layer into a buffer mapped once the frame is done; `Renderer::take_picked` gives the
+  [ADR 0066](../decisions/0066-editor-selection-and-picking.md)), drawn with the sprites again, without the jitter,
+  each sprite's entity from the sprite list's draw order (`SpriteList::entity_indices`), read by `instance_index`
+  from a storage buffer (`picking_ids.wgsl`, `picking/sprite_layer.rs`). While something is selected, the
+  **selection mask** (`render.picking.mask`, `R8Uint`, no depth test) marks every pixel a selected entity's sprite
+  covers (a bit per entity index in a storage buffer), and the **outline** (`render.picking.outline`,
+  `picking_outline.wgsl`) blends an orange edge, 2 pixels wide, over the scene's image around it. On the frame of a
+  pick, the **id layer** (`render.picking.ids`, `R32Uint`) keeps at each pixel the index of the entity shown there
+  plus one (0: none), with the sprite shader's coverage test and per-pixel depth against a depth buffer of its own;
+  the **pick** copies its area into a buffer mapped once the frame is done; `Renderer::take_picked` gives the
   entities found, sorted, a few frames later, once. One pick is on its way at a time. All of it is created on the
   first `render_ui`.
 
@@ -923,8 +924,8 @@ they use, joined at compile time (`with_view!`).
 | `fxaa.wgsl` | The image smoothed by FXAA into the surface, dithered ([Anti-aliasing](#anti-aliasing)) |
 | `smaa.wgsl` | SMAA's three passes: the edges (`detect_edges`), their blending weights (`blending_weights`), the image blended into the surface, dithered (`blend_neighborhood`) |
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
-| `picking_ids.wgsl` | The editor's id layer: the sprites again, each pixel the entity shown there, without the jitter (`vertex_ids`, `fragment_ids_plain`, `fragment_ids_packed`) ([Editor UI](#editor-ui)) |
-| `picking_outline.wgsl` | The outline of the editor's selection, blended over the scene's image from the id layer ([Editor UI](#editor-ui)) |
+| `picking_ids.wgsl` | The editor's picking layers: the sprites again, without the jitter (`vertex_ids`); the id layer, each pixel the entity shown there (`fragment_ids_plain`, `fragment_ids_packed`); the selection mask (`fragment_mask_plain`, `fragment_mask_packed`) ([Editor UI](#editor-ui)) |
+| `picking_outline.wgsl` | The outline of the editor's selection, blended over the scene's image around the selection mask ([Editor UI](#editor-ui)) |
 | `ui.wgsl` | The editor's UI: textured triangles in points, premultiplied, decoded for an sRGB surface (`fragment_main`) or kept encoded (`fragment_encoded`) ([Editor UI](#editor-ui)) |
 
 ### Verification

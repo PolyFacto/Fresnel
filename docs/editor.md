@@ -58,8 +58,8 @@ What the founder edits is selected in the scene view or in the entity list; both
   sky over the ground for the ambient light, a dashed square for a trigger zone, a page for an entity holding only a
   script, a cross for a point (where the ball is put). They are drawn over the scene and picked first; the icons of
   entities standing nowhere (the ambient light) line up along the view's top edge.
-- **Highlight**: an orange outline around the selected sprites (around what shows of them: an entity hidden behind
-  another has none), an orange ring around selected icons, the selected rows of the list.
+- **Highlight**: an orange outline around the selected sprites (the whole sprite, through what stands in front of
+  it), an orange ring around selected icons, the selected rows of the list.
 - **Entity list**: every entity of the scene by its number in the file, what it is (the name of its sprite, its
   light, its trigger zone, its script, or its first other component) and its tags; the filter keeps the entities
   whose number, name, tags or components contain its text. A click selects (Ctrl, Shift as in the view), a double

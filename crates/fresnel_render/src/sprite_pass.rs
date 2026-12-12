@@ -87,7 +87,8 @@ pub(crate) struct SpritePipelinesShape<'a> {
     /// How the shader's own groups are bound, if it has any: group 2 on.
     pub(crate) groups: &'a [&'a BindGroupLayout],
     pub(crate) targets: &'a [Option<ColorTargetState>],
-    pub(crate) depth_stencil: DepthStencilState,
+    /// Their depth test, if they draw with one.
+    pub(crate) depth_stencil: Option<DepthStencilState>,
 }
 
 /// The pipelines a pass draws the frame's sprites with: plain sprites, packed sprites.
@@ -120,7 +121,7 @@ impl SpritePipelines {
                     textures: layout,
                     groups: shape.groups,
                     targets: shape.targets,
-                    depth_stencil: Some(shape.depth_stencil.clone()),
+                    depth_stencil: shape.depth_stencil.clone(),
                 },
             )
         };
@@ -168,7 +169,7 @@ impl SpritePass {
                 },
                 groups: &[],
                 targets: &color_target_states(),
-                depth_stencil: depth_stencil_state(),
+                depth_stencil: Some(depth_stencil_state()),
             },
         );
         Self {
