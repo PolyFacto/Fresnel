@@ -26,7 +26,8 @@
 //!
 //! - **The scene view**, the central panel: the open scene, lit, as the game draws it. Dragging with the middle
 //!   button moves the view, the wheel zooms towards the cursor, F frames the selection or the scene (as the View
-//!   menu does). A click selects what the cursor shows, through the sprites' transparency (Ctrl toggles, Shift
+//!   menu does). The View menu turns on overlays drawn for the whole scene, the selection's brighter: the static
+//!   world's collision colored by surface, the trigger zones, the point lights' reaches, the grid. A click selects what the cursor shows, through the sprites' transparency (Ctrl toggles, Shift
 //!   adds), a drag with the left button selects what shows within a box, Escape selects nothing; the selection is
 //!   outlined. Entities that draw nothing (lights, trigger zones, points) have icons, picked as sprites are. A
 //!   prefab or a sprite of the asset browser follows the cursor on the ground, on a grid, and a click places it
@@ -34,13 +35,14 @@
 //! - **The menu bar**: File makes a new scene, opens a scene of the content, saves it back to its file (Ctrl+S),
 //!   and quits; Edit undoes (Ctrl+Z) and redoes (Ctrl+Y) the edits, copies (Ctrl+C), duplicates (Ctrl+D) and
 //!   deletes the selected entities, and makes a prefab of them; Ctrl+V pastes entities copied in any scene. View
-//!   frames the scene and shows the picture or one of the renderer's debug views (a layer of the G-buffer, the
-//!   light alone...).
+//!   frames the scene, turns the overlays on and off, and shows the picture or one of the renderer's debug views
+//!   (a layer of the G-buffer, the light alone...).
 //! - **The tool bar**: the grid (shown, snapping with G, its cell and height step from [`EditorSettings::grid`]),
 //!   the height of the plane things are placed on, and what is being placed.
 //! - **The play bar**: Play (Ctrl+P) plays the scene as edited in the game, in the scene view, and Stop puts it back
 //!   as it was; Pause (Ctrl+Shift+P), Step (Ctrl+Alt+P, one tick), the game's speed, the volume of its sounds, the
-//!   scene view maximized while playing. While playing, the panels show the game's entities live, read-only.
+//!   scene view maximized while playing. While playing, the panels show the game's entities live, read-only, and the
+//!   overlays show over the game.
 //! - **The entity list** (each entity by number, what it is and its tags, filtered by text; it shares the scene
 //!   view's selection, and a double click frames an entity), the **inspector** (the selected entities' components,
 //!   each field edited with a widget picked from its value and refined by [`InspectorHints`]; components added and
@@ -154,6 +156,9 @@ impl EditorSettings {
 /// Opens the editor's window on `app`, run on `jobs`, as `settings` say, until it is closed; then saves the layout
 /// of its panels.
 ///
+/// The editor has the collision meshes of `app` load, for its overlays to draw
+/// ([`fresnel_physics::add_collision_meshes`]).
+///
 /// `app` holds what the game gives it: its content ([`VirtualFileSystem`](fresnel_assets::VirtualFileSystem)), its
 /// [`ProjectSettings`] (the scene view looks from its camera angle), its components in the
 /// [`SceneRegistry`](fresnel_assets::SceneRegistry), and the look of its scenes ([`Exposure`](fresnel_render::Exposure),
@@ -171,6 +176,7 @@ pub fn run(
     jobs: &JobSystem,
     settings: EditorSettings,
 ) -> Result<(), fresnel_platform::Error> {
+    fresnel_physics::add_collision_meshes(app);
     let camera = app
         .world()
         .resource::<ProjectSettings>()

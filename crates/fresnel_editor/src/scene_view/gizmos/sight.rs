@@ -41,7 +41,7 @@ impl<'a> Sight<'a> {
     }
 
     /// Where `point` of the world shows, in points.
-    pub(super) fn to_screen(&self, point: Vec3) -> Pos2 {
+    pub(in crate::scene_view) fn to_screen(&self, point: Vec3) -> Pos2 {
         let pixel = self.view.world_to_screen(point) / self.pixels_per_point;
         self.rect.min + vec2(pixel.x, pixel.y)
     }
@@ -140,7 +140,7 @@ fn circle_angles() -> impl Iterator<Item = f32> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(in crate::scene_view) mod tests {
     use egui::{Rect, pos2};
     use fresnel_core::math::UVec2;
     use fresnel_render::{Camera, CameraAngle};

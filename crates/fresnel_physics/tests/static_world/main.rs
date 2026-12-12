@@ -7,7 +7,7 @@ mod system;
 
 use fresnel_app::Turn;
 use fresnel_core::math::{Ray, Vec3};
-use fresnel_physics::{StaticWorld, SweepHit};
+use fresnel_physics::{PlacedMesh, StaticWorld, SweepHit};
 use kit::{BALL_RADIUS_M, FELT_M, Kit, Piece};
 
 /// Precision of the expected points and normals, in meters or as a unit vector's components: what the export's
@@ -364,4 +364,24 @@ fn an_empty_world_has_nothing_to_meet() {
     assert!(contacts.is_empty());
     assert_eq!(world.sweep_sphere(Vec3::ZERO, BALL_RADIUS_M, Vec3::X), None);
     assert_eq!(world.cast_ray(Ray::new(Vec3::Z, -Vec3::Z)), None);
+}
+
+#[test]
+fn a_placed_mesh_gives_its_triangles_where_its_piece_stands_turned_with_it() {
+    let kit = Kit::load();
+    let mesh = kit.mesh(Piece::Straight);
+    let (position, turn) = (Vec3::new(3.0, -2.0, 0.5), Turn::new(1));
+    let placed = PlacedMesh {
+        mesh,
+        position,
+        turn,
+    };
+    assert_eq!(placed.triangles().count(), mesh.triangles().len());
+    for ((corners, surface), triangle) in placed.triangles().zip(mesh.triangles()) {
+        assert_eq!(surface, mesh.surface(triangle));
+        for (placed, modeled) in corners.into_iter().zip(mesh.corners(triangle)) {
+            assert_near(placed, position + turn.apply(modeled));
+        }
+    }
+    assert!(placed.triangles().any(|(_, surface)| surface == "felt"));
 }

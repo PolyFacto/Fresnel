@@ -14,7 +14,6 @@ use fresnel_render::{Camera, Color, DebugLines};
 
 use crate::aim::Aim;
 use crate::ball::Shot;
-use crate::collision_view::surface_color;
 use crate::replay::has_fallen;
 
 const SWITCH_PATH: ButtonAction = ButtonAction::new("demo.switch_path");
@@ -86,7 +85,7 @@ fn draw_path(
         let from = center;
         ball.advance(&mut center, world, tuning, step_secs, &mut |event| {
             if let BallEvent::Contact { surface, .. } = event {
-                let color = surface_color(world.surface_name(surface));
+                let color = Color::of_name(world.surface_name(surface));
                 lines.push(from, from + Vec3::Z * BOUNCE_MARK_M, color);
             }
         });

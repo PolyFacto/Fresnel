@@ -6,6 +6,7 @@
 //! half as far, its light with it. The other selected zones grow by as much along the same axis; by steps of
 //! heights while the grid snaps.
 
+use egui::Color32;
 use fresnel_assets::{SceneComponent, ValueStep};
 use fresnel_core::math::Vec3;
 use fresnel_physics::Trigger;
@@ -60,56 +61,12 @@ fn zone(entity: &Selected) -> Option<(Vec3, Vec3)> {
 /// `marks`; a face looking at the camera has no knob.
 pub(super) fn lay_out(selected: &[Selected], sight: &Sight<'_>, marks: &mut Vec<Mark>) {
     let forward = sight.forward();
-    // The corner farthest from the camera, as the bits of its index: its edges are behind the box.
-    let far = (0..AXES.len())
-        .filter(|&axis| forward[axis] > 0.0)
-        .fold(0, |bits, axis| bits | (1 << axis));
-    let faint = |opacity| TRIGGER_COLOR.gamma_multiply(opacity);
+    let faint = TRIGGER_COLOR.gamma_multiply(HIDDEN_OPACITY);
     for entity in selected {
         let Some((center, size)) = zone(entity) else {
             continue;
         };
-        let corner_at = |index: usize| {
-            let side = |axis: usize| if index & (1 << axis) == 0 { -0.5 } else { 0.5 };
-            center + size * Vec3::new(side(0), side(1), side(2))
-        };
-        let corner = |index| sight.to_screen(corner_at(index));
-        let footprint: Vec<_> = AROUND
-            .iter()
-            .map(|&index| {
-                sight.to_screen(corner_at(index).truncate().extend(sight.ground_height()))
-            })
-            .collect();
-        marks.push(Mark::guide(faint(FILL_OPACITY)).fill(footprint.clone()));
-        marks.push(Mark::guide(faint(HIDDEN_OPACITY)).loop_through(footprint));
-        for axis in 0..AXES.len() {
-            // The face facing the camera along this axis: the side away from the farthest corner.
-            let near_side = !far & (1 << axis);
-            let face = AROUND
-                .iter()
-                .map(|&around| corner(spread(around, axis) | near_side))
-                .collect();
-            marks.push(Mark::guide(faint(FILL_OPACITY)).fill(face));
-        }
-        let (mut front, mut back) = (
-            Mark::guide(TRIGGER_COLOR),
-            Mark::guide(faint(HIDDEN_OPACITY)),
-        );
-        for index in 0..CORNERS {
-            for axis in 0..AXES.len() {
-                let other = index | (1 << axis);
-                if other == index {
-                    continue;
-                }
-                if index == far || other == far {
-                    back = back.segment(corner(index), corner(other));
-                } else {
-                    front = front.segment(corner(index), corner(other));
-                }
-            }
-        }
-        marks.push(back);
-        marks.push(front);
+        lay_out_box(center, size, TRIGGER_COLOR, sight, marks);
         for axis in 0..AXES.len() {
             if sight.way(center, AXES[axis]).is_none() {
                 continue;
@@ -122,15 +79,64 @@ pub(super) fn lay_out(selected: &[Selected], sight: &Sight<'_>, marks: &mut Vec<
                 };
                 let knob = sight.to_screen(center + face.outwards() * size[axis] / 2.0);
                 let is_behind = face.outwards().dot(forward) > 0.0;
-                let color = if is_behind {
-                    faint(HIDDEN_OPACITY)
-                } else {
-                    TRIGGER_COLOR
-                };
+                let color = if is_behind { faint } else { TRIGGER_COLOR };
                 marks.push(Mark::handle(Handle::Face(face), color).knob(knob));
             }
         }
     }
+}
+
+/// Lays out the box of a trigger zone of `size` around `center`, in meters, in `color`, in the view of `sight`,
+/// into `marks`: its faces facing the camera veiled, its edges behind it faint, and its footprint on the ground.
+pub(in crate::scene_view) fn lay_out_box(
+    center: Vec3,
+    size: Vec3,
+    color: Color32,
+    sight: &Sight<'_>,
+    marks: &mut Vec<Mark>,
+) {
+    let forward = sight.forward();
+    // The corner farthest from the camera, as the bits of its index: its edges are behind the box.
+    let far = (0..AXES.len())
+        .filter(|&axis| forward[axis] > 0.0)
+        .fold(0, |bits, axis| bits | (1 << axis));
+    let faint = |opacity| color.gamma_multiply(opacity);
+    let corner_at = |index: usize| {
+        let side = |axis: usize| if index & (1 << axis) == 0 { -0.5 } else { 0.5 };
+        center + size * Vec3::new(side(0), side(1), side(2))
+    };
+    let corner = |index| sight.to_screen(corner_at(index));
+    let footprint: Vec<_> = AROUND
+        .iter()
+        .map(|&index| sight.to_screen(corner_at(index).truncate().extend(sight.ground_height())))
+        .collect();
+    marks.push(Mark::guide(faint(FILL_OPACITY)).fill(footprint.clone()));
+    marks.push(Mark::guide(faint(HIDDEN_OPACITY)).loop_through(footprint));
+    for axis in 0..AXES.len() {
+        // The face facing the camera along this axis: the side away from the farthest corner.
+        let near_side = !far & (1 << axis);
+        let face = AROUND
+            .iter()
+            .map(|&around| corner(spread(around, axis) | near_side))
+            .collect();
+        marks.push(Mark::guide(faint(FILL_OPACITY)).fill(face));
+    }
+    let (mut front, mut back) = (Mark::guide(color), Mark::guide(faint(HIDDEN_OPACITY)));
+    for index in 0..CORNERS {
+        for axis in 0..AXES.len() {
+            let other = index | (1 << axis);
+            if other == index {
+                continue;
+            }
+            if index == far || other == far {
+                back = back.segment(corner(index), corner(other));
+            } else {
+                front = front.segment(corner(index), corner(other));
+            }
+        }
+    }
+    marks.push(back);
+    marks.push(front);
 }
 
 /// The corner index whose bits along the two axes other than `axis` are those of `around`, an index of a square's

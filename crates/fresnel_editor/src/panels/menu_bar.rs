@@ -1,6 +1,6 @@
 //! The menu bar: File (a new scene, open a scene of the content, save it, quit), Edit (undo, redo; copy,
-//! duplicate, delete the selection, make a prefab of it) and View (frame the scene or the selection, the debug
-//! views), then the play bar. Opening, saving and editing wait for the game to stop.
+//! duplicate, delete the selection, make a prefab of it) and View (frame the scene or the selection, the overlays and
+//! the grid, the debug views), then the play bar. Opening, saving and editing wait for the game to stop.
 
 use egui::{MenuBar, Ui};
 use fresnel_assets::VirtualFileSystem;
@@ -168,10 +168,24 @@ fn view_menu(
         scene_view.request_frame(FrameRequest::Selection);
     }
     ui.separator();
+    overlay_items(ui, is_editing, scene_view);
+    ui.separator();
     ui.label("Show");
     for view in DebugView::ALL {
         if ui.radio(view == shown, view.name()).clicked() && view != shown {
             actions.push(Action::ShowDebugView(view));
         }
     }
+}
+
+/// The items turning the overlays of `scene_view` on and off, and its grid while `is_editing`: an aid to placing,
+/// which the game does not need.
+fn overlay_items(ui: &mut Ui, is_editing: bool, scene_view: &mut SceneView) {
+    ui.label("Overlays");
+    let overlays = scene_view.overlays_mut();
+    ui.checkbox(&mut overlays.collision, "Collision");
+    ui.checkbox(&mut overlays.triggers, "Trigger zones");
+    ui.checkbox(&mut overlays.light_ranges, "Light ranges");
+    let grid = scene_view.grid_mut();
+    ui.add_enabled(is_editing, egui::Checkbox::new(&mut grid.is_shown, "Grid"));
 }

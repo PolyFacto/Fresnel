@@ -108,6 +108,25 @@ pub struct PlacedMesh<'a> {
     pub turn: Turn,
 }
 
+impl PlacedMesh<'_> {
+    /// Where `point`, in meters in the model's space, stands in the world.
+    #[must_use]
+    pub fn place(&self, point: Vec3) -> Vec3 {
+        self.position + self.turn.apply(point)
+    }
+
+    /// Each triangle of the mesh with its corners in the world, in meters, and the name of its surface: what the
+    /// bake welds, and what debug views draw.
+    pub fn triangles(&self) -> impl Iterator<Item = ([Vec3; 3], &str)> + '_ {
+        self.mesh.triangles().iter().map(|triangle| {
+            (
+                self.mesh.corners(triangle).map(|corner| self.place(corner)),
+                self.mesh.surface(triangle),
+            )
+        })
+    }
+}
+
 /// What a [`StaticWorld::bake`] made of its pieces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BakeSummary {
