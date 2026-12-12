@@ -61,7 +61,9 @@ impl SceneView {
             to_pos2(pixel_min / pixels_per_point),
             to_pos2(pixel_max / pixels_per_point),
         );
-        let response = ui.allocate_rect(rect, Sense::click_and_drag());
+        // The panels' edges around the view are grabbed from either side: the view leaves them their margin.
+        let grab_margin = ui.style().interaction.resize_grab_radius_side;
+        let response = ui.allocate_rect(rect.shrink(grab_margin), Sense::click_and_drag());
         ui.painter()
             .image(SCENE_TEXTURE, rect, WHOLE_TEXTURE, Color32::WHITE);
         // The viewport's pixels from its top-left corner.

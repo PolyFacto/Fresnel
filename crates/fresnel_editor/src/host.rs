@@ -116,7 +116,7 @@ impl Host for EditorHost {
             frame_rate: &self.frame_rate,
         };
         let (scene_view, actions) = (&mut self.scene_view, &mut self.actions);
-        let output = self.context.run_ui(input.take_egui_input(window), |ui| {
+        let mut output = self.context.run_ui(input.take_egui_input(window), |ui| {
             panels::show(ui, &state, scene_view, actions);
         });
         input.handle_platform_output(window, output.platform_output);
@@ -129,6 +129,8 @@ impl Host for EditorHost {
             &primitives,
             output.pixels_per_point,
         );
+        // Handed to the frame: egui checks, in debug builds, that no texture change is dropped unseen.
+        output.textures_delta.clear();
         renderer.render_ui(app.world(), self.scene_view.panel(), &self.frame)?;
         Ok(self.apply_actions(app, renderer))
     }

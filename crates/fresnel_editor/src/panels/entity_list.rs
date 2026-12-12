@@ -1,6 +1,6 @@
 //! The entity list: the open scene's entities, by their number in its file.
 
-use egui::{ScrollArea, Ui};
+use egui::Ui;
 use fresnel_assets::SceneSpawner;
 
 use super::PanelState;
@@ -16,9 +16,7 @@ pub(super) fn show(ui: &mut Ui, state: &PanelState<'_>) {
         ui.weak("No scene open");
         return;
     };
-    ScrollArea::vertical().show(ui, |ui| {
-        for (id, _) in entities {
-            ui.label(format!("Entity {id}"));
-        }
-    });
+    for (id, _) in entities {
+        ui.label(format!("Entity {id}"));
+    }
 }

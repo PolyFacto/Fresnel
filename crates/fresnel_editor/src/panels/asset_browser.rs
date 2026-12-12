@@ -1,6 +1,6 @@
 //! The asset browser: the game's content as one tree, every layer merged; a scene opens with a double click.
 
-use egui::{CollapsingHeader, ScrollArea, Ui};
+use egui::{CollapsingHeader, Ui};
 use fresnel_assets::{EntryKind, VirtualFileSystem, VirtualPath};
 use fresnel_ecs::World;
 
@@ -14,9 +14,7 @@ pub(super) fn show(ui: &mut Ui, world: &World, actions: &mut Vec<Action>) {
         ui.weak("No content");
         return;
     };
-    ScrollArea::vertical().show(ui, |ui| {
-        show_directory(ui, files, &VirtualPath::ROOT, actions);
-    });
+    show_directory(ui, files, &VirtualPath::ROOT, actions);
 }
 
 /// Shows the entries of `directory`, each subdirectory as a section opened on demand: only what is open is listed.
