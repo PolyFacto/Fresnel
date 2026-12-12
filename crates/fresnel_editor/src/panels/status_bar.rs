@@ -1,8 +1,11 @@
-//! The status bar: the open scene and the frame time.
+//! The status bar: the open scene, marked while it has unsaved changes, and the frame time.
 
 use egui::Ui;
 
 use super::PanelState;
+
+/// What follows the name of a scene with unsaved changes, in the status bar and the window's title.
+pub(crate) const UNSAVED_MARK: &str = "•";
 
 /// The share of the newest frame in the frame time shown: the rest is the previous frames', so that the number
 /// stays readable.
@@ -37,6 +40,9 @@ impl FrameRate {
 pub(super) fn show(ui: &mut Ui, state: &PanelState<'_>) {
     ui.horizontal(|ui| {
         match state.document.scene() {
+            Some((_, path)) if state.history.is_dirty() => ui
+                .label(format!("{path} {UNSAVED_MARK}"))
+                .on_hover_text("Unsaved changes: Ctrl+S saves them"),
             Some((_, path)) => ui.label(path.as_str()),
             None => ui.weak("No scene open"),
         };

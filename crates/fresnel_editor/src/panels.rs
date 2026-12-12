@@ -1,41 +1,82 @@
 //! The editor's panels around the scene view, laid out once per frame: the menu bar, the status bar, the entity
-//! list, the inspector and the asset browser. Panels read the world; what changes it comes back as [`Action`]s,
-//! applied once the frame's interface is laid out. The selection, the editor's and not the world's, they change
-//! directly.
+//! list, the inspector and the asset browser; the editor's shortcuts; the question asked before unsaved changes
+//! are lost. Panels read the world; what changes it comes back as [`Action`]s, applied once the frame's interface
+//! is laid out. The selection, the editor's and not the world's, they change directly.
 
 mod asset_browser;
 mod entity_list;
 mod inspector;
 mod menu_bar;
 mod status_bar;
+mod unsaved_dialog;
 
-use egui::{CentralPanel, Frame, Panel, ScrollArea, Ui};
+use egui::{CentralPanel, Frame, Key, KeyboardShortcut, Modifiers, Panel, ScrollArea, Ui};
 use fresnel_assets::VirtualPath;
 use fresnel_ecs::World;
 use fresnel_render::DebugView;
 
 use crate::document::Document;
+use crate::hints::InspectorHints;
+use crate::history::{Edit, History};
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::SceneView;
 use crate::selection::Selection;
-pub(crate) use status_bar::FrameRate;
+pub(crate) use status_bar::{FrameRate, UNSAVED_MARK};
 
 /// Width of the side panels at first, in points.
 const SIDE_PANEL_WIDTH: f32 = 240.0;
 /// Height of the asset browser at first, in points.
 const ASSET_BROWSER_HEIGHT: f32 = 180.0;
+/// Saves the open scene.
+const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+/// Undoes the last edit.
+const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+/// Redoes the last edit undone.
+const REDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
+/// Redoes the last edit undone, as other tools do it too.
+const REDO_SHIFTED: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
 
 /// What the developer asked for in a frame's interface, applied once it is laid out.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Action {
-    /// Opens the scene at this path of the content, closing the one open.
+    /// Opens the scene at this path of the content, closing the one open, once its changes are saved or
+    /// dropped.
     OpenScene(VirtualPath),
     /// Saves the open scene to its file.
     SaveScene,
+    /// Changes components of the open scene's entities, and records it in the history.
+    Edit(Edit),
+    /// Undoes the last edit.
+    Undo,
+    /// Redoes the last edit undone.
+    Redo,
+    /// Answers the question asked before unsaved changes are lost.
+    AnswerUnsaved(UnsavedAnswer),
     /// Shows this view of the scene: the picture, or a debug view.
     ShowDebugView(DebugView),
-    /// Closes the editor.
+    /// Closes the editor, once the scene's changes are saved or dropped.
     Quit,
+}
+
+/// What waits for the developer to say whether the open scene's unsaved changes are saved first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AfterSaving {
+    /// Closing the editor.
+    Quit,
+    /// Opening this scene.
+    Open(VirtualPath),
+}
+
+/// What the developer answers when unsaved changes would be lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnsavedAnswer {
+    /// Save them, then go on.
+    Save,
+    /// Drop them, and go on.
+    Discard,
+    /// Go back to editing.
+    Cancel,
 }
 
 /// What the panels show in a frame.
@@ -46,6 +87,11 @@ pub(crate) struct PanelState<'a> {
     pub(crate) entities: &'a SceneEntities,
     pub(crate) debug_view: DebugView,
     pub(crate) frame_rate: &'a FrameRate,
+    /// The open scene's edits.
+    pub(crate) history: &'a History,
+    pub(crate) hints: &'a InspectorHints,
+    /// What waits for the answer about unsaved changes, if anything.
+    pub(crate) waiting: Option<&'a AfterSaving>,
 }
 
 /// What the panels change in a frame, besides the world: the selection, the scene view, and what the developer
@@ -64,6 +110,10 @@ pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_
         scene_view,
         actions,
     } = changes;
+    shortcuts(ui, actions);
+    if let Some(waiting) = state.waiting {
+        unsaved_dialog::show(ui, state.document, waiting, actions);
+    }
     // Outer panels first: each takes its side of what is left.
     Panel::top("editor.menu_bar").show(ui, |ui| {
         menu_bar::show(ui, state, (selection, scene_view), actions);
@@ -78,7 +128,9 @@ pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_
     Panel::right("editor.inspector")
         .resizable(true)
         .default_size(SIDE_PANEL_WIDTH)
-        .show(ui, |ui| filled(ui, |ui| inspector::show(ui, selection)));
+        .show(ui, |ui| {
+            filled(ui, |ui| inspector::show(ui, state, selection, actions));
+        });
     Panel::bottom("editor.assets")
         .resizable(true)
         .default_size(ASSET_BROWSER_HEIGHT)
@@ -88,6 +140,28 @@ pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_
     CentralPanel::default()
         .frame(Frame::NONE)
         .show(ui, |ui| scene_view.show(ui, state, selection));
+}
+
+/// Answers the editor's shortcuts: Ctrl+S saves, Ctrl+Z undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, unless a text field
+/// is being typed in: it undoes its own typing.
+fn shortcuts(ui: &Ui, actions: &mut Vec<Action>) {
+    if ui.input_mut(|input| input.consume_shortcut(&SAVE)) {
+        actions.push(Action::SaveScene);
+    }
+    if ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+    // Ctrl+Z also matches Ctrl+Shift+Z: the latter first.
+    let action = ui.input_mut(|input| {
+        if input.consume_shortcut(&REDO_SHIFTED) || input.consume_shortcut(&REDO) {
+            Some(Action::Redo)
+        } else if input.consume_shortcut(&UNDO) {
+            Some(Action::Undo)
+        } else {
+            None
+        }
+    });
+    actions.extend(action);
 }
 
 /// Shows `contents` in the whole of a resizable panel, scrolled when they outgrow it. A panel keeps the size of what
@@ -118,12 +192,17 @@ mod tests {
         let document = Document::default();
         let entities = SceneEntities::default();
         let frame_rate = FrameRate::default();
+        let history = History::default();
+        let hints = InspectorHints::default();
         let state = PanelState {
             world: &world,
             document: &document,
             entities: &entities,
             debug_view: DebugView::Picture,
             frame_rate: &frame_rate,
+            history: &history,
+            hints: &hints,
+            waiting: None,
         };
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),

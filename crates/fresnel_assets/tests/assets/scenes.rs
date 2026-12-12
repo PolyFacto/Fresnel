@@ -47,7 +47,7 @@ impl Component for Badge {}
 #[serde(deny_unknown_fields)]
 struct SavedBadge {
     number: VirtualPath,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     label: String,
 }
 

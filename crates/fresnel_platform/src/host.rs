@@ -29,6 +29,13 @@ pub trait Host {
     /// its own events (a resize, the focus, closing) either way.
     fn window_event(&mut self, window: &Window, event: &WindowEvent) -> bool;
 
+    /// The player, or the system, asks to close the window; returns whether it closes. A host refusing (an editor
+    /// asking first whether to save its changes) closes it later by returning [`HostFlow::Exit`] from
+    /// [`render`](Self::render). The window closes by default.
+    fn close_requested(&mut self) -> bool {
+        true
+    }
+
     /// Draws the frame `app` just ran, through `renderer`; returns whether the window keeps running.
     ///
     /// # Errors

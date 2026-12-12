@@ -106,6 +106,11 @@ impl Document {
 
 /// Every scene file of the content `files`, by path.
 pub(crate) fn scene_paths(files: &VirtualFileSystem) -> Vec<VirtualPath> {
+    files_ending_with(files, SCENE_EXTENSION)
+}
+
+/// Every file of the content `files` whose path ends with `suffix`, by path.
+pub(crate) fn files_ending_with(files: &VirtualFileSystem, suffix: &str) -> Vec<VirtualPath> {
     let mut found = Vec::new();
     let mut directories = vec![VirtualPath::ROOT];
     while let Some(directory) = directories.pop() {
@@ -115,7 +120,9 @@ pub(crate) fn scene_paths(files: &VirtualFileSystem) -> Vec<VirtualPath> {
         for entry in entries {
             match entry.kind {
                 EntryKind::Directory => directories.push(entry.path.clone()),
-                EntryKind::File if is_scene(entry.path) => found.push(entry.path.clone()),
+                EntryKind::File if entry.path.as_str().ends_with(suffix) => {
+                    found.push(entry.path.clone());
+                }
                 EntryKind::File => {}
             }
         }

@@ -1,166 +1,269 @@
-// A mini golf hole in the dark, assembled from the test kit's pieces (`fresnel_tools test-kit`) on a grid of 1 m tiles,
-// each turned by quarter turns (`Turn`), as its collision is. From the tee, the lane runs north past a lantern, over a
-// hump, turns east past a second lantern and over a kicker, turns north then west, past a third lantern, to the cup.
-//
-// No sun: the course is lit by the ball, by the lanterns' torches once the ball has passed near them, and by a faint
-// light over the flag, so that the goal shows from afar; the faintest sky keeps the course's outline in the dark.
-// The rules and the lights are scripts (`scripts/`): the tee, the cup, the torches, their lanterns and the flag are
-// found by their tags.
 (
     entities: {
         1: (
             AmbientLight: (
-                sky: (red: 0.35, green: 0.45, blue: 0.9),
-                ground: (red: 0.2, green: 0.2, blue: 0.25),
+                sky: (
+                    red: 0.35,
+                    green: 0.45,
+                    blue: 0.9,
+                ),
+                ground: (
+                    red: 0.2,
+                    green: 0.2,
+                    blue: 0.25,
+                ),
                 illuminance_lux: 0.05,
             ),
         ),
-        // Where the ball is put for each round, above the tee mat, to drop onto it.
         2: (
             Position: (0.0, -0.2, 0.15),
-            Tags: ["tee"],
+            Tags: [
+                "tee",
+            ],
         ),
-        // The lane north from the tee, its back closed.
         3: (
+            AnimatedSprite: (
+                sprite: "sprites/end/sprite.ron",
+                animation: "static",
+            ),
             Position: (0.0, -1.0, 0.0),
-            Turn: 2,
-            AnimatedSprite: (sprite: "sprites/end/sprite.ron", animation: "static"),
             StaticCollider: "sprites/end/collision.fcol",
+            Turn: 2,
         ),
         4: (
+            AnimatedSprite: (
+                sprite: "sprites/start/sprite.ron",
+                animation: "static",
+            ),
             Position: (0.0, 0.0, 0.0),
-            Turn: 0,
-            AnimatedSprite: (sprite: "sprites/start/sprite.ron", animation: "static"),
             StaticCollider: "sprites/start/collision.fcol",
+            Turn: 0,
         ),
         5: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
             Position: (0.0, 1.0, 0.0),
-            Turn: 0,
-            AnimatedSprite: (sprite: "sprites/straight/sprite.ron", animation: "static"),
             StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 0,
         ),
         6: (
+            AnimatedSprite: (
+                sprite: "sprites/post/sprite.ron",
+                animation: "static",
+            ),
             Position: (0.0, 2.0, 0.0),
-            Turn: 0,
-            AnimatedSprite: (sprite: "sprites/post/sprite.ron", animation: "static"),
             StaticCollider: "sprites/post/collision.fcol",
-            Tags: ["lantern"],
+            Tags: [
+                "lantern",
+            ],
+            Turn: 0,
         ),
         7: (
+            AnimatedSprite: (
+                sprite: "sprites/slope/sprite.ron",
+                animation: "static",
+            ),
             Position: (0.0, 3.0, 0.0),
-            Turn: 0,
-            AnimatedSprite: (sprite: "sprites/slope/sprite.ron", animation: "static"),
             StaticCollider: "sprites/slope/collision.fcol",
+            Turn: 0,
         ),
         8: (
+            AnimatedSprite: (
+                sprite: "sprites/slope/sprite.ron",
+                animation: "static",
+            ),
             Position: (0.0, 4.0, 0.0),
-            Turn: 2,
-            AnimatedSprite: (sprite: "sprites/slope/sprite.ron", animation: "static"),
             StaticCollider: "sprites/slope/collision.fcol",
+            Turn: 2,
         ),
-        // East.
         9: (
+            AnimatedSprite: (
+                sprite: "sprites/turn/sprite.ron",
+                animation: "static",
+            ),
             Position: (0.0, 5.0, 0.0),
-            Turn: 0,
-            AnimatedSprite: (sprite: "sprites/turn/sprite.ron", animation: "static"),
             StaticCollider: "sprites/turn/collision.fcol",
+            Turn: 0,
         ),
         10: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
             Position: (1.0, 5.0, 0.0),
-            Turn: 1,
-            AnimatedSprite: (sprite: "sprites/straight/sprite.ron", animation: "static"),
             StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 1,
         ),
         11: (
+            AnimatedSprite: (
+                sprite: "sprites/post/sprite.ron",
+                animation: "static",
+            ),
             Position: (2.0, 5.0, 0.0),
-            Turn: 1,
-            AnimatedSprite: (sprite: "sprites/post/sprite.ron", animation: "static"),
             StaticCollider: "sprites/post/collision.fcol",
-            Tags: ["lantern"],
+            Tags: [
+                "lantern",
+            ],
+            Turn: 1,
         ),
-        // The kicker, rising eastwards.
         12: (
+            AnimatedSprite: (
+                sprite: "sprites/ramp/sprite.ron",
+                animation: "static",
+            ),
             Position: (3.0, 5.0, 0.0),
-            Turn: 3,
-            AnimatedSprite: (sprite: "sprites/ramp/sprite.ron", animation: "static"),
             StaticCollider: "sprites/ramp/collision.fcol",
+            Turn: 3,
         ),
-        // North, then west.
         13: (
+            AnimatedSprite: (
+                sprite: "sprites/turn/sprite.ron",
+                animation: "static",
+            ),
             Position: (4.0, 5.0, 0.0),
-            Turn: 2,
-            AnimatedSprite: (sprite: "sprites/turn/sprite.ron", animation: "static"),
             StaticCollider: "sprites/turn/collision.fcol",
+            Turn: 2,
         ),
         14: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
             Position: (4.0, 6.0, 0.0),
-            Turn: 0,
-            AnimatedSprite: (sprite: "sprites/straight/sprite.ron", animation: "static"),
             StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 0,
         ),
         15: (
+            AnimatedSprite: (
+                sprite: "sprites/turn/sprite.ron",
+                animation: "static",
+            ),
             Position: (4.0, 7.0, 0.0),
-            Turn: 3,
-            AnimatedSprite: (sprite: "sprites/turn/sprite.ron", animation: "static"),
             StaticCollider: "sprites/turn/collision.fcol",
+            Turn: 3,
         ),
         16: (
+            AnimatedSprite: (
+                sprite: "sprites/post/sprite.ron",
+                animation: "static",
+            ),
             Position: (3.0, 7.0, 0.0),
-            Turn: 1,
-            AnimatedSprite: (sprite: "sprites/post/sprite.ron", animation: "static"),
             StaticCollider: "sprites/post/collision.fcol",
-            Tags: ["lantern"],
+            Tags: [
+                "lantern",
+            ],
+            Turn: 1,
         ),
         17: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
             Position: (2.0, 7.0, 0.0),
-            Turn: 1,
-            AnimatedSprite: (sprite: "sprites/straight/sprite.ron", animation: "static"),
             StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 1,
         ),
         18: (
+            AnimatedSprite: (
+                sprite: "sprites/cup/sprite.ron",
+                animation: "static",
+            ),
             Position: (1.0, 7.0, 0.0),
-            Turn: 1,
-            AnimatedSprite: (sprite: "sprites/cup/sprite.ron", animation: "static"),
             StaticCollider: "sprites/cup/collision.fcol",
-        ),
-        // The lane's end, closed to the west.
-        19: (
-            Position: (0.0, 7.0, 0.0),
             Turn: 1,
-            AnimatedSprite: (sprite: "sprites/end/sprite.ron", animation: "static"),
-            StaticCollider: "sprites/end/collision.fcol",
         ),
-        // The cup's zone: a box around the cup, the ball's center inside it once it reaches the cup.
+        19: (
+            AnimatedSprite: (
+                sprite: "sprites/end/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, 7.0, 0.0),
+            StaticCollider: "sprites/end/collision.fcol",
+            Turn: 1,
+        ),
         20: (
             Position: (1.0, 7.0, 0.0),
-            Trigger: (size_m: (0.5, 0.5, 0.4)),
-            Tags: ["cup"],
+            Tags: [
+                "cup",
+            ],
+            Trigger: (
+                size_m: (0.5, 0.5, 0.4),
+            ),
         ),
-        // The flag's light, above the cup.
         21: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.85,
+                    blue: 0.6,
+                ),
+                intensity_lm: 0.0,
+                range_m: 2.0,
+                casts_shadows: true,
+            ),
             Position: (1.0, 7.0, 0.7),
-            PointLight: (color: (red: 1.0, green: 0.85, blue: 0.6), intensity_lm: 0.0, range_m: 2.0, casts_shadows: true),
-            Tags: ["flag"],
+            Tags: [
+                "flag",
+            ],
         ),
-        // The torches, in their lanterns' lamps, out until the ball passes near: their zone reaches past the
-        // lantern's tile.
         22: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.3,
+                ),
+                intensity_lm: 0.0,
+                range_m: 2.5,
+                casts_shadows: true,
+            ),
             Position: (0.0, 2.0, 0.575),
-            Trigger: (size_m: (1.6, 1.6, 1.4)),
-            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 2.5, casts_shadows: true),
-            Tags: ["torch"],
+            Tags: [
+                "torch",
+            ],
+            Trigger: (
+                size_m: (1.6, 1.6, 1.4),
+            ),
         ),
         23: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.3,
+                ),
+                intensity_lm: 0.0,
+                range_m: 2.5,
+                casts_shadows: true,
+            ),
             Position: (2.0, 5.0, 0.575),
-            Trigger: (size_m: (1.6, 1.6, 1.4)),
-            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 2.5, casts_shadows: true),
-            Tags: ["torch"],
+            Tags: [
+                "torch",
+            ],
+            Trigger: (
+                size_m: (1.6, 1.6, 1.4),
+            ),
         ),
         24: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.3,
+                ),
+                intensity_lm: 0.0,
+                range_m: 2.5,
+                casts_shadows: true,
+            ),
             Position: (3.0, 7.0, 0.575),
-            Trigger: (size_m: (1.6, 1.6, 1.4)),
-            PointLight: (color: (red: 1.0, green: 0.6, blue: 0.3), intensity_lm: 0.0, range_m: 2.5, casts_shadows: true),
-            Tags: ["torch"],
+            Tags: [
+                "torch",
+            ],
+            Trigger: (
+                size_m: (1.6, 1.6, 1.4),
+            ),
         ),
     },
 )

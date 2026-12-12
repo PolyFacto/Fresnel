@@ -9,7 +9,8 @@ use fresnel_ecs::{Entity, Resource, World};
 use ron::error::SpannedError;
 
 use super::component::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
-use super::save;
+use super::defaults::{self, Normalize};
+use super::value::{self, BlankForm, SceneValue};
 use crate::VirtualFileSystem;
 
 /// The components scene files can hold, by name: a resource of the world.
@@ -80,9 +81,41 @@ impl SceneRegistry {
         self.by_name.values()
     }
 
-    /// The names of the registered components, in order.
-    pub(super) fn names(&self) -> Vec<&'static str> {
-        self.by_name.keys().copied().collect()
+    /// The names of the registered components, in order: those an entity can hold in a scene file.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.by_name.keys().copied()
+    }
+
+    /// The component named `name` of `entity` in `world`, as its saved form's value, **every field included**
+    /// (scene files leave out those at their default value): what the editor's inspector shows. `None` if no
+    /// component is registered under `name`, or the entity holds none.
+    ///
+    /// # Errors
+    ///
+    /// [`SaveProblem`] if the component cannot be written, such as one holding an asset made in code.
+    pub fn value(
+        &self,
+        world: &World,
+        entity: Entity,
+        name: &str,
+    ) -> Option<Result<SceneValue, SaveProblem>> {
+        (self.get(name)?.value)(world, entity)
+    }
+
+    /// The blank value of the component named `name`, as `form` says: zeros, `false`, empty texts, each field that
+    /// files can leave out at its default value. What a component added in the editor starts from. `None` if no
+    /// component is registered under `name`.
+    ///
+    /// # Errors
+    ///
+    /// Why the component's saved form refuses a blank value: one of its checks, such as a number that cannot be
+    /// zero.
+    pub fn blank(&self, name: &str, form: BlankForm) -> Option<Result<SceneValue, String>> {
+        let registration = self.get(name)?;
+        Some(
+            (registration.blank)(form)
+                .map(|zeros| defaults::with_defaults(&zeros, registration.normalize)),
+        )
     }
 
     /// The names of the registered components `entity` of `world` holds, in order: what its entry of a scene file
@@ -114,8 +147,12 @@ pub(super) struct Registration {
     pub(super) insert: fn(SavedValue, &mut World, &VirtualFileSystem, Entity),
     /// Removes the component from the entity, which must be alive, if it holds one.
     pub(super) remove: fn(&mut World, Entity),
-    /// The component of the entity as RON text, or `None` if it holds none.
-    pub(super) write: fn(&World, Entity) -> Option<Result<String, SaveProblem>>,
+    /// The component of the entity as its saved form's value, every field included, or `None` if it holds none.
+    pub(super) value: fn(&World, Entity) -> Option<Result<SceneValue, SaveProblem>>,
+    /// Reads the component's form from its RON text, and gives it back as a value, every field included.
+    pub(super) normalize: Normalize,
+    /// The form's blank value, its fields with a default value at zero too.
+    blank: fn(BlankForm) -> Result<SceneValue, String>,
     /// Whether the entity holds the component: never when it is not alive.
     has: fn(&World, Entity) -> bool,
 }
@@ -129,7 +166,9 @@ impl Registration {
             read: read::<C>,
             insert: insert::<C>,
             remove: remove::<C>,
-            write: write::<C>,
+            value: value_of::<C>,
+            normalize: normalize::<C>,
+            blank: blank::<C>,
             has: has::<C>,
         }
     }
@@ -170,13 +209,30 @@ fn has<C: SceneComponent>(world: &World, entity: Entity) -> bool {
     world.get::<C>(entity).is_some()
 }
 
-fn write<C: SceneComponent>(world: &World, entity: Entity) -> Option<Result<String, SaveProblem>> {
+fn value_of<C: SceneComponent>(
+    world: &World,
+    entity: Entity,
+) -> Option<Result<SceneValue, SaveProblem>> {
     let component = world.get::<C>(entity)?;
     Some(
         component
             .to_saved(&SceneSaveContext { world })
-            .and_then(|saved| save::component_ron(&saved)),
+            .and_then(|saved| {
+                value::capture(&saved).map_err(|error| SaveProblem::Serialize {
+                    message: error.to_string(),
+                })
+            }),
     )
+}
+
+fn normalize<C: SceneComponent>(ron: &str) -> Result<SceneValue, String> {
+    let saved = ron::from_str::<C::Saved>(ron).map_err(|error| error.to_string())?;
+    value::capture(&saved).map_err(|error| error.to_string())
+}
+
+fn blank<C: SceneComponent>(form: BlankForm) -> Result<SceneValue, String> {
+    let saved = value::blank::<C::Saved>(form).map_err(|error| error.to_string())?;
+    value::capture(&saved).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

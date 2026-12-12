@@ -207,8 +207,10 @@ impl<'a, H: Host> Runner<'a, H> {
     fn handle_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent, is_used: bool) {
         match event {
             WindowEvent::CloseRequested => {
-                info!("window closed");
-                event_loop.exit();
+                if self.host.close_requested() {
+                    info!("window closed");
+                    event_loop.exit();
+                }
             }
             WindowEvent::Resized(size) => {
                 debug!("window resized to {}×{} px", size.width, size.height);

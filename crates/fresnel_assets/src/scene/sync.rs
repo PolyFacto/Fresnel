@@ -95,7 +95,7 @@ fn read_components<'r>(
                     component: source.name.clone(),
                     line: source.at.line,
                     column: source.at.column,
-                    known: registry.names(),
+                    known: registry.names().collect(),
                 });
                 continue;
             };

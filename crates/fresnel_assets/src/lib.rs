@@ -115,8 +115,9 @@ pub use path::{PathRule, VirtualPath};
 pub use project::{ProjectSettings, SettingsProblem};
 pub use ron_syntax::{RonProblem, decode_ron};
 pub use scene::{
-    SaveProblem, Scene, SceneComponent, SceneLoadContext, SceneProblem, SceneRegistry,
-    SceneSaveContext, SceneSpawner, despawn_scene, save_scene, spawn_scenes,
+    BlankForm, ComponentProblem, Number, SaveProblem, Scene, SceneComponent, SceneLoadContext,
+    SceneProblem, SceneRegistry, SceneSaveContext, SceneSpawner, SceneValue, Shape, ValueStep,
+    despawn_scene, remove_component, save_scene, set_component, spawn_scenes,
 };
 pub use shadow_mesh::{ShadowMesh, ShadowMeshProblem};
 pub use sprite::{
