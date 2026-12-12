@@ -108,9 +108,14 @@ the course's static triangles, exported from Blender. Built in three steps:
 `fresnel_physics::add_static_world(&mut app)` adds a `StaticWorld` resource, baked at the start of a tick (stage and
 system `physics.static_world`, the bake itself in the zone `physics.bake`) whenever a piece was spawned, moved,
 turned, despawned, or its mesh loaded or reloaded. It
-also loads and reloads the collision meshes once per frame (`physics.collision_meshes`), and registers the scene
-components the bake reads (`StaticCollider`, `Position`, `Turn`). A game calls it before adding its own simulation
-stages, which then query the world baked from the tick's pieces.
+also loads and reloads the collision meshes once per frame (`physics.collision_meshes`, which
+`fresnel_physics::add_collision_meshes` adds alone to an app that draws the collision without simulating it: the
+editor), and registers the scene components the bake reads (`StaticCollider`, `Position`, `Turn`). A game calls it
+before adding its own simulation stages, which then query the world baked from the tick's pieces.
+
+`PlacedMesh::triangles` gives a placed piece's triangles in the world with their surfaces' names: what the bake welds,
+and what the editor's collision overlay and the kit demo's collision view draw, each surface in the debug color its
+name picks (`Color::of_name`, `fresnel_render`) ([ADR 0070](../decisions/0070-editor-overlays.md)).
 
 ```rust
 let mut app = App::new(AppSettings::new(seed));

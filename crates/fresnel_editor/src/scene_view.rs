@@ -2,12 +2,13 @@
 //! (dragging with the middle button), zooms (the wheel, towards the cursor) and frames (F, or the View menu); where
 //! the developer selects what to edit (`scene_view/selecting.rs`), places prefabs and copies on the grid
 //! (`scene_view/placing.rs`, `scene_view/grid.rs`), and moves, turns and sizes the selection with gizmos
-//! (`scene_view/gizmos.rs`). While
-//! playing, it shows the game through the game's camera, framed in the accent color, and the game hears the pointer
-//! over it (ADR 0068).
+//! (`scene_view/gizmos.rs`). Overlays show what the scene holds beyond its picture: its collision, its trigger
+//! zones, its lights' reaches (`scene_view/overlays.rs`). While playing, it shows the game through the game's
+//! camera, framed in the accent color, with the overlays, and the game hears the pointer over it (ADR 0068).
 
 mod gizmos;
 mod grid;
+mod overlays;
 mod placing;
 mod selecting;
 
@@ -27,6 +28,7 @@ use crate::selection::Selection;
 use gizmos::{Gizmos, Sight};
 pub(crate) use grid::Grid;
 pub use grid::GridSettings;
+pub(crate) use overlays::Overlays;
 pub(crate) use placing::Placement;
 use selecting::Selecting;
 
@@ -68,6 +70,7 @@ pub(crate) struct SceneView {
     /// What is being placed, if anything.
     placement: Option<Placement>,
     gizmos: Gizmos,
+    overlays: Overlays,
 }
 
 impl SceneView {
@@ -83,12 +86,18 @@ impl SceneView {
             grid: Grid::new(grid),
             placement: None,
             gizmos: Gizmos::default(),
+            overlays: Overlays::default(),
         }
     }
 
     /// The grid, as the developer sets it.
     pub(crate) fn grid_mut(&mut self) -> &mut Grid {
         &mut self.grid
+    }
+
+    /// The overlays, as the developer turns them on.
+    pub(crate) fn overlays_mut(&mut self) -> &mut Overlays {
+        &mut self.overlays
     }
 
     /// Starts placing `placement`, in place of what was placed.
@@ -141,9 +150,9 @@ impl SceneView {
         self.selecting.receive(picked, entities, selection);
     }
 
-    /// Shows the scene of `state` in the space `ui` has left, on whole pixels; moves the camera, frames, changes
-    /// `selection`, places, moves, turns and sizes as the developer asks, the edits added to `actions`. While playing, shows the
-    /// game through its camera, and nothing else.
+    /// Shows the scene of `state` in the space `ui` has left, on whole pixels, with the overlays turned on; moves
+    /// the camera, frames, changes `selection`, places, moves, turns and sizes as the developer asks, the edits added
+    /// to `actions`. While playing, shows the game through its camera, with the overlays, and nothing else.
     pub(crate) fn show(
         &mut self,
         ui: &mut Ui,
@@ -170,7 +179,7 @@ impl SceneView {
         });
         self.layer = Some(ui.layer_id());
         if state.is_playing() {
-            self.show_game(ui, state.world, rect, size);
+            self.show_game(ui, (state, selection), (rect, pixels_per_point), size);
             return;
         }
         // The panels' edges around the view are grabbed from either side: the view leaves them their margin.
@@ -209,6 +218,10 @@ impl SceneView {
         let place = (&view, rect, pixels_per_point);
         // Placing this frame, even if this frame stops it: the key or the click stopping it selects nothing.
         let is_placing = self.placement.is_some();
+        let scene = (state.world, state.entities);
+        let sight = Sight::new(place, &self.grid, camera.target);
+        self.overlays.lay_out(scene, selection, &sight, !is_placing);
+        self.overlays.paint(&ui.painter_at(rect));
         if let Some(placement) = &mut self.placement
             && !placing::show(ui, &response, placement, (&self.grid, place), actions)
         {
@@ -226,8 +239,6 @@ impl SceneView {
             self.grid
                 .paint(&ui.painter_at(rect), place, (center, None), color);
         }
-        let scene = (state.world, state.entities);
-        let sight = Sight::new(place, &self.grid, camera.target);
         let has_pointer = !is_placing
             && self
                 .gizmos
@@ -249,22 +260,36 @@ impl SceneView {
         });
     }
 
-    /// Shows the game of `world` in `rect`, of `size` pixels, through its camera, framed in the accent color.
-    /// Frames asked for are dropped: the editor's camera does not show.
-    fn show_game(&mut self, ui: &Ui, world: &World, rect: Rect, size: UVec2) {
+    /// Shows the game of `state` in `rect`, of `size` pixels, `pixels_per_point`, through its camera, with the
+    /// overlays turned on, those of `selection` brighter, framed in the accent color. Frames asked for are dropped:
+    /// the editor's camera does not show.
+    fn show_game(
+        &mut self,
+        ui: &Ui,
+        (state, selection): (&PanelState<'_>, &Selection),
+        (rect, pixels_per_point): (Rect, f32),
+        size: UVec2,
+    ) {
         self.frame_request = None;
+        let camera = state
+            .world
+            .resource::<Camera>()
+            .copied()
+            .unwrap_or_default();
         let painter = ui.painter();
         painter.image(SCENE_TEXTURE, rect, WHOLE_TEXTURE, Color32::WHITE);
+        let view = camera.view(size);
+        let sight = Sight::new((&view, rect, pixels_per_point), &self.grid, camera.target);
+        self.overlays
+            .lay_out((state.world, state.entities), selection, &sight, false);
+        self.overlays.paint(&ui.painter_at(rect));
         painter.rect_stroke(
             rect,
             0.0,
             Stroke::new(PLAYING_FRAME_WIDTH, ui.visuals().selection.bg_fill),
             StrokeKind::Inside,
         );
-        self.panel = Some(ScenePanel {
-            camera: world.resource::<Camera>().copied().unwrap_or_default(),
-            size,
-        });
+        self.panel = Some(ScenePanel { camera, size });
     }
 
     /// Frames what `request` says of the open scene of `state`, a viewport of `size` pixels, each entity with the

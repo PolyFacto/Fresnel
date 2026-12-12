@@ -42,5 +42,5 @@ pub use static_collider::{StaticCollider, register_scene_components};
 pub use static_world::{
     BakeSummary, Contact, PlacedMesh, RayHit, StaticWorld, SurfaceId, SweepHit,
 };
-pub use static_world_system::add_static_world;
+pub use static_world_system::{add_collision_meshes, add_static_world};
 pub use trigger::{Crossing, SavedTrigger, Trigger, TriggerEvent, TriggerEvents};

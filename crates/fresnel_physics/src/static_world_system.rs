@@ -43,26 +43,30 @@ struct BakedPieces {
 
 impl Resource for BakedPieces {}
 
+/// Marks an app whose collision meshes load and reload ([`add_collision_meshes`]).
+#[derive(Debug)]
+struct CollisionMeshesLoad;
+
+impl Resource for CollisionMeshesLoad {}
+
 /// Adds the static world to `app`: a [`StaticWorld`] resource, baked at the start of each tick from the entities
 /// with a [`StaticCollider`] and a [`Position`] (turned by their [`Turn`], if any) whenever one of them was
 /// spawned, moved, turned or despawned, or its collision mesh loaded or reloaded since the last bake. Pieces are
 /// baked in the order of their scenes and their numbers in them (`SceneSpawner::spawned`), then those spawned
 /// otherwise in the order of the query: the same level always gives the same world.
 ///
-/// It also adds what the bake reads when the app does not hold it yet: an `Assets<CollisionMesh>`, loaded and
-/// reloaded once per frame, a `SceneSpawner`, a `VirtualFileSystem`, and the physics' scene components
-/// ([`register_scene_components`]). Call it before adding the game's simulation stages, which then see the world
-/// baked from the tick's pieces. Calling it again does nothing.
+/// It also adds what the bake reads when the app does not hold it yet: the collision meshes, loaded and reloaded
+/// once per frame ([`add_collision_meshes`]), a `SceneSpawner`, a `VirtualFileSystem`, and the physics' scene
+/// components ([`register_scene_components`]). Call it before adding the game's simulation stages, which then see
+/// the world baked from the tick's pieces. Calling it again does nothing.
 pub fn add_static_world(app: &mut App) {
     if app.world().resource::<StaticWorld>().is_some() {
         return;
     }
+    add_collision_meshes(app);
     let world = app.world_mut();
     world.insert_resource(StaticWorld::new());
     world.insert_resource(BakedPieces::default());
-    if world.resource::<Assets<CollisionMesh>>().is_none() {
-        world.insert_resource(Assets::<CollisionMesh>::new());
-    }
     if world.resource::<SceneSpawner>().is_none() {
         world.insert_resource(SceneSpawner::new());
     }
@@ -75,6 +79,20 @@ pub fn add_static_world(app: &mut App) {
     let (schedule, world) = app.simulation_mut();
     let stage = schedule.add_stage(STATIC_WORLD);
     schedule.add_system(world, stage, STATIC_WORLD, bake_static_world);
+}
+
+/// Has the collision meshes of `app` load and reload, once per frame: an `Assets<CollisionMesh>` resource, if the
+/// app does not hold one yet, updated by a presentation stage. What an app needs to see its pieces' collision
+/// without simulating it: an editor drawing it ([`add_static_world`] adds it). Calling it again does nothing.
+pub fn add_collision_meshes(app: &mut App) {
+    if app.world().resource::<CollisionMeshesLoad>().is_some() {
+        return;
+    }
+    let world = app.world_mut();
+    world.insert_resource(CollisionMeshesLoad);
+    if world.resource::<Assets<CollisionMesh>>().is_none() {
+        world.insert_resource(Assets::<CollisionMesh>::new());
+    }
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage(COLLISION_MESHES);
     schedule.add_system(

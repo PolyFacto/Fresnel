@@ -9,6 +9,7 @@
 //!   moves the foot across the ground: its direction from the center is the sun's heading, and the nearer the
 //!   center, the higher the sun. A sun standing nowhere has its dome at the view's center.
 
+use egui::Color32;
 use fresnel_assets::{SceneComponent, ValueStep};
 use fresnel_core::math::Vec3;
 use fresnel_render::{DirectionalLight, PointLight};
@@ -67,24 +68,37 @@ pub(super) fn lay_out(selected: &[Selected], sight: &Sight<'_>, marks: &mut Vec<
 }
 
 /// Lays out the range of `range` meters of the point light of `number` standing `at`, in the view of `sight`,
-/// into `marks`: its pool of light on the ground and its outline, faint, then its equator and its knob.
+/// into `marks`: its reach, then the handle of its equator and its knob.
 fn lay_out_range(number: u32, at: Vec3, range: f32, sight: &Sight<'_>, marks: &mut Vec<Mark>) {
+    lay_out_reach(at, range, LIGHT_COLOR, sight, marks);
+    marks.push(
+        Mark::handle(Handle::Range(number), LIGHT_COLOR)
+            .loop_through(sight.ground_circle(at, range))
+            .knob(sight.to_screen(at + sight.across() * range)),
+    );
+}
+
+/// Lays out the reach of a point light of `range` meters standing `at`, in `color`, in the view of `sight`, into
+/// `marks`: its pool of light on the ground and its outline, faint, then its equator.
+pub(in crate::scene_view) fn lay_out_reach(
+    at: Vec3,
+    range: f32,
+    color: Color32,
+    sight: &Sight<'_>,
+    marks: &mut Vec<Mark>,
+) {
     let height = at.z - sight.ground_height();
     if height.abs() < range {
         let ground = at.truncate().extend(sight.ground_height());
         let pool: Vec<_> = sight
             .ground_circle(ground, (range * range - height * height).sqrt())
             .collect();
-        marks.push(Mark::guide(LIGHT_COLOR.gamma_multiply(POOL_OPACITY)).fill(pool.clone()));
-        marks.push(Mark::guide(LIGHT_COLOR.gamma_multiply(GUIDE_OPACITY)).loop_through(pool));
+        marks.push(Mark::guide(color.gamma_multiply(POOL_OPACITY)).fill(pool.clone()));
+        marks.push(Mark::guide(color.gamma_multiply(GUIDE_OPACITY)).loop_through(pool));
     }
     let outline = screen_circle(sight.to_screen(at), range * sight.points_per_meter());
-    marks.push(Mark::guide(LIGHT_COLOR.gamma_multiply(GUIDE_OPACITY)).loop_through(outline));
-    marks.push(
-        Mark::handle(Handle::Range(number), LIGHT_COLOR)
-            .loop_through(sight.ground_circle(at, range))
-            .knob(sight.to_screen(at + sight.across() * range)),
-    );
+    marks.push(Mark::guide(color.gamma_multiply(GUIDE_OPACITY)).loop_through(outline));
+    marks.push(Mark::guide(color).loop_through(sight.ground_circle(at, range)));
 }
 
 /// The selected point lights with their ranges grown as the `gesture` sizes the range of the light of `number`

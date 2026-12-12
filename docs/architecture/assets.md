@@ -213,9 +213,9 @@ problem in the text (`RonProblem`: line, column, message), and checked with `che
 number out of its `ValueRange` (`OutOfRange`: `` `restitution` must be from 0 to 1 ``).
 
 The `StaticCollider` component (`fresnel_physics`) holds a collision mesh's handle. `fresnel_physics::add_static_world`
-updates `Assets<CollisionMesh>` once per frame (`update_assets::<CollisionMesh>`), which reloads a mesh when its file
-changes with the `dev` feature, and bakes the static world again with it
-([physics.md](physics.md#the-static-world)).
+updates `Assets<CollisionMesh>` once per frame (`update_assets::<CollisionMesh>`, through `add_collision_meshes`,
+which the editor calls alone), which reloads a mesh when its file changes with the `dev` feature, and bakes the static
+world again with it ([physics.md](physics.md#the-static-world)).
 
 ### Shadow meshes
 

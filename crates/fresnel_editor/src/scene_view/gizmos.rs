@@ -28,8 +28,13 @@ use crate::panels::Action;
 use crate::saved_values::{number_at, point_of, set_number_at, set_point};
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
-use marks::{Mark, hot_handle};
+pub(super) use lights::lay_out_reach;
+pub(super) use marks::Mark;
+use marks::hot_handle;
 pub(super) use sight::Sight;
+#[cfg(test)]
+pub(super) use sight::tests as sight_tests;
+pub(super) use trigger::lay_out_box;
 
 /// The components gizmos change.
 const CHANGED: [&str; 6] = [
@@ -306,7 +311,7 @@ impl Gizmos {
             self.marks.iter().filter(|mark| mark.handle.is_some()),
         );
         for mark in guides.chain(handles) {
-            mark.paint(painter, self.hot);
+            mark.paint(painter, mark.handle.is_some() && mark.handle == self.hot);
         }
         if let Some((at, label)) = &self.label {
             painter.text(

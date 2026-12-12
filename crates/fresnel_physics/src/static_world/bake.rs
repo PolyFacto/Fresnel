@@ -82,7 +82,7 @@ fn place(
     positions.extend(
         mesh.positions()
             .iter()
-            .map(|&position| piece.position + piece.turn.apply(position)),
+            .map(|&position| piece.place(position)),
     );
     let ids: Vec<SurfaceId> = mesh
         .surfaces()

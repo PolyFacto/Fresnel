@@ -248,7 +248,21 @@ and effects' boxes.
 
 - **Per-layer G-buffer views**, chosen from the View menu: albedo, normals, depth, roughness, metallic, emission,
   light alone, shadows, lights per tile, bloom, motion
-- Light, volume and collision overlays
+- **Overlays**, turned on and off from the View menu, off at first, drawn for the whole scene
+  ([issue #143](https://github.com/PolyFacto/Fresnel/issues/143), [ADR 0070](decisions/0070-editor-overlays.md)):
+  - **Collision**: every edge of every piece's collision mesh, where the piece stands and turned with it, in its
+    surface's color, with a legend of the surfaces in the view's bottom right corner. A surface's color comes from
+    its name, the same in every game and in the demos; two names may share one, which the legend shows.
+  - **Trigger zones**: each zone's box, as its gizmo draws it.
+  - **Light ranges**: each point light's reach (the sphere's outline, its equator, its pool of light on the grid's
+    plane), as its gizmo draws it.
+  - **Grid**: the same as the tool bar's, while editing.
+
+  The selection's are drawn brighter, the rest faint; while editing, the selection's zones and lights are left to
+  their gizmos. The overlays show over the game while it plays, through its camera: the ball against what it
+  collides with. They are drawn by the editor over the picture, as the gizmos are, never hidden by what stands in
+  front of them, without touching the game's world.
+- Later: volume overlays, with the volumes ([roadmap](roadmap.md), Later).
 
 ## Project settings
 

@@ -24,7 +24,7 @@ fresnel_audio.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
-# Trigger zones get an icon in the scene view.
+# Trigger zones get an icon in the scene view; the overlays draw the zones and the pieces' collision.
 fresnel_physics.workspace = true
 fresnel_platform = { workspace = true, features = ["dev"] }
 fresnel_render = { workspace = true, features = ["dev"] }

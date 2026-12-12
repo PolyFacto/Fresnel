@@ -1,24 +1,17 @@
 //! The collision of the static world drawn over its sprites (docs/architecture/physics.md): each triangle of each
-//! [`StaticCollider`]'s mesh, where its entity stands and turned as it is, its edges colored by its surface. C shows
-//! or hides it. The lines are drawn over everything: hidden edges show through.
+//! [`StaticCollider`]'s mesh, where its entity stands and turned as it is ([`PlacedMesh::triangles`]), its edges in
+//! its surface's color ([`Color::of_name`], as the editor draws them). C shows or hides it. The lines are drawn
+//! over everything: hidden edges show through.
 
 use fresnel_app::{Position, Turn};
 use fresnel_assets::{Assets, CollisionMesh};
 use fresnel_core::info;
 use fresnel_ecs::{Query, Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
-use fresnel_physics::StaticCollider;
+use fresnel_physics::{PlacedMesh, StaticCollider};
 use fresnel_render::{Color, DebugLines};
 
 const SWITCH_COLLISION: ButtonAction = ButtonAction::new("demo.switch_collision");
-
-/// The color of each surface the demos know, by name; any other surface is drawn in [`UNKNOWN_SURFACE`].
-const SURFACE_COLORS: [(&str, Color); 3] = [
-    ("felt", Color::new(0.2, 1.0, 0.3)),
-    ("wood", Color::new(1.0, 0.55, 0.1)),
-    ("stone", Color::new(0.7, 0.75, 0.85)),
-];
-const UNKNOWN_SURFACE: Color = Color::new(1.0, 0.0, 1.0);
 
 /// Whether the collision is drawn.
 pub struct CollisionView {
@@ -59,23 +52,16 @@ pub fn draw(
         let Some(mesh) = meshes.get(collider.mesh) else {
             continue;
         };
-        let turn = turn.copied().unwrap_or_default();
-        for triangle in mesh.triangles() {
-            let corners = mesh
-                .corners(triangle)
-                .map(|corner| position.current + turn.apply(corner));
-            let color = surface_color(mesh.surface(triangle));
+        let placed = PlacedMesh {
+            mesh,
+            position: position.current,
+            turn: turn.copied().unwrap_or_default(),
+        };
+        for (corners, surface) in placed.triangles() {
+            let color = Color::of_name(surface);
             for (index, corner) in corners.iter().enumerate() {
                 lines.push(*corner, corners[(index + 1) % corners.len()], color);
             }
         }
     }
-}
-
-/// The color the demo draws the surface `name` in.
-pub fn surface_color(name: &str) -> Color {
-    SURFACE_COLORS
-        .iter()
-        .find(|(known, _)| *known == name)
-        .map_or(UNKNOWN_SURFACE, |(_, color)| *color)
 }

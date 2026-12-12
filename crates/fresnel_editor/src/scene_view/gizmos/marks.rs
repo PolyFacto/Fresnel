@@ -1,6 +1,6 @@
-//! What gizmos draw, in points: lines, filled shapes (an arrow's head, a square) and knobs. A mark with a handle
-//! is grabbed anywhere along it, and highlighted while the pointer is over it or drags it; a guide only shows
-//! (a trigger zone's edges, the sun's horizon).
+//! What gizmos draw, in points, and the overlays drawn as gizmos draw them: lines, filled shapes (an arrow's head,
+//! a square) and knobs. A mark with a handle is grabbed anywhere along it, and highlighted while the pointer is over
+//! it or drags it; a guide only shows (a trigger zone's edges, the sun's horizon).
 
 use egui::{Color32, Painter, Pos2, Shape, Stroke};
 
@@ -22,7 +22,7 @@ const HOT_WHITENING: f32 = 0.5;
 
 /// A mark of a gizmo, in points.
 #[derive(Debug)]
-pub(super) struct Mark {
+pub(in crate::scene_view) struct Mark {
     /// What dragging it changes; `None` for a guide.
     pub(super) handle: Option<Handle>,
     color: Color32,
@@ -92,9 +92,8 @@ impl Mark {
         lines.chain(knob).chain(fill).fold(f32::INFINITY, f32::min)
     }
 
-    /// Paints the mark with `painter`, highlighted if its handle is `hot`.
-    pub(super) fn paint(&self, painter: &Painter, hot: Option<Handle>) {
-        let is_hot = self.handle.is_some() && self.handle == hot;
+    /// Paints the mark with `painter`, highlighted if it is a handle and `is_hot`: under the pointer or dragged.
+    pub(in crate::scene_view) fn paint(&self, painter: &Painter, is_hot: bool) {
         let (color, width, radius) = match (self.handle, is_hot) {
             (None, _) => (self.color, GUIDE_WIDTH, KNOB_RADIUS),
             (Some(_), false) => (self.color, LINE_WIDTH, KNOB_RADIUS),
