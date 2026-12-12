@@ -23,7 +23,7 @@ use fresnel_assets::{PackSettings, PackedSprite, SpriteLayer};
 use crate::cli::PackRequest;
 use crate::collision::{self, COLLISION_FILE};
 use crate::compress::{self, LayerEncoding, Loss};
-use crate::error::Error;
+use crate::error::{Error, RenderChange};
 use crate::game::Game;
 use crate::image::{Image, LayerFormat, Rect};
 use crate::mipmap::{self, Coverage};
@@ -254,12 +254,13 @@ fn lay_out<'a>(
 }
 
 /// The pack settings of the model `rendered`, the sprite rendered into `directory`, was rendered from: the
-/// defaults if its description does not name its model. Its directions must be those the settings ask for.
+/// defaults if its description does not name its model. Its directions must be those the settings ask for, and,
+/// if static, its shadows cast as they say.
 ///
 /// # Errors
 ///
-/// [`Error::Settings`] if the settings are invalid, [`Error::DirectionsChanged`] if the sprite was rendered from
-/// other directions.
+/// [`Error::Settings`] if the settings are invalid, [`Error::RenderedOtherwise`] if the sprite was rendered from
+/// other directions, or, static, casting its shadows otherwise.
 fn pack_settings(
     game: &Game,
     rendered: &RenderedSprite,
@@ -285,11 +286,27 @@ fn pack_settings(
             (Some(_), Some(file)) => file,
             _ => game.project_file().to_owned(),
         };
-        return Err(Error::DirectionsChanged {
+        return Err(Error::RenderedOtherwise {
             rendered: directory.to_owned(),
-            found: rendered.directions,
-            expected,
+            change: RenderChange::Directions {
+                found: rendered.directions,
+                expected,
+            },
             settings: asking,
+        });
+    }
+    // An animated model casts in screen space whatever its settings say: only a static one depends on them.
+    if let Some(file) = file
+        && rendered.is_static()
+        && rendered.shadow != settings.shadow
+    {
+        return Err(Error::RenderedOtherwise {
+            rendered: directory.to_owned(),
+            change: RenderChange::Shadow {
+                found: rendered.shadow,
+                expected: settings.shadow,
+            },
+            settings: file,
         });
     }
     Ok(settings)
@@ -452,7 +469,8 @@ mod tests {
     use std::path::PathBuf;
 
     use fresnel_assets::{
-        Asset, CollisionMesh, CollisionTriangle, GpuImage, PackedFrame, PackedSprite, ShadowMesh,
+        Asset, CollisionMesh, CollisionTriangle, GpuImage, PackedFrame, PackedSprite,
+        ShadowCasting, ShadowMesh,
     };
     use fresnel_core::math::Vec3;
 
@@ -614,9 +632,12 @@ mod tests {
         render_from_model(&rendered, "(directions: 4)");
         let output = rendered.path().join("packed");
         match pack(&rendered, &output) {
-            Err(Error::DirectionsChanged {
-                found: 2,
-                expected: 4,
+            Err(Error::RenderedOtherwise {
+                change:
+                    RenderChange::Directions {
+                        found: 2,
+                        expected: 4,
+                    },
                 settings,
                 ..
             }) => assert_eq!(settings, rendered.path().join(MODEL_SETTINGS)),
@@ -626,13 +647,56 @@ mod tests {
         rendered.write(Path::new(MODEL_SETTINGS), b"()");
         rendered.write(Path::new(PROJECT_FILE), b"(sprite_directions: 8)");
         match pack(&rendered, &output) {
-            Err(Error::DirectionsChanged {
-                expected: 8,
+            Err(Error::RenderedOtherwise {
+                change: RenderChange::Directions { expected: 8, .. },
                 settings,
                 ..
             }) => assert_eq!(settings, rendered.path().join(PROJECT_FILE)),
             other => panic!("the project asks for 8 directions, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_static_sprite_rendered_casting_otherwise_than_its_settings_say_is_refused() {
+        let rendered = TemporaryDirectory::new("pack_settings_shadow");
+        render_from_model(&rendered, "(shadow: collision)");
+        let described = fs::read_to_string(rendered.path().join(DESCRIPTION_FILE))
+            .expect("the description exists");
+        let still = described
+            .replace(r#""idle", frames: 2"#, r#""static", frames: 3"#)
+            .replace(
+                "        (name: \"walk\", frames: 1, frames_per_second: 12.0),\n",
+                "",
+            );
+        rendered.write(Path::new(DESCRIPTION_FILE), still.as_bytes());
+        let error = pack(&rendered, &rendered.path().join("packed"));
+        let message = error.as_ref().map_err(ToString::to_string).err();
+        match error {
+            Err(Error::RenderedOtherwise {
+                change:
+                    RenderChange::Shadow {
+                        found: ShadowCasting::Object,
+                        expected: ShadowCasting::Collision,
+                    },
+                settings,
+                ..
+            }) => assert_eq!(settings, rendered.path().join(MODEL_SETTINGS)),
+            other => panic!("the collision is asked to cast, got {other:?}"),
+        }
+        let message = message.expect("refused");
+        assert!(
+            message.contains("casting its shadows by `object`")
+                && message.contains("asks for `collision`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn an_animated_sprite_packs_whatever_its_settings_say_of_shadows() {
+        let rendered = TemporaryDirectory::new("pack_settings_animated_shadow");
+        render_from_model(&rendered, "(shadow: collision)");
+        let packed = TemporaryDirectory::new("pack_settings_animated_shadow_packed");
+        pack(&rendered, packed.path()).expect("an animated model casts in screen space");
     }
 
     /// Checks the sprite packed into `packed` with `settings`, as the engine loads it: every layer of every frame

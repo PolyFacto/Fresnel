@@ -1,6 +1,7 @@
 # 0061 — Shadow meshes: what is rendered and collides casts through shadow maps, the rest in screen space
 
-- **Status**: Accepted
+- **Status**: Accepted; the choice made per model by a pack setting, whose default keeps this rule per object, and
+  the `Shadow` collection dropped, by [ADR 0073](0073-shadow-casting-setting.md)
 - **Date**: 2026-12-11
 
 ## Context

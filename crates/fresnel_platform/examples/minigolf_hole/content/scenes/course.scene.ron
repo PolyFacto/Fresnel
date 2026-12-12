@@ -265,5 +265,14 @@
                 size_m: (1.6, 1.6, 1.4),
             ),
         ),
+        25: (
+            AnimatedSprite: (
+                sprite: "sprites/tree/sprite.ron",
+                animation: "static",
+            ),
+            Position: (1.5, 6.0, 0.0),
+            StaticCollider: "sprites/tree/collision.fcol",
+            Turn: 0,
+        ),
     },
 )

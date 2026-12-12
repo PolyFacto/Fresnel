@@ -7,7 +7,7 @@
 use egui::{Button, Checkbox, DragValue, Grid, Id, Modal, Response, Slider, SliderClamping, Ui};
 use fresnel_assets::{
     CAMERA_ELEVATION_RANGE_DEG, FileSetting, PackSetting, PackSettings, ProjectFile, Setting,
-    SettingsFile,
+    SettingsFile, ShadowCasting,
 };
 
 use super::Action;
@@ -185,6 +185,7 @@ impl SettingsForm<PackSettings> for PackedSpriteFiles {
             PackSetting::Directions => "Directions",
             PackSetting::Mipmaps => "Mipmap levels",
             PackSetting::Uncompressed => "Uncompressed",
+            PackSetting::Shadow => "Shadows cast by",
         }
     }
 
@@ -214,27 +215,38 @@ impl SettingsForm<PackSettings> for PackedSpriteFiles {
                 0..=PackSettings::MAX_MIPMAPS,
             )),
             PackSetting::Uncompressed => {
-                ui.horizontal(|ui| {
-                    let mut response = None::<Response>;
-                    for layer in PackSettings::COMPRESSED_COLOR_LAYERS {
-                        let mut is_uncompressed = settings.is_uncompressed(layer);
-                        let changed = ui.add(Checkbox::new(&mut is_uncompressed, layer.name()));
-                        if changed.changed() {
-                            settings.set_uncompressed(layer, is_uncompressed);
-                        }
-                        response = Some(match response {
-                            Some(response) => response.union(changed),
-                            None => changed,
-                        });
+                row(ui, PackSettings::COMPRESSED_COLOR_LAYERS, |ui, layer| {
+                    let mut is_uncompressed = settings.is_uncompressed(layer);
+                    let changed = ui.add(Checkbox::new(&mut is_uncompressed, layer.name()));
+                    if changed.changed() {
+                        settings.set_uncompressed(layer, is_uncompressed);
                     }
-                    response.expect("there are layers to keep uncompressed")
+                    changed
                 })
-                .inner
             }
+            PackSetting::Shadow => row(ui, ShadowCasting::ALL, |ui, casting| {
+                ui.radio_value(&mut settings.shadow, casting, casting.name())
+            }),
         }
     }
 
     fn notice(&self, edit: &SettingsEdit<PackSettings>) -> String {
         self.changes_notice(edit)
     }
+}
+
+/// A row of one widget per item of `items`, made by `widget`: their responses as one, changed if any changed.
+fn row<T: Copy, const N: usize>(
+    ui: &mut Ui,
+    items: [T; N],
+    mut widget: impl FnMut(&mut Ui, T) -> Response,
+) -> Response {
+    ui.horizontal(|ui| {
+        items
+            .into_iter()
+            .map(|item| widget(ui, item))
+            .reduce(|row, each| row.union(each))
+            .expect("a row has items")
+    })
+    .inner
 }

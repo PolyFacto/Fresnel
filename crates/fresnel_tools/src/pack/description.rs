@@ -102,6 +102,7 @@ mod tests {
                 frames_per_second: 12.0,
             }],
             model: Some("art/hero.blend".to_owned()),
+            shadow: fresnel_assets::ShadowCasting::ScreenSpace,
         }
     }
 

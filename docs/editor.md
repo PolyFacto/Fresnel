@@ -305,9 +305,11 @@ inspector edits ([issue #73](https://github.com/PolyFacto/Fresnel/issues/73),
   model's path starts from.
 - **The panel** is the project settings' ([Project settings](#project-settings)), with these settings: the
   **directions**, the project's unless **Own** is ticked; the **mipmap levels**, 0 to 2; a box for each layer kept
-  **uncompressed** (`albedo`, `orm`, `emission`). A model without the file opens on the defaults; saving writes it.
+  **uncompressed** (`albedo`, `orm`, `emission`); what casts its **shadows**, a choice of `object`, `collision` and
+  `screen_space` ([ADR 0073](decisions/0073-shadow-casting-setting.md)). A model without the file opens on the
+  defaults; saving writes it.
 - **Any change says what it means**: pack the sprite again (`fresnel_tools pack <rendered directory> --output
-  <its directory in the content> --project <file>`), and render it first when its directions change; logged again
+  <its directory in the content> --project <file>`), and render it first when its directions or its shadows change; logged again
   once saved. Nothing changes in the open editor: the packed sprite reloads once packed again.
 
 ## Greybox primitives

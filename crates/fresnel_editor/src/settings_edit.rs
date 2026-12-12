@@ -131,7 +131,7 @@ pub(crate) struct PackedSpriteFiles {
 
 impl PackedSpriteFiles {
     /// What a change of `settings`, the sprite's, means: the sprite takes them once packed again, and rendered
-    /// again first if its directions change.
+    /// again first if its directions or what casts its shadows change.
     pub(crate) fn changes_notice(&self, settings: &SettingsEdit<PackSettings>) -> String {
         let project = command_path(&self.project_file);
         let pack = format!(
@@ -139,16 +139,22 @@ impl PackedSpriteFiles {
              --output {} --project {project}`).",
             command_path(&self.packed)
         );
+        let (edited, saved) = (&settings.edited, settings.saved());
         let directions = |settings: &PackSettings| settings.directions_or(self.project_directions);
-        if directions(&settings.edited) == directions(settings.saved()) {
-            pack
-        } else {
-            format!(
-                "Its directions change: render it again first (`fresnel_tools render {} --output <rendered \
-                 directory> --project {project}`). {pack}",
-                command_path(&self.model)
-            )
-        }
+        let rendered = match (
+            directions(edited) != directions(saved),
+            edited.shadow != saved.shadow,
+        ) {
+            (false, false) => return pack,
+            (true, false) => "directions",
+            (false, true) => "shadows",
+            (true, true) => "directions and shadows",
+        };
+        format!(
+            "Render it again first, for its {rendered} (`fresnel_tools render {} --output <rendered directory> \
+             --project {project}`). {pack}",
+            command_path(&self.model)
+        )
     }
 }
 
@@ -156,7 +162,7 @@ impl PackedSpriteFiles {
 mod tests {
     use std::fs;
 
-    use fresnel_assets::{PackSetting, Setting};
+    use fresnel_assets::{PackSetting, Setting, ShadowCasting};
 
     use super::*;
 
@@ -236,6 +242,22 @@ mod tests {
         edit.settings.save().expect("the settings are valid");
         let saved = PackSettings::load(edit.settings.path()).expect("saved valid");
         assert_eq!(saved.mipmaps, 0);
+        remove_directory(edit.settings.path());
+    }
+
+    #[test]
+    fn a_change_of_what_casts_the_shadows_asks_for_a_render_first() {
+        let mut edit = pack_edit("fresnel_editor_pack_shadow_notice", "()");
+        edit.settings.edited.shadow = ShadowCasting::Collision;
+        let notice = edit.sprite.changes_notice(&edit.settings);
+        assert!(notice.contains("for its shadows"), "{notice}");
+        assert!(notice.contains("fresnel_tools render"), "{notice}");
+        edit.settings.edited.directions = Some(4);
+        let notice = edit.sprite.changes_notice(&edit.settings);
+        assert!(
+            notice.contains("for its directions and shadows"),
+            "{notice}"
+        );
         remove_directory(edit.settings.path());
     }
 

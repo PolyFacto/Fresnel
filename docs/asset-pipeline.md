@@ -58,6 +58,7 @@ PackSettings(
     directions: 1,              // the project's `sprite_directions` when left out
     mipmaps: 1,                 // smaller levels: 0 to 2; 2 when left out
     uncompressed: [albedo],     // layers kept uncompressed; none when left out
+    shadow: screen_space,       // object, collision or screen_space; object when left out
 )
 ```
 
@@ -66,17 +67,19 @@ PackSettings(
 | `directions` | Directions the sprite is rendered from, evenly spread around it | At least 1 | The project's `sprite_directions` |
 | `mipmaps` | Smaller levels of each page, each half the previous one ([Mipmaps](#mipmaps)) | 0 to 2 | 2 (the half and the quarter) |
 | `uncompressed` | Layers stored uncompressed, which compression changes too much ([GPU compression](#gpu-compression)) | `albedo`, `orm`, `emission` | None |
+| `shadow` | What casts the shadows of a static model ([Shadow mesh](#shadow-mesh)) | `object`, `collision`, `screen_space` | `object` |
 
 - **When to use them**: fewer directions for a prop that never turns, or only by quarter turns (4); fewer mipmap
   levels for a sprite always seen up close (none at all saves a third of its memory, and narrows its gutters); a
   layer uncompressed when the pack's log shows it losing too much (fine text, sharp detail), at four times its
-  memory.
+  memory; `shadow: collision` for decor whose shadow a simple stand-in should cast, exactly and out of view.
 - **Mistakes are reported**, as the project settings' are: an unknown field or layer stops the tools with the file,
   line and column; a value out of range names its setting: `` `mipmaps` is 3, expected between 0 and 2 ``. A layer
   listed twice is kept once.
-- **`render`** renders the sprite's directions. **`pack`** packs its mipmaps and formats, and refuses a sprite
-  rendered from other directions than its settings, or the project's, ask for: `` `target/sign` was rendered from 8
-  directions, where `art/sign.pack.ron` asks for 1: render it again ``.
+- **`render`** renders the sprite's directions and casts its shadows as `shadow` says. **`pack`** packs its mipmaps
+  and formats, and refuses a sprite rendered from other directions than its settings, or the project's, ask for:
+  `` `target/sign` was rendered from 8 directions, where `art/sign.pack.ron` asks for 1: render it again ``; and a
+  static sprite rendered casting its shadows otherwise than `shadow` says, likewise.
 - **How the tools find them**: `render` passes the model's path from the game's root (the directory of
   `project.ron`) to the render script, which writes it into the rendered description (`model`); `pack` reads the
   settings from it, and carries the path into the packed description, where the editor finds it. Paths from the root
@@ -168,7 +171,7 @@ fresnel_tools test-kit <directory> [--blender <executable>]
 | Animation names: **lowercase letters, digits, `_`, `-`** | They become directory names, and the names games play them by; others are refused |
 | Materials use the **Principled BSDF** | Base color, roughness and metallic are read from it; other materials take defaults, with a warning |
 | Emission strength **up to 1** | The emission layer is clamped to 1: it gives the color, the game sets the brightness (`emission_nits`, [rendering.md](architecture/rendering.md#lighting)) |
-| What must not collide goes in a **`Decor`** collection; what collides unseen, in a **`Collision`** collection | Everything else rendered collides ([Collision](#collision)), and, in a static model, casts its shadows through its mesh ([Shadow mesh](#shadow-mesh)) |
+| What must not collide goes in a **`Decor`** collection; what collides unseen, in a **`Collision`** collection | Everything else rendered collides ([Collision](#collision)), and, in a static model, casts its shadows through its mesh unless its pack settings say otherwise ([Shadow mesh](#shadow-mesh)) |
 | A collided face's **material names its surface**, up to the first dot: `felt`, `felt.worn` | The game lists its surfaces; a material it does not list is refused |
 
 A model without armature or action (a crate, a tree) gives one animation, `static`, of one frame, seen from every
@@ -308,26 +311,37 @@ named.
 ### Shadow mesh
 
 Implemented ([issue #126](https://github.com/PolyFacto/Fresnel/issues/126)), following
-[ADR 0061](decisions/0061-shadow-meshes.md). The objects a **static** model renders and collides cast their
-shadows in the game through their 3D shape: exactly, even out of view. Nothing to set: the collections already
-tell.
+[ADR 0061](decisions/0061-shadow-meshes.md); chosen per model since
+[issue #134](https://github.com/PolyFacto/Fresnel/issues/134) ([ADR 0073](decisions/0073-shadow-casting-setting.md)).
+A **static** model casts its shadows in the game through a 3D shape: exactly, even out of view. Its
+[pack settings](#pack-settings)' `shadow` says which:
 
-| Object | Casts |
-|---|---|
-| Rendered, neither in `Decor` nor in `Collision` | Through the shadow mesh |
-| In `Decor` | On the screen, through its sprite's thickness, as before |
-| In `Collision` | Nothing |
+| `shadow` | Rendered, neither in `Decor` nor in `Collision` | In `Decor` | In `Collision` |
+|---|---|---|---|
+| `object` (default) | Casts through the shadow mesh | Casts on the screen, through its sprite's thickness | Nothing |
+| `collision` | Nothing on the screen: the collision stands for it | Nothing on the screen | Casts through the shadow mesh |
+| `screen_space` | Casts on the screen | Casts on the screen | Nothing |
 
-A model with an armature or animations exports none: its mesh would not follow its poses; it casts on the screen.
+- **`object`** needs nothing set: the collections already tell. Decor is detail, and the post's torch shines from
+  inside its lamp, which in the mesh would close its light in.
+- **`collision`** suits decor whose shadow should reach far, a tree beside the course: its trunk and foliage in
+  `Decor`, a simple stand-in in `Collision`, **a little inside them**: the stand-in's shadow falls on the tree too,
+  and would darken its lit side where it stands out. The stand-in collides. A model with nothing in its collision
+  is refused.
+- **`screen_space`** casts as before shadow meshes.
 
-- **Export**: the render script writes those objects' triangles, in the model's space, as Blender evaluates them;
+A model with an armature or animations exports none, whatever its setting (a warning for `collision`): neither its
+mesh nor its collision would follow its poses; it casts on the screen.
+
+- **Export**: the render script writes the casting objects' triangles, in the model's space, as Blender evaluates them;
   the tool welds them and drops degenerate ones as it does the collision's, and writes `shadow.fshm` next to
   `sprite.ron`, with a summary: `shadow mesh: 164 triangles, 84 vertices` (the test kit's cup). Above 2,000
-  triangles a warning suggests moving detail to `Decor`: a moving light draws the mesh six times a frame. A model
-  rendered again without one loses its former file.
-- **The mark**: each material of the model reads a custom property set on those objects into a render pass; where
-  the front shows one, the back depth is written as the depth. Both come from the same render: the mark and the
-  mesh always agree.
+  triangles a warning suggests moving detail to `Decor`, or a simpler collision cast with `shadow: collision`: a
+  moving light draws the mesh six times a frame. A model rendered again without one loses its former file.
+- **The mark**: each material of the model reads a custom property set on the objects the mesh stands for (those it
+  holds with `object`, everything rendered with `collision`) into a render pass; where the front shows one, the
+  back depth is written as the depth. Both come from the same render: the mark and the mesh always agree. The
+  rendered description records the setting (`shadow: collision`), which `pack` checks.
 - **Pack** carries `shadow.fshm` into the packed sprite and sets `shadow_mesh: true` in its description; the engine
   loads it as a `ShadowMesh` asset, reloaded when it changes, and any entity drawing the sprite casts it
   ([rendering.md](architecture/rendering.md#shadows)), turned as its sprite shows the model.
@@ -381,6 +395,10 @@ built and rendered again, they are copied there from `target/minigolf_kit/conten
 Each piece is written with its [pack settings](#pack-settings), `<piece>.pack.ron`: **4 directions**, since pieces
 turn by quarter turns only, where the project renders 8; half the frames, half the memory.
 
+Beside the pieces, the kit builds a **`tree`**, a fir to place beside a course: its trunk and three cones of foliage
+in `Decor`, the same shapes 2 cm inside them in `Collision`, and `shadow: collision` in its pack settings
+([Shadow mesh](#shadow-mesh)): the lights around it throw its shadow far across the lanes, out of view included.
+
 ## Rendered sprites: the contract
 
 Whatever tool renders a sprite (the Blender script is the reference, other tools may follow), the packer reads
@@ -420,6 +438,7 @@ RenderedSprite(
     supersampling: 2,               // rendered pixels of a packed pixel, along each side: 1 if left out
     depth_range_m: (-1.82, 1.82),   // meters along the view from the anchor's depth, for the depth layer's 0 and 1
     directions: 8,
+    shadow: object,                 // what its pack settings said casts its shadows: `object` if left out
     model: "art/hero.blend",        // the model, from the game's root: left out if unknown
     animations: [
         (name: "idle", frames: 24, frames_per_second: 24.0),
@@ -449,7 +468,7 @@ fresnel_tools pack <rendered directory> --output <directory> [--project <project
 - `pack` reads the project settings (`project.ron` in the working directory unless `--project` names one) and the
   [pack settings](#pack-settings) of the model the sprite was rendered from, then a rendered sprite
   ([its contract](#rendered-sprites-the-contract)), checks that it was rendered from the directions its settings ask
-  for, checks every frame it promises (present, a PNG of its layer's format, of the sprite's size), and writes the **packed sprite** into the output
+  for and, if static, casting its shadows as they say, checks every frame it promises (present, a PNG of its layer's format, of the sprite's size), and writes the **packed sprite** into the output
   directory, typically in the game's content: `content/sprites/hero/`. The rendered directory itself is refused as
   output, since its description would be overwritten.
 - **Reducing**: frames rendered larger than packed are reduced first, each 2 × 2 rendered pixels into one, as a

@@ -38,11 +38,12 @@
 //!
 //! The pieces are not in the repository: build, render and pack them first, from the workspace's root, with
 //! Blender 4.5 (docs/asset-pipeline.md). Each `render` exports the piece's collision with the surfaces the demo's
-//! content lists, and its shadow mesh, and each `pack` carries them next to the sprite; in a shell such as Bash:
+//! content lists, and its shadow mesh, and each `pack` carries them next to the sprite; the kit's tree, which the
+//! mini golf hole places beside its course, is built with them. In a shell such as Bash:
 //!
 //! ```text
 //! cargo run -p fresnel_tools -- test-kit target/minigolf_kit/models
-//! for piece in straight start end turn slope ramp cup post; do
+//! for piece in straight start end turn slope ramp cup post tree; do
 //!     cargo run -p fresnel_tools -- render target/minigolf_kit/models/$piece.blend --output target/minigolf_kit/$piece --project crates/fresnel_platform/examples/test_content/project.ron --surfaces crates/fresnel_platform/examples/minigolf_kit/content/physics/surfaces.ron
 //!     cargo run -p fresnel_tools -- pack target/minigolf_kit/$piece --output target/minigolf_kit/content/sprites/$piece --project crates/fresnel_platform/examples/test_content/project.ron
 //! done

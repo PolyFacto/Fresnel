@@ -1,6 +1,7 @@
-//! A static model's shadow mesh (ADR 0061): what the Blender render script exports of the objects that are rendered
-//! and collide, welded and rid of degenerate triangles, then written next to the rendered sprite as a `.fshm` file,
-//! which `pack` carries into the content.
+//! A static model's shadow mesh (ADR 0061): what the Blender render script exports of the objects casting through
+//! it, as the model's pack settings choose (ADR 0073: what it renders and collides, or its collision), welded and
+//! rid of degenerate triangles, then written next to the rendered sprite as a `.fshm` file, which `pack` carries
+//! into the content.
 
 use std::path::Path;
 
@@ -41,8 +42,8 @@ struct SourceObject {
 }
 
 /// Writes the shadow mesh the render script exported into `directory`, the rendered sprite's, as its
-/// [`PackedSprite::SHADOW_MESH_FILE`]. A model whose shadows no mesh casts (animated, or with nothing rendered that
-/// collides) has none: one a former render left is removed.
+/// [`PackedSprite::SHADOW_MESH_FILE`]. A model whose shadows no mesh casts (animated, cast in screen space, or with
+/// nothing rendered that collides) has none: one a former render left is removed.
 ///
 /// # Errors
 ///
@@ -77,7 +78,8 @@ pub(crate) fn export(directory: &Path) -> Result<(), Error> {
     if mesh.triangles().len() > TRIANGLE_BUDGET {
         fresnel_core::warn!(
             "the shadow mesh has {} triangles, above the {TRIANGLE_BUDGET} a piece should need: simplify the \
-             collided objects, with the detail in the `Decor` collection",
+             collided objects, with the detail in the `Decor` collection, or cast through a simpler collision \
+             (`shadow: collision` in the model's pack settings)",
             mesh.triangles().len()
         );
     }

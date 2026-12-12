@@ -5,7 +5,7 @@ use std::fmt::{self, Display};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fresnel_assets::{PackedSprite, SpriteLayer};
+use fresnel_assets::{PackedSprite, ShadowCasting, SpriteLayer};
 use ron::extensions::Extensions;
 use serde::Deserialize;
 
@@ -44,6 +44,11 @@ pub(crate) struct RenderedSprite {
     /// if the renderer does not say.
     #[serde(default)]
     pub(crate) model: Option<String>,
+    /// What its pack settings said casts the model's shadows when it was rendered: the render exported its shadow
+    /// mesh and marked what that stands for accordingly, if the model is [static](Self::is_static). Cast by the
+    /// object if left out, as before the setting existed (ADR 0073).
+    #[serde(default)]
+    pub(crate) shadow: ShadowCasting,
 }
 
 /// One animation of a rendered sprite.
@@ -131,6 +136,12 @@ impl RenderedSprite {
     /// The supersampling of frames rendered at their packed size.
     fn no_supersampling() -> u32 {
         1
+    }
+
+    /// Whether the model has no animation but its one still frame, [`PackedSprite::STATIC_ANIMATION`]: only such
+    /// a model casts through a mesh.
+    pub(crate) fn is_static(&self) -> bool {
+        matches!(self.animations.as_slice(), [animation] if animation.name == PackedSprite::STATIC_ANIMATION)
     }
 
     /// Width and height of every frame once packed, in pixels.
@@ -227,6 +238,7 @@ RenderedSprite(
     depth_range_m: (-1.8244137399393638, 1.8244137399393638),
     directions: 2,
     model: "art/hero.blend",
+    shadow: screen_space,
     animations: [
         (name: "idle", frames: 3, frames_per_second: 24.0),
         (name: "walk", frames: 2, frames_per_second: 12.0),
@@ -248,6 +260,8 @@ RenderedSprite(
         assert_eq!(sprite.halvings(), 1);
         assert_eq!(sprite.directions, 2);
         assert_eq!(sprite.model.as_deref(), Some("art/hero.blend"));
+        assert_eq!(sprite.shadow, ShadowCasting::ScreenSpace);
+        assert!(!sprite.is_static());
         assert_eq!(
             sprite.animations[1],
             RenderedAnimation {
@@ -256,6 +270,25 @@ RenderedSprite(
                 frames_per_second: 12.0,
             }
         );
+    }
+
+    #[test]
+    fn a_sprite_rendered_before_the_shadow_setting_was_cast_by_its_object() {
+        let text = DESCRIPTION.replace("    shadow: screen_space,\n", "");
+        let sprite = RenderedSprite::parse(&text).expect("the setting may be left out");
+        assert_eq!(sprite.shadow, ShadowCasting::Object);
+    }
+
+    #[test]
+    fn only_a_sprite_of_one_still_animation_is_static() {
+        let still = r#"(name: "static", frames: 1, frames_per_second: 24.0)"#;
+        let text = DESCRIPTION.replace(
+            r#"(name: "idle", frames: 3, frames_per_second: 24.0),"#,
+            &format!("{still},"),
+        );
+        assert!(!RenderedSprite::parse(&text).expect("valid").is_static());
+        let text = text.replace(r#"(name: "walk", frames: 2, frames_per_second: 12.0),"#, "");
+        assert!(RenderedSprite::parse(&text).expect("valid").is_static());
     }
 
     #[test]

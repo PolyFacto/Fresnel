@@ -48,7 +48,8 @@
 //! back as the file is written by hand.
 //!
 //! [`PackSettings`] are one sprite's own: `<model>.pack.ron`, next to its Blender model, overriding its directions,
-//! its mipmap levels and the layers kept uncompressed (ADR 0072). Both files are [`SettingsFile`]s, read, checked
+//! its mipmap levels, the layers kept uncompressed (ADR 0072) and how the model casts its shadows
+//! ([`ShadowCasting`], ADR 0073). Both files are [`SettingsFile`]s, read, checked
 //! and saved alike.
 //!
 //! # Sprites
@@ -102,6 +103,7 @@ mod report;
 mod ron_syntax;
 mod scene;
 mod settings_file;
+mod shadow_casting;
 mod shadow_mesh;
 mod sprite;
 mod surfaces;
@@ -130,6 +132,7 @@ pub use scene::{
     set_component, spawn_scene_entity, spawn_scenes,
 };
 pub use settings_file::{FileSetting, SettingsFile, SettingsProblem, simplified_path};
+pub use shadow_casting::ShadowCasting;
 pub use shadow_mesh::{ShadowMesh, ShadowMeshProblem};
 pub use sprite::{
     FrameLocation, PackedAnimation, PackedFrame, PackedSprite, SpriteLayer, SpriteProblem,

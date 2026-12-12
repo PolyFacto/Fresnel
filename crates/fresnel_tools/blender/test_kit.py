@@ -5,8 +5,8 @@ Run by `fresnel_tools test-kit <directory>` (docs/asset-pipeline.md), which star
 
     blender --background --factory-startup --python test_kit.py -- <directory>
 
-Each piece is written to its own Blender file in the directory, `<piece>.blend`, with its pack settings next to it,
-`<piece>.pack.ron`: four directions, since pieces turn by quarter turns only. Each follows the model conventions:
+Each model is written to its own Blender file in the directory, `<model>.blend`, with its pack settings next to it,
+`<model>.pack.ron`: four directions, since models turn by quarter turns only. Each follows the model conventions:
 it stands on the origin, the center of its tile, without armature or action. Every piece is a tile of `TILE_M`: a
 stone base `BASE_HEIGHT_M` high with felt on top, its lane running along Y, from -Y (where the ball comes in) to +Y,
 between wooden rails. Pieces meet exactly at their tile's edges, as their collision must. Where a piece meets a
@@ -22,6 +22,12 @@ that part is in the `Decor` collection, rendered and not collided, and falls a l
 - `cup`: a straight lane with the cup, a hole in the felt, and its flag (`Decor`).
 - `post`: a straight lane with a lantern post in its middle: the detailed post in `Decor`, a simple box standing for
   it in `Collision`.
+
+Beside the course, not a piece of it:
+
+- `tree`: a fir on the ground, its trunk and foliage in `Decor`; in `Collision`, a stand-in a little inside them,
+  through which its pack settings make it cast its shadow (`shadow: collision`, ADR 0073): out of view, and as long
+  as a low light throws it.
 
 Surfaces: felt, wood (the rails, the kicker) and stone (the base, the cup).
 """
@@ -113,12 +119,32 @@ POLE_COLOR = (0.8, 0.8, 0.78)
 # Roughness of the flag's cloth and its pole's paint.
 PLAIN_ROUGHNESS = 0.8
 LAMP_GLOW = (1.0, 0.7, 0.35)
+# The tree: its trunk (radius at its foot, at its top, height) and its foliage, cones stacked up the trunk (radius
+# at their base, height of their base, of their tip), heights from the ground. Its stand-in is the same shapes,
+# this much inside them, so that its shadow never falls on the tree's own lit side.
+TREE_TRUNK = (0.05, 0.035, 0.5)
+TREE_FOLIAGE = ((0.34, 0.3, 0.75), (0.27, 0.6, 1.0), (0.18, 0.85, 1.25))
+TREE_STAND_IN_INSET_M = 0.02
+TREE_SEGMENTS = 12
+# The trunk's grain: long along Z, up the trunk.
+TRUNK_GRAIN_SCALE = (40.0, 40.0, 2.0)
+FOLIAGE = (0.03, 0.1, 0.04)
 # The pack settings written next to each piece (ADR 0072): pieces turn by quarter turns only, so four directions show
 # every way they face, in half the memory of the project's eight.
 PACK_SETTINGS = """// Written by the test kit's script (docs/asset-pipeline.md#the-test-kit).
 PackSettings(
     // Pieces turn by quarter turns only: four directions show every way they face.
     directions: 4,
+)
+"""
+# The tree's: the pieces' directions, and its shadow cast through the stand-in in its collision.
+TREE_PACK_SETTINGS = """// Written by the test kit's script (docs/asset-pipeline.md#the-test-kit).
+PackSettings(
+    // The tree turns by quarter turns only, as the pieces: four directions show every way it faces.
+    directions: 4,
+    // Its stand-in in `Collision` casts its shadow, out of view included; its trunk and foliage, in `Decor`, cast
+    // nothing on the screen.
+    shadow: collision,
 )
 """
 
@@ -134,11 +160,12 @@ def main():
         ("ramp", build_ramp),
         ("cup", build_cup),
         ("post", build_post),
+        ("tree", build_tree),
     )
     write_models(directory, builders, "test kit")
     for name, _ in builders:
         with open(os.path.join(directory, f"{name}.pack.ron"), "w", encoding="utf-8", newline="\n") as file:
-            file.write(PACK_SETTINGS)
+            file.write(TREE_PACK_SETTINGS if name == "tree" else PACK_SETTINGS)
 
 
 # Pieces.
@@ -262,7 +289,35 @@ def build_post():
     add_object("post_collision", stand_in, materials.stone, smooth=False, within=collection("Collision"))
 
 
+def build_tree():
+    # The wood is a surface of the collision: the whole stand-in's, as it collides.
+    wood = wood_material(grain_scale=TRUNK_GRAIN_SCALE)
+    foliage = plain_material("foliage", FOLIAGE)
+    trunk_foot, trunk_top, trunk_height = TREE_TRUNK
+    parts = (
+        ("", 0.0, collection("Decor"), foliage),
+        ("_stand_in", TREE_STAND_IN_INSET_M, collection("Collision"), wood),
+    )
+    for suffix, inset, within, leaves in parts:
+        trunk = frustum(trunk_foot, trunk_top, 0.0, trunk_height, inset)
+        add_object(f"trunk{suffix}", trunk, wood, smooth=False, within=within)
+        for index, (radius, bottom, tip) in enumerate(TREE_FOLIAGE):
+            cone = frustum(radius, 0.0, bottom, tip, inset)
+            add_object(f"foliage_{index}{suffix}", cone, leaves, smooth=False, within=within)
+
+
 # Parts.
+
+
+def frustum(bottom_radius, top_radius, bottom, top, inset):
+    """A solid of revolution around Z, from a disc of `bottom_radius` at `bottom` narrowing to one of `top_radius`
+    at `top`, or to a tip if that is 0; `inset` inside that shape all around."""
+    profile = [Ring(0, bottom + inset), Ring(bottom_radius - inset, bottom + inset, sharp=True)]
+    if top_radius > inset:
+        profile.append(Ring(top_radius - inset, top - inset, sharp=True))
+    profile.append(Ring(0, top - inset))
+    return lathe(profile, TREE_SEGMENTS)
+
 
 
 class Materials:
