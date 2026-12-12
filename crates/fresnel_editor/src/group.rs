@@ -1,23 +1,18 @@
 //! Entities placed together: a prefab's, or those copied or duplicated (ADR 0069). Their positions are kept
 //! relative to the group's origin, the point placed on the ground; placing the group moves it there, turned by
-//! quarter turns: positions turn around the origin, and pieces of the static world turn with them (their `Turn`,
-//! their trigger zones).
+//! quarter turns around it (`crate::turning`).
 
-use fresnel_app::{Position, Turn};
-use fresnel_assets::{EntityValues, Number, SceneComponent, SceneRegistry, SceneValue, ValueStep};
+use fresnel_app::Position;
+use fresnel_assets::{EntityValues, SceneComponent, SceneRegistry, SceneValue};
 use fresnel_core::math::Vec3;
 use fresnel_ecs::{Entity, World};
-use fresnel_physics::Trigger;
 
 use crate::history::Components;
+use crate::saved_values::{point_of, set_point};
+use crate::turning::{QUARTERS, Rotation, turn as turn_around};
 
 /// The number of a group's first entity in a prefab's file.
 const FIRST_NUMBER: u32 = 1;
-/// Quarter turns in a whole turn.
-const QUARTERS: u8 = 4;
-/// Where a trigger zone's size along X lies in its saved form; along Y, the next element.
-const TRIGGER_SIZE_X: [ValueStep; 2] = [ValueStep::Field("size_m"), ValueStep::Element(0)];
-const TRIGGER_SIZE_Y: [ValueStep; 2] = [ValueStep::Field("size_m"), ValueStep::Element(1)];
 
 /// Entities to place together, their positions relative to the group's origin.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,24 +79,12 @@ impl Group {
     /// `turn` quarter turns counterclockwise seen from above.
     pub(crate) fn placed(&self, index: usize, at: Vec3, turn: u8) -> Components {
         let mut components = self.entities[index].clone();
-        let turn = turn % QUARTERS;
-        for (name, value) in &mut components {
-            match *name {
-                Position::NAME => {
-                    if let Some(point) = point_of(value) {
-                        set_point(value, at + Turn::new(turn).apply(point));
-                    }
-                }
-                Turn::NAME => {
-                    if let SceneValue::Number(number) = value {
-                        let quarters = number.as_f64() + f64::from(turn);
-                        *number = number.with_f64(quarters % f64::from(QUARTERS));
-                    }
-                }
-                Trigger::NAME if turn % 2 == 1 => swap(value, &TRIGGER_SIZE_X, &TRIGGER_SIZE_Y),
-                _ => {}
-            }
-        }
+        turn_around(
+            &mut components,
+            Vec3::ZERO,
+            Rotation::Quarters(turn % QUARTERS),
+        );
+        move_by(&mut components, at);
         components
     }
 
@@ -141,46 +124,10 @@ fn move_by(components: &mut Components, offset: Vec3) {
     }
 }
 
-/// The point a position's saved form holds: `(x, y, z)`.
-pub(crate) fn point_of(value: &SceneValue) -> Option<Vec3> {
-    let coordinate = |axis: usize| match value.at(&[ValueStep::Element(axis)]) {
-        // Positions are `f32`: their saved form's numbers too.
-        Some(SceneValue::Number(number)) => Some(number.as_f64() as f32),
-        _ => None,
-    };
-    Some(Vec3::new(coordinate(0)?, coordinate(1)?, coordinate(2)?))
-}
-
-/// Sets the point of a position's saved form, `value`, to `point`.
-pub(crate) fn set_point(value: &mut SceneValue, point: Vec3) {
-    for (axis, coordinate) in point.to_array().into_iter().enumerate() {
-        if let Some(SceneValue::Number(number)) = value.at_mut(&[ValueStep::Element(axis)]) {
-            *number = number.with_f64(f64::from(coordinate));
-        }
-    }
-}
-
-/// Swaps the values at `first` and `second` in `value`, when both are numbers.
-fn swap(value: &mut SceneValue, first: &[ValueStep], second: &[ValueStep]) {
-    let numbers = |value: &SceneValue, path| match value.at(path) {
-        Some(SceneValue::Number(number)) => Some(*number),
-        _ => None,
-    };
-    let (Some(a), Some(b)) = (numbers(value, first), numbers(value, second)) else {
-        return;
-    };
-    let mut set = |path, number: Number| {
-        if let Some(target) = value.at_mut(path) {
-            *target = SceneValue::Number(number);
-        }
-    };
-    set(first, b);
-    set(second, a);
-}
-
 #[cfg(test)]
 mod tests {
-    use fresnel_app::Position;
+    use fresnel_app::Turn;
+    use fresnel_assets::{Number, ValueStep};
     use fresnel_physics::Trigger;
 
     use super::*;

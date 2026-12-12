@@ -10,16 +10,16 @@ use super::Icon;
 
 /// The width of the glyphs' lines, in points.
 const LINE_WIDTH: f32 = 1.5;
-/// The light of lamps and of the sun: warm.
-const LIGHT_COLOR: Color32 = Color32::from_rgb(255, 214, 110);
+/// The light of lamps and of the sun: warm. Their gizmos take it too.
+pub(crate) const LIGHT_COLOR: Color32 = Color32::from_rgb(255, 214, 110);
 /// The base of a bulb.
 const BULB_BASE_COLOR: Color32 = Color32::from_rgb(170, 170, 170);
 /// The sky of the ambient light.
 const SKY_COLOR: Color32 = Color32::from_rgb(120, 160, 235);
 /// The ground of the ambient light.
 const GROUND_COLOR: Color32 = Color32::from_rgb(120, 100, 80);
-/// The edge of a trigger zone.
-const TRIGGER_COLOR: Color32 = Color32::from_rgb(120, 220, 140);
+/// The edge of a trigger zone. Its gizmo takes it too.
+pub(crate) const TRIGGER_COLOR: Color32 = Color32::from_rgb(120, 220, 140);
 
 /// A bulb's glass: its radius, and how far above the center it stands.
 const BULB_RADIUS: f32 = 0.6;

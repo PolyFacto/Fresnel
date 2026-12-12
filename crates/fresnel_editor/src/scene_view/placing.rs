@@ -10,9 +10,7 @@ use super::ViewPlace;
 use super::grid::Grid;
 use crate::group::Group;
 use crate::panels::Action;
-
-/// Quarter turns in a whole turn.
-const QUARTERS: u8 = 4;
+use crate::turning::QUARTERS;
 
 /// A group being placed.
 #[derive(Debug)]

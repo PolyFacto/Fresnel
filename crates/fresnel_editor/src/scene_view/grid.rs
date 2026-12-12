@@ -74,14 +74,26 @@ impl Grid {
         }
     }
 
-    /// `height`, in meters, on a step of heights if the grid snaps.
-    pub(crate) fn snap_height(&self, height: f32) -> f32 {
+    /// `length`, in meters (a height, a size, a range), on a step of heights if the grid snaps.
+    pub(crate) fn snap_length(&self, length: f32) -> f32 {
         let step = self.settings.height_step_m;
         if self.snaps && step > 0.0 {
-            (height / step).round() * step
+            (length / step).round() * step
         } else {
-            height
+            length
         }
+    }
+
+    /// `offset`, in meters, by whole cells along the ground and steps of heights upwards if the grid snaps: what
+    /// stood on cells' centers stays there.
+    pub(crate) fn snap_offset(&self, offset: Vec3) -> Vec3 {
+        let step = self.settings.step_m;
+        let ground = if self.snaps && step > 0.0 {
+            (offset.truncate() / step).round() * step
+        } else {
+            offset.truncate()
+        };
+        ground.extend(self.snap_length(offset.z))
     }
 
     /// Paints the grid's lines around `center`, on the plane, with `painter`, over the view `rect`, in points,
@@ -176,10 +188,19 @@ mod tests {
     }
 
     #[test]
-    fn heights_snap_to_their_steps() {
+    fn lengths_snap_to_steps_of_heights_and_offsets_to_whole_cells() {
         let mut grid = Grid::new(GridSettings::default());
-        assert!((grid.snap_height(0.26) - 0.3).abs() < TOLERANCE);
+        assert!((grid.snap_length(0.26) - 0.3).abs() < TOLERANCE);
+        let snapped = grid.snap_offset(Vec3::new(1.4, -0.6, 0.26));
+        assert!(
+            snapped.distance(Vec3::new(1.0, -1.0, 0.3)) < TOLERANCE,
+            "{snapped}"
+        );
         grid.snaps = false;
-        assert_eq!(grid.snap_height(0.26), 0.26);
+        assert_eq!(grid.snap_length(0.26), 0.26);
+        assert_eq!(
+            grid.snap_offset(Vec3::new(1.4, -0.6, 0.26)),
+            Vec3::new(1.4, -0.6, 0.26)
+        );
     }
 }
