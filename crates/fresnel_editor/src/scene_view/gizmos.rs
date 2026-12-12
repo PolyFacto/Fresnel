@@ -15,7 +15,7 @@ mod sight;
 mod translate;
 mod trigger;
 
-use egui::{Align2, Color32, CursorIcon, FontId, Painter, Pos2, Response, Ui, vec2};
+use egui::{Align2, Color32, CursorIcon, FontId, Modifiers, Painter, Pos2, Response, Ui, vec2};
 use fresnel_app::{Position, Turn};
 use fresnel_assets::{SceneComponent, SceneRegistry, SceneValue, ValueStep};
 use fresnel_core::math::Vec3;
@@ -25,7 +25,7 @@ use fresnel_render::{AnimatedSprite, DirectionalLight, PointLight};
 
 use crate::history::{ComponentChange, Components, Edit, EditTarget};
 use crate::panels::Action;
-use crate::saved_values::{number_at, point_of, set_number_at};
+use crate::saved_values::{number_at, point_of, set_number_at, set_point};
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
 use marks::{Mark, hot_handle};
@@ -113,6 +113,18 @@ impl Selected {
         number_at(self.get(name)?, path).map(|number| number as f32)
     }
 
+    /// Moves it by `offset`, if it stands somewhere.
+    fn move_by(&mut self, offset: Vec3) {
+        if let Some((_, value)) = self
+            .components
+            .iter_mut()
+            .find(|(held, _)| *held == Position::NAME)
+            && let Some(point) = point_of(value)
+        {
+            set_point(value, point + offset);
+        }
+    }
+
     /// Sets the number at `path` of its component `name`, if it holds one.
     fn set_number(&mut self, name: &str, path: &[ValueStep], new: f32) {
         if let Some((_, value)) = self.components.iter_mut().find(|(held, _)| *held == name) {
@@ -130,6 +142,8 @@ struct Gesture<'a> {
     /// Where the pointer was pressed, and where it is, in points.
     from: Pos2,
     to: Pos2,
+    /// The keys held: Shift sizes a trigger zone by one face.
+    modifiers: Modifiers,
 }
 
 impl Gesture<'_> {
@@ -175,13 +189,15 @@ struct Drag {
 }
 
 impl Drag {
-    /// What dragging the handle to `to`, in points, in the view of `sight`, makes of the selection.
-    fn follow(&self, to: Pos2, sight: &Sight<'_>) -> Option<Dragged> {
+    /// What dragging the handle to `to`, in points, `modifiers` held, in the view of `sight`, makes of the
+    /// selection.
+    fn follow(&self, to: Pos2, modifiers: Modifiers, sight: &Sight<'_>) -> Option<Dragged> {
         let gesture = Gesture {
             started: &self.started,
             pivot: self.pivot,
             from: self.from,
             to,
+            modifiers,
         };
         match self.handle {
             Handle::Move(movement) => translate::drag(movement, &gesture, sight),
@@ -239,12 +255,13 @@ impl Gizmos {
         rotate::lay_out(&selected, anchor, sight, &mut self.marks);
         lights::lay_out(&selected, sight, &mut self.marks);
         trigger::lay_out(&selected, sight, &mut self.marks);
-        let (is_pressed, is_down, pointer) = ui.input(|input| {
+        let (is_pressed, is_down, pointer, modifiers) = ui.input(|input| {
             let pointer = &input.pointer;
             (
                 pointer.primary_pressed(),
                 pointer.primary_down(),
                 pointer.latest_pos(),
+                input.modifiers,
             )
         });
         if let Some(drag) = &self.drag {
@@ -255,7 +272,7 @@ impl Gizmos {
             self.hot = Some(drag.handle);
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             if let Some(to) = pointer
-                && let Some(dragged) = drag.follow(to, sight)
+                && let Some(dragged) = drag.follow(to, modifiers, sight)
             {
                 actions.push(Action::Edit(edit(&dragged.after, &selected, drag.target())));
                 self.label = Some((to, dragged.label));
@@ -434,6 +451,7 @@ mod tests {
         let gesture = Gesture {
             started: &started,
             pivot: None,
+            modifiers: Modifiers::NONE,
             from: Pos2::ZERO,
             to: Pos2::ZERO,
         };

@@ -67,10 +67,12 @@ pub(super) fn drag(gesture: &Gesture<'_>, sight: &Sight<'_>) -> Option<Dragged> 
 
 #[cfg(test)]
 mod tests {
+    use egui::Modifiers;
     use fresnel_assets::{Number, SceneValue};
 
     use super::super::sight::tests::{TOLERANCE, VIEW, grid, view};
     use super::super::tests::entity;
+
     use super::*;
 
     /// The gesture sweeping from `from_angle` to `to_angle`, in degrees counterclockwise from X, around `pivot`,
@@ -88,6 +90,7 @@ mod tests {
         Gesture {
             started,
             pivot: Some(pivot),
+            modifiers: Modifiers::NONE,
             from: around(from_angle),
             to: around(to_angle),
         }

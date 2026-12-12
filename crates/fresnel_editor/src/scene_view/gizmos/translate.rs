@@ -4,13 +4,10 @@
 //! of heights upwards: pieces standing on cells' centers stay there, and a lantern keeps its torch over its post.
 
 use egui::{Color32, Pos2};
-use fresnel_app::Position;
-use fresnel_assets::SceneComponent;
 use fresnel_core::math::Vec3;
 
 use super::marks::Mark;
 use super::{AXES, AXIS_COLORS, Dragged, Gesture, Handle, Sight};
-use crate::saved_values::{point_of, set_point};
 
 /// An arrow's length on the screen, in points.
 const ARROW_LENGTH: f32 = 64.0;
@@ -80,16 +77,7 @@ pub(super) fn drag(
         }
     };
     let offset = sight.grid.snap_offset(offset);
-    let after = gesture.changed(|entity| {
-        if let Some((_, value)) = entity
-            .components
-            .iter_mut()
-            .find(|(name, _)| *name == Position::NAME)
-            && let Some(point) = point_of(value)
-        {
-            set_point(value, point + offset);
-        }
-    });
+    let after = gesture.changed(|entity| entity.move_by(offset));
     let label = match movement {
         Movement::Along(axis) => format!("{:+.2} m", offset[axis]),
         Movement::Ground => format!("{:+.2} m, {:+.2} m", offset.x, offset.y),
@@ -99,8 +87,11 @@ pub(super) fn drag(
 
 #[cfg(test)]
 mod tests {
+    use egui::Modifiers;
+
     use super::super::sight::tests::{TOLERANCE, VIEW, grid, view};
     use super::super::tests::entity;
+
     use super::*;
 
     #[test]
@@ -115,6 +106,7 @@ mod tests {
             let gesture = Gesture {
                 started: &started,
                 pivot: Some(pivot),
+                modifiers: Modifiers::NONE,
                 from: sight.to_screen(pivot),
                 to: sight.to_screen(to),
             };

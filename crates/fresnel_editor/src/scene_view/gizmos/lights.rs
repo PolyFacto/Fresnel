@@ -201,10 +201,12 @@ impl Dome {
 
 #[cfg(test)]
 mod tests {
+    use egui::Modifiers;
     use fresnel_assets::{Number, SceneValue, Shape};
 
     use super::super::sight::tests::{VIEW, grid, view};
     use super::super::tests::entity;
+
     use super::*;
 
     fn fields(name: &'static str, fields: Vec<(&'static str, f32)>) -> SceneValue {
@@ -236,6 +238,7 @@ mod tests {
         let gesture = Gesture {
             started: &started,
             pivot: None,
+            modifiers: Modifiers::NONE,
             from: equator(2.5),
             to: equator(3.04),
         };
@@ -267,6 +270,7 @@ mod tests {
         let gesture = Gesture {
             started: &started,
             pivot: None,
+            modifiers: Modifiers::NONE,
             from: sight.to_screen(foot),
             to: sight.to_screen(to),
         };

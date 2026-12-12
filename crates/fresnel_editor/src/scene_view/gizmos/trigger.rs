@@ -2,7 +2,8 @@
 //! alone reads both ways in isometric), its footprint on the ground (the grid's plane), and a knob on each of its
 //! faces, faint behind the box. Dragging a knob moves its face
 //! and the opposite one as much the other way, so that the box keeps its center: the entity's position, which a
-//! torch's light shares with its zone. The other selected zones grow by as much along the same axis; by steps of
+//! torch's light shares with its zone. With Shift held, the dragged face alone moves: the entity's position moves
+//! half as far, its light with it. The other selected zones grow by as much along the same axis; by steps of
 //! heights while the grid snaps.
 
 use fresnel_assets::{SceneComponent, ValueStep};
@@ -146,20 +147,40 @@ fn spread(around: usize, axis: usize) -> usize {
 pub(super) fn drag(face: Face, gesture: &Gesture<'_>, sight: &Sight<'_>) -> Option<Dragged> {
     let (center, size) = zone(gesture.grabbed(face.number)?)?;
     let moved = sight.moved_along(center, face.outwards(), gesture.from, gesture.to)?;
+    let is_one_face = gesture.modifiers.shift;
+    // Both faces move as much, or the dragged one alone.
+    let faces_moved = if is_one_face { 1.0 } else { 2.0 };
     let was = size[face.axis];
-    let sized = sight.grid.snap_length(was + 2.0 * moved).max(SMALLEST_M);
+    let sized = sight
+        .grid
+        .snap_length(was + faces_moved * moved)
+        .max(SMALLEST_M);
+    let path = size_along(face.axis);
+    let after = gesture.changed(|entity| {
+        let Some(size) = entity.number(Trigger::NAME, &path) else {
+            return;
+        };
+        let grown = (size + sized - was).max(SMALLEST_M);
+        entity.set_number(Trigger::NAME, &path, grown);
+        if is_one_face {
+            // The opposite face stays: the center, the entity's position, moves half as far as the face.
+            entity.move_by(face.outwards() * (grown - size) / 2.0);
+        }
+    });
     Some(Dragged {
-        after: gesture.grow(Trigger::NAME, &size_along(face.axis), sized - was),
+        after,
         label: format!("{} {sized:.2} m", AXIS_NAMES[face.axis]),
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use egui::Modifiers;
     use fresnel_assets::{SceneValue, Shape};
 
     use super::super::sight::tests::{VIEW, grid, view};
     use super::super::tests::{entity, vec3};
+
     use super::*;
 
     fn trigger(number: u32, size_m: Vec3) -> Selected {
@@ -201,6 +222,7 @@ mod tests {
         let gesture = Gesture {
             started: &started,
             pivot: None,
+            modifiers: Modifiers::NONE,
             from: sight.to_screen(knob),
             to: sight.to_screen(knob - Vec3::new(0.26, 0.0, 0.0)),
         };
@@ -211,5 +233,37 @@ mod tests {
         let other = size(&dragged.after[1]).expect("a size");
         assert!((other - 2.1).abs() < 1e-5, "{other}");
         assert_eq!(dragged.after[0].position(), Some(Vec3::new(0.0, 5.0, 0.0)));
+    }
+
+    #[test]
+    fn a_face_dragged_with_shift_moves_alone_and_the_zone_s_center_follows() {
+        let (view, grid) = (view(), grid());
+        let sight = Sight::new((&view, VIEW, 1.0), &grid, Vec3::ZERO);
+        let started = [trigger(20, Vec3::new(0.5, 0.5, 0.4))];
+        let face = Face {
+            number: 20,
+            axis: 2,
+            is_positive: true,
+        };
+        let top = Vec3::new(0.0, 5.0, 0.2);
+        let gesture = Gesture {
+            started: &started,
+            pivot: None,
+            from: sight.to_screen(top),
+            to: sight.to_screen(top + Vec3::new(0.0, 0.0, 0.41)),
+            modifiers: Modifiers::SHIFT,
+        };
+        let dragged = drag(face, &gesture, &sight).expect("Z shows");
+        assert_eq!(dragged.label, "z 0.80 m");
+        let size = dragged.after[0]
+            .number(Trigger::NAME, &size_along(2))
+            .expect("a size");
+        assert!((size - 0.8).abs() < 1e-5, "{size}");
+        let center = dragged.after[0].position().expect("a position");
+        assert!(
+            center.distance(Vec3::new(0.0, 5.0, 0.2)) < 1e-5,
+            "the bottom stays at {}",
+            center.z - size / 2.0
+        );
     }
 }
