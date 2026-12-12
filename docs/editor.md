@@ -38,7 +38,8 @@ The engine's own editor opens the test kit's hole: build, render and pack the ki
   from, in the engine's form, [scenes.md](architecture/scenes.md#saving)), Quit; View › Frame scene, and the debug
   view shown ([rendering.md](architecture/rendering.md#debug-view)).
 - **Entities** (left), **Inspector** (right), **Assets** (bottom: the content's tree, a double click on a scene opens
-  it), **status bar** (the scene open, the frame time). Panels are resized by their edges; their sizes are kept
+  it; an explorer that moves and renames files, their references following, comes with
+  [issue #148](https://github.com/PolyFacto/Fresnel/issues/148)), **status bar** (the scene open, the frame time). Panels are resized by their edges; their sizes are kept
   between sessions in the settings' layout file.
 - **Edit mode runs no game**: no game system ticks, no rules script runs; the scene shows what its file says, and
   saving the file elsewhere (by hand, from another tool) reloads it in the view. Scripts take effect with Play.
