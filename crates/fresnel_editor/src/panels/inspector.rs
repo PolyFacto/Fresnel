@@ -6,8 +6,11 @@
 mod fields;
 
 use egui::{CollapsingHeader, Id, Ui};
-use fresnel_assets::{BlankForm, SceneRegistry, SceneValue, VirtualFileSystem};
+use fresnel_assets::{
+    Assets, BlankForm, PackedSprite, SceneComponent, SceneRegistry, SceneValue, VirtualFileSystem,
+};
 use fresnel_ecs::Entity;
+use fresnel_render::AnimatedSprite;
 
 use super::{Action, PanelState};
 use crate::history::{ComponentChange, Edit, EditTarget};
@@ -105,6 +108,9 @@ fn component_section(
     for edit in edits {
         actions.push(Action::Edit(field_edit(component, values, selected, edit)));
     }
+    if component == AnimatedSprite::NAME {
+        pack_settings_button(ui, state, selected, actions);
+    }
     if ui.small_button("Remove component").clicked() {
         let changes = selected
             .numbers
@@ -118,6 +124,49 @@ fn component_section(
             })
             .collect();
         actions.push(Action::Edit(Edit::components(changes, None)));
+    }
+}
+
+/// The button opening the pack settings of the sprite the selected entities all draw: disabled, saying why, when
+/// they draw several, or when the sprite does not name the model it was rendered from, or the editor cannot find
+/// it.
+fn pack_settings_button(
+    ui: &mut Ui,
+    state: &PanelState<'_>,
+    selected: &Selected,
+    actions: &mut Vec<Action>,
+) {
+    let mut sprites = selected
+        .entities
+        .iter()
+        .filter_map(|&entity| state.world.get::<AnimatedSprite>(entity))
+        .map(|drawn| drawn.sprite);
+    let first = sprites.next();
+    let sprite = first.filter(|&first| sprites.all(|sprite| sprite == first));
+    let packed =
+        sprite.and_then(|sprite| state.world.resource::<Assets<PackedSprite>>()?.get(sprite));
+    let refusal = match (sprite, packed) {
+        _ if !state.has_project_file => Some(
+            "The game's editor binary names no project settings file, which models are found from.",
+        ),
+        (None, _) => Some("The selected entities draw different sprites."),
+        (Some(_), None) => Some("The sprite is not loaded."),
+        (Some(_), Some(packed)) if packed.model.is_none() => {
+            Some("The sprite does not name its model: render it and pack it again.")
+        }
+        (Some(_), Some(_)) => None,
+    };
+    let response = ui
+        .add_enabled(refusal.is_none(), egui::Button::new("Pack settings…").small())
+        .on_hover_text(
+            "How the sprite's model is rendered and packed: its directions, mipmaps, layers kept uncompressed.",
+        );
+    if let Some(refusal) = refusal {
+        response.on_disabled_hover_text(refusal);
+    } else if response.clicked()
+        && let Some(sprite) = sprite
+    {
+        actions.push(Action::OpenPackSettings(sprite));
     }
 }
 

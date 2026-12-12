@@ -34,11 +34,23 @@ pub enum GpuImageFormat {
     Bc4,
     /// Two 8-bit channels (red, green), uncompressed: 2 bytes per pixel, row after row.
     Rg8,
+    /// Red, green, blue and alpha, 8 bits each, uncompressed, colors sRGB-encoded: 4 bytes per pixel, row after
+    /// row.
+    Rgba8Srgb,
+    /// Red, green, blue and alpha, 8 bits each, uncompressed, linear values: 4 bytes per pixel.
+    Rgba8,
 }
 
 impl GpuImageFormat {
     /// Every format, in the order of their codes in the file.
-    const ALL: [Self; 4] = [Self::Bc7Srgb, Self::Bc7, Self::Bc4, Self::Rg8];
+    const ALL: [Self; 6] = [
+        Self::Bc7Srgb,
+        Self::Bc7,
+        Self::Bc4,
+        Self::Rg8,
+        Self::Rgba8Srgb,
+        Self::Rgba8,
+    ];
 
     /// How it stores pixels.
     #[must_use]
@@ -47,6 +59,7 @@ impl GpuImageFormat {
             Self::Bc7Srgb | Self::Bc7 => Storage::Blocks { bytes: 16 },
             Self::Bc4 => Storage::Blocks { bytes: 8 },
             Self::Rg8 => Storage::Pixels { bytes: 2 },
+            Self::Rgba8Srgb | Self::Rgba8 => Storage::Pixels { bytes: 4 },
         }
     }
 
@@ -68,6 +81,8 @@ impl GpuImageFormat {
             Self::Bc7 => "BC7",
             Self::Bc4 => "BC4",
             Self::Rg8 => "RG 8 bits",
+            Self::Rgba8Srgb => "RGBA 8 bits sRGB",
+            Self::Rgba8 => "RGBA 8 bits",
         }
     }
 

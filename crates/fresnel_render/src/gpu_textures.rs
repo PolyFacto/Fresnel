@@ -196,6 +196,8 @@ fn gpu_format(format: PixelFormat) -> TextureFormat {
         PixelFormat::Gpu(GpuImageFormat::Bc7) => TextureFormat::Bc7RgbaUnorm,
         PixelFormat::Gpu(GpuImageFormat::Bc4) => TextureFormat::Bc4RUnorm,
         PixelFormat::Gpu(GpuImageFormat::Rg8) => TextureFormat::Rg8Unorm,
+        PixelFormat::Gpu(GpuImageFormat::Rgba8Srgb) => TextureFormat::Rgba8UnormSrgb,
+        PixelFormat::Gpu(GpuImageFormat::Rgba8) => TextureFormat::Rgba8Unorm,
     }
 }
 

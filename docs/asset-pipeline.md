@@ -31,8 +31,9 @@ ProjectSettings(
 - **Editor**: File › Project settings… edits it with the same checks, and saves it as it is written by hand,
   keeping its heading comments ([editor.md](editor.md#project-settings),
   [ADR 0071](decisions/0071-project-settings-panel.md)). `ProjectFile` holds the settings as the file writes them.
-- **Tools**: the same function reads it; the Blender render script receives the values from `fresnel_tools`, since
-  Blender's Python cannot read RON ([issue #58](https://github.com/PolyFacto/Fresnel/issues/58)).
+- **Tools**: the same function reads it, in `render` and `pack`; the Blender render script receives the values from
+  `fresnel_tools`, since Blender's Python cannot read RON ([issue #58](https://github.com/PolyFacto/Fresnel/issues/58)).
+  Its directory is the game's **root**, which the paths the tools record start from ([Pack settings](#pack-settings)).
 - **Mistakes are reported**, never guessed at:
   - a field the settings do not have (a misspelled one), a value of the wrong type, or text that is not RON stops
     the loading with the file, line and column: `` invalid project settings `project.ron`: line 3, column 5:
@@ -44,12 +45,54 @@ ProjectSettings(
   would make every sprite of the game wrong. The settings describe how the content was made.
 - The file is read once, at startup: changing the angle means rendering every sprite again (below).
 
+## Pack settings
+
+Implemented ([issue #73](https://github.com/PolyFacto/Fresnel/issues/73)), following
+[ADR 0072](decisions/0072-per-asset-pack-settings.md). A sprite whose model needs otherwise than the project's
+defaults has its own settings, in a file **next to its Blender model**, named after it: `hero.pack.ron` for
+`hero.blend`. A model without the file takes the defaults.
+
+```ron
+// The sign: its text compresses badly, and it is always seen from the front.
+PackSettings(
+    directions: 1,              // the project's `sprite_directions` when left out
+    mipmaps: 1,                 // smaller levels: 0 to 2; 2 when left out
+    uncompressed: [albedo],     // layers kept uncompressed; none when left out
+)
+```
+
+| Setting | Meaning | Accepted | Default |
+|---|---|---|---|
+| `directions` | Directions the sprite is rendered from, evenly spread around it | At least 1 | The project's `sprite_directions` |
+| `mipmaps` | Smaller levels of each page, each half the previous one ([Mipmaps](#mipmaps)) | 0 to 2 | 2 (the half and the quarter) |
+| `uncompressed` | Layers stored uncompressed, which compression changes too much ([GPU compression](#gpu-compression)) | `albedo`, `orm`, `emission` | None |
+
+- **When to use them**: fewer directions for a prop that never turns, or only by quarter turns (4); fewer mipmap
+  levels for a sprite always seen up close (none at all saves a third of its memory, and narrows its gutters); a
+  layer uncompressed when the pack's log shows it losing too much (fine text, sharp detail), at four times its
+  memory.
+- **Mistakes are reported**, as the project settings' are: an unknown field or layer stops the tools with the file,
+  line and column; a value out of range names its setting: `` `mipmaps` is 3, expected between 0 and 2 ``. A layer
+  listed twice is kept once.
+- **`render`** renders the sprite's directions. **`pack`** packs its mipmaps and formats, and refuses a sprite
+  rendered from other directions than its settings, or the project's, ask for: `` `target/sign` was rendered from 8
+  directions, where `art/sign.pack.ron` asks for 1: render it again ``.
+- **How the tools find them**: `render` passes the model's path from the game's root (the directory of
+  `project.ron`) to the render script, which writes it into the rendered description (`model`); `pack` reads the
+  settings from it, and carries the path into the packed description, where the editor finds it. Paths from the root
+  are written with `/`, climbing out of it with `..` if the model lies elsewhere (the test kit's, in `target/`). A
+  model no path leads to from the root (another drive) is rendered with a warning, and packed with the defaults.
+- **Editor**: the inspector's `AnimatedSprite` section has a **Pack settings…** button, opening the settings of the
+  sprite the selected entities draw ([editor.md](editor.md#pack-settings)).
+- `PackSettings` (`fresnel_assets`) reads, checks and saves the file; it shares its machinery with the project
+  settings (`SettingsFile`, `FileSetting`).
+
 ## From Blender to the game
 
 1. **Modeling** in Blender (by the founder), with PBR materials.
 2. **Blender render script**, run by `fresnel_tools render` ([below](#rendering-sprites-from-blender)):
    - orthographic camera **at the project's camera angle**, read from the project settings;
-   - rendering from **N directions** (8 by default, configurable);
+   - rendering from **N directions** (the project's, 8 by default, or the sprite's own: [Pack settings](#pack-settings));
    - for every animation frame: **albedo, normals, depth, back depth, roughness/metallic/AO, emission**, rendered **twice as
      large** as packed, each rendered pixel one surface ([below](#how-it-renders));
    - export of the anchor point (foot position on the ground) and animation metadata, in a description file
@@ -68,7 +111,9 @@ ProjectSettings(
    - **mipmaps**, each layer filtered as what it means ([below](#mipmaps));
    - **GPU compression** suited to each layer ([below](#gpu-compression)): BC7 for colors, BC4 for depths,
      uncompressed octahedral normals, encoded by `intel_tex_2`
-     ([ADR 0041](decisions/0041-gpu-texture-compression.md)).
+     ([ADR 0041](decisions/0041-gpu-texture-compression.md));
+   - each sprite's **own settings**, if its model has any: mipmaps, layers kept uncompressed
+     ([Pack settings](#pack-settings)).
 4. **Hot reload** in the editor and the game, in development builds only (file watching through `notify`, ADR 0032).
 
 ## Rendering sprites from Blender
@@ -85,9 +130,10 @@ fresnel_tools test-scene <directory> [--blender <executable>]
 fresnel_tools test-kit <directory> [--blender <executable>]
 ```
 
-- `render` reads the project settings (`project.ron` in the working directory unless `--project` names one),
-  starts Blender in the background on the model, renders every layer of every frame of every animation from every
-  direction into the output directory, then checks that none is missing and logs a summary. It exports the model's
+- `render` reads the project settings (`project.ron` in the working directory unless `--project` names one) and the
+  model's [pack settings](#pack-settings) (`<model>.pack.ron` next to it, if any), starts Blender in the background
+  on the model, renders every layer of every frame of every animation from every direction into the output
+  directory, then checks that none is missing and logs a summary. It exports the model's
   collision with it, checked against the game's surfaces ([Collision](#collision)). The model's file is never
   modified.
 - `test-model` builds the **test model**: a small character made of primitives, with an armature, two animations
@@ -331,8 +377,9 @@ collision together. Rendering the eight pieces takes about a minute (128 px/m, 8
 30 s; the commands are at the top of the demo assembling a hole from them, `examples/minigolf_kit/main.rs`, which
 draws each piece's collision over its sprite, colored by surface, and a shot's path over the hole's static world.
 The physics' tests keep the pieces' collision files as Blender exported them (`crates/fresnel_physics/tests/kit`):
-built and rendered again, they are copied there from `target/minigolf_kit/content/sprites/<piece>/collision.fcol`. They are rendered in 8 directions where 4 would
-do: a count of directions per sprite is #73.
+built and rendered again, they are copied there from `target/minigolf_kit/content/sprites/<piece>/collision.fcol`.
+Each piece is written with its [pack settings](#pack-settings), `<piece>.pack.ron`: **4 directions**, since pieces
+turn by quarter turns only, where the project renders 8; half the frames, half the memory.
 
 ## Rendered sprites: the contract
 
@@ -373,6 +420,7 @@ RenderedSprite(
     supersampling: 2,               // rendered pixels of a packed pixel, along each side: 1 if left out
     depth_range_m: (-1.82, 1.82),   // meters along the view from the anchor's depth, for the depth layer's 0 and 1
     directions: 8,
+    model: "art/hero.blend",        // the model, from the game's root: left out if unknown
     animations: [
         (name: "idle", frames: 24, frames_per_second: 24.0),
         (name: "walk", frames: 16, frames_per_second: 24.0),
@@ -380,7 +428,9 @@ RenderedSprite(
 )
 ```
 
-`fresnel_tools` reads it (`RenderedSprite`, refusing unknown fields) and checks every frame it promises. The
+`fresnel_tools` reads it (`RenderedSprite`, refusing unknown fields) and checks every frame it promises. The model's
+path is where `pack` finds the sprite's [pack settings](#pack-settings); a tool that leaves it out has its sprites
+packed with the defaults. The
 supersampling is a power of two, and the size and the anchor are multiples of it: whole packed pixels. A tool
 rendering at the packed size leaves it out; the frames are then packed as they are, each pixel one surface.
 
@@ -393,11 +443,13 @@ with mipmaps since [issue #92](https://github.com/PolyFacto/Fresnel/issues/92)
 ([ADR 0048](decisions/0048-sprite-mipmaps.md)).
 
 ```text
-fresnel_tools pack <rendered directory> --output <directory>
+fresnel_tools pack <rendered directory> --output <directory> [--project <project.ron>]
 ```
 
-- `pack` reads a rendered sprite ([its contract](#rendered-sprites-the-contract)), checks every frame it promises
-  (present, a PNG of its layer's format, of the sprite's size), and writes the **packed sprite** into the output
+- `pack` reads the project settings (`project.ron` in the working directory unless `--project` names one) and the
+  [pack settings](#pack-settings) of the model the sprite was rendered from, then a rendered sprite
+  ([its contract](#rendered-sprites-the-contract)), checks that it was rendered from the directions its settings ask
+  for, checks every frame it promises (present, a PNG of its layer's format, of the sprite's size), and writes the **packed sprite** into the output
   directory, typically in the game's content: `content/sprites/hero/`. The rendered directory itself is refused as
   output, since its description would be overwritten.
 - **Reducing**: frames rendered larger than packed are reduced first, each 2 × 2 rendered pixels into one, as a
@@ -407,11 +459,13 @@ fresnel_tools pack <rendered directory> --output <directory>
 - **Trimming**: each frame is cut to the pixels its model covers (the albedo's alpha), the same way in every layer.
   A frame covering nothing takes no room.
 - **Layout**: frames are placed tallest first by a skyline packer, with at least 8 empty pixels between two frames
-  (two pixels of the smallest mipmap level: filtering reads one beyond an edge, at every level), on 4 × 4 pixel
-  blocks (block compression). The page is as small as the packer can make it, its sides multiples of 16 (whole
-  blocks at the smallest level), up to **4096 × 4096 pixels**; frames that do not fit go on further pages.
+  (two pixels of the smallest mipmap level: filtering reads one beyond an edge, at every level; 4 with one mipmap
+  level, 2 without), on 4 × 4 pixel blocks (block compression). The page is as small as the packer can make it, its
+  sides multiples of 16 (whole blocks at the smallest level; 8 with one mipmap level, 4 without), up to
+  **4096 × 4096 pixels**; frames that do not fit go on further pages.
 - **Every layer has the same layout**: a frame lies at the same place in each layer of its page.
-- **Mipmaps**: each page of each layer gets two smaller levels ([Mipmaps](#mipmaps)).
+- **Mipmaps**: each page of each layer gets two smaller levels, or as many as the sprite's pack settings say
+  ([Mipmaps](#mipmaps)).
 - **Compression**: each level of each page of each layer is stored as the GPU reads it, and what was lost is
   measured and logged ([GPU compression](#gpu-compression)).
 - **Collision**: the rendered sprite's `collision.fcol` is checked and copied as it is
@@ -424,7 +478,8 @@ fresnel_tools pack <rendered directory> --output <directory>
   23.74 MiB (33%); lost on the covered pixels: PSNR 52.3 dB, 0 pixel(s) changed coverage; on their mipmaps: PSNR
   43.6 dB ``, …, `` packed `target/test_model` into `content/sprites/test_model`: 320 frames on 1 page(s) of
   [(3536, 1760)] px, 6223360 pixels per layer where the frames had 70688000 (9%); 6 files written, 0 unchanged, 0
-  former removed, in 44.9 s `` (test model at 128 pixels per meter, release build).
+  former removed, in 44.9 s `` (test model at 128 pixels per meter, release build); the summary also gives the
+  directions and the mipmap levels.
 
 ### Packed sprites
 
@@ -467,6 +522,9 @@ PackedSprite(
   where nothing shows.
 - `anchor_px`: where the sprite meets its entity's position, in pixels from the frame's top left corner, at a corner
   between pixels. It may lie outside the frame (a model floating above its anchor).
+- `model`, after the animations: the model's path from the game's root, as the rendered description gives it
+  (`model: Some("art/hero.blend")`), left out when unknown. The engine never reads it; the editor finds the
+  sprite's [pack settings](#pack-settings) through it.
 - The type is `PackedSprite` (`fresnel_assets`), refusing unknown fields. The engine loads it as an asset, checking
   it ([assets.md](architecture/assets.md#packed-sprites)), and draws it with the `AnimatedSprite` component
   ([rendering.md](architecture/rendering.md#animated-sprites), [issue #60](https://github.com/PolyFacto/Fresnel/issues/60)):
@@ -503,8 +561,8 @@ Each level is made from the previous one, two by two pixels, **each layer filter
 - **Normals lose their spread**: averaged then made unit, a bumpy surface's normals become smooth at the smaller
   levels, so polished metal keeps highlights thinner than a pixel, which still shimmer: specular anti-aliasing
   ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)) will widen them.
-- Per-asset pack settings ([issue #73](https://github.com/PolyFacto/Fresnel/issues/73)) will let a sprite take
-  fewer levels (0 for one always seen up close).
+- A sprite's [pack settings](#pack-settings) may give it fewer levels (`mipmaps: 0` for one always seen up close).
+  More than two would need frames aligned to wider blocks.
 
 ### GPU compression
 
@@ -536,8 +594,9 @@ it:
   mipmaps), and logged per layer, at the full size and on the mipmaps apart: a model that compresses badly shows
   at once. Above about 40 dB, losses of color are hard to see. The mipmaps lose more (the test model's albedo
   43.6 dB, ORM 43.0 dB), at a scale where less detail shows.
-- Per-asset pack settings, overriding a layer's format, will come with
-  [issue #73](https://github.com/PolyFacto/Fresnel/issues/73).
+- A sprite's [pack settings](#pack-settings) may keep its `albedo`, `orm` or `emission` **uncompressed**: RGBA, 8
+  bits a channel (sRGB for colors), 4 bytes per pixel, nothing lost but rounding. Its log line then says so
+  (`albedo in RGBA 8 bits sRGB`). Normals are already uncompressed; depths stay in BC4.
 
 #### The `.ftex` format
 
@@ -547,10 +606,10 @@ A `GpuImage` (`fresnel_assets`), written by the packer and read by the engine th
 |---|---|
 | 0–3 | `FTEX` |
 | 4–5 | Version, 2 (little endian, like every field) |
-| 6–7 | Pixel format: 0 BC7 sRGB, 1 BC7, 2 BC4, 3 RG8 |
+| 6–7 | Pixel format: 0 BC7 sRGB, 1 BC7, 2 BC4, 3 RG8, 4 RGBA8 sRGB, 5 RGBA8 |
 | 8–11, 12–15 | Width and height of the full size in pixels, multiples of 4 at the smallest level |
 | 16–19 | Levels: the full size and its mipmaps, 1 to 13 |
-| 20– | Each level after the other from the full size, each half the previous one's sides: its blocks, row of blocks after row of blocks from the top left corner (RG8: its pixels, row after row) |
+| 20– | Each level after the other from the full size, each half the previous one's sides: its blocks, row of blocks after row of blocks from the top left corner (RG8 and RGBA8: its pixels, row after row) |
 
 A file of another version (version 1 had no levels: pack it again), an unknown format, or levels, a size and data
 that do not match is refused with the problem named.
@@ -558,8 +617,8 @@ that do not match is refused with the problem named.
 ## Points of attention
 
 - **Memory**: 8 directions × animations × layers is a lot of images. Packing keeps about a tenth of the rendered
-  pixels (9% for the test model), compression divides their GPU memory by 4, mipmaps add about half back; the
-  number of directions and of mipmap levels per asset are the next levers (#73).
+  pixels (9% for the test model), compression divides their GPU memory by 4, mipmaps add about half back; each
+  sprite's [pack settings](#pack-settings) take fewer directions or mipmap levels where it can.
 - **Disk**: `.ftex` pages take more room installed than PNG (7.8 MB against 2.1 MB for the test model at 64 pixels
   per meter, before mipmaps added about half), though less to download through Steam (about 0.5 MB): see
   [open-questions.md](open-questions.md).

@@ -5,7 +5,7 @@
 //! 0071). Play puts the game's app in place of the edited one, and the game hears
 //! the pointer over the scene view (ADR 0068).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui::{Context, FullOutput, Id, RawInput, ViewportId, pos2};
@@ -13,8 +13,8 @@ use egui_winit::State;
 use fresnel_app::App;
 use fresnel_app::{Position, Turn};
 use fresnel_assets::{
-    Assets, BlankForm, Scene, SceneComponent, SceneRegistry, SceneValue, ValueStep, VirtualPath,
-    save_scene,
+    Assets, BlankForm, Handle, PackSettings, PackedSprite, ProjectSettings, Scene, SceneComponent,
+    SceneRegistry, SceneValue, ValueStep, VirtualFileSystem, VirtualPath, save_scene,
 };
 use fresnel_core::math::Vec2;
 use fresnel_core::{error, info, warn};
@@ -36,11 +36,13 @@ use crate::panels::{
 };
 use crate::play::{MakeGame, PlayControls, Playing, apply_volume};
 use crate::preview::Preview;
-use crate::project_settings::{ProjectEdit, render_again_notice};
 use crate::scene_edits;
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::{FrameRequest, Placement, SceneView};
 use crate::selection::{SelectMode, Selection};
+use crate::settings_edit::{
+    PackEdit, PackedSpriteFiles, ProjectEdit, SettingsEdit, render_again_notice,
+};
 use crate::thumbnails::Thumbnails;
 
 /// The editor around the app: its interface, the scene it edits and its history, what is selected of it, the
@@ -90,6 +92,8 @@ pub(crate) struct EditorHost {
     project_file: Option<PathBuf>,
     /// The project settings being edited, if they are.
     project: Option<ProjectEdit>,
+    /// A sprite's pack settings being edited, if they are.
+    pack: Option<PackEdit>,
 }
 
 impl EditorHost {
@@ -129,6 +133,7 @@ impl EditorHost {
             preview: Preview::default(),
             project_file,
             project: None,
+            pack: None,
         }
     }
 
@@ -225,8 +230,12 @@ impl EditorHost {
             &mut self.controls,
             &mut self.actions,
         );
-        let (thumbnails, naming, project) =
-            (&mut self.thumbnails, &mut self.naming, &mut self.project);
+        let (thumbnails, naming, project, pack) = (
+            &mut self.thumbnails,
+            &mut self.naming,
+            &mut self.project,
+            &mut self.pack,
+        );
         self.context.run_ui(input, |ui| {
             let changes = PanelChanges {
                 selection: &mut *selection,
@@ -235,6 +244,7 @@ impl EditorHost {
                 thumbnails: &mut *thumbnails,
                 naming: &mut *naming,
                 project: &mut *project,
+                pack: &mut *pack,
                 actions: &mut *actions,
             };
             panels::show(ui, &state, changes);
@@ -291,6 +301,8 @@ impl EditorHost {
                 }
                 Action::OpenProjectSettings => self.open_project_settings(),
                 Action::SaveProjectSettings => self.save_project_settings(),
+                Action::OpenPackSettings(sprite) => self.open_pack_settings(world, *sprite),
+                Action::SavePackSettings => self.save_pack_settings(),
                 Action::AnswerUnsaved(answer) => flow = self.answer(world, *answer),
                 Action::Quit => flow = self.unless_unsaved(world, AfterSaving::Quit),
                 Action::Play | Action::ShowDebugView(_) | Action::Stop => {}
@@ -377,6 +389,89 @@ impl EditorHost {
                 self.project = None;
             }
             Err(problem) => error!("project settings not saved: {problem}"),
+        }
+    }
+
+    /// Starts editing the pack settings of the model `sprite`, a packed sprite of `world`, was rendered from, as
+    /// their file holds them (the defaults if there is none yet); a sprite whose model cannot be found, or
+    /// settings that cannot be read, are logged.
+    fn open_pack_settings(&mut self, world: &World, sprite: Handle<PackedSprite>) {
+        let opened = self.packed_sprite_files(world, sprite).and_then(|files| {
+            let path = PackSettings::path_of(&files.model);
+            let settings = SettingsEdit::open(&path).map_err(|problem| problem.to_string())?;
+            Ok(PackEdit {
+                settings,
+                sprite: files,
+            })
+        });
+        match opened {
+            Ok(edit) => self.pack = Some(edit),
+            Err(problem) => error!("cannot edit the sprite's pack settings: {problem}"),
+        }
+    }
+
+    /// Where `sprite`, a packed sprite of `world`, comes from and is packed to.
+    fn packed_sprite_files(
+        &self,
+        world: &World,
+        sprite: Handle<PackedSprite>,
+    ) -> Result<PackedSpriteFiles, String> {
+        let project_file = self.project_file.as_ref().ok_or(
+            "the game's editor binary names no project settings file, which models are found from",
+        )?;
+        let sprites = world
+            .resource::<Assets<PackedSprite>>()
+            .ok_or("no packed sprite is loaded")?;
+        let description = sprites.path(sprite).ok_or("the sprite is not loaded")?;
+        let model = sprites
+            .get(sprite)
+            .ok_or_else(|| format!("`{description}` is not loaded"))?
+            .model
+            .as_deref()
+            .ok_or_else(|| {
+                format!("`{description}` does not name its model: render it and pack it again")
+            })?;
+        let content = world
+            .resource::<VirtualFileSystem>()
+            .ok_or("the editor has no content")?;
+        let packed = content
+            .open(description)
+            .map_err(|problem| problem.to_string())?
+            .physical_path()
+            .parent()
+            .expect("a description lies in its sprite's directory")
+            .to_owned();
+        let root = project_file.parent().unwrap_or(Path::new(""));
+        Ok(PackedSpriteFiles {
+            description: description.clone(),
+            model: PackSettings::model_at(root, model),
+            packed,
+            project_file: project_file.clone(),
+            project_directions: world
+                .resource::<ProjectSettings>()
+                .copied()
+                .unwrap_or_default()
+                .sprite_directions,
+        })
+    }
+
+    /// Saves the pack settings edited to their file, and stops editing them; what that means for the sprite is
+    /// logged. A failure is logged, and they stay edited.
+    fn save_pack_settings(&mut self) {
+        let Some(edit) = &mut self.pack else {
+            return;
+        };
+        let notice = edit.sprite.changes_notice(&edit.settings);
+        match edit.settings.save() {
+            Ok(()) => {
+                info!(
+                    "pack settings saved to `{}`",
+                    edit.settings.path().display()
+                );
+                warn!("{notice}");
+                self.pack = None;
+            }
+            Err(problem) => error!("pack settings not saved: {problem}"),
         }
     }
 

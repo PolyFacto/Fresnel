@@ -84,6 +84,12 @@ pub struct PackedSprite {
     /// that mesh holds then cast none in screen space. Left out of the description when `false`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub shadow_mesh: bool,
+    /// The Blender model it was rendered from, relative to the game's root (the directory of its project
+    /// settings), its names separated by `/`: where its [`PackSettings`](crate::PackSettings) lie, for the
+    /// editor. Left out when unknown (rendered before the tools recorded it, or from a model outside any path
+    /// relative to the root); the engine never reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl PackedSprite {
@@ -158,6 +164,7 @@ mod tests {
                 frames: vec![vec![frame], vec![frame]],
             }],
             shadow_mesh: true,
+            model: Some("art/hero.blend".to_owned()),
         };
         let text = ron::to_string(&sprite).expect("a packed sprite can be written");
         let read: PackedSprite = ron::from_str(&text).expect("a packed sprite can be read");

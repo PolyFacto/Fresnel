@@ -15,6 +15,9 @@
 //!
 //! File › Project settings… edits the kit's project settings
 //! (`crates/fresnel_platform/examples/test_content/project.ron`), which the pieces are rendered with.
+//! A piece's Pack settings…, under its `AnimatedSprite` in the inspector, edits the settings written next to its
+//! Blender model (`target/minigolf_kit/models/<piece>.pack.ron`): four directions, the kit's pieces turning by quarter
+//! turns only.
 //!
 //! The hole's scene file (`crates/fresnel_platform/examples/minigolf_hole/content/scenes/course.scene.ron`), saved
 //! by hand while the editor runs, changes in the view.

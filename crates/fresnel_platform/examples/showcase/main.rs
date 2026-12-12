@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! cargo run -p fresnel_tools -- render target/test_scene/orb.blend --output target/test_scene/orb --project crates/fresnel_platform/examples/test_content/project.ron
-//! cargo run -p fresnel_tools -- pack target/test_scene/orb --output target/test_scene/content/sprites/orb
+//! cargo run -p fresnel_tools -- pack target/test_scene/orb --output target/test_scene/content/sprites/orb --project crates/fresnel_platform/examples/test_content/project.ron
 //! ```
 //!
 //! Then run `cargo run -p fresnel_platform --example showcase --release --features dev,profiling [-- <content

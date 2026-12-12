@@ -1,17 +1,15 @@
 //! A game's project settings: the values the engine and the asset tools must agree on, read from one RON file
 //! (ADR 0036), and written back to it as it is written by hand by the editor's panel (ADR 0071).
 
-use std::fmt::{self, Display};
 use std::fs;
-use std::io;
 use std::ops::RangeInclusive;
 use std::path::Path;
 
 use fresnel_ecs::Resource;
-use ron::extensions::Extensions;
 use serde::Deserialize;
 
-use crate::{Error, ron_syntax};
+use crate::Error;
+use crate::settings_file::{self, FileSetting, SettingsFile, SettingsProblem};
 
 /// Camera elevation when the file does not give it, in degrees: 2:1 dimetric, the classic "game isometric".
 const DEFAULT_CAMERA_ELEVATION_DEG: f32 = 30.0;
@@ -26,14 +24,10 @@ const DEFAULT_PIXELS_PER_METER: f32 = 64.0;
 /// Camera elevations the file accepts, in degrees: from along the ground (side view) to straight down (top-down).
 pub const CAMERA_ELEVATION_RANGE_DEG: RangeInclusive<f32> = 0.0..=90.0;
 /// Fewest directions a sprite is rendered from: one, facing the camera.
-const MIN_SPRITE_DIRECTIONS: u32 = 1;
+pub(crate) const MIN_SPRITE_DIRECTIONS: u32 = 1;
 
 /// What the file is named by, when it names its struct.
 const STRUCT_NAME: &str = "ProjectSettings";
-/// Indentation of the settings in the written file.
-const INDENT: &str = "    ";
-/// What starts a comment line in RON.
-const COMMENT: &str = "//";
 
 /// A game's project settings: what the engine and the asset tools must agree on, read from the game's
 /// `project.ron` (ADR 0036, `docs/asset-pipeline.md#project-settings`).
@@ -78,7 +72,7 @@ impl ProjectSettings {
     ///
     /// # Errors
     ///
-    /// [`Error::ReadProjectSettings`] if the file cannot be read, [`Error::InvalidProjectSettings`] if it is not
+    /// [`Error::ReadSettings`] if the file cannot be read, [`Error::InvalidProjectSettings`] if it is not
     /// valid: not RON, a field the settings do not have (a misspelled one), a value of the wrong type or out of
     /// its range.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, Error> {
@@ -113,10 +107,10 @@ impl Setting {
         Self::SpriteDirections,
         Self::PixelsPerMeter,
     ];
+}
 
-    /// The setting, as the file names it.
-    #[must_use]
-    pub fn name(self) -> &'static str {
+impl FileSetting for Setting {
+    fn name(self) -> &'static str {
         match self {
             Self::CameraElevation => "camera_elevation_deg",
             Self::CameraYaw => "camera_yaw_deg",
@@ -125,9 +119,7 @@ impl Setting {
         }
     }
 
-    /// What the setting means, in a sentence: the comment written above it in the file, the editor's tooltip.
-    #[must_use]
-    pub fn meaning(self) -> &'static str {
+    fn meaning(self) -> &'static str {
         match self {
             Self::CameraElevation => {
                 "Degrees down from the horizon: 0 is a side view, 90 straight down. 30 is 2:1 dimetric."
@@ -142,9 +134,7 @@ impl Setting {
         }
     }
 
-    /// What the setting accepts, as a problem's message says it.
-    #[must_use]
-    pub fn expected(self) -> &'static str {
+    fn expected(self) -> &'static str {
         match self {
             Self::CameraElevation => "between 0 and 90",
             Self::CameraYaw => "a number",
@@ -155,8 +145,8 @@ impl Setting {
 }
 
 /// The project settings as the file writes them: angles in degrees, every setting given. What the editor's panel
-/// edits (ADR 0071): it may hold values out of their range, which [`ProjectFile::problem`] names, and which
-/// neither [`ProjectFile::settings`] nor [`ProjectFile::save`] accept.
+/// edits (ADR 0071): it may hold values out of their range, which [`SettingsFile::problem`] names, and which
+/// neither [`ProjectFile::settings`] nor [`SettingsFile::save`] accept.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProjectFile {
     /// How far the camera looks down, in degrees: 0 looks along the ground (side view), 90 straight down.
@@ -181,17 +171,20 @@ impl Default for ProjectFile {
     }
 }
 
-impl ProjectFile {
+impl SettingsFile for ProjectFile {
+    type Setting = Setting;
+
+    const SETTINGS: &'static [Setting] = &Setting::ALL;
+
     /// Reads the project settings file at `path`, a path on disk, without checking the values' ranges. A setting
     /// the file leaves out takes its default value, with a warning naming it.
     ///
     /// # Errors
     ///
-    /// [`Error::ReadProjectSettings`] if the file cannot be read, [`Error::InvalidProjectSettings`] if it is not
-    /// RON, holds a field the settings do not have (a misspelled one), or a value of the wrong type.
-    pub fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let path = path.as_ref();
-        let text = fs::read_to_string(path).map_err(|source| Error::ReadProjectSettings {
+    /// [`Error::ReadSettings`] if the file cannot be read, [`Error::InvalidProjectSettings`] if it is not RON,
+    /// holds a field the settings do not have (a misspelled one), or a value of the wrong type.
+    fn read(path: &Path) -> Result<Self, Error> {
+        let text = fs::read_to_string(path).map_err(|source| Error::ReadSettings {
             path: path.to_owned(),
             source,
         })?;
@@ -211,9 +204,7 @@ impl ProjectFile {
         Ok(parsed.file)
     }
 
-    /// Why `setting` is not valid, if it is not: the check the settings get when they are loaded.
-    #[must_use]
-    pub fn problem(&self, setting: Setting) -> Option<SettingsProblem> {
+    fn problem(&self, setting: Setting) -> Option<SettingsProblem<Setting>> {
         let is_valid = match setting {
             Setting::CameraElevation => {
                 CAMERA_ELEVATION_RANGE_DEG.contains(&self.camera_elevation_deg)
@@ -230,16 +221,32 @@ impl ProjectFile {
         })
     }
 
+    /// Writes the settings to the file at `path` as it is written by hand: the comment lines heading the file
+    /// there are kept, then each setting is written, its [meaning](FileSetting::meaning) as a comment above it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidProjectSettings`] if a setting is not valid, and nothing is written;
+    /// [`Error::ReadSettings`] if the file there cannot be read for its heading comments (a file not there yet has
+    /// none); [`Error::WriteSettings`] if it cannot be written.
+    fn save(&self, path: &Path) -> Result<(), Error> {
+        self.settings()
+            .map_err(|problem| Error::InvalidProjectSettings {
+                path: path.to_owned(),
+                problem,
+            })?;
+        settings_file::write_keeping_heading(path, &self.body())
+    }
+}
+
+impl ProjectFile {
     /// The settings the engine holds: angles in radians.
     ///
     /// # Errors
     ///
-    /// The first setting's [`problem`](Self::problem), in the file's order, if one is not valid.
-    pub fn settings(&self) -> Result<ProjectSettings, SettingsProblem> {
-        if let Some(problem) = Setting::ALL
-            .into_iter()
-            .find_map(|setting| self.problem(setting))
-        {
+    /// The first setting's [`problem`](SettingsFile::problem), in the file's order, if one is not valid.
+    pub fn settings(&self) -> Result<ProjectSettings, SettingsProblem<Setting>> {
+        if let Some(problem) = self.first_problem() {
             return Err(problem);
         }
         Ok(ProjectSettings {
@@ -250,50 +257,12 @@ impl ProjectFile {
         })
     }
 
-    /// Writes the settings to the file at `path` as it is written by hand: the comment lines heading the file
-    /// there are kept, then each setting is written, its [meaning](Setting::meaning) as a comment above it.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::InvalidProjectSettings`] if a setting is not valid, and nothing is written;
-    /// [`Error::ReadProjectSettings`] if the file there cannot be read for its heading comments (a file not there
-    /// yet has none); [`Error::WriteProjectSettings`] if it cannot be written.
-    pub fn save(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        let path = path.as_ref();
-        self.settings()
-            .map_err(|problem| Error::InvalidProjectSettings {
-                path: path.to_owned(),
-                problem,
-            })?;
-        let old = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(source) if source.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(source) => {
-                return Err(Error::ReadProjectSettings {
-                    path: path.to_owned(),
-                    source,
-                });
-            }
-        };
-        fs::write(path, self.text(heading(&old))).map_err(|source| Error::WriteProjectSettings {
-            path: path.to_owned(),
-            source,
-        })
-    }
-
-    /// The file's text, after `heading`: each setting with its meaning as a comment above it.
-    fn text(&self, heading: &str) -> String {
-        let mut text = format!("{heading}{STRUCT_NAME}(\n");
-        for setting in Setting::ALL {
-            text.push_str(&format!(
-                "{INDENT}{COMMENT} {}\n{INDENT}{}: {},\n",
-                setting.meaning(),
-                setting.name(),
-                self.written_value(setting)
-            ));
-        }
-        text.push_str(")\n");
-        text
+    /// The file's text after its heading: each setting with its meaning as a comment above it.
+    fn body(&self) -> String {
+        settings_file::body(
+            STRUCT_NAME,
+            Setting::ALL.map(|setting| (setting, Some(self.written_value(setting)))),
+        )
     }
 
     /// The value of `setting`, as the file writes it: a number of degrees or meters always with its decimal
@@ -308,51 +277,11 @@ impl ProjectFile {
     }
 }
 
-/// Why a project settings file is not valid.
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-pub enum SettingsProblem {
-    /// The text is not RON, holds a field the settings do not have, or a value of the wrong type.
-    Syntax {
-        /// Line of the problem, from 1.
-        line: usize,
-        /// Column of the problem, from 1.
-        column: usize,
-        /// What is wrong.
-        message: String,
-    },
-    /// A value lies outside what the setting accepts ([`Setting::expected`]).
-    OutOfRange {
-        /// The setting.
-        setting: Setting,
-        /// The value given, as the file writes it.
-        value: String,
-    },
-}
-
-impl Display for SettingsProblem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Syntax {
-                line,
-                column,
-                message,
-            } => write!(f, "line {line}, column {column}: {message}"),
-            Self::OutOfRange { setting, value } => write!(
-                f,
-                "`{}` is {value}, expected {}",
-                setting.name(),
-                setting.expected()
-            ),
-        }
-    }
-}
-
 /// The file as written: every setting may be left out. Named like the settings, so that a file may start with
 /// `ProjectSettings(`.
 #[derive(Default, Deserialize)]
 #[serde(rename = "ProjectSettings", default, deny_unknown_fields)]
-struct SettingsFile {
+struct WrittenSettings {
     camera_elevation_deg: Option<f32>,
     camera_yaw_deg: Option<f32>,
     sprite_directions: Option<u32>,
@@ -367,17 +296,8 @@ struct Parsed {
 }
 
 /// Reads the settings from the text of a project settings file, without checking their ranges.
-fn parse(text: &str) -> Result<Parsed, SettingsProblem> {
-    // Settings are written bare (`pixels_per_meter: 64.0`), not as `Some(64.0)`.
-    let options = ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME);
-    let written: SettingsFile = options.from_str(text).map_err(|error| {
-        let (line, column, message) = ron_syntax::locate(&error);
-        SettingsProblem::Syntax {
-            line,
-            column,
-            message,
-        }
-    })?;
+fn parse(text: &str) -> Result<Parsed, SettingsProblem<Setting>> {
+    let written: WrittenSettings = settings_file::parse(text)?;
     let given = [
         written.camera_elevation_deg.is_some(),
         written.camera_yaw_deg.is_some(),
@@ -405,19 +325,6 @@ fn parse(text: &str) -> Result<Parsed, SettingsProblem> {
         },
         defaulted,
     })
-}
-
-/// The comment lines heading `text`, and the blank lines among them, with their line ends: what saving keeps.
-fn heading(text: &str) -> &str {
-    let length = text
-        .split_inclusive('\n')
-        .take_while(|line| {
-            let line = line.trim();
-            line.is_empty() || line.starts_with(COMMENT)
-        })
-        .map(str::len)
-        .sum();
-    &text[..length]
 }
 
 #[cfg(test)]
@@ -458,7 +365,7 @@ ProjectSettings(
         parse(text).expect("the test file is valid")
     }
 
-    fn settings_of(text: &str) -> Result<ProjectSettings, SettingsProblem> {
+    fn settings_of(text: &str) -> Result<ProjectSettings, SettingsProblem<Setting>> {
         parse_ok(text).file.settings()
     }
 
@@ -618,7 +525,8 @@ ProjectSettings(
     #[test]
     fn a_file_is_written_as_by_hand_keeping_its_heading() {
         let file = parse_ok(HAND_WRITTEN).file;
-        assert_eq!(file.text(heading(HAND_WRITTEN)), HAND_WRITTEN);
+        let heading = settings_file::heading(HAND_WRITTEN);
+        assert_eq!(format!("{heading}{}", file.body()), HAND_WRITTEN);
     }
 
     #[test]
@@ -629,18 +537,8 @@ ProjectSettings(
             sprite_directions: 16,
             pixels_per_meter: 100.0,
         };
-        let parsed = parse_ok(&file.text(""));
+        let parsed = parse_ok(&file.body());
         assert!(parsed.defaulted.is_empty(), "{:?}", parsed.defaulted);
         assert_eq!(parsed.file, file);
-    }
-
-    #[test]
-    fn the_heading_is_the_comments_before_the_settings() {
-        assert_eq!(
-            heading("// One.\n\n// Two.\n(\n// Inside.\n)"),
-            "// One.\n\n// Two.\n"
-        );
-        assert_eq!(heading("ProjectSettings()\n// After.\n"), "");
-        assert_eq!(heading(""), "");
     }
 }

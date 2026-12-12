@@ -11,12 +11,14 @@ pub(crate) const USAGE: &str = "usage:
   fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--surfaces <surfaces.ron>]
                        [--blender <executable>]
       Renders a Blender model into sprite layers, at the angle and scale of the project's settings
-      (`project.ron` in the working directory by default), and exports its collision, checked against the
+      (`project.ron` in the working directory by default) and in the directions of the model's own pack
+      settings (`<model>.pack.ron` next to it, if any), and exports its collision, checked against the
       game's surfaces (`content/physics/surfaces.ron` by default: without it, no collision is exported), and,
       for a static model, the shadow mesh of what is rendered and collides.
-  fresnel_tools pack <rendered directory> --output <directory>
+  fresnel_tools pack <rendered directory> --output <directory> [--project <project.ron>]
       Packs the frames of a rendered sprite into atlases, one image per layer, and a description of where
-      each frame lies; carries its collision and shadow mesh.
+      each frame lies, as its model's pack settings say (mipmaps, layers kept uncompressed); carries its
+      collision and shadow mesh.
   fresnel_tools test-model <model.blend> [--blender <executable>]
       Builds the test model, a small animated character, into a new Blender file.
   fresnel_tools test-scene <directory> [--blender <executable>]
@@ -30,8 +32,8 @@ pub(crate) const USAGE: &str = "usage:
 Blender is the executable `--blender` names, else the one the FRESNEL_BLENDER environment variable names, else
 `blender` on the PATH. See docs/asset-pipeline.md.";
 
-/// The project settings file `render` reads when `--project` is not given: at the root of the game's repository,
-/// where the tools run from (ADR 0036).
+/// The project settings file `render` and `pack` read when `--project` is not given: at the root of the game's
+/// repository, where the tools run from (ADR 0036).
 const DEFAULT_PROJECT_FILE: &str = "project.ron";
 
 /// A tool to run, with its arguments.
@@ -69,11 +71,14 @@ pub(crate) struct RenderRequest {
     pub(crate) blender: Option<PathBuf>,
 }
 
-/// What `pack` packs, and where to.
+/// What `pack` packs, where to, and how.
 #[derive(Debug, PartialEq)]
 pub(crate) struct PackRequest {
     /// The directory the sprite was rendered into.
     pub(crate) input: PathBuf,
+    /// The game's project settings file: its directory is the game's root, which the rendered sprite's model
+    /// path starts from.
+    pub(crate) project: PathBuf,
     /// The directory the packed sprite is written into.
     pub(crate) output: PathBuf,
 }
@@ -104,9 +109,11 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Com
         }
         Some("pack") => {
             let output = arguments.option("--output")?;
+            let project = arguments.option("--project")?;
             let input = arguments.finish("<rendered directory>")?;
             Ok(Command::Pack(PackRequest {
                 input,
+                project: project.unwrap_or_else(|| DEFAULT_PROJECT_FILE.into()),
                 output: output.ok_or_else(|| usage("`pack` needs `--output <directory>`"))?,
             }))
         }
@@ -235,14 +242,21 @@ mod tests {
     }
 
     #[test]
-    fn pack_reads_the_rendered_directory_and_the_output() {
+    fn pack_reads_the_rendered_directory_the_output_and_the_project() {
         assert_eq!(
-            parse_line("pack --output content/hero target/hero").expect("the line is valid"),
+            parse_line("pack --output content/hero target/hero --project game/project.ron")
+                .expect("the line is valid"),
             Command::Pack(PackRequest {
                 input: "target/hero".into(),
+                project: "game/project.ron".into(),
                 output: "content/hero".into(),
             })
         );
+        let Ok(Command::Pack(request)) = parse_line("pack target/hero --output content/hero")
+        else {
+            panic!("the line is valid");
+        };
+        assert_eq!(request.project, PathBuf::from(DEFAULT_PROJECT_FILE));
     }
 
     #[test]

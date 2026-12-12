@@ -11,7 +11,7 @@
 //! ```text
 //! cargo run -p fresnel_tools -- test-model target/test_model.blend
 //! cargo run -p fresnel_tools -- render target/test_model.blend --output target/test_model --project crates/fresnel_platform/examples/test_content/project.ron
-//! cargo run -p fresnel_tools -- pack target/test_model --output target/animated_sprite/content/sprites/test_model
+//! cargo run -p fresnel_tools -- pack target/test_model --output target/animated_sprite/content/sprites/test_model --project crates/fresnel_platform/examples/test_content/project.ron
 //! ```
 //!
 //! Then run `cargo run -p fresnel_platform --example animated_sprite --features dev [-- <content directory>]`:

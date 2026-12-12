@@ -6,7 +6,9 @@
 > ([issue #55](https://github.com/PolyFacto/Fresnel/issues/55)), following [ADR 0034](../decisions/0034-asset-loading.md).
 > Hot reload implemented ([issue #56](https://github.com/PolyFacto/Fresnel/issues/56)), following
 > [ADR 0035](../decisions/0035-hot-reload.md). The crate also reads a game's project settings
-> ([asset-pipeline.md](../asset-pipeline.md#project-settings), [ADR 0036](../decisions/0036-project-settings.md)).
+> ([asset-pipeline.md](../asset-pipeline.md#project-settings), [ADR 0036](../decisions/0036-project-settings.md)),
+> and each sprite's pack settings ([asset-pipeline.md](../asset-pipeline.md#pack-settings),
+> [ADR 0072](../decisions/0072-per-asset-pack-settings.md)).
 > It defines the description of sprites packed into atlases, `PackedSprite`
 > ([asset-pipeline.md](../asset-pipeline.md#packed-sprites), [ADR 0038](../decisions/0038-atlas-packing.md)), an asset
 > since [issue #60](https://github.com/PolyFacto/Fresnel/issues/60) ([ADR 0039](../decisions/0039-animated-sprites.md)).

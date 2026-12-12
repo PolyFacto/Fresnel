@@ -2,7 +2,9 @@
 
 use std::fs;
 
-use fresnel_assets::{Error, ProjectFile, ProjectSettings, Setting, SettingsProblem};
+use fresnel_assets::{
+    Error, FileSetting, ProjectFile, ProjectSettings, Setting, SettingsFile, SettingsProblem,
+};
 
 use crate::common::Content;
 
@@ -26,10 +28,7 @@ fn settings_are_read_from_the_file() {
 fn a_missing_file_is_an_error_naming_it() {
     let game = Content::new("project_settings_missing", "game");
     let error = ProjectSettings::load(game.root.join(FILE)).expect_err("no file was written");
-    assert!(
-        matches!(error, Error::ReadProjectSettings { .. }),
-        "{error}"
-    );
+    assert!(matches!(error, Error::ReadSettings { .. }), "{error}");
     assert!(error.to_string().contains(FILE), "{error}");
 }
 

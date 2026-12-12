@@ -90,6 +90,8 @@ The right panel edits the selected entities' components without touching the sce
   (x, y, z, w), a list shows its elements with − and +, an option a box and its value, nested structs their own
   section. The **unit** comes from the field's name, as files spell it: `_m` meters, `_deg` degrees, `_lm` lumens,
   `_lux` lux, `_nits`, `_s` seconds; the label drops it (`intensity_lm`: "intensity", "800 lm").
+- **Pack settings…**, under a sprite's `AnimatedSprite`, edits how its model is rendered and packed
+  ([Pack settings](#pack-settings)).
 - **Hints** refine a field where its value is not enough, given by the game's editor binary
   (`EditorSettings::hints`): `range(min, max)`, `slider()`, `asset(".png")` (a "…" button picks a file of the content
   whose name ends so), `unit("m")`, `drag_speed(5.0)`. The engine's components come with theirs: assets for sprites,
@@ -288,6 +290,25 @@ Project settings… edits ([issue #145](https://github.com/PolyFacto/Fresnel/iss
 
 Later, the editor will let the founder try angles live on greybox primitives before committing to one
 ([roadmap](roadmap.md#why-greybox-primitives-wait)).
+
+## Pack settings
+
+How one sprite is rendered and packed, where the project's defaults do not suit it, lives in the
+[pack settings](asset-pipeline.md#pack-settings) file next to its Blender model (`hero.pack.ron`), which the
+inspector edits ([issue #73](https://github.com/PolyFacto/Fresnel/issues/73),
+[ADR 0072](decisions/0072-per-asset-pack-settings.md)):
+
+- **Pack settings…**, in the `AnimatedSprite` section of the inspector, opens the panel of the sprite the selected
+  entities draw. It is disabled, saying why when hovered, when they draw several sprites, when the sprite is not
+  loaded, when it does not name its model (packed before the tools recorded it: render and pack it again), or when
+  the game's editor binary gives no project settings file (`EditorSettings::project_file`), whose directory the
+  model's path starts from.
+- **The panel** is the project settings' ([Project settings](#project-settings)), with these settings: the
+  **directions**, the project's unless **Own** is ticked; the **mipmap levels**, 0 to 2; a box for each layer kept
+  **uncompressed** (`albedo`, `orm`, `emission`). A model without the file opens on the defaults; saving writes it.
+- **Any change says what it means**: pack the sprite again (`fresnel_tools pack <rendered directory> --output
+  <its directory in the content> --project <file>`), and render it first when its directions change; logged again
+  once saved. Nothing changes in the open editor: the packed sprite reloads once packed again.
 
 ## Greybox primitives
 

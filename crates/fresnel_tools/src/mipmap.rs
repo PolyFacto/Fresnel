@@ -15,7 +15,7 @@
 use fresnel_assets::{BLOCK_SIDE_PX, SpriteLayer};
 use fresnel_core::math::Vec3;
 
-use crate::compress::{COVERED_ALPHA, LayerEncoding};
+use crate::compress::{self, COVERED_ALPHA};
 use crate::image::Image;
 
 /// Where an albedo pixel's alpha is, after red, green and blue.
@@ -183,7 +183,7 @@ impl Level {
 /// covers, weighted by their coverage, as the module's documentation says. Pixels covering nothing are left at 0,
 /// to be filled.
 fn downsample(level: &Level, layer: SpriteLayer, coverage: &[f32]) -> Level {
-    let is_srgb = LayerEncoding::of(layer).is_srgb();
+    let is_srgb = compress::is_srgb(layer);
     level.reduce(|pixels| {
         let total: f32 = pixels.iter().map(|&pixel| coverage[pixel]).sum();
         let mut values = vec![0.0; level.channels];

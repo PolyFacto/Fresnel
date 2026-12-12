@@ -6,23 +6,25 @@
 //! placed at the same spot of its page. Layers are packed one after the other, so that a
 //! sprite of thousands of frames never holds more than one layer's pages in memory. Each page is given its mipmaps
 //! (ADR 0048) and compressed for the GPU (ADR 0041), and what compression lost is measured and logged. The model's
-//! collision (ADR 0057) and shadow mesh (ADR 0061), if it has them, are checked and carried next to the
-//! description, which says whether it has a shadow mesh.
+//! pack settings (ADR 0072) say how many mipmaps, and which layers stay uncompressed. The model's collision
+//! (ADR 0057) and shadow mesh (ADR 0061), if it has them, are checked and carried next to the description, which
+//! says whether it has a shadow mesh, and names the model.
 
 mod description;
 mod layout;
 mod output;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use fresnel_assets::{PackedSprite, SpriteLayer};
+use fresnel_assets::{PackSettings, PackedSprite, SpriteLayer};
 
 use crate::cli::PackRequest;
 use crate::collision::{self, COLLISION_FILE};
 use crate::compress::{self, LayerEncoding, Loss};
 use crate::error::Error;
+use crate::game::Game;
 use crate::image::{Image, LayerFormat, Rect};
 use crate::mipmap::{self, Coverage};
 use crate::shadow;
@@ -33,10 +35,6 @@ use output::Output;
 /// Largest side of an atlas page, in pixels: every target GPU reads textures this large (ADR 0011), and one page
 /// of one layer stays within 128 MiB before compression, 16 MiB after.
 const MAX_PAGE_PX: u32 = 4096;
-/// Levels of every page: the full size, then its half and its quarter (ADR 0048). Sprites are drawn at about 1.3
-/// texels per screen pixel at 1080p, 1.8 on the Steam Deck: the half size is what steadies them, the quarter
-/// leaves room to zoom out. Each level widens the gutters between frames.
-const MIP_LEVELS: u32 = 3;
 
 /// A frame of the rendered sprite, and where its model lies.
 #[derive(Debug)]
@@ -130,12 +128,16 @@ fn whole_packed_pixels(rect: Rect, supersampling: u32) -> Rect {
 ///
 /// # Errors
 ///
-/// Any [`Error`] about the rendered sprite (its description, a missing or invalid frame, a frame larger than a
+/// Any [`Error`] about the project settings or the model's pack settings, about the rendered sprite (its
+/// description, directions other than its settings ask for, a missing or invalid frame, a frame larger than a
 /// page, an invalid collision or shadow mesh), or about the output directory.
 pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
     let started = Instant::now();
+    let game = Game::load(&request.project)?;
     let rendered = RenderedSprite::load(&request.input)?;
+    let settings = pack_settings(&game, &rendered, &request.input)?;
     rendered.check_frames(&request.input)?;
+    let levels = settings.levels();
     let carried = [
         (COLLISION_FILE, collision::rendered(&request.input)?),
         (
@@ -146,30 +148,7 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
     let has_shadow_mesh = carried[1].1.is_some();
     prepare_output(&request.input, &request.output)?;
 
-    let frames = rendered
-        .frames()
-        .map(|id| {
-            let albedo = read_frame(&request.input, &rendered, id, SpriteLayer::Albedo)?;
-            Ok(Frame::of(id, &rendered, &albedo))
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let sizes: Vec<_> = frames
-        .iter()
-        .map(|frame| {
-            frame
-                .bounds
-                .map_or((0, 0), |bounds| (bounds.width, bounds.height))
-        })
-        .collect();
-    let layout = layout::lay_out(&sizes, MAX_PAGE_PX, MIP_LEVELS).map_err(|too_large| {
-        Error::FrameTooLarge {
-            path: request
-                .input
-                .join(frames[too_large.index].id.path(SpriteLayer::Albedo)),
-            size_px: too_large.size_px,
-            max_px: MAX_PAGE_PX,
-        }
-    })?;
+    let (frames, layout) = lay_out(&request.input, &rendered, levels)?;
 
     let mut output = Output::new(&request.output);
     let mut coverage = Vec::new();
@@ -178,13 +157,14 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
         if layer == SpriteLayer::Albedo {
             coverage = pages
                 .iter()
-                .map(|albedo| Coverage::of(albedo, MIP_LEVELS))
+                .map(|albedo| Coverage::of(albedo, levels))
                 .collect();
         }
+        let encoding = LayerEncoding::of(layer, &settings);
         let mut report = LayerReport::default();
         for ((page, image), coverage) in (0..).zip(&pages).zip(&coverage) {
             let levels = mipmap::levels(image, layer, coverage);
-            let compressed = compress::compress(&levels, layer);
+            let compressed = compress::compress(&levels, encoding);
             for (index, level) in (0..).zip(&levels) {
                 let loss = if index == 0 {
                     &mut report.full_size
@@ -197,7 +177,10 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
             report.compressed_bytes += compressed.data().len();
             output.write(&layer.page_file(page), &compressed.encode())?;
         }
-        fresnel_core::info!("{}", report.describe(layer, rendered.depth_range_m));
+        fresnel_core::info!(
+            "{}",
+            report.describe(layer, encoding, rendered.depth_range_m)
+        );
     }
     let page_count = u32::try_from(layout.page_sizes_px.len()).expect("fewer pages than frames");
     let mut removed = output.remove_former_pages(page_count)?;
@@ -218,19 +201,98 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
         .map(|&(width, height)| u64::from(width) * u64::from(height))
         .sum();
     fresnel_core::info!(
-        "packed `{}` into `{}`: {} frames on {page_count} page(s) of {:?} px, {packed_pixels} pixels per layer \
-         where the frames had {rendered_pixels} ({:.0}%); {} files written, {} unchanged, {removed} former \
-         removed, in {:.1} s",
+        "packed `{}` into `{}`: {} frames from {} directions on {page_count} page(s) of {:?} px with {} \
+         mipmap level(s), {packed_pixels} pixels per layer where the frames had {rendered_pixels} ({:.0}%); {} \
+         files written, {} unchanged, {removed} former removed, in {:.1} s",
         request.input.display(),
         request.output.display(),
         frames.len(),
+        rendered.directions,
         layout.page_sizes_px,
+        settings.mipmaps,
         percent(packed_pixels, rendered_pixels),
         output.written,
         output.unchanged,
         started.elapsed().as_secs_f32()
     );
     Ok(())
+}
+
+/// The frames of `rendered`, the sprite rendered into `directory`, and where they lie in pages of `levels` levels.
+///
+/// # Errors
+///
+/// [`Error::ReadFrame`] or [`Error::InvalidFrame`] if an albedo frame cannot be read, [`Error::FrameTooLarge`] if
+/// a frame does not fit in a page.
+fn lay_out<'a>(
+    directory: &Path,
+    rendered: &'a RenderedSprite,
+    levels: u32,
+) -> Result<(Vec<Frame<'a>>, Layout), Error> {
+    let frames = rendered
+        .frames()
+        .map(|id| {
+            let albedo = read_frame(directory, rendered, id, SpriteLayer::Albedo)?;
+            Ok(Frame::of(id, rendered, &albedo))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let sizes: Vec<_> = frames
+        .iter()
+        .map(|frame| {
+            frame
+                .bounds
+                .map_or((0, 0), |bounds| (bounds.width, bounds.height))
+        })
+        .collect();
+    let layout =
+        layout::lay_out(&sizes, MAX_PAGE_PX, levels).map_err(|too_large| Error::FrameTooLarge {
+            path: directory.join(frames[too_large.index].id.path(SpriteLayer::Albedo)),
+            size_px: too_large.size_px,
+            max_px: MAX_PAGE_PX,
+        })?;
+    Ok((frames, layout))
+}
+
+/// The pack settings of the model `rendered`, the sprite rendered into `directory`, was rendered from: the
+/// defaults if its description does not name its model. Its directions must be those the settings ask for.
+///
+/// # Errors
+///
+/// [`Error::Settings`] if the settings are invalid, [`Error::DirectionsChanged`] if the sprite was rendered from
+/// other directions.
+fn pack_settings(
+    game: &Game,
+    rendered: &RenderedSprite,
+    directory: &Path,
+) -> Result<PackSettings, Error> {
+    let file = rendered
+        .model
+        .as_deref()
+        .map(|model| PackSettings::path_of(&game.model(model)));
+    let settings = match &file {
+        Some(file) => PackSettings::load(file)?,
+        None => {
+            fresnel_core::info!(
+                "`{}` does not name its model: packed with the default pack settings",
+                directory.display()
+            );
+            PackSettings::default()
+        }
+    };
+    let expected = settings.directions_or(game.settings.sprite_directions);
+    if rendered.directions != expected {
+        let asking: PathBuf = match (settings.directions, file) {
+            (Some(_), Some(file)) => file,
+            _ => game.project_file().to_owned(),
+        };
+        return Err(Error::DirectionsChanged {
+            rendered: directory.to_owned(),
+            found: rendered.directions,
+            expected,
+            settings: asking,
+        });
+    }
+    Ok(settings)
 }
 
 /// Creates the output directory, refusing the rendered sprite's own: its description would be overwritten.
@@ -314,12 +376,16 @@ struct LayerReport {
 }
 
 impl LayerReport {
-    /// The log's line about `layer`, whose depth layer spans `depth_range_m`.
-    fn describe(&self, layer: SpriteLayer, depth_range_m: (f32, f32)) -> String {
+    /// The log's line about `layer`, stored in `encoding`, whose depth layer spans `depth_range_m`.
+    fn describe(
+        &self,
+        layer: SpriteLayer,
+        encoding: LayerEncoding,
+        depth_range_m: (f32, f32),
+    ) -> String {
         /// Bytes of a mebibyte.
         const MIB: f64 = (1 << 20) as f64;
-        let encoding = LayerEncoding::of(layer);
-        let mut full_size = describe_loss(&self.full_size, encoding, depth_range_m);
+        let mut full_size = describe_loss(&self.full_size, layer, depth_range_m);
         // Coverage is 0 or 1 at the full size only: on the mipmaps, compression moves shares of a pixel.
         if layer == SpriteLayer::Albedo {
             full_size += &format!(
@@ -335,22 +401,32 @@ impl LayerReport {
             self.compressed_bytes as f64 / MIB,
             self.rendered_bytes as f64 / MIB,
             percent(self.compressed_bytes as u64, self.rendered_bytes as u64),
-            describe_loss(&self.mipmaps, encoding, depth_range_m),
+            if self.mipmaps.is_measured() {
+                describe_loss(&self.mipmaps, layer, depth_range_m)
+            } else {
+                "none".to_owned()
+            },
         )
     }
 }
 
-/// `loss`, of a layer stored in `encoding` whose depth layer spans `depth_range_m`, as the log gives it.
-fn describe_loss(loss: &Loss, encoding: LayerEncoding, depth_range_m: (f32, f32)) -> String {
+/// `loss`, of `layer` of a sprite whose depth layer spans `depth_range_m`, as the log gives it.
+fn describe_loss(loss: &Loss, layer: SpriteLayer, depth_range_m: (f32, f32)) -> String {
     /// Centimeters of a meter.
     const CM_PER_M: f64 = 100.0;
-    match encoding {
-        LayerEncoding::Bc7 { .. } if loss.psnr_db().is_infinite() => "nothing".to_owned(),
-        LayerEncoding::Bc7 { .. } => format!("PSNR {:.1} dB", loss.psnr_db()),
-        LayerEncoding::OctahedralRg8 => {
+    match layer {
+        SpriteLayer::Albedo | SpriteLayer::Orm | SpriteLayer::Emission
+            if loss.psnr_db().is_infinite() =>
+        {
+            "nothing".to_owned()
+        }
+        SpriteLayer::Albedo | SpriteLayer::Orm | SpriteLayer::Emission => {
+            format!("PSNR {:.1} dB", loss.psnr_db())
+        }
+        SpriteLayer::Normal => {
             format!("mean {:.2}°, max {:.1}°", loss.mean(), loss.max())
         }
-        LayerEncoding::Bc4 => {
+        SpriteLayer::Depth | SpriteLayer::BackDepth => {
             let span_cm = f64::from(depth_range_m.1 - depth_range_m.0) * CM_PER_M;
             format!(
                 "mean {:.2} cm, max {:.1} cm",
@@ -440,14 +516,36 @@ mod tests {
         )
     }
 
-    /// Renders [`RENDERED`] into `directory`, `supersampling` times larger: each pixel a square of that side.
+    /// The project settings file of the tests' game, at the root of the rendered directory: sprites of 2
+    /// directions, as [`RENDERED`].
+    const PROJECT_FILE: &str = "project.ron";
+    /// The model of [`RENDERED`] when it names it, from the game's root, and its pack settings.
+    const MODEL: &str = "art/sign.blend";
+    const MODEL_SETTINGS: &str = "art/sign.pack.ron";
+
+    /// Renders [`RENDERED`] into `directory`, `supersampling` times larger: each pixel a square of that side. The
+    /// directory is also the root of the game, holding its project settings.
     fn render(directory: &TemporaryDirectory, supersampling: u32) {
-        directory.write(
-            Path::new(DESCRIPTION_FILE),
-            description(supersampling).as_bytes(),
+        render_described(directory, &description(supersampling));
+    }
+
+    /// Renders [`RENDERED`] into `directory` from [`MODEL`], whose pack settings are `settings`.
+    fn render_from_model(directory: &TemporaryDirectory, settings: &str) {
+        let described = RENDERED.replace(
+            "directions: 2,",
+            &format!("directions: 2,\n    model: \"{MODEL}\","),
         );
+        render_described(directory, &described);
+        directory.write(Path::new(MODEL_SETTINGS), settings.as_bytes());
+    }
+
+    /// Renders the frames `description` promises into `directory`, with the game's project settings.
+    fn render_described(directory: &TemporaryDirectory, description: &str) {
+        directory.write(Path::new(PROJECT_FILE), b"(sprite_directions: 2)");
+        directory.write(Path::new(DESCRIPTION_FILE), description.as_bytes());
         let sprite = RenderedSprite::load(directory.path()).expect("the description is valid");
         let (width, height) = sprite.size_px;
+        let supersampling = sprite.supersampling;
         for (index, id) in (0..).zip(sprite.frames()) {
             for layer in SpriteLayer::ALL {
                 let image = Image::from_fn(LayerFormat::of(layer), width, height, |x, y| {
@@ -461,6 +559,7 @@ mod tests {
     fn pack(input: &TemporaryDirectory, output: &Path) -> Result<(), Error> {
         run(&PackRequest {
             input: input.path().to_owned(),
+            project: input.path().join(PROJECT_FILE),
             output: output.to_owned(),
         })
     }
@@ -490,8 +589,56 @@ mod tests {
         render(&rendered, 1);
         let packed = TemporaryDirectory::new("pack_packed");
         pack(&rendered, packed.path()).expect("the sprite packs");
+        let sprite = check_packed(packed.path(), &PackSettings::default());
+        assert_eq!(sprite.model, None);
+    }
 
-        let bytes = fs::read(packed.path().join(DESCRIPTION_FILE)).expect("the description exists");
+    #[test]
+    fn a_sprite_packs_as_its_models_settings_say() {
+        let rendered = TemporaryDirectory::new("pack_settings_rendered");
+        render_from_model(&rendered, "(mipmaps: 0, uncompressed: [albedo, orm])");
+        let packed = TemporaryDirectory::new("pack_settings_packed");
+        pack(&rendered, packed.path()).expect("the sprite packs");
+        let settings = PackSettings {
+            mipmaps: 0,
+            uncompressed: vec![SpriteLayer::Albedo, SpriteLayer::Orm],
+            ..PackSettings::default()
+        };
+        let sprite = check_packed(packed.path(), &settings);
+        assert_eq!(sprite.model.as_deref(), Some(MODEL));
+    }
+
+    #[test]
+    fn a_sprite_rendered_from_other_directions_than_its_settings_say_is_refused() {
+        let rendered = TemporaryDirectory::new("pack_settings_directions");
+        render_from_model(&rendered, "(directions: 4)");
+        let output = rendered.path().join("packed");
+        match pack(&rendered, &output) {
+            Err(Error::DirectionsChanged {
+                found: 2,
+                expected: 4,
+                settings,
+                ..
+            }) => assert_eq!(settings, rendered.path().join(MODEL_SETTINGS)),
+            other => panic!("4 directions are asked for, got {other:?}"),
+        }
+
+        rendered.write(Path::new(MODEL_SETTINGS), b"()");
+        rendered.write(Path::new(PROJECT_FILE), b"(sprite_directions: 8)");
+        match pack(&rendered, &output) {
+            Err(Error::DirectionsChanged {
+                expected: 8,
+                settings,
+                ..
+            }) => assert_eq!(settings, rendered.path().join(PROJECT_FILE)),
+            other => panic!("the project asks for 8 directions, got {other:?}"),
+        }
+    }
+
+    /// Checks the sprite packed into `packed` with `settings`, as the engine loads it: every layer of every frame
+    /// where its description says, in its format, with its mipmaps. Returns its description.
+    fn check_packed(packed: &Path, settings: &PackSettings) -> PackedSprite {
+        let bytes = fs::read(packed.join(DESCRIPTION_FILE)).expect("the description exists");
         // As the engine loads it: read and checked.
         let sprite = PackedSprite::decode(&bytes).expect("the description is valid");
         assert_eq!((sprite.directions, sprite.depth_range_m), (2, (-1.0, 1.0)));
@@ -506,11 +653,11 @@ mod tests {
             let pages: Vec<_> = (0..)
                 .zip(&sprite.page_sizes_px)
                 .map(|(page, &(width, _))| {
-                    let bytes = fs::read(packed.path().join(layer.page_file(page)))
-                        .expect("the page exists");
+                    let bytes =
+                        fs::read(packed.join(layer.page_file(page))).expect("the page exists");
                     let image = GpuImage::decode(&bytes).expect("the page is valid");
-                    assert_eq!(image.format(), LayerEncoding::of(layer).format());
-                    assert_eq!(image.levels(), MIP_LEVELS);
+                    assert_eq!(image.format(), LayerEncoding::of(layer, settings).format());
+                    assert_eq!(image.levels(), settings.levels());
                     (compress::decompress(&image, layer, 0), width)
                 })
                 .collect();
@@ -537,6 +684,7 @@ mod tests {
                 }
             }
         }
+        sprite
     }
 
     /// The values of frame `index`'s pixel at `(x, y)` in `layer`, from 0 to 1.

@@ -4,7 +4,9 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use crate::{Handle, PathRule, SaveProblem, Scene, SettingsProblem, VirtualPath};
+use crate::{
+    Handle, PackSetting, PathRule, SaveProblem, Scene, Setting, SettingsProblem, VirtualPath,
+};
 
 /// Errors reported by `fresnel_assets`.
 #[derive(Debug)]
@@ -50,8 +52,8 @@ pub enum Error {
         /// Underlying I/O error.
         source: io::Error,
     },
-    /// The project settings file could not be read.
-    ReadProjectSettings {
+    /// A settings file (the project's, a sprite's pack settings) could not be read.
+    ReadSettings {
         /// The file on disk.
         path: PathBuf,
         /// Underlying I/O error.
@@ -62,10 +64,17 @@ pub enum Error {
         /// The file on disk.
         path: PathBuf,
         /// What is wrong with it.
-        problem: SettingsProblem,
+        problem: SettingsProblem<Setting>,
     },
-    /// The project settings file could not be written.
-    WriteProjectSettings {
+    /// A sprite's pack settings file is not valid.
+    InvalidPackSettings {
+        /// The file on disk.
+        path: PathBuf,
+        /// What is wrong with it.
+        problem: SettingsProblem<PackSetting>,
+    },
+    /// A settings file could not be written.
+    WriteSettings {
         /// The file on disk.
         path: PathBuf,
         /// Underlying I/O error.
@@ -110,11 +119,9 @@ impl fmt::Display for Error {
             } => {
                 write!(f, "cannot read `{path}` from layer `{layer}`: {source}")
             }
-            Self::ReadProjectSettings { path, source } => write!(
-                f,
-                "cannot read project settings `{}`: {source}",
-                path.display()
-            ),
+            Self::ReadSettings { path, source } => {
+                write!(f, "cannot read settings `{}`: {source}", path.display())
+            }
             Self::InvalidProjectSettings { path, problem } => {
                 write!(
                     f,
@@ -122,11 +129,12 @@ impl fmt::Display for Error {
                     path.display()
                 )
             }
-            Self::WriteProjectSettings { path, source } => write!(
-                f,
-                "cannot write project settings `{}`: {source}",
-                path.display()
-            ),
+            Self::InvalidPackSettings { path, problem } => {
+                write!(f, "invalid pack settings `{}`: {problem}", path.display())
+            }
+            Self::WriteSettings { path, source } => {
+                write!(f, "cannot write settings `{}`: {source}", path.display())
+            }
             Self::SceneNotSpawned { scene } => {
                 write!(f, "cannot save scene {scene:?}: it was not spawned")
             }
@@ -147,11 +155,12 @@ impl std::error::Error for Error {
         match self {
             Self::Mount { source, .. }
             | Self::Read { source, .. }
-            | Self::ReadProjectSettings { source, .. }
-            | Self::WriteProjectSettings { source, .. } => Some(source),
+            | Self::ReadSettings { source, .. }
+            | Self::WriteSettings { source, .. } => Some(source),
             Self::SaveScene { problem, .. } => Some(problem),
             Self::InvalidPath { .. }
             | Self::InvalidProjectSettings { .. }
+            | Self::InvalidPackSettings { .. }
             | Self::SceneNotSpawned { .. }
             | Self::NotFound { .. }
             | Self::NotAFile { .. }
