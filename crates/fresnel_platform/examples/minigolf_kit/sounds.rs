@@ -38,8 +38,9 @@ const FELT_ROLL_HZ: f32 = 350.0;
 const WOOD_ROLL_LOW_HZ: f32 = 400.0;
 const WOOD_ROLL_HIGH_HZ: f32 = 2_500.0;
 
-/// Writes the hole's sounds and mounts them in `content`, under the layers mounted after.
-pub fn mount(content: &mut VirtualFileSystem) -> Result<(), Box<dyn Error>> {
+/// Writes the hole's sounds into the directory [`mount`] mounts: once per run, since writing them again would
+/// reload them in every app whose content holds them.
+pub fn write() -> Result<(), Box<dyn Error>> {
     let directory = Path::new(SOUNDS_DIR);
     let mut noise = Rng::new(NOISE_SEED, 0);
     let sounds: [(&str, SoundData); 8] = [
@@ -55,7 +56,12 @@ pub fn mount(content: &mut VirtualFileSystem) -> Result<(), Box<dyn Error>> {
     for (path, sound) in &sounds {
         write_file(directory, path, &encode_wav(sound))?;
     }
-    content.mount_directory("sounds", directory)?;
+    Ok(())
+}
+
+/// Mounts the hole's sounds, written by [`write`], in `content`, under the layers mounted after.
+pub fn mount(content: &mut VirtualFileSystem) -> Result<(), Box<dyn Error>> {
+    content.mount_directory("sounds", SOUNDS_DIR)?;
     Ok(())
 }
 

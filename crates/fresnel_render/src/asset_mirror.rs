@@ -1,9 +1,9 @@
 //! What the renderer derives from the assets of an [`Assets`] store, kept in step with it: textures on the GPU,
-//! sprite sheets ready to draw.
+//! sprite sheets ready to draw. Another store, such as the world an editor plays its game in, starts it over.
 
 use std::marker::PhantomData;
 
-use fresnel_assets::{Asset, Assets, Handle, LoadState};
+use fresnel_assets::{Asset, Assets, Handle, LoadState, StoreId};
 
 /// A value derived from each asset of an [`Assets<T>`], under the same handle: made once the asset is ready,
 /// made again each time a reload replaces it.
@@ -15,6 +15,8 @@ pub(crate) struct AssetMirror<T, U> {
     first_waiting: usize,
     /// How many entries of [`Assets::reloaded`] were derived again already.
     reloads_seen: usize,
+    /// The store derived from; `None` before the first update.
+    store: Option<StoreId>,
     _asset: PhantomData<fn() -> T>,
 }
 
@@ -35,6 +37,7 @@ impl<T, U> Default for AssetMirror<T, U> {
             slots: Vec::new(),
             first_waiting: 0,
             reloads_seen: 0,
+            store: None,
             _asset: PhantomData,
         }
     }
@@ -42,12 +45,19 @@ impl<T, U> Default for AssetMirror<T, U> {
 
 impl<T: Asset, U> AssetMirror<T, U> {
     /// Derives with `derive` the value of each asset of `assets` that became ready, or was reloaded, since the
-    /// previous call; marks those that failed.
+    /// previous call; marks those that failed. Values derived from another store are dropped first: its handles
+    /// name other assets.
     pub(crate) fn update(
         &mut self,
         assets: &Assets<T>,
         mut derive: impl FnMut(Handle<T>, &T) -> U,
     ) {
+        if self.store != Some(assets.id()) {
+            *self = Self {
+                store: Some(assets.id()),
+                ..Self::default()
+            };
+        }
         self.add_settled(assets, &mut derive);
         let reloaded = assets.reloaded();
         for &handle in reloaded.get(self.reloads_seen..).unwrap_or_default() {
@@ -131,5 +141,24 @@ mod tests {
             (Some(2), Some(10))
         );
         assert!(mirror.get(Handle::from_index(2)).is_none(), "never given");
+    }
+
+    #[test]
+    fn another_store_starts_the_values_over() {
+        let (mut first_store, mut second_store) = (Assets::new(), Assets::new());
+        let mut mirror = AssetMirror::default();
+        let double = |_: Handle<Number>, number: &Number| number.0 * 2;
+        let handle = first_store.add(Number(1));
+        first_store.add(Number(2));
+        mirror.update(&first_store, double);
+        assert_eq!(second_store.add(Number(7)), handle, "the same handle");
+        mirror.update(&second_store, double);
+        assert_eq!(doubled(&mirror, handle), Some(14));
+        assert!(
+            mirror.get(Handle::from_index(1)).is_none(),
+            "the first store's second asset is forgotten"
+        );
+        mirror.update(&first_store, double);
+        assert_eq!(doubled(&mirror, handle), Some(2));
     }
 }

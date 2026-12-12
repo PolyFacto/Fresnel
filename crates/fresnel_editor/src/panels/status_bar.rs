@@ -1,8 +1,9 @@
-//! The status bar: the open scene, marked while it has unsaved changes, and the frame time.
+//! The status bar: the open scene, marked while it has unsaved changes, whether the game plays, and the frame time.
 
 use egui::Ui;
 
 use super::PanelState;
+use crate::play::{PlayControls, Speed};
 
 /// What follows the name of a scene with unsaved changes, in the status bar and the window's title.
 pub(crate) const UNSAVED_MARK: &str = "•";
@@ -36,8 +37,8 @@ impl FrameRate {
     }
 }
 
-/// Shows the status bar in `ui`.
-pub(super) fn show(ui: &mut Ui, state: &PanelState<'_>) {
+/// Shows the status bar in `ui`, the game played as `controls` say.
+pub(super) fn show(ui: &mut Ui, state: &PanelState<'_>, controls: &PlayControls) {
     ui.horizontal(|ui| {
         match state.document.scene() {
             Some((_, path)) if state.history.is_dirty() => ui
@@ -46,6 +47,17 @@ pub(super) fn show(ui: &mut Ui, state: &PanelState<'_>) {
             Some((_, path)) => ui.label(path.as_str()),
             None => ui.weak("No scene open"),
         };
+        if state.is_playing() {
+            ui.separator();
+            let shown = if controls.is_paused {
+                "Paused".to_owned()
+            } else if controls.speed == Speed::Full {
+                "Playing".to_owned()
+            } else {
+                format!("Playing at {}", controls.speed.name())
+            };
+            ui.colored_label(ui.visuals().selection.bg_fill, shown);
+        }
         ui.separator();
         if let Some(per_second) = state.frame_rate.per_second() {
             ui.label(format!(

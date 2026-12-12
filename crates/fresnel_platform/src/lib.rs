@@ -65,7 +65,7 @@ use winit::event_loop::EventLoop;
 pub use error::Error;
 #[cfg(feature = "profiling")]
 pub use frame_profile::LastFrameProfile;
-pub use host::{Host, HostFlow};
+pub use host::{GameArea, Host, HostFlow};
 pub use pacing::FramePacing;
 pub use settings::{WindowMode, WindowSettings};
 pub use state::WindowState;
@@ -103,8 +103,8 @@ pub fn run(app: &mut App, jobs: &JobSystem, settings: WindowSettings) -> Result<
     run_hosted(app, jobs, settings, &mut GameHost)
 }
 
-/// Runs `app` as [`run`] does, hosted by `host`: an editor, which sees the window's events before the game and
-/// draws the frames ([`Host`]).
+/// Runs `app` as [`run`] does, hosted by `host`: an editor, which sees the window's events before the game, draws
+/// the frames, and may play the game in a part of the window, at its own pace, in an app of its own ([`Host`]).
 ///
 /// # Errors
 ///

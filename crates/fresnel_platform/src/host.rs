@@ -1,7 +1,11 @@
 //! What the window runs the app in: the game alone, or a host such as an editor, which sees the window's events
-//! before the game and draws the frames its own way (ADR 0065).
+//! before the game and draws the frames its own way (ADR 0065), and can play the game in a part of the window, at
+//! its own pace (ADR 0068).
+
+use std::time::Duration;
 
 use fresnel_app::App;
+use fresnel_core::math::UVec2;
 use fresnel_render::Renderer;
 use winit::event::WindowEvent;
 use winit::window::Window;
@@ -13,6 +17,15 @@ pub enum HostFlow {
     Continue,
     /// The window closes after this frame, as if the player had closed it.
     Exit,
+}
+
+/// The part of the window a host shows the game in, in physical pixels: an editor's scene view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameArea {
+    /// Its top-left corner, from the window's.
+    pub min: UVec2,
+    /// Its width and height.
+    pub size: UVec2,
 }
 
 /// What hosts an app in the window, around the game: an editor's panels, through
@@ -36,7 +49,25 @@ pub trait Host {
         true
     }
 
+    /// Where the game shows in the window: the game sees that area as its window, its size in the
+    /// [`WindowState`](crate::WindowState) resource and the cursor measured from its top-left corner. `None`, the
+    /// default, is the whole window.
+    fn game_area(&self) -> Option<GameArea> {
+        None
+    }
+
+    /// How much time of the game a frame that lasted `real` runs: an editor pauses the game (none), steps it (a
+    /// tick) or slows it down. The real time, by default.
+    fn game_time(&mut self, real: Duration) -> Duration {
+        real
+    }
+
     /// Draws the frame `app` just ran, through `renderer`; returns whether the window keeps running.
+    ///
+    /// The host may put another app in place of `app`, such as an editor playing its game in an app of its own:
+    /// the runner runs whichever app `app` holds, and gives it before each frame what [`run`](crate::run) gives
+    /// the game's (the renderer's presentation systems, the [`WindowState`](crate::WindowState) and
+    /// [`FramePacing`](crate::FramePacing) resources), and reports the window's input to it.
     ///
     /// # Errors
     ///

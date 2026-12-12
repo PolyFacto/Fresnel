@@ -1,16 +1,20 @@
 //! The editor as the window's host: egui sees the window's events first, lays out the panels each frame, and the
 //! renderer draws the scene into the scene view and the panels around it (ADR 0065). The edits the panels ask for
-//! are made here, and recorded in the open scene's history (ADR 0067).
+//! are made here, and recorded in the open scene's history (ADR 0067). Play puts the game's app in place of the
+//! edited one, and the game hears the pointer over the scene view (ADR 0068).
 
-use egui::{Context, FullOutput, Id, RawInput, ViewportId};
+use std::time::Duration;
+
+use egui::{Context, FullOutput, Id, RawInput, ViewportId, pos2};
 use egui_winit::State;
-use fresnel_app::{App, FrameTime};
-use fresnel_assets::{Assets, Scene, VirtualPath, remove_component, set_component};
-use fresnel_core::{error, info};
+use fresnel_app::App;
+use fresnel_assets::{Assets, Scene, VirtualPath, remove_component, save_scene, set_component};
+use fresnel_core::math::Vec2;
+use fresnel_core::{error, info, warn};
 use fresnel_ecs::{Entity, World};
-use fresnel_platform::{Host, HostFlow};
+use fresnel_platform::{GameArea, Host, HostFlow};
 use fresnel_render::{DebugView, Renderer, SceneSelection, UiFrame};
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
 use winit::window::Window;
 
 use crate::document::Document;
@@ -18,14 +22,16 @@ use crate::hints::InspectorHints;
 use crate::history::{Edit, History};
 use crate::paint::fill_frame;
 use crate::panels::{
-    self, Action, AfterSaving, FrameRate, PanelChanges, PanelState, UNSAVED_MARK, UnsavedAnswer,
+    self, Action, AfterSaving, FrameRate, PanelChanges, PanelState, PlayState, UNSAVED_MARK,
+    UnsavedAnswer,
 };
+use crate::play::{MakeGame, PlayControls, Playing, apply_volume};
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::{FrameRequest, SceneView};
 use crate::selection::Selection;
 
-/// The editor around the app: its interface, the scene it edits and its history, what is selected of it, and the
-/// scene view.
+/// The editor around the app: its interface, the scene it edits and its history, what is selected of it, the
+/// scene view, and the game played.
 pub(crate) struct EditorHost {
     /// The game's editor's name: the window's title, after the open scene's.
     title: String,
@@ -54,11 +60,24 @@ pub(crate) struct EditorHost {
     frame_rate: FrameRate,
     /// What the developer asked for in the frame, kept for its memory.
     actions: Vec<Action>,
+    /// How the game is made for Play, if the game's editor binary gives it.
+    make_game: Option<MakeGame>,
+    /// The game being played, and the edited app set aside.
+    playing: Option<Playing>,
+    controls: PlayControls,
+    /// Where the cursor is in the window, in physical pixels, while it is in.
+    cursor: Option<Vec2>,
 }
 
 impl EditorHost {
-    /// The editor titled `title`, showing the scene through `scene_view`, its inspector refined by `hints`.
-    pub(crate) fn new(title: String, scene_view: SceneView, hints: InspectorHints) -> Self {
+    /// The editor titled `title`, showing the scene through `scene_view`, its inspector refined by `hints`, playing
+    /// the game `make_game` makes, if any.
+    pub(crate) fn new(
+        title: String,
+        scene_view: SceneView,
+        hints: InspectorHints,
+        make_game: Option<MakeGame>,
+    ) -> Self {
         Self {
             shown_title: title.clone(),
             title,
@@ -77,6 +96,10 @@ impl EditorHost {
             scene_view,
             frame_rate: FrameRate::default(),
             actions: Vec::new(),
+            make_game,
+            playing: None,
+            controls: PlayControls::default(),
+            cursor: None,
         }
     }
 
@@ -97,8 +120,62 @@ impl EditorHost {
         self.scene_view.request_frame(FrameRequest::Scene);
     }
 
+    /// Plays the open scene, as edited in `app`, in the game, which takes the edited app's place.
+    fn play(&mut self, app: &mut App) {
+        let Some(make) = &self.make_game else {
+            warn!("this editor gives no game to play");
+            return;
+        };
+        let Some((scene, path)) = self.document.scene() else {
+            return;
+        };
+        if self.playing.is_some() {
+            return;
+        }
+        let started = save_scene(app.world(), scene)
+            .map_err(|problem| problem.to_string())
+            .and_then(|text| {
+                Playing::start(app, make, &text).map_err(|problem| problem.to_string())
+            });
+        match started {
+            Ok(playing) => {
+                info!("playing `{path}`");
+                self.history.end_gesture();
+                self.playing = Some(playing);
+            }
+            Err(problem) => error!("cannot play `{path}`: {problem}"),
+        }
+    }
+
+    /// Stops the game, if it plays: the edited app is back in `app`.
+    pub(crate) fn stop(&mut self, app: &mut App) {
+        if let Some(playing) = self.playing.take() {
+            playing.stop(app);
+            info!("game stopped");
+        }
+    }
+
+    /// Whether the game hears the pointer: over the scene view, where no other layer of the interface (a menu, a
+    /// dialog) covers it.
+    fn is_pointer_over_game(&self) -> bool {
+        let (Some(cursor), Some(area), Some(layer)) =
+            (self.cursor, self.scene_view.area(), self.scene_view.layer())
+        else {
+            return false;
+        };
+        let (min, max) = (area.min.as_vec2(), (area.min + area.size).as_vec2());
+        let is_inside = cursor.cmpge(min).all() && cursor.cmplt(max).all();
+        let point = cursor / self.context.pixels_per_point();
+        is_inside && self.context.layer_id_at(pos2(point.x, point.y)) == Some(layer)
+    }
+
     /// Lays out the frame's interface with egui's `input`; returns egui's output.
     fn lay_out(&mut self, world: &World, debug_view: DebugView, input: RawInput) -> FullOutput {
+        let play = match (&self.playing, &self.make_game) {
+            (Some(_), _) => PlayState::Playing,
+            (None, Some(_)) => PlayState::Stopped,
+            (None, None) => PlayState::NoGame,
+        };
         let state = PanelState {
             world,
             document: &self.document,
@@ -108,24 +185,42 @@ impl EditorHost {
             history: &self.history,
             hints: &self.hints,
             waiting: self.waiting.as_ref(),
+            play,
         };
-        let (selection, scene_view, actions) =
-            (&mut self.selection, &mut self.scene_view, &mut self.actions);
+        let (selection, scene_view, controls, actions) = (
+            &mut self.selection,
+            &mut self.scene_view,
+            &mut self.controls,
+            &mut self.actions,
+        );
         self.context.run_ui(input, |ui| {
             let changes = PanelChanges {
                 selection: &mut *selection,
                 scene_view: &mut *scene_view,
+                controls: &mut *controls,
                 actions: &mut *actions,
             };
             panels::show(ui, &state, changes);
         })
     }
 
-    /// Applies what the developer asked for in the frame; returns whether the editor keeps running.
+    /// Applies what the developer asked for in the frame; returns whether the editor keeps running. What edits,
+    /// saves or closes stops the game first: the edited app is then back in `app`.
     fn apply_actions(&mut self, app: &mut App, renderer: &mut Renderer) -> HostFlow {
         let mut flow = HostFlow::Continue;
         let actions = std::mem::take(&mut self.actions);
         for action in &actions {
+            match action {
+                Action::Play => {
+                    self.play(app);
+                    continue;
+                }
+                Action::ShowDebugView(view) => {
+                    renderer.set_debug_view(*view);
+                    continue;
+                }
+                _ => self.stop(app),
+            }
             let world = app.world_mut();
             match action {
                 Action::OpenScene(path) => {
@@ -142,8 +237,8 @@ impl EditorHost {
                     self.history.redo(world, &self.entities);
                 }
                 Action::AnswerUnsaved(answer) => flow = self.answer(world, *answer),
-                Action::ShowDebugView(view) => renderer.set_debug_view(*view),
                 Action::Quit => flow = self.unless_unsaved(world, AfterSaving::Quit),
+                Action::Play | Action::ShowDebugView(_) | Action::Stop => {}
             }
             if flow == HostFlow::Exit {
                 break;
@@ -283,10 +378,50 @@ impl Host for EditorHost {
         ));
     }
 
+    /// While the game plays, it follows the cursor wherever it goes, hears every button released, and the
+    /// presses and the wheel over the scene view; the keys when no text field is typed in, as while editing.
     fn window_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
-        self.input
-            .as_mut()
-            .is_some_and(|input| input.on_window_event(window, event).consumed)
+        let Some(input) = &mut self.input else {
+            return false;
+        };
+        let is_used = input.on_window_event(window, event).consumed;
+        match event {
+            // Sub-pixel precision is all a cursor needs: `f32` keeps it on any screen.
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = Some(Vec2::new(position.x as f32, position.y as f32));
+            }
+            WindowEvent::CursorLeft { .. } => self.cursor = None,
+            _ => {}
+        }
+        if self.playing.is_none() {
+            return is_used;
+        }
+        match event {
+            WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::MouseInput {
+                state: ElementState::Released,
+                ..
+            } => false,
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {
+                !self.is_pointer_over_game()
+            }
+            _ => is_used,
+        }
+    }
+
+    fn game_area(&self) -> Option<GameArea> {
+        self.scene_view.area()
+    }
+
+    /// Records the real frame time shown; slows the game down, steps it or stands it still as the play controls
+    /// say.
+    fn game_time(&mut self, real: Duration) -> Duration {
+        self.frame_rate.record(real.as_secs_f32());
+        match &mut self.playing {
+            Some(playing) => playing.game_time(&mut self.controls, real),
+            None => real,
+        }
     }
 
     fn close_requested(&mut self) -> bool {
@@ -307,15 +442,24 @@ impl Host for EditorHost {
         if self.input.is_none() {
             return Ok(HostFlow::Continue);
         }
-        if let Some(time) = app.world().resource::<FrameTime>() {
-            self.frame_rate.record(time.frame_secs());
+        let scene = match &self.playing {
+            Some(playing) => Some(playing.scene()),
+            None => self.document.scene().map(|(scene, _)| scene),
+        };
+        self.entities.gather(app.world(), scene);
+        let is_playing = self.playing.is_some();
+        if is_playing {
+            apply_volume(app.world_mut(), &self.controls);
+        } else {
+            self.follow_reloads(app.world_mut());
         }
-        self.entities.gather(app.world(), &self.document);
-        self.follow_reloads(app.world_mut());
         let Some(input) = &mut self.input else {
             return Ok(HostFlow::Continue);
         };
-        if let Some(picked) = renderer.take_picked() {
+        // A pick asked for just before Play arrives while playing: dropped.
+        if let Some(picked) = renderer.take_picked()
+            && !is_playing
+        {
             self.scene_view
                 .receive_pick(&picked, &self.entities, &mut self.selection);
         }
@@ -335,9 +479,14 @@ impl Host for EditorHost {
         );
         // Handed to the frame: egui checks, in debug builds, that no texture change is dropped unseen.
         output.textures_delta.clear();
-        let selection = SceneSelection {
-            selected: outlined(&mut self.outlined, &self.selection, &self.entities),
-            pick: self.scene_view.take_pick(),
+        // The game shows as it plays: nothing outlined.
+        let selection = if is_playing {
+            SceneSelection::default()
+        } else {
+            SceneSelection {
+                selected: outlined(&mut self.outlined, &self.selection, &self.entities),
+                pick: self.scene_view.take_pick(),
+            }
         };
         renderer.render_ui(
             app.world(),

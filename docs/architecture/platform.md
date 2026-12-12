@@ -76,18 +76,25 @@ the simulation must never stop.
 ### Hosts
 
 `run` hosts the game: each frame, the renderer draws the world. `run_hosted(app, jobs, settings, host)` takes another
-`Host` instead, the editor's ([ADR 0065](../decisions/0065-editor-architecture.md)):
+`Host` instead, the editor's ([ADR 0065](../decisions/0065-editor-architecture.md),
+[ADR 0068](../decisions/0068-play-mode-in-an-app-of-its-own.md)):
 
 | `Host` method | Called |
 |---|---|
 | `open(window, renderer)` | Once the window and its renderer exist, before the first frame |
 | `window_event(window, event) -> bool` | For each window event, before the runner; `true` when the host used it |
 | `close_requested() -> bool` | When the player or the system asks to close the window; `false` keeps it open (the editor asks about unsaved changes first, then closes it from `render`). `true` by default |
-| `render(app, renderer) -> HostFlow` | Each visible frame, after the app's frame, to draw it; `HostFlow::Exit` closes the window |
+| `game_area() -> Option<GameArea>` | Where the game shows in the window, in physical pixels: the game's `WindowState` has its size, the cursor is measured from its corner. `None`, the whole window, by default |
+| `game_time(real) -> Duration` | Before each frame: the game's time in a frame that lasted `real` (the editor pauses, steps, slows down). `real` by default |
+| `render(app, renderer) -> HostFlow` | Each visible frame, after the app's frame, to draw it; `HostFlow::Exit` closes the window. The host may put another app in `app` (the editor's Play) |
 
 An event the host used (a click on a panel, a key typed in a field) goes no further: neither the game's `Actions`
 nor the shortcuts see it. Resizing, scale factor, occlusion, modifiers, focus and closing are always handled by the
 runner, used or not; closing only if the host agrees.
+
+The runner runs whichever app the host leaves in `app`, and gives it before each frame what `run` gives a game,
+unless it has it: the renderer's presentation systems, `WindowState` (as the game sees it, the game area's size),
+`FramePacing`, `LastFrameProfile`. Window changes reach the app at its next frame, this way.
 
 ### Features
 

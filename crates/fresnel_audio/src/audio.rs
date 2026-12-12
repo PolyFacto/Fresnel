@@ -398,8 +398,9 @@ impl Audio {
         Ok(())
     }
 
-    /// The name of the mixer's bus that goes to the speakers.
-    pub(crate) fn root_bus(&self) -> &str {
+    /// The name of the mixer's bus that goes to the speakers: its player's volume is the whole game's.
+    #[must_use]
+    pub fn root_bus(&self) -> &str {
         self.buses.root_name()
     }
 
