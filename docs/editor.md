@@ -232,8 +232,10 @@ selection of pieces standing on cells turns around one of them, and stays on cel
   while snapping).
 - **Trigger zones**: the box, its faces towards the camera veiled and what lies behind it faint (a wire box alone
   reads both ways in isometric), its footprint on the ground (the grid's plane height), and a knob on each face.
-  Dragging a knob moves its face and the opposite one as much the other way: the box keeps its center, the entity's position, which a torch's light shares with its
-  zone. The other selected zones grow by as much along that axis; by height steps while snapping.
+  Dragging a knob moves its face and the opposite one as much the other way: the box keeps its center, the entity's
+  position, which a torch's light shares with its zone. With **Shift** held, the dragged face alone moves and the
+  opposite one stays: the entity's position moves half as far, and everything it holds with it (a torch's light).
+  The other selected zones grow by as much along that axis; by height steps while snapping.
 
 Handles are drawn over the guides (veils, outlines, footprints). Where handles cross (a torch's zone and the arrows
 on its light), the one drawn on top, the knob, is grabbed.
