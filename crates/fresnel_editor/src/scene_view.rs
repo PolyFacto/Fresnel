@@ -115,6 +115,19 @@ impl SceneView {
         self.placement.as_ref()
     }
 
+    /// Where a new entity goes: the point of the grid's plane at the center of the view as last laid out, snapped as
+    /// places are; where the camera looks, at the plane's height, while the view has no area or sees the plane
+    /// edge-on.
+    pub(crate) fn center_place(&self) -> Vec3 {
+        let camera = self.camera.camera();
+        self.panel
+            .and_then(|panel| {
+                let center = panel.size.as_vec2() / 2.0;
+                self.grid.place_under(&camera.view(panel.size), center)
+            })
+            .unwrap_or_else(|| camera.target.truncate().extend(self.grid.plane_m))
+    }
+
     /// Frames what `request` says, as soon as it has entities.
     pub(crate) fn request_frame(&mut self, request: FrameRequest) {
         self.frame_request = Some(request);

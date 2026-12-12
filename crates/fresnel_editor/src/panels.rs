@@ -52,6 +52,9 @@ const REDO_SHIFTED: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
 /// Places a copy of the selected entities.
 const DUPLICATE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
+/// Makes a new entity, holding only a position, and selects it.
+const NEW_ENTITY: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::N);
 /// Deletes the selected entities.
 const DELETE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Delete);
 /// Turns the grid's snapping on or off.
@@ -79,6 +82,9 @@ pub(crate) enum Action {
     Duplicate,
     /// Deletes the selected entities.
     Delete,
+    /// Makes a new entity in the open scene, holding only a position at the center of the scene view, and selects
+    /// it.
+    NewEntity,
     /// Adds a file of this kind, named so, to the content: a scene, opened then, or a prefab of the selected
     /// entities.
     NewFile(NewFile, String),
@@ -260,7 +266,7 @@ fn side_panels(
 
 /// Answers the editing shortcuts: Ctrl+S saves; unless a text field is being typed in, which has its own, Ctrl+Z
 /// undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, Ctrl+C copies the selection, Ctrl+V pastes, Ctrl+D duplicates, Delete
-/// deletes, G turns the grid's snapping of `scene_view` on or off.
+/// deletes, Ctrl+Shift+N makes a new entity, G turns the grid's snapping of `scene_view` on or off.
 fn shortcuts(ui: &Ui, scene_view: &mut SceneView, actions: &mut Vec<Action>) {
     if ui.input_mut(|input| input.consume_shortcut(&SAVE)) {
         actions.push(Action::SaveScene);
@@ -278,6 +284,8 @@ fn shortcuts(ui: &Ui, scene_view: &mut SceneView, actions: &mut Vec<Action>) {
             Some(Action::Duplicate)
         } else if input.consume_shortcut(&DELETE) {
             Some(Action::Delete)
+        } else if input.consume_shortcut(&NEW_ENTITY) {
+            Some(Action::NewEntity)
         } else {
             None
         }

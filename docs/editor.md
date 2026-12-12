@@ -41,8 +41,8 @@ The engine's own editor opens the test kit's hole: build, render and pack the ki
   when nothing is selected (View › Frame scene, Frame selection). The editor camera is not the game's: saving a scene
   never saves where the editor looked.
 - **Menu bar**: File › New scene… (see [New files](#new-files)), Open scene (the content's `.scene.ron` files), Save
-  scene (Ctrl+S, see [Saving](#saving)), Project settings… (see [Project settings](#project-settings)), Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), Copy, Duplicate,
-  Delete, Make prefab… ([Placement](#placement)); View › Frame scene, and the debug view shown
+  scene (Ctrl+S, see [Saving](#saving)), Project settings… (see [Project settings](#project-settings)), Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), New entity, Copy,
+  Duplicate, Delete, Make prefab… ([Placement](#placement)); View › Frame scene, and the debug view shown
   ([rendering.md](architecture/rendering.md#debug-view)); then the play bar ([Play mode](#play-mode)).
 - **Tool bar**, under the menus while editing: the grid and what is being placed ([Placement](#placement)).
 - **Entities** (left: see [Selection](#selection)), **Inspector** (right), **Assets** (bottom: see
@@ -193,6 +193,10 @@ gizmos' vertical arrow moves it up and down ([Gizmos](#gizmos)).
 - **Copy** (Ctrl+C), **paste** (Ctrl+V): the selected entities go to the system's clipboard as a prefab's text;
   pasting places them as a prefab, in this scene or another one (or another editor). **Duplicate** (Ctrl+D) places a
   copy of the selection, from its height. **Delete** (Delete) removes the selected entities.
+- **New entity** (Ctrl+Shift+N): an entity holding only a `Position`, at the center of the view on the plane (snapped
+  to a cell's center when the grid snaps), selected for the inspector's **Add component** to fill it (a trigger zone,
+  a light, a script). It has a new number and an icon where it stands; one that should stand nowhere (a script
+  alone) has its position removed in the inspector, and its icon goes to the row along the view's top edge.
 - Placed pieces move, turn and resize with the [gizmos](#gizmos). A drag starting on a sprite draws a selection
   box: it does not move the sprite.
 

@@ -33,7 +33,7 @@
 //!   prefab or a sprite of the asset browser follows the cursor on the ground, on a grid, and a click places it
 //!   (R turns it); a handle over the selection raises it (ADR 0069).
 //! - **The menu bar**: File makes a new scene, opens a scene of the content, saves it back to its file (Ctrl+S),
-//!   edits the game's project settings ([`EditorSettings::project_file`]) and quits; Edit undoes (Ctrl+Z) and redoes (Ctrl+Y) the edits, copies (Ctrl+C), duplicates (Ctrl+D) and
+//!   edits the game's project settings ([`EditorSettings::project_file`]) and quits; Edit undoes (Ctrl+Z) and redoes (Ctrl+Y) the edits, makes a new entity (Ctrl+Shift+N), copies (Ctrl+C), duplicates (Ctrl+D) and
 //!   deletes the selected entities, and makes a prefab of them; Ctrl+V pastes entities copied in any scene. View
 //!   frames the scene, turns the overlays on and off, and shows the picture or one of the renderer's debug views
 //!   (a layer of the G-buffer, the light alone...).
