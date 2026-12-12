@@ -26,12 +26,14 @@
 //! stays there, out of play, and the round's result shows. **Torches** (`torches.luau`, simulation): the ball lights
 //! a torch through its zone, all of them light up once it is in the cup, and they go out for a new round. **Lights**
 //! (`lights.luau`, presentation): the ball's light and glow, the torches fading in and flickering, their lanterns'
-//! glow, the flag's light. The score is the `Scorecard` component the rules write, drawn by the demo with the
-//! engine's screen text (`scorecard.rs`) until the game UI exists. The **camera** follows the ball, gliding after it
-//! (`camera.rs`). The game is made in `game.rs`, which the engine's editor plays too (Play mode).
+//! glow, the flag's light. The scene owns the torches', the lanterns' and the flag's lights, as the editor sets them:
+//! the script only scales their brightness (docs/architecture/scripting.md). The score is the `Scorecard` component
+//! the rules write, drawn by the demo with the engine's screen text (`scorecard.rs`) until the game UI exists. The
+//! **camera** follows the ball, gliding after it (`camera.rs`). The game is made in `game.rs`, which the engine's
+//! editor plays too (Play mode).
 //!
-//! **Edited while it runs**, with the `dev` feature: the scripts (the par, the penalty, the lights' brightness...),
-//! the hole's scene (move a piece, a lantern, the cup), the ball's and the surfaces' tuning and the mixer, which are
+//! **Edited while it runs**, with the `dev` feature: the scripts (the par, the penalty, the torches' flicker...), the
+//! hole's scene (move a piece, a lantern, the cup, change a torch's color), the ball's and the surfaces' tuning and the mixer, which are
 //! the kit demo's (`examples/minigolf_kit/content/physics`, `audio/mixer.ron`), and the sounds' script
 //! (`examples/minigolf_kit/content/scripts/sounds.luau`). The sounds play quietly, but mind the volume in headphones.
 //!

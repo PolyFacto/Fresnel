@@ -25,7 +25,7 @@
                     green: 0.85,
                     blue: 0.6,
                 ),
-                intensity_lm: 0.0,
+                intensity_lm: 4.0,
                 range_m: 2.0,
                 casts_shadows: true,
             ),
