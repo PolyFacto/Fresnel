@@ -869,7 +869,7 @@ segments), the last segments are left out with a warning. Sprites, lines and the
 
 The editor's interface (egui, [ADR 0065](../decisions/0065-editor-architecture.md)) is drawn by the renderer, in
 types of its own, so that `fresnel_render` knows nothing of egui. Each frame, the editor fills a `UiFrame` and calls
-`Renderer::render_ui(world, scene, &ui)` instead of `render(world)`:
+`Renderer::render_ui(world, scene, &selection, &ui)` instead of `render(world)`:
 
 - **The UI**: triangles of `UiVertex` (position in points, texture coordinates, an sRGB-encoded premultiplied
   color), each mesh with its clip rectangle and texture (`UiTexture::Image(id)` or `UiTexture::Scene`); and the
@@ -882,6 +882,19 @@ types of its own, so that `fresnel_render` knows nothing of egui. Each frame, th
 - **The pass** (`render.ui`): clears the surface black, then draws the meshes with a scissor per clip rectangle.
   Vertices and indices grow like the other buffers; beyond the largest buffer, the UI is not drawn that frame, with
   a warning. It is created on the first `render_ui`: a game never builds it.
+
+- **The selection** (`SceneSelection`: the entities to outline, an area of the scene to pick,
+  [ADR 0066](../decisions/0066-editor-selection-and-picking.md)), drawn with the sprites again, without the jitter,
+  each sprite's entity from the sprite list's draw order (`SpriteList::entity_indices`), read by `instance_index`
+  from a storage buffer (`picking_ids.wgsl`, `picking/sprite_layer.rs`). While something is selected, the
+  **selection mask** (`render.picking.mask`, `R8Uint`, no depth test) marks every pixel a selected entity's sprite
+  covers (a bit per entity index in a storage buffer), and the **outline** (`render.picking.outline`,
+  `picking_outline.wgsl`) blends an orange edge, 2 pixels wide, over the scene's image around it. On the frame of a
+  pick, the **id layer** (`render.picking.ids`, `R32Uint`) keeps at each pixel the index of the entity shown there
+  plus one (0: none), with the sprite shader's coverage test and per-pixel depth against a depth buffer of its own;
+  the **pick** copies its area into a buffer mapped once the frame is done; `Renderer::take_picked` gives the
+  entities found, sorted, a few frames later, once. One pick is on its way at a time. All of it is created on the
+  first `render_ui`.
 
 `render_ui` shares everything else with `render`: profiling zones, timestamp queries, presentation.
 
@@ -898,7 +911,7 @@ they use, joined at compile time (`with_view!`).
 | `octahedral.wgsl` | Nothing: the octahedral mapping of normals, shared by the sprites and the passes reading the G-buffer |
 | `screen_triangle.wgsl` | The triangle covering the screen: the vertex shader of the lighting, the bloom, the output and the anti-aliasing (`screen_pass.rs`) |
 | `gbuffer.wgsl` | Nothing: the G-buffer's textures (group 1) and how a pixel's surface and motion are read from them, shared by the lighting, the output and the temporal anti-aliasing |
-| `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, into the G-buffer (`fragment_plain`, `fragment_packed`); the profiling overlay's quads, alpha blended (`fragment_blended`) |
+| `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, into the G-buffer (`fragment_plain`, `fragment_packed`); the profiling overlay's quads, alpha blended (`fragment_blended`); where a quad's corners go (`sprite_vertex`), shared with the editor's id layer |
 | `light_tiles.wgsl` | Nothing: the point lights, the lighting's settings and the tiles' lists, shared by the culling, the lighting and the output |
 | `light_culling.wgsl` | Nothing: a compute shader listing each tile's lights ([Light culling](#light-culling)) |
 | `lighting.wgsl` | The light buffer: each pixel of the G-buffer lit ([Lighting pass](#lighting-pass)) |
@@ -911,6 +924,8 @@ they use, joined at compile time (`with_view!`).
 | `fxaa.wgsl` | The image smoothed by FXAA into the surface, dithered ([Anti-aliasing](#anti-aliasing)) |
 | `smaa.wgsl` | SMAA's three passes: the edges (`detect_edges`), their blending weights (`blending_weights`), the image blended into the surface, dithered (`blend_neighborhood`) |
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
+| `picking_ids.wgsl` | The editor's picking layers: the sprites again, without the jitter (`vertex_ids`); the id layer, each pixel the entity shown there (`fragment_ids_plain`, `fragment_ids_packed`); the selection mask (`fragment_mask_plain`, `fragment_mask_packed`) ([Editor UI](#editor-ui)) |
+| `picking_outline.wgsl` | The outline of the editor's selection, blended over the scene's image around the selection mask ([Editor UI](#editor-ui)) |
 | `ui.wgsl` | The editor's UI: textured triangles in points, premultiplied, decoded for an sRGB surface (`fragment_main`) or kept encoded (`fragment_encoded`) ([Editor UI](#editor-ui)) |
 
 ### Verification
@@ -950,7 +965,7 @@ the coarsest the same share of the screen at every resolution, a quarter resolut
 reaching as far, at least one level and at most what the size allows; the debug views numbered as the shader reads
 them), the lights and the emission's
 brightness in scene files, the depth buffer's units per meter along the view under every angle, textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
-transparency, images too large, invalid and truncated files), the growing buffer's limits, the editor's UI (its shader valid, its vertex layout as the shader reads it, clip rectangles to pixels, empty meshes left out, texture changes kept in order, partial updates fitting their texture), and the camera: the target exactly at the center under every
+transparency, images too large, invalid and truncated files), the growing buffer's limits, the editor's picking (its shaders valid, the id layer's values, picks kept within the scene, rows read back without their padding, selected entities as bits), the editor's UI (its shader valid, its vertex layout as the shader reads it, clip rectangles to pixels, empty meshes left out, texture changes kept in order, partial updates fitting their texture), and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
 isometric, axis directions in top-down and side views), the round trips screen →
 ground → screen and ground → screen → ground under every angle and window shape (16:9, 16:10, 21:9, 4:3, a

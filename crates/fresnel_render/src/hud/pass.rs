@@ -13,7 +13,9 @@ use crate::frame_buffer::{BufferContents, FrameBuffer};
 use crate::gpu_textures::{GpuTextures, create_sampler, upload_texture};
 use crate::gpu_timer::GpuTimer;
 use crate::sprite_list::SpriteInstance;
-use crate::sprite_pass::{QUAD_CORNERS, SPRITE_SHADER, SpriteOutput, create_sprite_pipeline};
+use crate::sprite_pass::{
+    QUAD_CORNERS, SPRITE_SHADER, SpriteOutput, VERTEX_MAIN, create_sprite_pipeline,
+};
 use crate::view_uniform::{GpuView, ViewUniform};
 
 /// Quads a pass holds room for at first: a few thousand at most (characters, and the overlay graph's bars).
@@ -47,6 +49,7 @@ impl HudPass {
             &SpriteOutput {
                 label,
                 shader: SPRITE_SHADER,
+                vertex_entry: VERTEX_MAIN,
                 fragment_entry: "fragment_blended",
                 textures: textures.layout(),
                 groups: &[],

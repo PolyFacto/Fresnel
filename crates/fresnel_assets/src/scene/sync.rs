@@ -125,24 +125,8 @@ fn read_components<'r>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Asset, SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
-
-    #[derive(Debug, PartialEq)]
-    struct Health(u32);
-    impl fresnel_ecs::Component for Health {}
-
-    impl SceneComponent for Health {
-        const NAME: &'static str = "Health";
-        type Saved = u32;
-
-        fn from_saved(saved: u32, _: &mut SceneLoadContext) -> Self {
-            Self(saved)
-        }
-
-        fn to_saved(&self, _: &SceneSaveContext) -> Result<u32, SaveProblem> {
-            Ok(self.0)
-        }
-    }
+    use crate::Asset;
+    use crate::scene::test_support::Health;
 
     /// Syncs the scene file `text` into `world`, whose scene entities are `entities`.
     fn sync_text(

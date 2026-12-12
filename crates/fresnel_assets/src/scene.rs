@@ -28,6 +28,8 @@ mod registry;
 mod save;
 mod spawner;
 mod sync;
+#[cfg(test)]
+mod test_support;
 
 use std::fmt::{self, Display};
 use std::sync::Arc;

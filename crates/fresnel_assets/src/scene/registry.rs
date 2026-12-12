@@ -84,6 +84,19 @@ impl SceneRegistry {
     pub(super) fn names(&self) -> Vec<&'static str> {
         self.by_name.keys().copied().collect()
     }
+
+    /// The names of the registered components `entity` of `world` holds, in order: what its entry of a scene file
+    /// would list. None if it is not alive.
+    pub fn names_of<'a>(
+        &'a self,
+        world: &'a World,
+        entity: Entity,
+    ) -> impl Iterator<Item = &'static str> + 'a {
+        self.by_name
+            .values()
+            .filter(move |registration| (registration.has)(world, entity))
+            .map(|registration| registration.name)
+    }
 }
 
 /// A component's value read from a scene file, of its type's [`SceneComponent::Saved`], waiting to be inserted.
@@ -103,6 +116,8 @@ pub(super) struct Registration {
     pub(super) remove: fn(&mut World, Entity),
     /// The component of the entity as RON text, or `None` if it holds none.
     pub(super) write: fn(&World, Entity) -> Option<Result<String, SaveProblem>>,
+    /// Whether the entity holds the component: never when it is not alive.
+    has: fn(&World, Entity) -> bool,
 }
 
 impl Registration {
@@ -115,6 +130,7 @@ impl Registration {
             insert: insert::<C>,
             remove: remove::<C>,
             write: write::<C>,
+            has: has::<C>,
         }
     }
 }
@@ -150,6 +166,10 @@ fn remove<C: SceneComponent>(world: &mut World, entity: Entity) {
         .expect("scenes remove from live entities");
 }
 
+fn has<C: SceneComponent>(world: &World, entity: Entity) -> bool {
+    world.get::<C>(entity).is_some()
+}
+
 fn write<C: SceneComponent>(world: &World, entity: Entity) -> Option<Result<String, SaveProblem>> {
     let component = world.get::<C>(entity)?;
     Some(
@@ -157,4 +177,26 @@ fn write<C: SceneComponent>(world: &World, entity: Entity) -> Option<Result<Stri
             .to_saved(&SceneSaveContext { world })
             .and_then(|saved| save::component_ron(&saved)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::test_support::Health;
+
+    #[test]
+    fn the_registry_names_the_components_an_entity_holds() {
+        let mut registry = SceneRegistry::new();
+        registry.register::<Health>();
+        let mut world = World::new();
+        let healthy = world.spawn((Health(3),));
+        let bare = world.spawn(());
+        assert_eq!(
+            registry.names_of(&world, healthy).collect::<Vec<_>>(),
+            ["Health"]
+        );
+        assert_eq!(registry.names_of(&world, bare).count(), 0);
+        world.despawn(healthy).expect("alive");
+        assert_eq!(registry.names_of(&world, healthy).count(), 0);
+    }
 }

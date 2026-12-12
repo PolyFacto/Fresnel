@@ -22,13 +22,12 @@ fresnel_assets.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
+# Trigger zones get an icon in the scene view.
+fresnel_physics.workspace = true
 fresnel_platform = { workspace = true, features = ["dev"] }
 fresnel_render = { workspace = true, features = ["dev"] }
+# Tags name entities in the entity list; entities holding only a script get an icon.
+fresnel_script.workspace = true
 # The layout of the panels, saved between sessions.
 ron.workspace = true
 winit.workspace = true
-
-# The engine's editor binary opens the test kit's hole, whose pieces collide and are tagged.
-[dev-dependencies]
-fresnel_physics.workspace = true
-fresnel_script.workspace = true

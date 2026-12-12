@@ -24,11 +24,15 @@
 //! What the editor shows:
 //!
 //! - **The scene view**, the central panel: the open scene, lit, as the game draws it. Dragging with the middle
-//!   button moves the view, the wheel zooms towards the cursor, F frames the scene (as the View menu does).
+//!   button moves the view, the wheel zooms towards the cursor, F frames the selection or the scene (as the View
+//!   menu does). A click selects what the cursor shows, through the sprites' transparency (Ctrl toggles, Shift
+//!   adds), a drag with the left button selects what shows within a box, Escape selects nothing; the selection is
+//!   outlined. Entities that draw nothing (lights, trigger zones, points) have icons, picked as sprites are.
 //! - **The menu bar**: File opens a scene of the content, saves it back to its file, and quits; View frames the
 //!   scene and shows the picture or one of the renderer's debug views (a layer of the G-buffer, the light alone...).
-//! - **The entity list**, the **inspector** and the **asset browser** (the content as one tree; a double click
-//!   opens a scene), each panel resizable; the layout is saved when the editor closes and read back when it opens.
+//! - **The entity list** (each entity by number, what it is and its tags, filtered by text; it shares the scene
+//!   view's selection, and a double click frames an entity), the **inspector** and the **asset browser** (the content
+//!   as one tree; a double click opens a scene), each panel resizable; the layout is saved when the editor closes and read back when it opens.
 //! - **The status bar**: the open scene and the frame time.
 //!
 //! The editor is always a development build: the content reloads as its files change (a scene saved by hand
@@ -41,11 +45,15 @@
 
 mod document;
 mod editor_camera;
+mod entity_summary;
 mod host;
+mod icons;
 mod layout;
 mod paint;
 mod panels;
+mod scene_entities;
 mod scene_view;
+mod selection;
 
 use std::path::PathBuf;
 

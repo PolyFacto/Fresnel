@@ -1,4 +1,4 @@
-//! Vertex and index buffers refilled every frame, grown when the frame's items outgrow them.
+//! Vertex, index and storage buffers refilled every frame, grown when the frame's items outgrow them.
 
 use std::marker::PhantomData;
 use std::mem::size_of;
@@ -24,11 +24,12 @@ pub(crate) struct BufferContents {
     pub(crate) initial_capacity: usize,
     /// Items only drawn together (2 for the ends of a segment): the buffer never keeps part of a group.
     pub(crate) group_len: usize,
-    /// What the buffer is bound as: [`BufferUsages::VERTEX`] or [`BufferUsages::INDEX`].
+    /// What the buffer is bound as: [`BufferUsages::VERTEX`], [`BufferUsages::INDEX`] or
+    /// [`BufferUsages::STORAGE`].
     pub(crate) usage: BufferUsages,
 }
 
-/// A vertex or index buffer of items `T`, refilled every frame.
+/// A vertex, index or storage buffer of items `T`, refilled every frame.
 ///
 /// It starts at [`BufferContents::initial_capacity`] items and doubles when a frame's items outgrow it, so that
 /// it stops growing (and allocating) once it fits the busiest frame. Beyond the largest buffer the GPU accepts,
@@ -92,6 +93,11 @@ impl<T: Pod> FrameBuffer<T> {
     /// Items copied for the frame.
     pub(crate) fn len(&self) -> u32 {
         self.len
+    }
+
+    /// The buffer, to bind as a storage buffer: made again when it grows, so its bind groups too.
+    pub(crate) fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
     }
 
     /// The whole buffer, to bind as a vertex or index buffer.

@@ -118,7 +118,8 @@ An animated sprite starts its animation when spawned: its time is not written. L
 ## Components
 
 A component becomes a scene component by implementing `SceneComponent`, and is made known to scenes by registering
-it in the `SceneRegistry` resource:
+it in the `SceneRegistry` resource (which also tells what an entity holds, `names_of`: the editor's entity list
+filters on it):
 
 ```rust
 struct Badge { number: Handle<Number>, label: String }

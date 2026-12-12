@@ -17,6 +17,17 @@ pub(crate) struct RenderTarget {
 impl RenderTarget {
     /// A texture of the target's format, `size` pixels (at least one a side), drawn into then read.
     pub(crate) fn create(self, device: &Device, size: UVec2) -> TextureView {
+        self.create_with_usage(device, size, TextureUsages::empty())
+    }
+
+    /// A texture of the target's format, `size` pixels (at least one a side), drawn into then read, and used as
+    /// `usage` says too (copied from, for instance).
+    pub(crate) fn create_with_usage(
+        self,
+        device: &Device,
+        size: UVec2,
+        usage: TextureUsages,
+    ) -> TextureView {
         let size = size.max(UVec2::ONE);
         device
             .create_texture(&TextureDescriptor {
@@ -30,7 +41,7 @@ impl RenderTarget {
                 sample_count: 1,
                 dimension: TextureDimension::D2,
                 format: self.format,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | usage,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             })
