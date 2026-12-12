@@ -1,4 +1,4 @@
-//! The menu bar: File (a new scene, open a scene of the content, save it, quit), Edit (undo, redo; copy,
+//! The menu bar: File (a new scene, open a scene of the content, save it, the project settings, quit), Edit (undo, redo; copy,
 //! duplicate, delete the selection, make a prefab of it) and View (frame the scene or the selection, the overlays and
 //! the grid, the debug views), then the play bar. Opening, saving and editing wait for the game to stop.
 
@@ -54,6 +54,16 @@ fn file_menu(
             *naming = Some(Naming::new(NewFile::Scene));
         }
         scene_items(ui, state, actions);
+        ui.separator();
+        let item = ui
+            .add_enabled(
+                state.has_project_file,
+                egui::Button::new("Project settings…"),
+            )
+            .on_disabled_hover_text("This editor is given no project settings file");
+        if item.clicked() {
+            actions.push(Action::OpenProjectSettings);
+        }
     });
     ui.separator();
     if ui.button("Quit").clicked() {

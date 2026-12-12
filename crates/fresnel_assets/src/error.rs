@@ -64,6 +64,13 @@ pub enum Error {
         /// What is wrong with it.
         problem: SettingsProblem,
     },
+    /// The project settings file could not be written.
+    WriteProjectSettings {
+        /// The file on disk.
+        path: PathBuf,
+        /// Underlying I/O error.
+        source: io::Error,
+    },
     /// The scene to save was not spawned by the world's `SceneSpawner`.
     SceneNotSpawned {
         /// The scene.
@@ -115,6 +122,11 @@ impl fmt::Display for Error {
                     path.display()
                 )
             }
+            Self::WriteProjectSettings { path, source } => write!(
+                f,
+                "cannot write project settings `{}`: {source}",
+                path.display()
+            ),
             Self::SceneNotSpawned { scene } => {
                 write!(f, "cannot save scene {scene:?}: it was not spawned")
             }
@@ -135,7 +147,8 @@ impl std::error::Error for Error {
         match self {
             Self::Mount { source, .. }
             | Self::Read { source, .. }
-            | Self::ReadProjectSettings { source, .. } => Some(source),
+            | Self::ReadProjectSettings { source, .. }
+            | Self::WriteProjectSettings { source, .. } => Some(source),
             Self::SaveScene { problem, .. } => Some(problem),
             Self::InvalidPath { .. }
             | Self::InvalidProjectSettings { .. }

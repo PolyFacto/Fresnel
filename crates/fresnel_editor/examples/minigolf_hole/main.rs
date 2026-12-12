@@ -13,6 +13,9 @@
 //! read from `target/minigolf_kit/content` unless another directory is given. The layout of the panels is kept in
 //! `target/minigolf_hole_editor/layout.ron`.
 //!
+//! File › Project settings… edits the kit's project settings
+//! (`crates/fresnel_platform/examples/test_content/project.ron`), which the pieces are rendered with.
+//!
 //! The hole's scene file (`crates/fresnel_platform/examples/minigolf_hole/content/scenes/course.scene.ron`), saved
 //! by hand while the editor runs, changes in the view.
 
@@ -81,6 +84,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut settings = EditorSettings::new("Fresnel editor: mini golf hole", LAYOUT_FILE);
     settings.scene = Some(VirtualPath::new(game::HOLE)?);
     settings.game = Some(Box::new(game::make));
+    settings.project_file = Some(content::PROJECT_FILE.into());
     fresnel_editor::run(&mut app, &jobs, settings)?;
     Ok(())
 }
