@@ -18,6 +18,7 @@ Progress is tracked on the [GitHub Project board](https://github.com/users/PolyF
 | M6 | **First playable prototype** | Luau integration and script API, collisions v1 (a rolling ball against the course's meshes, exported from Blender), aiming with mouse and stick, audio v1 | One mini golf hole played in the dark, lit by the ball |
 | M7 | **Editor v1** | egui shell, scene view, selection, inspector and undo, placement of prefabs, asset explorer, gizmos, overlays, Play mode, project settings | The founder builds a mini golf hole and plays it, without touching a text file |
 | M8 | **VFX v1** | How effects are made (ADR), GPU particles, deferred decals, particle editor | Fire, smoke, sparks and scorch marks in a lit scene, tuned in the editor |
+| M9 | **Editor UI/UX design** | The editor's UI components (widgets, theme) and features brought in from Layzi, the founder's 3D modeling software made with egui; the layout stays the editor's own | The founder edits a hole with widgets as comfortable as Layzi's |
 | Later | — | Volumes + post-processing, greybox primitives and live camera angles in the editor, game UI + text + localization, reflections, radiance cascades, Steam integration, networking, modding | Order set by the first game |
 
 ## Rule
@@ -31,6 +32,13 @@ Trying camera angles live in the editor needs greybox primitives, real 3D drawn 
 rendered at one angle. The mini golf's angle is settled and its kit rendered at it, so M7 only edits the project
 settings (with a warning that changing the angle means rendering the sprites again); the primitives come with the
 game that needs to choose its angle.
+
+## Why the editor's design has its own milestone
+
+M7 gives the editor its features with egui's default look, enough to build a hole. The founder made Layzi, a 3D
+modeling software, with egui: its components and features are tried already, and the editor takes them over in one
+pass rather than designing widgets twice. The editor's layout (panels around the scene view) stays its own. The pass
+waits until the editor's features (M7) and the particle editor (M8) exist, so that it covers every panel at once.
 
 ## Why effects have their own milestone
 
