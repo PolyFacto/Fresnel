@@ -7,7 +7,8 @@ use super::Frame;
 use super::layout::Layout;
 use crate::sprite::RenderedSprite;
 
-/// First line of the description file. It names no path, date or machine: the same frames give the same bytes.
+/// First line of the description file. It names no date or machine, and no path but the model's from the game's
+/// root: the same frames give the same bytes.
 const HEADER: &str = "// Packed into atlases by `fresnel_tools pack` (docs/asset-pipeline.md).\n";
 /// Nesting depth down to which the RON text spreads over lines, deeper values staying on one: each frame on a
 /// line of its own, as `PackedSprite(animations: [PackedAnimation(frames: [[PackedFrame(…)]])])` nests a frame's
@@ -57,6 +58,7 @@ pub(super) fn describe(
         directions: rendered.directions,
         animations,
         shadow_mesh,
+        model: rendered.model.clone(),
     }
 }
 
@@ -99,6 +101,7 @@ mod tests {
                 frames: 2,
                 frames_per_second: 12.0,
             }],
+            model: Some("art/hero.blend".to_owned()),
         }
     }
 
@@ -174,6 +177,7 @@ mod tests {
         assert_eq!(walk.frames[1][0].anchor_px, (-2, 30));
         assert_eq!(walk.frames[1][1].anchor_px, (16, 30));
         assert_eq!(packed.page_sizes_px, [(64, 64)]);
+        assert_eq!(packed.model.as_deref(), Some("art/hero.blend"));
     }
 
     #[test]

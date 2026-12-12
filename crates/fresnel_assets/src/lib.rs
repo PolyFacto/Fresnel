@@ -47,6 +47,10 @@
 //! them, angles in degrees: the editor's panel edits them, checks each [`Setting`] as loading does, and saves them
 //! back as the file is written by hand.
 //!
+//! [`PackSettings`] are one sprite's own: `<model>.pack.ron`, next to its Blender model, overriding its directions,
+//! its mipmap levels and the layers kept uncompressed (ADR 0072). Both files are [`SettingsFile`]s, read, checked
+//! and saved alike.
+//!
 //! # Sprites
 //!
 //! [`PackedSprite`] describes an enriched sprite packed into atlases by `fresnel_tools pack`: the atlas pages,
@@ -91,11 +95,13 @@ mod handle;
 mod index;
 mod layer;
 mod load;
+mod pack_settings;
 mod path;
 mod project;
 mod report;
 mod ron_syntax;
 mod scene;
+mod settings_file;
 mod shadow_mesh;
 mod sprite;
 mod surfaces;
@@ -113,10 +119,9 @@ pub use gpu_image::{
     BLOCK_SIDE_PX, GpuImage, GpuImageFormat, GpuImageProblem, MAX_LEVELS, Storage,
 };
 pub use handle::{Handle, LoadState};
+pub use pack_settings::{PackSetting, PackSettings};
 pub use path::{PathRule, VirtualPath};
-pub use project::{
-    CAMERA_ELEVATION_RANGE_DEG, ProjectFile, ProjectSettings, Setting, SettingsProblem,
-};
+pub use project::{CAMERA_ELEVATION_RANGE_DEG, ProjectFile, ProjectSettings, Setting};
 pub use ron_syntax::{RonProblem, decode_ron};
 pub use scene::{
     BlankForm, ComponentProblem, EntityValues, Number, SaveProblem, Scene, SceneComponent,
@@ -124,6 +129,7 @@ pub use scene::{
     Shape, ValueStep, despawn_scene, despawn_scene_entity, remove_component, save_scene,
     set_component, spawn_scene_entity, spawn_scenes,
 };
+pub use settings_file::{FileSetting, SettingsFile, SettingsProblem, simplified_path};
 pub use shadow_mesh::{ShadowMesh, ShadowMeshProblem};
 pub use sprite::{
     FrameLocation, PackedAnimation, PackedFrame, PackedSprite, SpriteLayer, SpriteProblem,

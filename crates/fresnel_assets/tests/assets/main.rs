@@ -6,6 +6,7 @@ mod common;
 #[cfg(feature = "dev")]
 mod hot_reload;
 mod loading;
+mod pack_settings;
 mod project_settings;
 mod scenes;
 mod virtual_file_system;

@@ -1,13 +1,13 @@
 //! Atlas pages and their mipmaps stored in the formats the GPU reads as they are, most of them block-compressed
 //! (ADR 0041, ADR 0048), and what compression lost, measured on the pixels the model covers.
 //!
-//! How each layer is stored is decided in one place, [`LayerEncoding::of`]: per-asset pack settings
-//! ([issue #73](https://github.com/PolyFacto/Fresnel/issues/73)) will override it there.
+//! How each layer is stored is decided in one place, [`LayerEncoding::of`], from the layer and the sprite's pack
+//! settings (ADR 0072), which may keep a layer of colors uncompressed.
 
 mod decode;
 mod octahedral;
 
-use fresnel_assets::{GpuImage, GpuImageFormat, SpriteLayer};
+use fresnel_assets::{GpuImage, GpuImageFormat, PackSettings, SpriteLayer};
 use fresnel_core::math::Vec2;
 use intel_tex_2::{RSurface, RgbaSurface, bc4, bc7};
 
@@ -32,6 +32,12 @@ pub(crate) enum LayerEncoding {
         /// Whether its values are sRGB-encoded colors.
         is_srgb: bool,
     },
+    /// Colors and coverage, or values of three channels, uncompressed, 8 bits each: what the pack settings ask for
+    /// a layer BC7 changes too much (ADR 0072).
+    Rgba8 {
+        /// Whether its values are sRGB-encoded colors.
+        is_srgb: bool,
+    },
     /// Normals, mapped to two values ([`octahedral`]), uncompressed: BC5 would turn 10% of their pixels by more
     /// than 5° (ADR 0041).
     OctahedralRg8,
@@ -40,20 +46,22 @@ pub(crate) enum LayerEncoding {
 }
 
 impl LayerEncoding {
-    /// How `layer` is stored: colors in BC7 (1 byte per pixel), normals in two uncompressed bytes, depth in BC4
-    /// (half a byte), chosen by measurement (ADR 0041).
-    pub(crate) fn of(layer: SpriteLayer) -> Self {
+    /// How `layer` of a sprite packed with `settings` is stored: colors in BC7 (1 byte per pixel), or
+    /// uncompressed (4 bytes) where the settings ask for it; normals in two uncompressed bytes; depth in BC4 (half
+    /// a byte). Chosen by measurement (ADR 0041).
+    pub(crate) fn of(layer: SpriteLayer, settings: &PackSettings) -> Self {
         match layer {
-            SpriteLayer::Albedo | SpriteLayer::Emission => Self::Bc7 { is_srgb: true },
-            SpriteLayer::Orm => Self::Bc7 { is_srgb: false },
+            SpriteLayer::Albedo | SpriteLayer::Orm | SpriteLayer::Emission => {
+                let is_srgb = is_srgb(layer);
+                if settings.is_uncompressed(layer) {
+                    Self::Rgba8 { is_srgb }
+                } else {
+                    Self::Bc7 { is_srgb }
+                }
+            }
             SpriteLayer::Normal => Self::OctahedralRg8,
             SpriteLayer::Depth | SpriteLayer::BackDepth => Self::Bc4,
         }
-    }
-
-    /// Whether its values are sRGB-encoded colors.
-    pub(crate) fn is_srgb(self) -> bool {
-        self == Self::Bc7 { is_srgb: true }
     }
 
     /// The format of the images it gives.
@@ -61,19 +69,24 @@ impl LayerEncoding {
         match self {
             Self::Bc7 { is_srgb: true } => GpuImageFormat::Bc7Srgb,
             Self::Bc7 { is_srgb: false } => GpuImageFormat::Bc7,
+            Self::Rgba8 { is_srgb: true } => GpuImageFormat::Rgba8Srgb,
+            Self::Rgba8 { is_srgb: false } => GpuImageFormat::Rgba8,
             Self::OctahedralRg8 => GpuImageFormat::Rg8,
             Self::Bc4 => GpuImageFormat::Bc4,
         }
     }
 }
 
-/// `levels`, the levels of an atlas page of `layer` from the full size (their empty pixels filled, [`mipmap`]),
-/// stored for the GPU, most layers block-compressed: the sides of each are whole blocks, as the packer lays pages
-/// out.
+/// Whether the values of `layer` are sRGB-encoded colors: albedo and emission.
+pub(crate) fn is_srgb(layer: SpriteLayer) -> bool {
+    matches!(layer, SpriteLayer::Albedo | SpriteLayer::Emission)
+}
+
+/// `levels`, the levels of an atlas page (their empty pixels filled, [`mipmap`]), stored in `encoding` for the
+/// GPU: the sides of each are whole blocks, as the packer lays pages out.
 ///
 /// [`mipmap`]: crate::mipmap
-pub(crate) fn compress(levels: &[Level], layer: SpriteLayer) -> GpuImage {
-    let encoding = LayerEncoding::of(layer);
+pub(crate) fn compress(levels: &[Level], encoding: LayerEncoding) -> GpuImage {
     let data = levels
         .iter()
         .flat_map(|level| compress_level(level, encoding))
@@ -113,6 +126,7 @@ fn compress_level(level: &Level, encoding: LayerEncoding) -> Vec<u8> {
                 },
             )
         }
+        LayerEncoding::Rgba8 { .. } => to_rgba(values, level.channels),
         LayerEncoding::OctahedralRg8 => values
             .as_chunks::<NORMAL_CHANNELS>()
             .0
@@ -138,13 +152,14 @@ pub(crate) fn decompress(image: &GpuImage, layer: SpriteLayer, level: u32) -> Ve
     let stored_channels = decode::channels(image.format());
     let channels = LayerFormat::of(layer).channels();
     let pixels = decoded.chunks_exact(stored_channels);
-    match LayerEncoding::of(layer) {
-        LayerEncoding::OctahedralRg8 => pixels
+    if layer == SpriteLayer::Normal {
+        pixels
             .flat_map(|values| from_normal(octahedral::decode(Vec2::new(values[0], values[1]))))
-            .collect(),
-        LayerEncoding::Bc7 { .. } | LayerEncoding::Bc4 => pixels
+            .collect()
+    } else {
+        pixels
             .flat_map(|values| values[..channels].iter().copied())
-            .collect(),
+            .collect()
     }
 }
 
@@ -183,8 +198,8 @@ impl Loss {
             .chunks_exact(channels)
             .zip(decoded.chunks_exact(channels))
             .zip(&coverage);
-        match LayerEncoding::of(layer) {
-            LayerEncoding::Bc7 { .. } => {
+        match layer {
+            SpriteLayer::Albedo | SpriteLayer::Orm | SpriteLayer::Emission => {
                 for ((original, decoded), &is_covered) in pixels {
                     let has_alpha = channels == RGBA_CHANNELS;
                     if has_alpha && is_covered != (decoded[ALPHA_CHANNEL] >= COVERED_ALPHA) {
@@ -198,7 +213,7 @@ impl Loss {
                     }
                 }
             }
-            LayerEncoding::OctahedralRg8 => {
+            SpriteLayer::Normal => {
                 for ((original, decoded), &is_covered) in pixels {
                     if is_covered {
                         let angle = normal(original).angle_between(normal(decoded));
@@ -206,7 +221,7 @@ impl Loss {
                     }
                 }
             }
-            LayerEncoding::Bc4 => {
+            SpriteLayer::Depth | SpriteLayer::BackDepth => {
                 for ((original, decoded), &is_covered) in pixels {
                     if is_covered {
                         self.add(f64::from((original[0] - decoded[0]).abs()));
@@ -221,6 +236,11 @@ impl Loss {
         self.sum += error;
         self.sum_of_squares += error * error;
         self.max = self.max.max(error);
+    }
+
+    /// Whether any error was measured: some pixel covered, on some level.
+    pub(crate) fn is_measured(&self) -> bool {
+        self.count > 0
     }
 
     /// The mean error.
@@ -311,11 +331,13 @@ mod tests {
         (mipmap::levels(&page(layer), layer, &coverage), coverage)
     }
 
-    /// Compresses the test page of `layer` and measures what was lost, over the pixels the test albedo covers.
-    fn loss(layer: SpriteLayer) -> Loss {
+    /// Compresses the test page of `layer` as `settings` say and measures what was lost, over the pixels the test
+    /// albedo covers.
+    fn loss_with(layer: SpriteLayer, settings: &PackSettings) -> Loss {
         let (levels, coverage) = levels(layer);
-        let compressed = compress(&levels, layer);
-        assert_eq!(compressed.format(), LayerEncoding::of(layer).format());
+        let encoding = LayerEncoding::of(layer, settings);
+        let compressed = compress(&levels, encoding);
+        assert_eq!(compressed.format(), encoding.format());
         assert_eq!(
             (compressed.width(), compressed.height(), compressed.levels()),
             (SIDE_PX, SIDE_PX, LEVELS)
@@ -325,6 +347,11 @@ mod tests {
             loss.measure(layer, level, &compressed, &coverage);
         }
         loss
+    }
+
+    /// Compresses the test page of `layer` as sprites are packed by default and measures what was lost.
+    fn loss(layer: SpriteLayer) -> Loss {
+        loss_with(layer, &PackSettings::default())
     }
 
     /// The encoder and the decoder agree on every mode and partition they use: a smooth image comes back close.
@@ -361,12 +388,37 @@ mod tests {
     }
 
     #[test]
+    fn colors_kept_uncompressed_lose_nothing_but_their_rounding() {
+        let mut settings = PackSettings::default();
+        for layer in PackSettings::COMPRESSED_COLOR_LAYERS {
+            settings.set_uncompressed(layer, true);
+        }
+        for layer in PackSettings::COMPRESSED_COLOR_LAYERS {
+            let loss = loss_with(layer, &settings);
+            assert!(
+                loss.max() < 1.0 / f64::from(CHANNEL_MAX),
+                "{layer:?}: {loss:?}"
+            );
+            assert_eq!(loss.coverage_changes, 0);
+        }
+        assert_eq!(
+            LayerEncoding::of(SpriteLayer::Albedo, &settings).format(),
+            GpuImageFormat::Rgba8Srgb
+        );
+        assert_eq!(
+            LayerEncoding::of(SpriteLayer::Orm, &settings).format(),
+            GpuImageFormat::Rgba8
+        );
+    }
+
+    #[test]
     fn the_same_page_compresses_into_the_same_bytes() {
         for layer in SpriteLayer::ALL {
             let (levels, _) = levels(layer);
+            let encoding = LayerEncoding::of(layer, &PackSettings::default());
             assert_eq!(
-                compress(&levels, layer),
-                compress(&levels, layer),
+                compress(&levels, encoding),
+                compress(&levels, encoding),
                 "{layer:?}"
             );
         }

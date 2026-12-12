@@ -14,10 +14,13 @@ const BC4_INDEX_BITS: u32 = 3;
 /// Largest value of an 8-bit channel, the 1 of a normalized value.
 const CHANNEL_MAX: f32 = u8::MAX as f32;
 
-/// Channels each pixel of `format` decodes into: 4 for BC7, 1 for BC4, 2 for RG.
+/// Channels each pixel of `format` decodes into: 4 for BC7 and RGBA, 1 for BC4, 2 for RG.
 pub(crate) fn channels(format: GpuImageFormat) -> usize {
     match format {
-        GpuImageFormat::Bc7Srgb | GpuImageFormat::Bc7 => 4,
+        GpuImageFormat::Bc7Srgb
+        | GpuImageFormat::Bc7
+        | GpuImageFormat::Rgba8Srgb
+        | GpuImageFormat::Rgba8 => 4,
         GpuImageFormat::Bc4 => 1,
         GpuImageFormat::Rg8 => 2,
     }
@@ -60,7 +63,9 @@ pub(crate) fn decode(image: &GpuImage, level: u32) -> Vec<f32> {
 fn decode_block(format: GpuImageFormat, block: &[u8]) -> Vec<f32> {
     match format {
         GpuImageFormat::Bc4 => decode_bc4(block).to_vec(),
-        GpuImageFormat::Rg8 => unreachable!("RG8 is stored by pixels, not by blocks"),
+        GpuImageFormat::Rg8 | GpuImageFormat::Rgba8Srgb | GpuImageFormat::Rgba8 => {
+            unreachable!("{format:?} is stored by pixels, not by blocks")
+        }
         GpuImageFormat::Bc7Srgb | GpuImageFormat::Bc7 => bc7::decode_block(
             block
                 .try_into()

@@ -5,7 +5,8 @@ Run by `fresnel_tools test-kit <directory>` (docs/asset-pipeline.md), which star
 
     blender --background --factory-startup --python test_kit.py -- <directory>
 
-Each piece is written to its own Blender file in the directory, `<piece>.blend`, and follows the model conventions:
+Each piece is written to its own Blender file in the directory, `<piece>.blend`, with its pack settings next to it,
+`<piece>.pack.ron`: four directions, since pieces turn by quarter turns only. Each follows the model conventions:
 it stands on the origin, the center of its tile, without armature or action. Every piece is a tile of `TILE_M`: a
 stone base `BASE_HEIGHT_M` high with felt on top, its lane running along Y, from -Y (where the ball comes in) to +Y,
 between wooden rails. Pieces meet exactly at their tile's edges, as their collision must. Where a piece meets a
@@ -112,6 +113,14 @@ POLE_COLOR = (0.8, 0.8, 0.78)
 # Roughness of the flag's cloth and its pole's paint.
 PLAIN_ROUGHNESS = 0.8
 LAMP_GLOW = (1.0, 0.7, 0.35)
+# The pack settings written next to each piece (ADR 0072): pieces turn by quarter turns only, so four directions show
+# every way they face, in half the memory of the project's eight.
+PACK_SETTINGS = """// Written by the test kit's script (docs/asset-pipeline.md#the-test-kit).
+PackSettings(
+    // Pieces turn by quarter turns only: four directions show every way they face.
+    directions: 4,
+)
+"""
 
 
 def main():
@@ -127,6 +136,9 @@ def main():
         ("post", build_post),
     )
     write_models(directory, builders, "test kit")
+    for name, _ in builders:
+        with open(os.path.join(directory, f"{name}.pack.ron"), "w", encoding="utf-8", newline="\n") as file:
+            file.write(PACK_SETTINGS)
 
 
 # Pieces.

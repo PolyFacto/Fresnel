@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fresnel_assets::{PackedSprite, SpriteLayer};
+use ron::extensions::Extensions;
 use serde::Deserialize;
 
 use crate::error::Error;
@@ -38,6 +39,11 @@ pub(crate) struct RenderedSprite {
     pub(crate) directions: u32,
     /// The animations, at least one.
     pub(crate) animations: Vec<RenderedAnimation>,
+    /// The model it was rendered from, relative to the game's root (the directory of its project settings), its
+    /// names separated by `/`: where its pack settings lie, carried into the packed sprite for the editor. `None`
+    /// if the renderer does not say.
+    #[serde(default)]
+    pub(crate) model: Option<String>,
 }
 
 /// One animation of a rendered sprite.
@@ -94,7 +100,9 @@ impl RenderedSprite {
     }
 
     fn parse(text: &str) -> Result<Self, String> {
-        let sprite: Self = ron::from_str(text).map_err(|error| {
+        // The model's path is written bare (`model: "art/hero.blend"`), not as `Some(…)`.
+        let options = ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME);
+        let sprite: Self = options.from_str(text).map_err(|error| {
             format!(
                 "line {}, column {}: {}",
                 error.span.start.line, error.span.start.col, error.code
@@ -218,6 +226,7 @@ RenderedSprite(
     supersampling: 2,
     depth_range_m: (-1.8244137399393638, 1.8244137399393638),
     directions: 2,
+    model: "art/hero.blend",
     animations: [
         (name: "idle", frames: 3, frames_per_second: 24.0),
         (name: "walk", frames: 2, frames_per_second: 12.0),
@@ -238,6 +247,7 @@ RenderedSprite(
         assert_eq!(sprite.packed_anchor_px(), (118, 118));
         assert_eq!(sprite.halvings(), 1);
         assert_eq!(sprite.directions, 2);
+        assert_eq!(sprite.model.as_deref(), Some("art/hero.blend"));
         assert_eq!(
             sprite.animations[1],
             RenderedAnimation {

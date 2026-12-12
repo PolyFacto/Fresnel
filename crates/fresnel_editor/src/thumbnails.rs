@@ -198,6 +198,7 @@ mod tests {
                     .collect(),
             }],
             shadow_mesh: false,
+            model: None,
         }
     }
 

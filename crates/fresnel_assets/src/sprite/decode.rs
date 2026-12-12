@@ -304,6 +304,7 @@ mod tests {
             directions: 2,
             animations: vec![animation("walk")],
             shadow_mesh: false,
+            model: None,
         }
     }
 

@@ -5,7 +5,7 @@ as:
 
     blender --background --factory-startup <model.blend> --python render_sprites.py -- --output <dir>
         --collision-source <file> --shadow-source <file> --camera-elevation-rad <a> --camera-yaw-rad <a>
-        --directions <n> --pixels-per-meter <p> --supersampling <s>
+        --directions <n> --pixels-per-meter <p> --supersampling <s> [--model <path from the game's root>]
 
 Frames are rendered `s` times larger than the sprite is packed, each rendered pixel one surface: the packer
 averages each square of `s` × `s` rendered pixels into one (ADR 0049).
@@ -141,6 +141,8 @@ def parse_arguments():
     parser.add_argument("--directions", type=int, required=True)
     parser.add_argument("--pixels-per-meter", type=float, required=True)
     parser.add_argument("--supersampling", type=int, required=True)
+    # The model's path from the game's root, which the description carries for the editor; left out when unknown.
+    parser.add_argument("--model")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
     # Blender reads relative paths from the model's directory, Python from the working directory: make them agree.
     args.output = os.path.abspath(args.output)
@@ -728,6 +730,10 @@ def write_description(args, size_px, reach_m, animations, scene):
         f"    supersampling: {args.supersampling},",
         f"    depth_range_m: ({-reach_m!r}, {reach_m!r}),",
         f"    directions: {args.directions},",
+    ]
+    if args.model is not None:
+        lines.append(f"    model: {json.dumps(args.model)},")
+    lines += [
         "    animations: [",
     ]
     for animation in animations:

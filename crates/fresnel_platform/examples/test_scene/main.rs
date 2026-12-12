@@ -35,14 +35,14 @@
 //! cargo run -p fresnel_tools -- render target/test_scene/brazier.blend --output target/test_scene/brazier --project crates/fresnel_platform/examples/test_content/project.ron
 //! cargo run -p fresnel_tools -- render target/test_scene/ball.blend --output target/test_scene/ball --project crates/fresnel_platform/examples/test_content/project.ron
 //! cargo run -p fresnel_tools -- render target/test_scene/barrel.blend --output target/test_scene/barrel --project crates/fresnel_platform/examples/test_content/project.ron
-//! cargo run -p fresnel_tools -- pack target/test_scene/ground --output target/test_scene/content/sprites/ground
-//! cargo run -p fresnel_tools -- pack target/test_scene/pillar --output target/test_scene/content/sprites/pillar
-//! cargo run -p fresnel_tools -- pack target/test_scene/brazier --output target/test_scene/content/sprites/brazier
-//! cargo run -p fresnel_tools -- pack target/test_scene/ball --output target/test_scene/content/sprites/ball
-//! cargo run -p fresnel_tools -- pack target/test_scene/barrel --output target/test_scene/content/sprites/barrel
+//! cargo run -p fresnel_tools -- pack target/test_scene/ground --output target/test_scene/content/sprites/ground --project crates/fresnel_platform/examples/test_content/project.ron
+//! cargo run -p fresnel_tools -- pack target/test_scene/pillar --output target/test_scene/content/sprites/pillar --project crates/fresnel_platform/examples/test_content/project.ron
+//! cargo run -p fresnel_tools -- pack target/test_scene/brazier --output target/test_scene/content/sprites/brazier --project crates/fresnel_platform/examples/test_content/project.ron
+//! cargo run -p fresnel_tools -- pack target/test_scene/ball --output target/test_scene/content/sprites/ball --project crates/fresnel_platform/examples/test_content/project.ron
+//! cargo run -p fresnel_tools -- pack target/test_scene/barrel --output target/test_scene/content/sprites/barrel --project crates/fresnel_platform/examples/test_content/project.ron
 //! cargo run -p fresnel_tools -- test-model target/test_model.blend
 //! cargo run -p fresnel_tools -- render target/test_model.blend --output target/test_model --project crates/fresnel_platform/examples/test_content/project.ron
-//! cargo run -p fresnel_tools -- pack target/test_model --output target/test_scene/content/sprites/test_model
+//! cargo run -p fresnel_tools -- pack target/test_model --output target/test_scene/content/sprites/test_model --project crates/fresnel_platform/examples/test_content/project.ron
 //! ```
 //!
 //! Then run `cargo run -p fresnel_platform --example test_scene --features dev [-- <content directory>]`: the

@@ -78,12 +78,12 @@ mod paint;
 mod panels;
 mod play;
 mod preview;
-mod project_settings;
 mod saved_values;
 mod scene_edits;
 mod scene_entities;
 mod scene_view;
 mod selection;
+mod settings_edit;
 #[cfg(test)]
 mod test_support;
 mod thumbnails;
@@ -127,7 +127,8 @@ pub struct EditorSettings {
     /// The grid things are placed on at first: the game's kit's sizes. The tool bar changes it.
     pub grid: GridSettings,
     /// The game's project settings file (`project.ron`, ADR 0036), which File › Project settings… edits (ADR 0071).
-    /// Without it, the editor cannot edit them.
+    /// Its directory is the game's root, which the sprites' models are found from, to edit their pack settings
+    /// (ADR 0072). Without it, the editor cannot edit either.
     pub project_file: Option<PathBuf>,
 }
 

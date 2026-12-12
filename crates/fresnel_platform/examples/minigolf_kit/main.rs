@@ -44,7 +44,7 @@
 //! cargo run -p fresnel_tools -- test-kit target/minigolf_kit/models
 //! for piece in straight start end turn slope ramp cup post; do
 //!     cargo run -p fresnel_tools -- render target/minigolf_kit/models/$piece.blend --output target/minigolf_kit/$piece --project crates/fresnel_platform/examples/test_content/project.ron --surfaces crates/fresnel_platform/examples/minigolf_kit/content/physics/surfaces.ron
-//!     cargo run -p fresnel_tools -- pack target/minigolf_kit/$piece --output target/minigolf_kit/content/sprites/$piece
+//!     cargo run -p fresnel_tools -- pack target/minigolf_kit/$piece --output target/minigolf_kit/content/sprites/$piece --project crates/fresnel_platform/examples/test_content/project.ron
 //! done
 //! ```
 //!

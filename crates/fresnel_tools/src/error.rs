@@ -16,8 +16,8 @@ use crate::collision::CollisionError;
 pub(crate) enum Error {
     /// The command line is wrong: the problem, shown with the usage.
     Usage(String),
-    /// The project settings cannot be read, or are invalid.
-    ProjectSettings(fresnel_assets::Error),
+    /// The project settings, or a model's pack settings, cannot be read, or are invalid.
+    Settings(fresnel_assets::Error),
     /// The model's Blender file does not exist.
     ModelNotFound {
         /// The path given.
@@ -55,6 +55,17 @@ pub(crate) enum Error {
         path: PathBuf,
         /// Underlying I/O error.
         source: io::Error,
+    },
+    /// The sprite was rendered from other directions than its settings now ask for.
+    DirectionsChanged {
+        /// The directory the sprite was rendered into.
+        rendered: PathBuf,
+        /// Directions it was rendered from.
+        found: u32,
+        /// Directions its settings ask for.
+        expected: u32,
+        /// The settings file asking for them: the model's pack settings, or the project's.
+        settings: PathBuf,
     },
     /// The rendered sprite's description is not valid.
     InvalidDescription {
@@ -133,7 +144,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usage(problem) => write!(f, "{problem}\n\n{USAGE}"),
-            Self::ProjectSettings(error) => write!(f, "{error}"),
+            Self::Settings(error) => write!(f, "{error}"),
             Self::ModelNotFound { path } => write!(f, "model `{}` not found", path.display()),
             Self::CreateOutput { path, source } => {
                 write!(
@@ -170,6 +181,17 @@ impl fmt::Display for Error {
                     path.display()
                 )
             }
+            Self::DirectionsChanged {
+                rendered,
+                found,
+                expected,
+                settings,
+            } => write!(
+                f,
+                "`{}` was rendered from {found} directions, where `{}` asks for {expected}: render it again",
+                rendered.display(),
+                settings.display()
+            ),
             Self::MissingFrames { count, first } => write!(
                 f,
                 "{count} rendered frames are missing, the first one being `{}`",
@@ -218,7 +240,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::ProjectSettings(error) => Some(error),
+            Self::Settings(error) => Some(error),
             Self::CreateOutput { source, .. }
             | Self::WriteScript { source, .. }
             | Self::RunBlender { source, .. }
@@ -232,6 +254,7 @@ impl std::error::Error for Error {
             | Self::ModelNotFound { .. }
             | Self::BlenderFailed { .. }
             | Self::InvalidDescription { .. }
+            | Self::DirectionsChanged { .. }
             | Self::MissingFrames { .. }
             | Self::InvalidFrame { .. }
             | Self::FrameTooLarge { .. }
@@ -243,7 +266,7 @@ impl std::error::Error for Error {
 
 impl From<fresnel_assets::Error> for Error {
     fn from(error: fresnel_assets::Error) -> Self {
-        Self::ProjectSettings(error)
+        Self::Settings(error)
     }
 }
 

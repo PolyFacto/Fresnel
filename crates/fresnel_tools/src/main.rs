@@ -4,7 +4,7 @@
 //! ```text
 //! fresnel_tools render <model.blend> --output <directory> [--project <project.ron>] [--surfaces <surfaces.ron>]
 //!                      [--blender <executable>]
-//! fresnel_tools pack <rendered directory> --output <directory>
+//! fresnel_tools pack <rendered directory> --output <directory> [--project <project.ron>]
 //! fresnel_tools test-model <model.blend> [--blender <executable>]
 //! fresnel_tools test-scene <directory> [--blender <executable>]
 //! fresnel_tools test-kit <directory> [--blender <executable>]
@@ -20,6 +20,7 @@ mod collision;
 mod compress;
 mod error;
 mod exported;
+mod game;
 mod image;
 mod mipmap;
 mod pack;
