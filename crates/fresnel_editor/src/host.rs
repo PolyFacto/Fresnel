@@ -1,9 +1,11 @@
 //! The editor as the window's host: egui sees the window's events first, lays out the panels each frame, and the
 //! renderer draws the scene into the scene view and the panels around it (ADR 0065). The edits the panels ask for
 //! are made here, and recorded in the open scene's history (ADR 0067): components changed, entities placed,
-//! pasted, duplicated, deleted (ADR 0069). Play puts the game's app in place of the edited one, and the game hears
+//! pasted, duplicated, deleted (ADR 0069). The project settings are edited apart, saved to their own file (ADR
+//! 0071). Play puts the game's app in place of the edited one, and the game hears
 //! the pointer over the scene view (ADR 0068).
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use egui::{Context, FullOutput, Id, RawInput, ViewportId, pos2};
@@ -34,6 +36,7 @@ use crate::panels::{
 };
 use crate::play::{MakeGame, PlayControls, Playing, apply_volume};
 use crate::preview::Preview;
+use crate::project_settings::{ProjectEdit, render_again_notice};
 use crate::scene_edits;
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::{FrameRequest, Placement, SceneView};
@@ -83,16 +86,21 @@ pub(crate) struct EditorHost {
     naming: Option<Naming>,
     /// The entities showing what is being placed.
     preview: Preview,
+    /// The game's project settings file, if the game's editor binary gives it.
+    project_file: Option<PathBuf>,
+    /// The project settings being edited, if they are.
+    project: Option<ProjectEdit>,
 }
 
 impl EditorHost {
     /// The editor titled `title`, showing the scene through `scene_view`, its inspector refined by `hints`, playing
-    /// the game `make_game` makes, if any.
+    /// the game `make_game` makes, if any, editing the project settings of `project_file`, if given.
     pub(crate) fn new(
         title: String,
         scene_view: SceneView,
         hints: InspectorHints,
         make_game: Option<MakeGame>,
+        project_file: Option<PathBuf>,
     ) -> Self {
         Self {
             shown_title: title.clone(),
@@ -119,6 +127,8 @@ impl EditorHost {
             thumbnails: Thumbnails::default(),
             naming: None,
             preview: Preview::default(),
+            project_file,
+            project: None,
         }
     }
 
@@ -207,6 +217,7 @@ impl EditorHost {
             hints: &self.hints,
             waiting: self.waiting.as_ref(),
             play,
+            has_project_file: self.project_file.is_some(),
         };
         let (selection, scene_view, controls, actions) = (
             &mut self.selection,
@@ -214,7 +225,8 @@ impl EditorHost {
             &mut self.controls,
             &mut self.actions,
         );
-        let (thumbnails, naming) = (&mut self.thumbnails, &mut self.naming);
+        let (thumbnails, naming, project) =
+            (&mut self.thumbnails, &mut self.naming, &mut self.project);
         self.context.run_ui(input, |ui| {
             let changes = PanelChanges {
                 selection: &mut *selection,
@@ -222,6 +234,7 @@ impl EditorHost {
                 controls: &mut *controls,
                 thumbnails: &mut *thumbnails,
                 naming: &mut *naming,
+                project: &mut *project,
                 actions: &mut *actions,
             };
             panels::show(ui, &state, changes);
@@ -276,6 +289,8 @@ impl EditorHost {
                         self.history.redo(world, scene);
                     }
                 }
+                Action::OpenProjectSettings => self.open_project_settings(),
+                Action::SaveProjectSettings => self.save_project_settings(),
                 Action::AnswerUnsaved(answer) => flow = self.answer(world, *answer),
                 Action::Quit => flow = self.unless_unsaved(world, AfterSaving::Quit),
                 Action::Play | Action::ShowDebugView(_) | Action::Stop => {}
@@ -335,6 +350,33 @@ impl EditorHost {
                 error!("scene not saved: {problem}");
                 false
             }
+        }
+    }
+
+    /// Starts editing the project settings, as their file holds them; a file that cannot be read is logged.
+    fn open_project_settings(&mut self) {
+        let Some(path) = &self.project_file else {
+            return;
+        };
+        match ProjectEdit::open(path) {
+            Ok(edit) => self.project = Some(edit),
+            Err(problem) => error!("{problem}"),
+        }
+    }
+
+    /// Saves the project settings edited to their file, and stops editing them; what that means for the sprites is
+    /// logged. A failure is logged, and they stay edited.
+    fn save_project_settings(&mut self) {
+        let Some(edit) = &mut self.project else {
+            return;
+        };
+        match edit.save() {
+            Ok(()) => {
+                info!("project settings saved to `{}`", edit.path().display());
+                warn!("{}", render_again_notice(edit.path()));
+                self.project = None;
+            }
+            Err(problem) => error!("project settings not saved: {problem}"),
         }
     }
 

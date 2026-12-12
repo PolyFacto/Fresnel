@@ -43,7 +43,9 @@
 //!
 //! [`ProjectSettings::load`] reads a game's `project.ron`: the camera angle, the directions each sprite is rendered
 //! from and the sprites' pixels per meter, which the engine and the asset tools must agree on. The file lies next
-//! to the game's content, not in it: mods cannot change it.
+//! to the game's content, not in it: mods cannot change it. [`ProjectFile`] holds the settings as the file writes
+//! them, angles in degrees: the editor's panel edits them, checks each [`Setting`] as loading does, and saves them
+//! back as the file is written by hand.
 //!
 //! # Sprites
 //!
@@ -112,7 +114,9 @@ pub use gpu_image::{
 };
 pub use handle::{Handle, LoadState};
 pub use path::{PathRule, VirtualPath};
-pub use project::{ProjectSettings, SettingsProblem};
+pub use project::{
+    CAMERA_ELEVATION_RANGE_DEG, ProjectFile, ProjectSettings, Setting, SettingsProblem,
+};
 pub use ron_syntax::{RonProblem, decode_ron};
 pub use scene::{
     BlankForm, ComponentProblem, EntityValues, Number, SaveProblem, Scene, SceneComponent,

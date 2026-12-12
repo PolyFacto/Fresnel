@@ -41,7 +41,7 @@ The engine's own editor opens the test kit's hole: build, render and pack the ki
   when nothing is selected (View › Frame scene, Frame selection). The editor camera is not the game's: saving a scene
   never saves where the editor looked.
 - **Menu bar**: File › New scene… (see [New files](#new-files)), Open scene (the content's `.scene.ron` files), Save
-  scene (Ctrl+S, see [Saving](#saving)), Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), Copy, Duplicate,
+  scene (Ctrl+S, see [Saving](#saving)), Project settings… (see [Project settings](#project-settings)), Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), Copy, Duplicate,
   Delete, Make prefab… ([Placement](#placement)); View › Frame scene, and the debug view shown
   ([rendering.md](architecture/rendering.md#debug-view)); then the play bar ([Play mode](#play-mode)).
 - **Tool bar**, under the menus while editing: the grid and what is being placed ([Placement](#placement)).
@@ -267,9 +267,27 @@ and effects' boxes.
 ## Project settings
 
 Per-project settings include the **camera angle** (see [rendering.md](architecture/rendering.md#projections)).
-They live in the game's `project.ron` ([asset-pipeline.md](asset-pipeline.md#project-settings)), which the editor
-will edit ([issue #145](https://github.com/PolyFacto/Fresnel/issues/145), M7). Later, the editor will let the founder
-try angles live on greybox primitives before committing to one ([roadmap](roadmap.md#why-greybox-primitives-wait)).
+They live in the game's `project.ron` ([asset-pipeline.md](asset-pipeline.md#project-settings)), which File ›
+Project settings… edits ([issue #145](https://github.com/PolyFacto/Fresnel/issues/145),
+[ADR 0071](decisions/0071-project-settings-panel.md)), when the game's editor binary gives its path
+(`EditorSettings::project_file`):
+
+- **Each setting has its widget**: the camera's elevation and yaw are sliders in degrees, the sprites' directions
+  and pixels per meter number fields. Hovering a setting shows its meaning, the same sentence the file writes above
+  it (`Setting::meaning`).
+- **The checks are loading's**: any value can be typed, and a value the game would refuse at startup shows its reason
+  under its widget (`` `camera_elevation_deg` is 95.0, expected between 0 and 90 ``); Save waits until every value
+  is accepted.
+- **Any change warns** that every sprite must be rendered again with `fresnel_tools render … --project <file>` and
+  packed: the settings describe how the sprites were made. The warning is logged again once saved.
+- **Save writes `project.ron` as it is written by hand**: the comment lines heading the file are kept, then each
+  setting under its meaning. Comments beside the settings are not kept. Cancel, Escape or a click beside the panel
+  drops the changes.
+- **Nothing changes in the open editor**: the scene view keeps the angle it opened with. The game and the editor
+  read the settings when they open (ADR 0036).
+
+Later, the editor will let the founder try angles live on greybox primitives before committing to one
+([roadmap](roadmap.md#why-greybox-primitives-wait)).
 
 ## Greybox primitives
 

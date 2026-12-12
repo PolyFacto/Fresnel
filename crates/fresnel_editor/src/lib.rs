@@ -33,7 +33,7 @@
 //!   prefab or a sprite of the asset browser follows the cursor on the ground, on a grid, and a click places it
 //!   (R turns it); a handle over the selection raises it (ADR 0069).
 //! - **The menu bar**: File makes a new scene, opens a scene of the content, saves it back to its file (Ctrl+S),
-//!   and quits; Edit undoes (Ctrl+Z) and redoes (Ctrl+Y) the edits, copies (Ctrl+C), duplicates (Ctrl+D) and
+//!   edits the game's project settings ([`EditorSettings::project_file`]) and quits; Edit undoes (Ctrl+Z) and redoes (Ctrl+Y) the edits, copies (Ctrl+C), duplicates (Ctrl+D) and
 //!   deletes the selected entities, and makes a prefab of them; Ctrl+V pastes entities copied in any scene. View
 //!   frames the scene, turns the overlays on and off, and shows the picture or one of the renderer's debug views
 //!   (a layer of the G-buffer, the light alone...).
@@ -49,6 +49,9 @@
 //!   removed) and the **asset browser** (prefabs and sprites as thumbnails, scenes, scripts opened in the system's
 //!   text editor, and the content as one tree), each panel
 //!   resizable; the layout is saved when the editor closes and read back when it opens.
+//! - **The project settings**: the game's `project.ron` edited in a panel, each setting checked as loading checks
+//!   it, saved as the file is written by hand. Any change warns that every sprite must be rendered again: the
+//!   settings describe how the sprites were made, and are read when the game and the editor open (ADR 0071).
 //! - **The status bar**: the open scene, marked while it has unsaved changes, and the frame time. Unsaved changes
 //!   are asked about before closing the editor or opening another scene.
 //!
@@ -75,6 +78,7 @@ mod paint;
 mod panels;
 mod play;
 mod preview;
+mod project_settings;
 mod saved_values;
 mod scene_edits;
 mod scene_entities;
@@ -122,6 +126,9 @@ pub struct EditorSettings {
     pub game: Option<MakeGame>,
     /// The grid things are placed on at first: the game's kit's sizes. The tool bar changes it.
     pub grid: GridSettings,
+    /// The game's project settings file (`project.ron`, ADR 0036), which File › Project settings… edits (ADR 0071).
+    /// Without it, the editor cannot edit them.
+    pub project_file: Option<PathBuf>,
 }
 
 impl fmt::Debug for EditorSettings {
@@ -134,6 +141,7 @@ impl fmt::Debug for EditorSettings {
             .field("hints", &self.hints)
             .field("game", &self.game.as_ref().map(|_| "MakeGame"))
             .field("grid", &self.grid)
+            .field("project_file", &self.project_file)
             .finish()
     }
 }
@@ -149,6 +157,7 @@ impl EditorSettings {
             hints: InspectorHints::default(),
             game: None,
             grid: GridSettings::default(),
+            project_file: None,
         }
     }
 }
@@ -186,6 +195,7 @@ pub fn run(
         SceneView::new(camera, settings.grid),
         settings.hints,
         settings.game,
+        settings.project_file,
     );
     layout::load_layout(host.context(), &settings.layout_file);
     if let Some(scene) = settings.scene {

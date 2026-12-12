@@ -5,7 +5,7 @@ ProjectSettings(
     camera_elevation_deg: 30.0,
     // Compass heading of the camera, in degrees: 0 faces +Y, 90 faces +X.
     camera_yaw_deg: 45.0,
-    // Directions each sprite is rendered from in Blender.
+    // Directions each sprite is rendered from in Blender, evenly spread around it.
     sprite_directions: 8,
     // Pixels of a pre-rendered sprite per meter of the world.
     pixels_per_meter: 64.0,

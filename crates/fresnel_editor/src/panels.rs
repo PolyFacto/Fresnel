@@ -1,6 +1,7 @@
 //! The editor's panels around the scene view, laid out once per frame: the menu bar and its play bar, the tool bar
 //! (the grid, what is being placed), the status bar, the entity list, the inspector and the asset browser; the
-//! editor's shortcuts; the question asked before unsaved changes are lost, and the one naming a new file. Panels read the world; what changes it comes back as [`Action`]s, applied once the
+//! editor's shortcuts; the question asked before unsaved changes are lost, the one naming a new file, and the
+//! project settings. Panels read the world; what changes it comes back as [`Action`]s, applied once the
 //! frame's interface is laid out. The selection and the play controls, the editor's and not the world's, they
 //! change directly.
 //!
@@ -13,6 +14,7 @@ mod inspector;
 mod menu_bar;
 mod name_dialog;
 mod play_bar;
+mod project_dialog;
 mod status_bar;
 mod tool_bar;
 mod unsaved_dialog;
@@ -27,6 +29,7 @@ use crate::hints::InspectorHints;
 use crate::history::{Edit, History};
 use crate::new_files::NewFile;
 use crate::play::PlayControls;
+use crate::project_settings::ProjectEdit;
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::SceneView;
 use crate::selection::Selection;
@@ -93,6 +96,10 @@ pub(crate) enum Action {
     Play,
     /// Stops the game, back to the scene as edited.
     Stop,
+    /// Starts editing the game's project settings, as their file holds them.
+    OpenProjectSettings,
+    /// Saves the project settings edited to their file.
+    SaveProjectSettings,
     /// Closes the editor, once the scene's changes are saved or dropped.
     Quit,
 }
@@ -132,6 +139,8 @@ pub(crate) struct PanelState<'a> {
     /// What waits for the answer about unsaved changes, if anything.
     pub(crate) waiting: Option<&'a AfterSaving>,
     pub(crate) play: PlayState,
+    /// Whether the game's editor binary gives its project settings file, which the editor can then edit.
+    pub(crate) has_project_file: bool,
 }
 
 /// Where Play stands.
@@ -146,13 +155,14 @@ pub(crate) enum PlayState {
 }
 
 /// What the panels change in a frame, besides the world: the selection, the scene view, the play controls, the
-/// thumbnails asked for, the new file being named, and what the developer asked for.
+/// thumbnails asked for, the new file being named, the project settings edited, and what the developer asked for.
 pub(crate) struct PanelChanges<'a> {
     pub(crate) selection: &'a mut Selection,
     pub(crate) scene_view: &'a mut SceneView,
     pub(crate) controls: &'a mut PlayControls,
     pub(crate) thumbnails: &'a mut Thumbnails,
     pub(crate) naming: &'a mut Option<Naming>,
+    pub(crate) project: &'a mut Option<ProjectEdit>,
     pub(crate) actions: &'a mut Vec<Action>,
 }
 
@@ -165,6 +175,7 @@ pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_
         controls,
         thumbnails,
         naming,
+        project,
         actions,
     } = changes;
     play_bar::shortcuts(ui, state, controls, actions);
@@ -175,6 +186,7 @@ pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_
         unsaved_dialog::show(ui, state.document, waiting, actions);
     }
     name_dialog::show(ui, state.world, naming, actions);
+    project_dialog::show(ui, project, actions);
     // Outer panels first: each takes its side of what is left.
     Panel::top("editor.menu_bar").show(ui, |ui| {
         let menus = (&*selection, &mut *scene_view, &mut *controls, &mut *naming);
@@ -318,6 +330,7 @@ mod tests {
             hints: &hints,
             waiting: None,
             play: PlayState::Stopped,
+            has_project_file: false,
         };
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),
@@ -326,7 +339,7 @@ mod tests {
         };
         let (mut selection, mut actions) = (Selection::default(), Vec::new());
         let mut controls = PlayControls::default();
-        let (mut thumbnails, mut naming) = (Thumbnails::default(), None);
+        let (mut thumbnails, mut naming, mut project) = (Thumbnails::default(), None, None);
         let mut output = context.run_ui(input, |ui| {
             let changes = PanelChanges {
                 selection: &mut selection,
@@ -334,6 +347,7 @@ mod tests {
                 controls: &mut controls,
                 thumbnails: &mut thumbnails,
                 naming: &mut naming,
+                project: &mut project,
                 actions: &mut actions,
             };
             show(ui, &state, changes);

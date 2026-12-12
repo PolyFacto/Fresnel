@@ -1,6 +1,8 @@
 //! Project settings read from real files.
 
-use fresnel_assets::{Error, ProjectSettings, SettingsProblem};
+use std::fs;
+
+use fresnel_assets::{Error, ProjectFile, ProjectSettings, Setting, SettingsProblem};
 
 use crate::common::Content;
 
@@ -53,5 +55,62 @@ fn an_invalid_file_is_an_error_naming_it_and_the_line() {
     assert!(
         message.contains(FILE) && message.contains("yaw"),
         "{message}"
+    );
+}
+
+#[test]
+fn saved_settings_load_back_and_keep_the_heading_comments() {
+    let game = Content::new("project_settings_saved", "game");
+    game.file(
+        FILE,
+        "// How the kit is rendered.\n(sprite_directions: 4)\n",
+    );
+    let path = game.root.join(FILE);
+    let mut file = ProjectFile::read(&path).expect("the file is valid");
+    file.camera_elevation_deg = 35.0;
+    file.save(&path).expect("the settings are valid");
+
+    let text = fs::read_to_string(&path).expect("the file was written");
+    assert!(
+        text.starts_with("// How the kit is rendered.\nProjectSettings(\n"),
+        "{text}"
+    );
+    assert!(text.contains(Setting::CameraElevation.meaning()), "{text}");
+    assert_eq!(
+        ProjectFile::read(&path).expect("the saved file is valid"),
+        file
+    );
+    let settings = ProjectSettings::load(&path).expect("the saved file is valid");
+    assert_eq!(settings.sprite_directions, 4);
+    assert!((settings.camera_elevation - 35.0_f32.to_radians()).abs() < f32::EPSILON);
+}
+
+#[test]
+fn settings_out_of_range_are_not_saved() {
+    let game = Content::new("project_settings_not_saved", "game");
+    let original = "(sprite_directions: 4)";
+    game.file(FILE, original);
+    let path = game.root.join(FILE);
+    let file = ProjectFile {
+        pixels_per_meter: 0.0,
+        ..ProjectFile::default()
+    };
+    let error = file.save(&path).expect_err("0 pixels per meter is refused");
+    assert!(
+        matches!(
+            error,
+            Error::InvalidProjectSettings {
+                problem: SettingsProblem::OutOfRange {
+                    setting: Setting::PixelsPerMeter,
+                    ..
+                },
+                ..
+            }
+        ),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).expect("the file is there"),
+        original
     );
 }
