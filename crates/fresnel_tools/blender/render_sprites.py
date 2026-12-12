@@ -5,7 +5,8 @@ as:
 
     blender --background --factory-startup <model.blend> --python render_sprites.py -- --output <dir>
         --collision-source <file> --shadow-source <file> --camera-elevation-rad <a> --camera-yaw-rad <a>
-        --directions <n> --pixels-per-meter <p> --supersampling <s> [--model <path from the game's root>]
+        --directions <n> --pixels-per-meter <p> --supersampling <s> --shadow <object|collision|screen_space>
+        [--model <path from the game's root>]
 
 Frames are rendered `s` times larger than the sprite is packed, each rendered pixel one surface: the packer
 averages each square of `s` × `s` rendered pixels into one (ADR 0049).
@@ -23,10 +24,12 @@ rendered; collections inside them count as part of them. Each collided object gi
 evaluates them (modifiers and transforms applied), in the model's space, with the material of each slot. The tool
 checks and fixes them, and writes the collision file; nothing is exported if nothing collides.
 
-A static model (no animation) casts the shadows of what is rendered and collides through a mesh (ADR 0061): those
-objects' triangles are exported into the shadow source file, and the pixels showing them have no thickness in the
-back depth layer, so that they cast no shadow in screen space; the tool writes the shadow mesh. Objects of `Decor`,
-and every object of an animated model, cast their shadows in screen space.
+A static model (no animation) casts its shadows as its pack settings say (`--shadow`, ADR 0073): through the mesh
+of what it renders and collides, `Decor` casting in screen space (`object`, ADR 0061); through its collision, for
+all of it (`collision`); or all in screen space (`screen_space`). The objects casting through a mesh have their
+triangles exported into the shadow source file, and the pixels showing what that mesh stands for have no thickness
+in the back depth layer, so that they cast no shadow in screen space as well; the tool writes the shadow mesh. Every
+object of an animated model casts its shadows in screen space.
 """
 
 import json
@@ -90,6 +93,10 @@ SHADOW_MESH_PROPERTY = "fresnel_shadow_mesh"
 SHADOW_MESH_AOV = "shadow_mesh"
 # The pass's value above which a pixel shows such an object: each rendered pixel is one surface, its mark 0 or 1.
 SHADOW_MESH_THRESHOLD = 0.5
+# What may cast a static model's shadows, as `ShadowCasting` (fresnel_assets) names them.
+SHADOW_BY_OBJECT = "object"
+SHADOW_BY_COLLISION = "collision"
+SHADOW_IN_SCREEN_SPACE = "screen_space"
 # Object types that stay in place while the model turns: they are not part of it.
 SCENE_TYPES = {"CAMERA", "LIGHT", "LIGHT_PROBE", "SPEAKER"}
 
@@ -141,6 +148,9 @@ def parse_arguments():
     parser.add_argument("--directions", type=int, required=True)
     parser.add_argument("--pixels-per-meter", type=float, required=True)
     parser.add_argument("--supersampling", type=int, required=True)
+    parser.add_argument(
+        "--shadow", choices=(SHADOW_BY_OBJECT, SHADOW_BY_COLLISION, SHADOW_IN_SCREEN_SPACE), required=True
+    )
     # The model's path from the game's root, which the description carries for the editor; left out when unknown.
     parser.add_argument("--model")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
@@ -161,7 +171,11 @@ def render(args):
     # Before the materials are fixed for rendering: a face without material must be reported, not given one.
     collided = export_collision(model, args.collision_source)
     if is_static(animations):
-        export_shadow(collided, args.shadow_source)
+        export_shadow(model, collided, args)
+    elif args.shadow == SHADOW_BY_COLLISION:
+        report(
+            "warn", "an animated model casts its shadows in screen space: its collision would not follow its poses"
+        )
     fix_materials(model, scene.view_layers[0])
     reach_m = farthest_reach(scene, rig, animations)
     # Packed pixels: the rendered frames are `supersampling` times larger.
@@ -187,8 +201,8 @@ def model_objects(scene):
 
 def export_collision(model, path):
     """Writes the collided objects of `model` into the file at `path`, in RON, and hides the objects of the
-    `Collision` collection from the render. Writes nothing if nothing collides. Returns the collided objects that
-    are rendered: those whose shadows a mesh may cast."""
+    `Collision` collection from the render. Writes nothing if nothing collides. Returns the collided objects, sorted
+    by name."""
     decor = collection_members(DECOR_COLLECTION)
     collision = collection_members(COLLISION_COLLECTION)
     both = sorted(decor & collision)
@@ -223,7 +237,7 @@ def export_collision(model, path):
         lines += collided_object(obj.evaluated_get(depsgraph))
     lines += ["    ],", ")", ""]
     write_lines(path, lines)
-    return [obj for obj in collided if obj.name not in collision]
+    return collided
 
 
 def is_static(animations):
@@ -231,9 +245,31 @@ def is_static(animations):
     return [animation.name for animation in animations] == [STATIC_ANIMATION]
 
 
-def export_shadow(objects, path):
-    """Writes the triangles of `objects` into the file at `path`, in RON, and marks them for the render pass telling
-    the pixels whose shadows a mesh casts. Writes nothing if there are none."""
+def export_shadow(model, collided, args):
+    """Writes the triangles of the objects of the static `model` whose shadows a mesh casts, as `args.shadow` says,
+    into the shadow source file, and marks the objects that mesh stands for, for the render pass telling the pixels
+    that must cast nothing in screen space. `collided` are the model's collided objects, the `Collision`
+    collection's already hidden from the render. Writes nothing if no mesh casts."""
+    if args.shadow == SHADOW_IN_SCREEN_SPACE:
+        return
+    rendered = [obj for obj in collided if not obj.hide_render]
+    if args.shadow == SHADOW_BY_OBJECT:
+        casting, stood_for = rendered, rendered
+    else:
+        if not collided:
+            raise RenderError(
+                f"the pack settings ask for the collision to cast the shadows, but nothing collides: put a stand-in "
+                f"in the `{COLLISION_COLLECTION}` collection, or cast them otherwise"
+            )
+        casting = collided
+        stood_for = [obj for obj in model if obj.type in GEOMETRY_TYPES and not obj.hide_render]
+    for obj in stood_for:
+        obj[SHADOW_MESH_PROPERTY] = 1.0
+    write_shadow_source(casting, args.shadow_source)
+
+
+def write_shadow_source(objects, path):
+    """Writes the triangles of `objects` into the file at `path`, in RON. Writes nothing if there are none."""
     if not objects:
         return
     depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -243,7 +279,6 @@ def export_shadow(objects, path):
         "    objects: [",
     ]
     for obj in objects:
-        obj[SHADOW_MESH_PROPERTY] = 1.0
         evaluated = obj.evaluated_get(depsgraph)
         positions, triangles = evaluated_triangles(evaluated)
         corners = ", ".join(ron_tuple(triangle[:3], as_float=False) for triangle in triangles)
@@ -730,6 +765,7 @@ def write_description(args, size_px, reach_m, animations, scene):
         f"    supersampling: {args.supersampling},",
         f"    depth_range_m: ({-reach_m!r}, {reach_m!r}),",
         f"    directions: {args.directions},",
+        f"    shadow: {args.shadow},",
     ]
     if args.model is not None:
         lines.append(f"    model: {json.dumps(args.model)},")

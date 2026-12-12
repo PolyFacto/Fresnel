@@ -8,7 +8,10 @@
 //! find the tee, the cup, the torches and the flag by their tags. The file is in the engine's form, as the editor saves
 //! it (`cargo run -p fresnel_editor --example minigolf_hole --release`): it holds no comments. No sun lights it: the
 //! glowing ball does, its light casting the rails' and the lanterns' shadows as it rolls; three lanterns, whose torches
-//! the ball lights when it passes near them, their light staying on; and a faint light over the cup's flag.
+//! the ball lights when it passes near them, their light staying on; and a faint light over the cup's flag. A fir
+//! stands inside the last bend, between the second lantern and the cup: its stand-in casts its shadow
+//! (`shadow: collision` in its pack settings, docs/decisions/0073-shadow-casting-setting.md), long across the lanes
+//! from the lights around it.
 //!
 //! | Mouse and keyboard | Gamepad | Does |
 //! |---|---|---|

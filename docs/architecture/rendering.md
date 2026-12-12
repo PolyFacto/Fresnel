@@ -237,12 +237,16 @@ Implemented ([issue #82](https://github.com/PolyFacto/Fresnel/issues/82),
 [issue #83](https://github.com/PolyFacto/Fresnel/issues/83), [ADR 0053](../decisions/0053-shadow-pass.md); casters
 hidden behind nearer sprites by [issue #108](https://github.com/PolyFacto/Fresnel/issues/108),
 [ADR 0054](../decisions/0054-shadows-of-hidden-casters.md); meshes casting through shadow maps by
-[issue #126](https://github.com/PolyFacto/Fresnel/issues/126), [ADR 0061](../decisions/0061-shadow-meshes.md)).
-Two ways, one per object of a model, decided by its Blender collections with no setting of its own:
+[issue #126](https://github.com/PolyFacto/Fresnel/issues/126), [ADR 0061](../decisions/0061-shadow-meshes.md);
+chosen per model by [issue #134](https://github.com/PolyFacto/Fresnel/issues/134),
+[ADR 0073](../decisions/0073-shadow-casting-setting.md)). Two ways, per object of a model, decided by its Blender
+collections and its pack settings' `shadow`:
 
-- What a **static** model renders and collides casts through its **shadow mesh**, exported with the sprite
+- What a **static** model renders and collides (`object`, the default), or its collision standing for all of it
+  (`collision`), casts through its **shadow mesh**, exported with the sprite
   ([asset-pipeline.md](../asset-pipeline.md#shadow-mesh)), into **shadow maps**: exact, out of view included.
-- Everything else (`Decor`, characters, animated models, plain sprites) exists only as seen from the camera, so its
+- Everything else (`Decor` by default, models set to `screen_space`, characters, animated models, plain sprites)
+  exists only as seen from the camera, so its
   shadows are found **in screen space**: each pixel looks towards each light casting shadows through the depth of
   what the frame shows. Where a sprite's surface casts by its mesh, its back depth equals its front: no thickness,
   no screen-space shadow; each surface casts once.

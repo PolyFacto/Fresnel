@@ -7,6 +7,7 @@
 //!     directions: 4,          // the project's `sprite_directions` when left out
 //!     mipmaps: 1,             // 0 to 2; 2 when left out
 //!     uncompressed: [albedo], // none when left out
+//!     shadow: collision,      // object, collision or screen_space; object when left out
 //! )
 //! ```
 
@@ -16,7 +17,7 @@ use serde::Deserialize;
 
 use crate::project::MIN_SPRITE_DIRECTIONS;
 use crate::settings_file::{self, FileSetting, SettingsFile, SettingsProblem, simplified_path};
-use crate::{Error, SpriteLayer};
+use crate::{Error, ShadowCasting, SpriteLayer};
 
 /// What the file is named by, when it names its struct.
 const STRUCT_NAME: &str = "PackSettings";
@@ -41,16 +42,20 @@ pub struct PackSettings {
     /// [`PackSettings::COMPRESSED_COLOR_LAYERS`], in the order of [`SpriteLayer::ALL`]. Each takes four times the
     /// memory of its compressed form.
     pub uncompressed: Vec<SpriteLayer>,
+    /// What casts the shadows of the model, if static: the render exports its shadow mesh and marks what that
+    /// stands for.
+    pub shadow: ShadowCasting,
 }
 
 impl Default for PackSettings {
-    /// The project's directions, two mipmap levels, every layer compressed: how a sprite without its own settings
-    /// is packed.
+    /// The project's directions, two mipmap levels, every layer compressed, shadows cast by the object: how a
+    /// sprite without its own settings is rendered and packed.
     fn default() -> Self {
         Self {
             directions: None,
             mipmaps: DEFAULT_MIPMAPS,
             uncompressed: Vec::new(),
+            shadow: ShadowCasting::default(),
         }
     }
 }
@@ -143,6 +148,7 @@ impl PackSettings {
                 let names: Vec<_> = self.uncompressed.iter().map(|layer| layer.name()).collect();
                 Some(format!("[{}]", names.join(", ")))
             }
+            PackSetting::Shadow => Some(self.shadow.name().to_owned()),
         }
     }
 }
@@ -180,6 +186,8 @@ impl SettingsFile for PackSettings {
                 .uncompressed
                 .iter()
                 .all(|layer| Self::COMPRESSED_COLOR_LAYERS.contains(layer)),
+            // Every way to cast is valid: the file names only those it can read.
+            PackSetting::Shadow => true,
         };
         (!is_valid).then(|| SettingsProblem::OutOfRange {
             setting,
@@ -216,11 +224,18 @@ pub enum PackSetting {
     Mipmaps,
     /// Layers stored uncompressed.
     Uncompressed,
+    /// What casts the model's shadows.
+    Shadow,
 }
 
 impl PackSetting {
     /// Every setting, in the order the file writes them.
-    pub const ALL: [Self; 3] = [Self::Directions, Self::Mipmaps, Self::Uncompressed];
+    pub const ALL: [Self; 4] = [
+        Self::Directions,
+        Self::Mipmaps,
+        Self::Uncompressed,
+        Self::Shadow,
+    ];
 }
 
 impl FileSetting for PackSetting {
@@ -229,6 +244,7 @@ impl FileSetting for PackSetting {
             Self::Directions => "directions",
             Self::Mipmaps => "mipmaps",
             Self::Uncompressed => "uncompressed",
+            Self::Shadow => "shadow",
         }
     }
 
@@ -245,6 +261,11 @@ impl FileSetting for PackSetting {
                 "Layers kept uncompressed, which compression changes too much: albedo, orm, emission. Each takes \
                  four times the memory."
             }
+            Self::Shadow => {
+                "What casts the shadows of a static model: object (what it renders and collides, its Decor in \
+                 screen space), collision (its collision, for all of it) or screen_space (its sprite, as far as \
+                 the camera sees)."
+            }
         }
     }
 
@@ -253,6 +274,7 @@ impl FileSetting for PackSetting {
             Self::Directions => "at least 1",
             Self::Mipmaps => "between 0 and 2",
             Self::Uncompressed => "among albedo, orm and emission",
+            Self::Shadow => "object, collision or screen_space",
         }
     }
 }
@@ -268,6 +290,8 @@ struct WrittenSettings {
     mipmaps: u32,
     #[serde(default)]
     uncompressed: Vec<WrittenLayer>,
+    #[serde(default)]
+    shadow: ShadowCasting,
 }
 
 fn default_mipmaps() -> u32 {
@@ -310,6 +334,7 @@ fn parse(text: &str) -> Result<PackSettings, SettingsProblem<PackSetting>> {
         directions: written.directions,
         mipmaps: written.mipmaps,
         uncompressed: Vec::new(),
+        shadow: written.shadow,
     };
     for layer in written.uncompressed {
         settings.set_uncompressed(layer.into(), true);
@@ -334,6 +359,9 @@ Fewer take less memory.
     // Layers kept uncompressed, which compression changes too much: albedo, orm, emission. Each takes four \
 times the memory.
     uncompressed: [albedo, emission],
+    // What casts the shadows of a static model: object (what it renders and collides, its Decor in screen \
+space), collision (its collision, for all of it) or screen_space (its sprite, as far as the camera sees).
+    shadow: collision,
 )
 ";
 
@@ -361,6 +389,7 @@ times the memory.
                 directions: Some(4),
                 mipmaps: 1,
                 uncompressed: vec![SpriteLayer::Albedo, SpriteLayer::Emission],
+                shadow: ShadowCasting::Collision,
             }
         );
         assert_eq!(settings.first_problem(), None);
@@ -398,6 +427,13 @@ times the memory.
         let message = syntax_problem_at("(\n    uncompressed: [orm, normal],\n)", 2);
         assert!(message.contains("normal"), "{message}");
         assert!(message.contains("emission"), "{message}");
+    }
+
+    #[test]
+    fn an_unknown_way_to_cast_shadows_is_refused_with_its_line() {
+        let message = syntax_problem_at("(\n    shadow: sprite,\n)", 2);
+        assert!(message.contains("sprite"), "{message}");
+        assert!(message.contains("screen_space"), "{message}");
     }
 
     #[test]

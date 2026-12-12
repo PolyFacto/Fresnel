@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 
-use fresnel_assets::{PackSettings, ProjectSettings};
+use fresnel_assets::{PackSettings, ProjectSettings, ShadowCasting};
 
 use crate::blender::{Blender, Script};
 use crate::cli::RenderRequest;
@@ -23,12 +23,13 @@ use crate::sprite::RenderedSprite;
 /// its silhouette. Two gives an edge five shades instead of two, at about 2.5 times the render time.
 const SUPERSAMPLING: u32 = 2;
 
-/// What the render script is told: the project's angle and scale, the sprite's directions, and where the model
-/// lies from the game's root.
+/// What the render script is told: the project's angle and scale, the sprite's directions, what casts the model's
+/// shadows, and where the model lies from the game's root.
 #[derive(Debug)]
 struct RenderSettings<'a> {
     project: &'a ProjectSettings,
     directions: u32,
+    shadow: ShadowCasting,
     model: Option<String>,
 }
 
@@ -60,6 +61,7 @@ pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
     let settings = RenderSettings {
         project: &game.settings,
         directions: pack.directions_or(game.settings.sprite_directions),
+        shadow: pack.shadow,
         model,
     };
     fs::create_dir_all(&request.output).map_err(|source| Error::CreateOutput {
@@ -67,10 +69,11 @@ pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
         source,
     })?;
     fresnel_core::info!(
-        "rendering `{}` into `{}`, {} directions",
+        "rendering `{}` into `{}`, {} directions, shadows cast by `{}`",
         request.model.display(),
         request.output.display(),
-        settings.directions
+        settings.directions,
+        settings.shadow.name()
     );
     // A former render's exports, left by a failure, must not pass for this one's.
     for source in [collision::SOURCE_FILE, shadow::SOURCE_FILE] {
@@ -90,8 +93,8 @@ pub(crate) fn run(request: &RenderRequest) -> Result<(), Error> {
 }
 
 /// The render script's arguments: where to write the sprite, its collided objects and the objects a mesh casts the
-/// shadows of, the project's angle (in radians) and scale, the sprite's directions, the [`SUPERSAMPLING`], and
-/// the model's path from the game's root if one leads there.
+/// shadows of, the project's angle (in radians) and scale, the sprite's directions, the [`SUPERSAMPLING`], what
+/// casts the model's shadows, and the model's path from the game's root if one leads there.
 fn script_arguments(settings: &RenderSettings<'_>, output: &Path) -> Vec<OsString> {
     let project = settings.project;
     let mut options = vec![
@@ -103,6 +106,7 @@ fn script_arguments(settings: &RenderSettings<'_>, output: &Path) -> Vec<OsStrin
         ("--directions", settings.directions.to_string()),
         ("--pixels-per-meter", project.pixels_per_meter.to_string()),
         ("--supersampling", SUPERSAMPLING.to_string()),
+        ("--shadow", settings.shadow.name().to_owned()),
     ];
     if let Some(model) = &settings.model {
         options.push(("--model", model.clone()));
@@ -138,6 +142,7 @@ mod tests {
         let settings = RenderSettings {
             project: &project,
             directions: 4,
+            shadow: ShadowCasting::Collision,
             model: Some("art/hero.blend".to_owned()),
         };
         let arguments = script_arguments(&settings, Path::new("out/hero"));
@@ -160,6 +165,8 @@ mod tests {
             "48",
             "--supersampling",
             "2",
+            "--shadow",
+            "collision",
             "--model",
             "art/hero.blend",
         ];

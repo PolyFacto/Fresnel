@@ -5,7 +5,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
-use fresnel_assets::ShadowMeshProblem;
+use fresnel_assets::{ShadowCasting, ShadowMeshProblem};
 
 use crate::blender::BLENDER_ENV_VAR;
 use crate::cli::USAGE;
@@ -56,15 +56,13 @@ pub(crate) enum Error {
         /// Underlying I/O error.
         source: io::Error,
     },
-    /// The sprite was rendered from other directions than its settings now ask for.
-    DirectionsChanged {
+    /// The sprite was rendered otherwise than its settings now ask for: it must be rendered again.
+    RenderedOtherwise {
         /// The directory the sprite was rendered into.
         rendered: PathBuf,
-        /// Directions it was rendered from.
-        found: u32,
-        /// Directions its settings ask for.
-        expected: u32,
-        /// The settings file asking for them: the model's pack settings, or the project's.
+        /// What changed.
+        change: RenderChange,
+        /// The settings file asking for it: the model's pack settings, or the project's.
         settings: PathBuf,
     },
     /// The rendered sprite's description is not valid.
@@ -181,17 +179,19 @@ impl fmt::Display for Error {
                     path.display()
                 )
             }
-            Self::DirectionsChanged {
+            Self::RenderedOtherwise {
                 rendered,
-                found,
-                expected,
+                change,
                 settings,
-            } => write!(
-                f,
-                "`{}` was rendered from {found} directions, where `{}` asks for {expected}: render it again",
-                rendered.display(),
-                settings.display()
-            ),
+            } => {
+                let (found, expected) = change.found_and_expected();
+                write!(
+                    f,
+                    "`{}` was rendered {found}, where `{}` asks for {expected}: render it again",
+                    rendered.display(),
+                    settings.display()
+                )
+            }
             Self::MissingFrames { count, first } => write!(
                 f,
                 "{count} rendered frames are missing, the first one being `{}`",
@@ -237,6 +237,40 @@ impl fmt::Display for Error {
     }
 }
 
+/// What a sprite was rendered with that its settings no longer ask for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RenderChange {
+    /// The directions it was rendered from.
+    Directions {
+        /// Directions it was rendered from.
+        found: u32,
+        /// Directions the settings ask for.
+        expected: u32,
+    },
+    /// What casts the shadows of a static sprite.
+    Shadow {
+        /// How it was rendered casting them.
+        found: ShadowCasting,
+        /// How the settings ask for them to be cast.
+        expected: ShadowCasting,
+    },
+}
+
+impl RenderChange {
+    /// How the sprite was rendered, and what its settings ask for, as the error says them.
+    fn found_and_expected(&self) -> (String, String) {
+        match self {
+            Self::Directions { found, expected } => {
+                (format!("from {found} directions"), expected.to_string())
+            }
+            Self::Shadow { found, expected } => (
+                format!("casting its shadows by `{}`", found.name()),
+                format!("`{}`", expected.name()),
+            ),
+        }
+    }
+}
+
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -254,7 +288,7 @@ impl std::error::Error for Error {
             | Self::ModelNotFound { .. }
             | Self::BlenderFailed { .. }
             | Self::InvalidDescription { .. }
-            | Self::DirectionsChanged { .. }
+            | Self::RenderedOtherwise { .. }
             | Self::MissingFrames { .. }
             | Self::InvalidFrame { .. }
             | Self::FrameTooLarge { .. }
