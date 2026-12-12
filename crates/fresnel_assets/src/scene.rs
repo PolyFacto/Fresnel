@@ -23,6 +23,8 @@
 //! them back, always the same way, so that a file loaded and saved again is unchanged.
 
 mod component;
+mod defaults;
+mod edit;
 mod parse;
 mod registry;
 mod save;
@@ -30,14 +32,17 @@ mod spawner;
 mod sync;
 #[cfg(test)]
 mod test_support;
+mod value;
 
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
 pub use component::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
+pub use edit::{ComponentProblem, remove_component, set_component};
 pub use registry::SceneRegistry;
 pub use save::save_scene;
 pub use spawner::{SceneSpawner, despawn_scene, spawn_scenes};
+pub use value::{BlankForm, Number, SceneValue, Shape, ValueStep};
 
 use crate::Asset;
 use crate::ron_syntax::TextPosition;

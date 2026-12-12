@@ -129,7 +129,7 @@ impl Component for Badge {}
 #[serde(deny_unknown_fields)]                                       // a misspelled field is an error
 struct SavedBadge {
     number: VirtualPath,                                            // assets by path
-    #[serde(default, skip_serializing_if = "String::is_empty")]   // defaults are not written
+    #[serde(default)]                                               // files may leave it out
     label: String,
 }
 
@@ -149,6 +149,9 @@ impl SceneComponent for Badge {
 
 - The scene name is unique: registering two types under one name panics (a bug). Registering a type again does
   nothing.
+- The saved form writes **every field**: the scene writer leaves out those at their default value itself (see
+  [Saving](#saving)), and the editor's inspector shows them all. A field files may leave out takes
+  `#[serde(default)]` (or `default = "..."`); none takes `skip_serializing_if`.
 - `SceneLoadContext::load` loads an asset into the world's `Assets<T>` (added empty if missing), like
   `Assets::load`. `SceneSaveContext::path` gives an asset's path, or fails for an asset made in code.
 
@@ -172,6 +175,27 @@ the same order: the editor lists and frames them.
 
 `despawn_scene(world, scene)` despawns a scene's entities and forgets it: the editor closes a scene this way before
 opening another. Asked for again, it spawns anew.
+
+### Editing components by name
+
+Tools that do not know the components' types (the editor's inspector, [editor.md](../editor.md#inspector)) change
+them through their saved form, as a tree of values, `SceneValue`, which follows `serde`'s data model: a struct keeps
+its name and its fields' names in their declared order, an enum value its variant, a number its type. Written back
+through `serde`, it is exactly the text the saved form gives.
+
+| Call | Does |
+|---|---|
+| `registry.names()` | The registered components' names, in order |
+| `registry.value(&world, entity, "PointLight")` | The component's saved form as a `SceneValue`, every field included; `None` if not held |
+| `registry.blank("PointLight", BlankForm::Empty)` | What a new component starts from: zeros, `false`, empty texts and lists, `None`, an enum's first variant, and each field files may leave out at its default (a white tint, not a black one); refused if the form's checks refuse it. `BlankForm::Filled` holds one element per list and `Some` value: what a new list element starts from |
+| `set_component(&mut world, entity, "PointLight", &value)` | Gives the entity the component made from `value`, as a scene file holding it would (its assets start loading); `ComponentProblem` if the name is unknown, the entity dead, or the value not of the form, the world then unchanged |
+| `remove_component(&mut world, entity, "PointLight")` | Takes the component away |
+
+`value.at(&[ValueStep::Field("color"), ValueStep::Field("red")])` reaches a value inside another (`Field`, `Element`
+of a list or tuple, `Entry` of a map, `Inner` of an option or a newtype).
+
+The blank value is found by deserializing the form from a deserializer that answers every request with a blank value;
+the defaults, as in [Saving](#saving).
 
 ### Hot reload
 
@@ -198,7 +222,9 @@ file on disk.
 - Entities by number; those despawned are left out.
 - Each entity's registered components, by name; unregistered ones are not written.
 - Fields in their declared order, those at their default value left out; four spaces of indentation; `\n` line
-  endings.
+  endings. A field is at its default when the form, read again without it, gives it the same value: the writer
+  tries each field of each component (nested ones included), through the component's own `Deserialize`, so that no
+  form says which value is its default twice.
 - Comments are not kept.
 
 A file in that form, loaded and saved again, is **unchanged**: tests check it, the engine's components included.
@@ -231,7 +257,10 @@ Compiled with the `profiling` feature only ([profiling.md](profiling.md)).
 - Unit tests: reading a file (entities by number, components as written with their place, names and comments,
   duplicates, text that is no scene); placing a component's error in the file; every unreadable component
   reported with its place while nothing spawns; spawning in increasing order, updating by number, an entity the
-  game despawned spawned again.
+  game despawned spawned again. Values: every shape of `serde`'s data model written back as the form wrote it,
+  reached by path; blank values (empty or filled, a form refusing its own); fields at their default left out at any
+  depth, and taken by a blank value; components read, set and removed by name, a change that cannot be made leaving
+  the world as it was.
 - Integration tests (`fresnel_assets`, `tests/assets/scenes.rs`), with test components and assets on disk: a file
   loaded and saved again unchanged; a file written by hand saved in the engine's form; all or nothing; despawned
   entities and unregistered components left out of the save; an asset made in code refused; a scene asked for
@@ -249,5 +278,7 @@ Compiled with the `profiling` feature only ([profiling.md](profiling.md)).
   shipped game.
 - Prefabs (`*.prefab.ron`), scenes spawned several times, references between entities (a parent, a door's key):
   with the features that need them; the numbers are their base.
-- Saving to disk, and numbering entities created in the editor: with the editor (M7).
+- Numbering entities created in the editor: with placement
+  ([issue #141](https://github.com/PolyFacto/Fresnel/issues/141)). The editor saves to disk
+  ([editor.md](../editor.md#saving)).
 - A derive macro writing the saved forms: if their boilerplate grows.

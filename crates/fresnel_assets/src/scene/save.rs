@@ -9,6 +9,7 @@ use ron::ser::PrettyConfig;
 use serde::Serialize;
 
 use super::component::SaveProblem;
+use super::defaults::without_defaults;
 use super::registry::SceneRegistry;
 use super::{Scene, SceneSpawner};
 use crate::{Error, Handle};
@@ -25,7 +26,7 @@ const COMPONENT_DEPTH: usize = 3;
 ///
 /// Each entity keeps its number; entities despawned since are left out. Each holds its components that the
 /// [`SceneRegistry`] resource knows, written as their [`Saved`](super::SceneComponent::Saved) form, fields at
-/// their default value left out. Comments of the file the scene was loaded from are not kept.
+/// their default value left out: a field the form reads back to the same value when it is left out. Comments of the file the scene was loaded from are not kept.
 ///
 /// # Errors
 ///
@@ -66,9 +67,11 @@ fn write_entity(
     let entity_indent = INDENT.repeat(ENTITY_DEPTH);
     let component_indent = INDENT.repeat(COMPONENT_DEPTH);
     let mut components = registry.iter().filter_map(|registration| {
-        let ron = (registration.write)(world, entity)?;
+        let value = (registration.value)(world, entity)?;
         Some(
-            ron.map(|ron| (registration.name, ron))
+            value
+                .and_then(|value| component_ron(&without_defaults(&value, registration.normalize)))
+                .map(|ron| (registration.name, ron))
                 .map_err(|problem| Error::SaveScene {
                     entity: id,
                     component: registration.name,
@@ -94,7 +97,7 @@ fn write_entity(
 
 /// `saved`, a component's form in scene files, as RON text written the scene files' way, its lines not indented
 /// yet.
-pub(super) fn component_ron(saved: &impl Serialize) -> Result<String, SaveProblem> {
+pub(crate) fn component_ron(saved: &impl Serialize) -> Result<String, SaveProblem> {
     let config = PrettyConfig::new()
         .indentor(INDENT.to_owned())
         .new_line("\n".to_owned());

@@ -14,8 +14,10 @@ use crate::{Asset, Assets, Handle, VirtualFileSystem, VirtualPath};
 /// The form, [`Saved`](Self::Saved), is what the file holds: assets named by their virtual path rather than by
 /// handle, angles in degrees, and only what describes the scene (not what the game computes while it runs). It
 /// is read and written through `serde`, as RON; it should refuse fields it does not have
-/// (`#[serde(deny_unknown_fields)]`), so that a misspelled field is reported rather than ignored, and leave out
-/// fields at their default value (`#[serde(default, skip_serializing_if = ..)]`), so that files stay short.
+/// (`#[serde(deny_unknown_fields)]`), so that a misspelled field is reported rather than ignored, and give a
+/// default value to the fields files may leave out (`#[serde(default)]`). It writes every field: scene files
+/// leave out those at their default value themselves ([`save_scene`](crate::save_scene)), and the editor shows
+/// them all.
 ///
 /// A component becomes known to scenes once registered in the [`SceneRegistry`](crate::SceneRegistry).
 ///

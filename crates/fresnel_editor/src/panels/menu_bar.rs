@@ -1,5 +1,5 @@
-//! The menu bar: File (open a scene of the content, save it, quit) and View (frame the scene or the selection, the
-//! debug views).
+//! The menu bar: File (open a scene of the content, save it, quit), Edit (undo, redo) and View (frame the scene or
+//! the selection, the debug views).
 
 use egui::{MenuBar, Ui};
 use fresnel_assets::VirtualFileSystem;
@@ -19,6 +19,7 @@ pub(super) fn show(
 ) {
     MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| file_menu(ui, state, actions));
+        ui.menu_button("Edit", |ui| edit_menu(ui, state, actions));
         ui.menu_button("View", |ui| {
             view_menu(ui, state.debug_view, (selection, scene_view), actions);
         });
@@ -43,7 +44,10 @@ fn file_menu(ui: &mut Ui, state: &PanelState<'_>, actions: &mut Vec<Action>) {
     });
     let has_scene = state.document.scene().is_some();
     if ui
-        .add_enabled(has_scene, egui::Button::new("Save scene"))
+        .add_enabled(
+            has_scene,
+            egui::Button::new("Save scene").shortcut_text("Ctrl+S"),
+        )
         .clicked()
     {
         actions.push(Action::SaveScene);
@@ -51,6 +55,28 @@ fn file_menu(ui: &mut Ui, state: &PanelState<'_>, actions: &mut Vec<Action>) {
     ui.separator();
     if ui.button("Quit").clicked() {
         actions.push(Action::Quit);
+    }
+}
+
+fn edit_menu(ui: &mut Ui, state: &PanelState<'_>, actions: &mut Vec<Action>) {
+    let history = state.history;
+    if ui
+        .add_enabled(
+            history.can_undo(),
+            egui::Button::new("Undo").shortcut_text("Ctrl+Z"),
+        )
+        .clicked()
+    {
+        actions.push(Action::Undo);
+    }
+    if ui
+        .add_enabled(
+            history.can_redo(),
+            egui::Button::new("Redo").shortcut_text("Ctrl+Y"),
+        )
+        .clicked()
+    {
+        actions.push(Action::Redo);
     }
 }
 

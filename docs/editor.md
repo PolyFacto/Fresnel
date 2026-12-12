@@ -22,6 +22,7 @@ world.insert_resource(project);   // its ProjectSettings
 world.insert_resource(registry);  // its SceneRegistry: the engine's components and the game's
 let mut settings = EditorSettings::new("My game editor", "target/editor/layout.ron");
 settings.scene = Some(VirtualPath::new("scenes/level.scene.ron")?);
+settings.hints.field("Health", "points").range(0.0, 100.0).slider();   // optional: see Inspector
 fresnel_editor::run(&mut app, &jobs, settings)?;
 ```
 
@@ -35,12 +36,12 @@ The engine's own editor opens the test kit's hole: build, render and pack the ki
   drag pans, the wheel zooms toward the cursor, **F** (cursor over the view) frames the selection, or the whole scene
   when nothing is selected (View › Frame scene, Frame selection). The editor camera is not the game's: saving a scene
   never saves where the editor looked.
-- **Menu bar**: File › Open scene (the content's `.scene.ron` files), Save scene (back to the file the scene came
-  from, in the engine's form, [scenes.md](architecture/scenes.md#saving)), Quit; View › Frame scene, and the debug
-  view shown ([rendering.md](architecture/rendering.md#debug-view)).
+- **Menu bar**: File › Open scene (the content's `.scene.ron` files), Save scene (Ctrl+S, see [Saving](#saving)),
+  Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z); View › Frame scene, and the debug view shown
+  ([rendering.md](architecture/rendering.md#debug-view)).
 - **Entities** (left: see [Selection](#selection)), **Inspector** (right), **Assets** (bottom: the content's tree, a double click on a scene opens
   it; an explorer that moves and renames files, their references following, comes with
-  [issue #148](https://github.com/PolyFacto/Fresnel/issues/148)), **status bar** (the scene open, the frame time). Panels are resized by their edges; their sizes are kept
+  [issue #148](https://github.com/PolyFacto/Fresnel/issues/148)), **status bar** (the scene open, marked `•` while it has unsaved changes, and the frame time). Panels are resized by their edges; their sizes are kept
   between sessions in the settings' layout file.
 - **Edit mode runs no game**: no game system ticks, no rules script runs; the scene shows what its file says, and
   saving the file elsewhere (by hand, from another tool) reloads it in the view. Scripts take effect with Play.
@@ -66,6 +67,61 @@ What the founder edits is selected in the scene view or in the entity list; both
   click frames the entity in the view; the list scrolls to what is selected in the view.
 - The selection is kept by the entities' numbers in the scene file: it survives the file's reloads and saves, and is
   cleared when another scene opens. A pick in the view answers a few frames later, which the eye does not notice.
+
+## Inspector
+
+The right panel edits the selected entities' components without touching the scene file by hand
+([ADR 0067](decisions/0067-editing-through-saved-forms.md)).
+
+- Each component the selected entities all hold has its section, its fields in the order the file writes them,
+  **every field shown**, those at their default value included (a white light's color). Changes show in the scene
+  view at once.
+- The widget comes from the field's value, through the component's saved form
+  ([scenes.md](architecture/scenes.md#editing-components-by-name)), so that a game's own components show with no
+  editor code: a number is dragged (or typed after a click), `true`/`false` is a box, `(red, green, blue)` a color
+  button opening a picker plus its three channels (linear, as files write them), two to four numbers a vector
+  (x, y, z, w), a list shows its elements with − and +, an option a box and its value, nested structs their own
+  section. The **unit** comes from the field's name, as files spell it: `_m` meters, `_deg` degrees, `_lm` lumens,
+  `_lux` lux, `_nits`, `_s` seconds; the label drops it (`intensity_lm`: "intensity", "800 lm").
+- **Hints** refine a field where its value is not enough, given by the game's editor binary
+  (`EditorSettings::hints`): `range(min, max)`, `slider()`, `asset(".png")` (a "…" button picks a file of the content
+  whose name ends so), `unit("m")`, `drag_speed(5.0)`. The engine's components come with theirs: assets for sprites,
+  scripts and collisions, non-negative intensities and sizes, `Turn` as a 0–3 slider.
+- Texts change once typed (Enter, or leaving the field): a path typed letter by letter would load each unfinished one.
+- **Add component** lists the registered components the selected entities do not all hold; the new one starts blank
+  (zeros, empty texts and lists, each field's default: a sprite's tint white, its region the whole texture), given
+  to those lacking it. **Remove component** takes it from all.
+- **Several entities selected**: the components they all hold; a field whose values differ shows `≠`; a change sets
+  that field, and only it, on each (dragging `z` of nine pieces raises them all to the same height, each keeping its
+  `x` and `y`).
+
+## Undo and redo
+
+Every edit the editor makes is recorded in the open scene's **history**
+([ADR 0067](decisions/0067-editing-through-saved-forms.md)): the components it changed, their saved forms before
+and after, by entity number. Ctrl+Z gives them back their values from before, Ctrl+Y (or Ctrl+Shift+Z) from after.
+
+- A gesture is one step: a value dragged from press to release, a value typed until the field is left, the color
+  picker until the pointer is released.
+- While a text field is being typed in, Ctrl+Z undoes its typing, not the scene's edits.
+- Placement and gizmos ([issue #141](https://github.com/PolyFacto/Fresnel/issues/141),
+  [#142](https://github.com/PolyFacto/Fresnel/issues/142)) record their edits the same way.
+- Opening another scene starts a new history.
+
+## Saving
+
+Ctrl+S (File › Save scene) writes the scene back to the file it came from, in the engine's form
+([scenes.md](architecture/scenes.md#saving)): a file already in that form changes only on the lines of what was
+edited, which is what its git diff shows. A file written by hand is rewritten in that form the first time (its
+comments lost, [ADR 0040](decisions/0040-scene-files.md)).
+
+- **Unsaved changes** are marked `•` after the scene's name, in the window's title and the status bar; undoing back
+  to the saved state clears the mark.
+- Closing the window, File › Quit, or opening another scene with unsaved changes asks first: **Save**, **Don't
+  save**, or **Cancel** (Escape, a click beside the question).
+- Saving reloads the file in the view a moment later (hot reload): the edits made in between are made again, as are
+  unsaved edits when another tool changes the file; all but after undoing past the last save and editing again,
+  which the log says.
 
 ## Isometric placement
 

@@ -28,12 +28,16 @@
 //!   menu does). A click selects what the cursor shows, through the sprites' transparency (Ctrl toggles, Shift
 //!   adds), a drag with the left button selects what shows within a box, Escape selects nothing; the selection is
 //!   outlined. Entities that draw nothing (lights, trigger zones, points) have icons, picked as sprites are.
-//! - **The menu bar**: File opens a scene of the content, saves it back to its file, and quits; View frames the
-//!   scene and shows the picture or one of the renderer's debug views (a layer of the G-buffer, the light alone...).
+//! - **The menu bar**: File opens a scene of the content, saves it back to its file (Ctrl+S), and quits; Edit undoes
+//!   (Ctrl+Z) and redoes (Ctrl+Y) the edits; View frames the scene and shows the picture or one of the renderer's
+//!   debug views (a layer of the G-buffer, the light alone...).
 //! - **The entity list** (each entity by number, what it is and its tags, filtered by text; it shares the scene
-//!   view's selection, and a double click frames an entity), the **inspector** and the **asset browser** (the content
-//!   as one tree; a double click opens a scene), each panel resizable; the layout is saved when the editor closes and read back when it opens.
-//! - **The status bar**: the open scene and the frame time.
+//!   view's selection, and a double click frames an entity), the **inspector** (the selected entities' components,
+//!   each field edited with a widget picked from its value and refined by [`InspectorHints`]; components added and
+//!   removed) and the **asset browser** (the content as one tree; a double click opens a scene), each panel
+//!   resizable; the layout is saved when the editor closes and read back when it opens.
+//! - **The status bar**: the open scene, marked while it has unsaved changes, and the frame time. Unsaved changes
+//!   are asked about before closing the editor or opening another scene.
 //!
 //! The editor is always a development build: the content reloads as its files change (a scene saved by hand
 //! changes in the view), and the debug views are available. In edit mode, the game's own systems do not run: the
@@ -46,6 +50,8 @@
 mod document;
 mod editor_camera;
 mod entity_summary;
+mod hints;
+mod history;
 mod host;
 mod icons;
 mod layout;
@@ -63,6 +69,7 @@ use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
 use fresnel_render::Camera;
 
+pub use crate::hints::{FieldHint, InspectorHints};
 use crate::host::EditorHost;
 use crate::scene_view::SceneView;
 
@@ -72,7 +79,7 @@ const WINDOW_WIDTH: u32 = 1600;
 const WINDOW_HEIGHT: u32 = 900;
 
 /// How a game's editor opens.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EditorSettings {
     /// The window's title: the game's editor.
     pub title: String,
@@ -81,6 +88,9 @@ pub struct EditorSettings {
     pub layout_file: PathBuf,
     /// The scene of the content to open at first, if any.
     pub scene: Option<VirtualPath>,
+    /// How the inspector shows fields, where their values are not enough: the engine's components' hints, to
+    /// which a game adds its own.
+    pub hints: InspectorHints,
 }
 
 impl EditorSettings {
@@ -91,6 +101,7 @@ impl EditorSettings {
             title: title.into(),
             layout_file: layout_file.into(),
             scene: None,
+            hints: InspectorHints::default(),
         }
     }
 }
@@ -119,7 +130,11 @@ pub fn run(
         .world()
         .resource::<ProjectSettings>()
         .map_or_else(Camera::default, Camera::for_project);
-    let mut host = EditorHost::new(SceneView::new(camera));
+    let mut host = EditorHost::new(
+        settings.title.clone(),
+        SceneView::new(camera),
+        settings.hints,
+    );
     layout::load_layout(host.context(), &settings.layout_file);
     if let Some(scene) = settings.scene {
         host.open_scene(app.world_mut(), scene);

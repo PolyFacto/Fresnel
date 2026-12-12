@@ -46,14 +46,14 @@ pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
 #[serde(deny_unknown_fields)]
 pub struct SavedSprite {
     texture: VirtualPath,
-    #[serde(default = "whole", skip_serializing_if = "is_whole")]
+    #[serde(default = "whole")]
     region: TextureRegion,
     size: Vec2,
-    #[serde(default = "bottom_center", skip_serializing_if = "is_bottom_center")]
+    #[serde(default = "bottom_center")]
     anchor: Vec2,
-    #[serde(default = "white", skip_serializing_if = "is_white")]
+    #[serde(default = "white")]
     tint: Color,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default)]
     emission_nits: f32,
 }
 
@@ -92,14 +92,11 @@ impl SceneComponent for Sprite {
 pub struct SavedAnimatedSprite {
     sprite: VirtualPath,
     animation: String,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default)]
     heading_deg: f32,
-    #[serde(default = "white", skip_serializing_if = "is_white")]
+    #[serde(default = "white")]
     tint: Color,
-    #[serde(
-        default = "default_emission_nits",
-        skip_serializing_if = "is_default_emission_nits"
-    )]
+    #[serde(default = "default_emission_nits")]
     emission_nits: f32,
 }
 
@@ -149,36 +146,16 @@ fn whole() -> TextureRegion {
     TextureRegion::WHOLE
 }
 
-fn is_whole(region: &TextureRegion) -> bool {
-    *region == TextureRegion::WHOLE
-}
-
 fn bottom_center() -> Vec2 {
     Sprite::BOTTOM_CENTER
-}
-
-fn is_bottom_center(anchor: &Vec2) -> bool {
-    *anchor == Sprite::BOTTOM_CENTER
 }
 
 fn white() -> Color {
     Color::WHITE
 }
 
-fn is_white(color: &Color) -> bool {
-    *color == Color::WHITE
-}
-
-fn is_zero(value: &f32) -> bool {
-    *value == 0.0
-}
-
 fn default_emission_nits() -> f32 {
     AnimatedSprite::DEFAULT_EMISSION_NITS
-}
-
-fn is_default_emission_nits(value: &f32) -> bool {
-    *value == AnimatedSprite::DEFAULT_EMISSION_NITS
 }
 
 #[cfg(test)]

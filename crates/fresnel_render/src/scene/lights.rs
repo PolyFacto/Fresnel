@@ -3,7 +3,7 @@
 use fresnel_assets::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
 use serde::{Deserialize, Serialize};
 
-use super::{is_white, saved_degrees, white};
+use super::{saved_degrees, white};
 use crate::color::Color;
 use crate::light::{AmbientLight, DirectionalLight, PointLight};
 
@@ -12,11 +12,11 @@ use crate::light::{AmbientLight, DirectionalLight, PointLight};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedPointLight {
-    #[serde(default = "white", skip_serializing_if = "is_white")]
+    #[serde(default = "white")]
     color: Color,
     intensity_lm: f32,
     range_m: f32,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     casts_shadows: bool,
 }
 
@@ -46,7 +46,7 @@ impl SceneComponent for PointLight {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedDirectionalLight {
-    #[serde(default = "white", skip_serializing_if = "is_white")]
+    #[serde(default = "white")]
     color: Color,
     illuminance_lux: f32,
     heading_deg: f32,

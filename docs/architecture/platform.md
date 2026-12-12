@@ -82,11 +82,12 @@ the simulation must never stop.
 |---|---|
 | `open(window, renderer)` | Once the window and its renderer exist, before the first frame |
 | `window_event(window, event) -> bool` | For each window event, before the runner; `true` when the host used it |
+| `close_requested() -> bool` | When the player or the system asks to close the window; `false` keeps it open (the editor asks about unsaved changes first, then closes it from `render`). `true` by default |
 | `render(app, renderer) -> HostFlow` | Each visible frame, after the app's frame, to draw it; `HostFlow::Exit` closes the window |
 
 An event the host used (a click on a panel, a key typed in a field) goes no further: neither the game's `Actions`
 nor the shortcuts see it. Resizing, scale factor, occlusion, modifiers, focus and closing are always handled by the
-runner, used or not.
+runner, used or not; closing only if the host agrees.
 
 ### Features
 
