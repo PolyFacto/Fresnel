@@ -120,7 +120,7 @@ impl Mark {
     }
 }
 
-/// The handle of the marks nearest `point`, within reach; of those as near, the one painted last, on top (a
+/// The handle of the marks nearest `point`, within reach; of those as near, the one laid out last, painted on top (a
 /// trigger zone's knob over an arrow).
 pub(super) fn hot_handle(marks: &[Mark], point: Pos2) -> Option<Handle> {
     marks

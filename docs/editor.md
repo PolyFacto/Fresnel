@@ -221,19 +221,22 @@ selection of pieces standing on cells turns around one of them, and stays on cel
   gizmos, pieces turn their `Turn`, trigger zones swap their sides, sprites without a `Turn` face the new way
   (`heading_deg`). By quarter turns when a piece with a `Turn` is selected, as pieces only turn so; else freely, by
   15° steps while the grid snaps.
-- **Point lights**: a circle showing the range (the camera being orthographic, the light's sphere shows as a circle
-  of its true size), with a knob on it. Dragging the circle sizes the range; the other selected lights' ranges grow
-  by as much. By height steps while snapping.
+- **Point lights**: the sphere the range reaches, drawn as isometric shows it: its equator (the circle around the
+  light at its height) with a knob, its outline faint, and the pool where it meets the ground (the grid's plane
+  height), veiled. Dragging the equator sizes the range; the other selected lights' ranges grow by as much. By
+  height steps while snapping.
 - **The sun** (a directional light): a dome over the ground, around the entity, or around the view's center if it
   stands nowhere. The knob is the sun in the sky, its line to the dome's center the way its light goes, and a line
   drops to its foot on the ground. Dragging the knob moves the foot across the ground: its direction from the center
   is the sun's heading, and the nearer the center, the higher the sun (`heading_deg`, `elevation_deg`, by 15° steps
   while snapping).
-- **Trigger zones**: the edges of the box and a knob on each face. Dragging a knob moves its face and the opposite
-  one as much the other way: the box keeps its center, the entity's position, which a torch's light shares with its
+- **Trigger zones**: the box, its faces towards the camera veiled and what lies behind it faint (a wire box alone
+  reads both ways in isometric), its footprint on the ground (the grid's plane height), and a knob on each face.
+  Dragging a knob moves its face and the opposite one as much the other way: the box keeps its center, the entity's position, which a torch's light shares with its
   zone. The other selected zones grow by as much along that axis; by height steps while snapping.
 
-Where handles cross (a torch's zone and the arrows on its light), the one drawn on top, the knob, is grabbed.
+Handles are drawn over the guides (veils, outlines, footprints). Where handles cross (a torch's zone and the arrows
+on its light), the one drawn on top, the knob, is grabbed.
 
 Entities have no scale: a sprite shows at the size it was rendered at ([ADR 0026](decisions/0026-sprite-renderer.md)).
 Later, with the features they handle: spotlight cones, volume blend margins, point-by-point polygon editing, decals'

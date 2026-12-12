@@ -280,10 +280,15 @@ impl Gizmos {
         is_pressed
     }
 
-    /// Paints the gizmos laid out with `painter`, the handle under the pointer highlighted, and what the drag
-    /// shows.
+    /// Paints the gizmos laid out with `painter`, their handles over their guides, the handle under the pointer
+    /// highlighted, and what the drag shows.
     pub(super) fn paint(&self, painter: &Painter) {
-        for mark in &self.marks {
+        // Guides first (a zone's veil, a light's pool), handles over them all, in the order the pointer finds them.
+        let (guides, handles) = (
+            self.marks.iter().filter(|mark| mark.handle.is_none()),
+            self.marks.iter().filter(|mark| mark.handle.is_some()),
+        );
+        for mark in guides.chain(handles) {
             mark.paint(painter, self.hot);
         }
         if let Some((at, label)) = &self.label {

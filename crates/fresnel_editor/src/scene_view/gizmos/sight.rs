@@ -64,9 +64,23 @@ impl<'a> Sight<'a> {
     /// Points a meter across the view shows on: the radius, on the screen, of a sphere of a meter. The camera is
     /// orthographic: the same everywhere.
     pub(super) fn points_per_meter(&self) -> f32 {
-        let forward = self.view.screen_ray(Vec2::ZERO).direction();
-        let across = forward.cross(Vec3::Z).normalize_or_zero();
-        self.on_screen(Vec3::ZERO, across).length()
+        self.on_screen(Vec3::ZERO, self.across()).length()
+    }
+
+    /// The way the camera looks, a unit vector of the world: what lies further along it lies behind.
+    pub(super) fn forward(&self) -> Vec3 {
+        self.view.screen_ray(Vec2::ZERO).direction()
+    }
+
+    /// The horizontal way across the view, towards its right, a unit vector of the world: a meter along it shows a
+    /// meter long, never shortened by the angle.
+    pub(super) fn across(&self) -> Vec3 {
+        self.forward().cross(Vec3::Z).normalize_or_zero()
+    }
+
+    /// The height of the ground, in meters: the grid's plane, where things are placed.
+    pub(super) fn ground_height(&self) -> f32 {
+        self.grid.plane_m
     }
 
     /// The way `direction` goes on the screen from `at`, a unit vector, if it shows long enough to be dragged

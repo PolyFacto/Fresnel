@@ -1,14 +1,14 @@
 //! The lights' gizmos.
 //!
-//! - A point light's range: the outline of the sphere it lights, which an orthographic camera shows as a circle of
-//!   its true size, and a knob on it. Dragging the circle sizes the range; the other selected lights' ranges grow
-//!   by as much.
+//! - A point light's range: the sphere it lights, drawn as isometric shows it. Its equator, the circle around the
+//!   light at its height, carries a knob; the sphere's outline (a circle, the camera being orthographic) and the
+//!   pool of light where the sphere meets the ground (the grid's plane) are drawn faint. Dragging the equator sizes
+//!   the range; the other selected lights' ranges grow by as much.
 //! - The sun (a directional light): a dome over the ground, the sun's knob where it stands in the sky, a line from
 //!   it down to the dome's center (the way its light goes) and down to its foot on the ground. Dragging the knob
 //!   moves the foot across the ground: its direction from the center is the sun's heading, and the nearer the
 //!   center, the higher the sun. A sun standing nowhere has its dome at the view's center.
 
-use egui::vec2;
 use fresnel_assets::{SceneComponent, ValueStep};
 use fresnel_core::math::Vec3;
 use fresnel_render::{DirectionalLight, PointLight};
@@ -18,8 +18,10 @@ use super::sight::screen_circle;
 use super::{Dragged, Gesture, Handle, Selected, Sight};
 use crate::icons::LIGHT_COLOR;
 
-/// How opaque the sun's dome is: its guides show faint beside its handle.
-const DOME_OPACITY: f32 = 0.5;
+/// How opaque the lights' guides are (a range's outline, the sun's dome): faint beside their handles.
+const GUIDE_OPACITY: f32 = 0.5;
+/// How opaque the pool of light on the ground is: a veil over the scene.
+const POOL_OPACITY: f32 = 0.15;
 /// The dome's radius on the screen, in points.
 const DOME_RADIUS: f32 = 70.0;
 /// Where a point light's range lies in its saved form, in meters.
@@ -35,18 +37,11 @@ const HIGHEST_DEG: f32 = 90.0;
 /// Lays out the range of each `selected` point light standing somewhere and the dome of each sun, in the view of
 /// `sight`, into `marks`.
 pub(super) fn lay_out(selected: &[Selected], sight: &Sight<'_>, marks: &mut Vec<Mark>) {
-    let points_per_meter = sight.points_per_meter();
     for entity in selected {
         if let (Some(range), Some(at)) =
             (entity.number(PointLight::NAME, &RANGE), entity.position())
         {
-            let center = sight.to_screen(at);
-            let radius = range * points_per_meter;
-            marks.push(
-                Mark::handle(Handle::Range(entity.number), LIGHT_COLOR)
-                    .loop_through(screen_circle(center, radius))
-                    .knob(center + vec2(radius, 0.0)),
-            );
+            lay_out_range(entity.number, at, range, sight, marks);
         }
         let (Some(dome), Some((heading, elevation))) =
             (Dome::of(entity, sight), sun_angles(entity))
@@ -59,7 +54,7 @@ pub(super) fn lay_out(selected: &[Selected], sight: &Sight<'_>, marks: &mut Vec<
             sight.to_screen(dome.sun(heading, elevation)),
         );
         marks.push(
-            Mark::guide(LIGHT_COLOR.gamma_multiply(DOME_OPACITY))
+            Mark::guide(LIGHT_COLOR.gamma_multiply(GUIDE_OPACITY))
                 .loop_through(sight.ground_circle(dome.center, dome.radius_m))
                 .segment(sun, foot),
         );
@@ -71,17 +66,38 @@ pub(super) fn lay_out(selected: &[Selected], sight: &Sight<'_>, marks: &mut Vec<
     }
 }
 
-/// The selected point lights with their ranges grown as the `gesture` sizes the range of the light of `number`,
-/// in the view of `sight`: by steps of heights while the grid snaps.
+/// Lays out the range of `range` meters of the point light of `number` standing `at`, in the view of `sight`,
+/// into `marks`: its pool of light on the ground and its outline, faint, then its equator and its knob.
+fn lay_out_range(number: u32, at: Vec3, range: f32, sight: &Sight<'_>, marks: &mut Vec<Mark>) {
+    let height = at.z - sight.ground_height();
+    if height.abs() < range {
+        let ground = at.truncate().extend(sight.ground_height());
+        let pool: Vec<_> = sight
+            .ground_circle(ground, (range * range - height * height).sqrt())
+            .collect();
+        marks.push(Mark::guide(LIGHT_COLOR.gamma_multiply(POOL_OPACITY)).fill(pool.clone()));
+        marks.push(Mark::guide(LIGHT_COLOR.gamma_multiply(GUIDE_OPACITY)).loop_through(pool));
+    }
+    let outline = screen_circle(sight.to_screen(at), range * sight.points_per_meter());
+    marks.push(Mark::guide(LIGHT_COLOR.gamma_multiply(GUIDE_OPACITY)).loop_through(outline));
+    marks.push(
+        Mark::handle(Handle::Range(number), LIGHT_COLOR)
+            .loop_through(sight.ground_circle(at, range))
+            .knob(sight.to_screen(at + sight.across() * range)),
+    );
+}
+
+/// The selected point lights with their ranges grown as the `gesture` sizes the range of the light of `number`
+/// along its equator, in the view of `sight`: by steps of heights while the grid snaps.
 pub(super) fn drag_range(number: u32, gesture: &Gesture<'_>, sight: &Sight<'_>) -> Option<Dragged> {
     let grabbed = gesture.grabbed(number)?;
     let range = grabbed.number(PointLight::NAME, &RANGE)?;
-    let center = sight.to_screen(grabbed.position()?);
-    let points_per_meter = sight.points_per_meter();
-    if points_per_meter <= 0.0 {
-        return None;
-    }
-    let grown = (gesture.to.distance(center) - gesture.from.distance(center)) / points_per_meter;
+    let at = grabbed.position()?;
+    let reach = |point| {
+        let under = sight.ground_under(point, at.z)?;
+        Some((under - at).truncate().length())
+    };
+    let grown = reach(gesture.to)? - reach(gesture.from)?;
     let sized = sight.grid.snap_length(range + grown).max(super::SMALLEST_M);
     Some(Dragged {
         after: gesture.grow(PointLight::NAME, &RANGE, sized - range),
@@ -204,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn dragging_a_range_s_circle_outwards_grows_every_light_s() {
+    fn dragging_a_range_s_equator_outwards_grows_every_light_s() {
         let (view, grid) = (view(), grid());
         let sight = Sight::new((&view, VIEW, 1.0), &grid, Vec3::ZERO);
         let light = |number, range_m| {
@@ -216,13 +232,12 @@ mod tests {
             )
         };
         let started = [light(21, 2.5), light(22, 2.0)];
-        let center = sight.to_screen(Vec3::new(1.0, 1.0, 1.0));
-        let meter = sight.points_per_meter();
+        let equator = |reach: f32| sight.to_screen(Vec3::new(1.0, 1.0 + reach, 1.0));
         let gesture = Gesture {
             started: &started,
             pivot: None,
-            from: center + vec2(2.5 * meter, 0.0),
-            to: center + vec2(3.04 * meter, 0.0),
+            from: equator(2.5),
+            to: equator(3.04),
         };
         let dragged = drag_range(21, &gesture, &sight).expect("a light");
         assert_eq!(dragged.label, "3.00 m");
