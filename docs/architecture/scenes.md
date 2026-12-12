@@ -65,7 +65,9 @@ Scene files end with **`.scene.ron`**: the type reads in the name, and every too
 ```
 
 - **Entities** are named by a number, unique in the file. A new entity takes a number not used yet; numbers are
-  never reused for another entity, so that what refers to one keeps meaning it.
+  never reused for another entity, so that what refers to one keeps meaning it. A file whose last entities were
+  removed says so: `next_entity: 25,` after the entities, the lowest number none of its entities ever had, written
+  only when it is past the last entity's number plus one ([ADR 0069](../decisions/0069-prefabs-copied-and-numbers-never-reused.md)).
 - **Components** are named by their scene name (the registry's), each at most once per entity. The value is the
   component's **saved form**: assets by virtual path, angles in degrees, only what describes the scene.
 - A field left out takes its default value; a field the form does not have, a value of the wrong type or a path
@@ -176,6 +178,27 @@ the same order: the editor lists and frames them.
 `despawn_scene(world, scene)` despawns a scene's entities and forgets it: the editor closes a scene this way before
 opening another. Asked for again, it spawns anew.
 
+### Adding and removing entities
+
+The editor places, pastes and deletes entities in an open scene by number
+([ADR 0069](../decisions/0069-prefabs-copied-and-numbers-never-reused.md)):
+
+| Call | Does |
+|---|---|
+| `spawner.first_unused(scene)` | The lowest number none of the scene's entities ever had (in the file, spawned, despawned): the next new entity's; `None` until the scene is spawned |
+| `spawn_scene_entity(&mut world, scene, number)` | Spawns an entity without components as the scene's entity `number`, which the next save writes; `None` if the scene is not spawned or the number is held by a living entity |
+| `despawn_scene_entity(&mut world, scene, number)` | Despawns it; the next save leaves it out, and its number stays used |
+
+A reload spawns the file's entities and despawns the others: the editor makes its unsaved changes again after one
+([editor.md](../editor.md#undo-and-redo)).
+
+### Entities as text
+
+Prefabs and copied entities are text in the scene's form, read and written without a world:
+`registry.read_entities(&text)` gives each entity's number and components as saved-form values (`EntityValues`), every
+problem with its place; `registry.write_entities(&entities)` writes them as a scene file would, components by name;
+`registry.values_of(&world, entity)` gives an entity's registered components as values.
+
 ### Editing components by name
 
 Tools that do not know the components' types (the editor's inspector, [editor.md](../editor.md#inspector)) change
@@ -219,7 +242,8 @@ A scene that could not spawn at first spawns once its file is fixed.
 `save_scene(&world, scene)` gives the text of the scene's file as its entities are now; the editor writes it to the
 file on disk.
 
-- Entities by number; those despawned are left out.
+- Entities by number; those despawned are left out. `next_entity` when the last numbers were removed (see
+  [Files](#files)).
 - Each entity's registered components, by name; unregistered ones are not written.
 - Fields in their declared order, those at their default value left out; four spaces of indentation; `\n` line
   endings. A field is at its default when the form, read again without it, gives it the same value: the writer
@@ -260,11 +284,12 @@ Compiled with the `profiling` feature only ([profiling.md](profiling.md)).
   game despawned spawned again. Values: every shape of `serde`'s data model written back as the form wrote it,
   reached by path; blank values (empty or filled, a form refusing its own); fields at their default left out at any
   depth, and taken by a blank value; components read, set and removed by name, a change that cannot be made leaving
-  the world as it was.
+  the world as it was. Numbers never reused (`next_entity` read); entities read and written as text.
 - Integration tests (`fresnel_assets`, `tests/assets/scenes.rs`), with test components and assets on disk: a file
   loaded and saved again unchanged; a file written by hand saved in the engine's form; all or nothing; despawned
   entities and unregistered components left out of the save; an asset made in code refused; a scene asked for
-  twice spawned once; a despawned scene leaving the world and spawning again; one scene's entities by number. With `dev`: a reload updating entities in place (kept, changed, removed, despawned,
+  twice spawned once; a despawned scene leaving the world and spawning again; one scene's entities by number;
+  entities added and removed by number, saved with `next_entity`, never sharing a number. With `dev`: a reload updating entities in place (kept, changed, removed, despawned,
   spawned, gameplay components untouched), a reload that cannot be read changing nothing, a scene spawning once
   fixed, a scene whose file failed to load spawning once it loads.
 - `fresnel_render`: the engine's components (`Position`, `Sprite` with every field, `AnimatedSprite` with a heading
@@ -276,9 +301,7 @@ Compiled with the `profiling` feature only ([profiling.md](profiling.md)).
 
 - The cooked binary format of release builds ([ADR 0010](../decisions/0010-scene-format.md)): before the first
   shipped game.
-- Prefabs (`*.prefab.ron`), scenes spawned several times, references between entities (a parent, a door's key):
-  with the features that need them; the numbers are their base.
-- Numbering entities created in the editor: with placement
-  ([issue #141](https://github.com/PolyFacto/Fresnel/issues/141)). The editor saves to disk
-  ([editor.md](../editor.md#saving)).
+- Prefabs placed as instances that follow their file, scenes spawned several times, references between entities (a
+  parent, a door's key): with the features that need them; the numbers are their base. Placed prefabs are copies
+  ([ADR 0069](../decisions/0069-prefabs-copied-and-numbers-never-reused.md)).
 - A derive macro writing the saved forms: if their boilerplate grows.

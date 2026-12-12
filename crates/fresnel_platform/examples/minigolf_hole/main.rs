@@ -35,7 +35,9 @@
 //! The pieces are not in the repository: build, render and pack them first, as the kit demo explains
 //! (`examples/minigolf_kit/main.rs`). Then run
 //! `cargo run -p fresnel_platform --example minigolf_hole --release --features dev [-- <content directory>]`: the
-//! packed pieces are read from `target/minigolf_kit/content` unless another directory is given.
+//! packed pieces are read from `target/minigolf_kit/content` unless another directory is given. Another hole of the
+//! content, built in the editor from the kit's prefabs (`content/prefabs`), plays with `--scene=<its path>`:
+//! `-- --scene=scenes/hole_2.scene.ron`.
 
 #[path = "../minigolf_kit/aim.rs"]
 mod aim;
@@ -70,6 +72,8 @@ use fresnel_platform::WindowSettings;
 
 /// The demo's name: its outputs go to `target/minigolf_hole`.
 const DEMO: &str = "minigolf_hole";
+/// The command line's option playing another scene of the content than the hole: `--scene=scenes/hole_2.scene.ron`.
+const SCENE_OPTION: &str = "--scene=";
 
 fn main() -> Result<(), Box<dyn Error>> {
     fresnel_core::log::init(LogConfig {
@@ -86,7 +90,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let content = world
         .resource::<VirtualFileSystem>()
         .ok_or("the game holds its content")?;
-    spawner.spawn(scenes.load(content, &VirtualPath::new(game::HOLE)?));
+    let hole = std::env::args()
+        .find_map(|arg| arg.strip_prefix(SCENE_OPTION).map(str::to_owned))
+        .unwrap_or_else(|| game::HOLE.to_owned());
+    spawner.spawn(scenes.load(content, &VirtualPath::new(hole)?));
     world.insert_resource(scenes);
     world.insert_resource(spawner);
 

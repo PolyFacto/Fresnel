@@ -25,6 +25,7 @@
 mod component;
 mod defaults;
 mod edit;
+mod entity_values;
 mod parse;
 mod registry;
 mod save;
@@ -39,9 +40,12 @@ use std::sync::Arc;
 
 pub use component::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
 pub use edit::{ComponentProblem, remove_component, set_component};
+pub use entity_values::EntityValues;
 pub use registry::SceneRegistry;
 pub use save::save_scene;
-pub use spawner::{SceneSpawner, despawn_scene, spawn_scenes};
+pub use spawner::{
+    SceneSpawner, despawn_scene, despawn_scene_entity, spawn_scene_entity, spawn_scenes,
+};
 pub use value::{BlankForm, Number, SceneValue, Shape, ValueStep};
 
 use crate::Asset;
@@ -57,7 +61,13 @@ use crate::ron_syntax::TextPosition;
 pub struct Scene {
     /// By number, in increasing order. Shared: spawning a scene reads it while the world changes.
     entities: Arc<[SceneEntity]>,
+    /// The lowest number none of its entities ever had: the file's last entity's next, or more if the file says
+    /// that later ones were removed (`next_entity`). A number is never given to another entity (ADR 0069).
+    first_unused: u32,
 }
+
+/// The number of a scene's first entity.
+const FIRST_NUMBER: u32 = 1;
 
 /// An entity of a scene file.
 #[derive(Debug)]

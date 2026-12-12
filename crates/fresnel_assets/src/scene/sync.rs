@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use fresnel_ecs::{Entity, World};
 
-use super::registry::{Registration, SavedValue, SceneRegistry};
+use ron::error::SpannedError;
+
+use super::registry::{Registration, SceneRegistry};
 use super::{Scene, SceneEntity, SceneProblem};
 use crate::VirtualFileSystem;
 use crate::ron_syntax;
@@ -18,10 +20,10 @@ pub(super) struct SyncCounts {
     pub(super) despawned: usize,
 }
 
-/// An entity of the file, with its components read, ready to be applied.
-struct ReadEntity<'r> {
-    id: u32,
-    components: Vec<(&'r Registration, SavedValue)>,
+/// An entity of a file, with its components read: as their saved forms, ready to be applied, or as values.
+pub(super) struct ReadEntity<'r, T> {
+    pub(super) id: u32,
+    pub(super) components: Vec<(&'r Registration, T)>,
 }
 
 /// Makes the world hold the entities of `scene`, whose entities so far are `entities` (by number, empty the first
@@ -38,7 +40,9 @@ pub(super) fn sync(
     scene: &Scene,
     entities: &mut BTreeMap<u32, Entity>,
 ) -> Result<SyncCounts, Vec<SceneProblem>> {
-    let read = read_components(registry, scene)?;
+    let read = read_components(registry, scene, |registration, ron| {
+        (registration.read)(ron)
+    })?;
     let mut counts = SyncCounts::default();
     entities.retain(|id, entity| {
         let is_kept = read.binary_search_by_key(id, |read| read.id).is_ok();
@@ -75,12 +79,13 @@ pub(super) fn sync(
     Ok(counts)
 }
 
-/// Reads every component of `scene` through `registry`, its entities in increasing order; returns every problem
-/// met if any.
-fn read_components<'r>(
+/// Reads every component of `scene` through `registry`, with `read_one`, its entities in increasing order; returns
+/// every problem met if any.
+pub(super) fn read_components<'r, T>(
     registry: &'r SceneRegistry,
     scene: &Scene,
-) -> Result<Vec<ReadEntity<'r>>, Vec<SceneProblem>> {
+    read_one: impl Fn(&Registration, &str) -> Result<T, SpannedError>,
+) -> Result<Vec<ReadEntity<'r, T>>, Vec<SceneProblem>> {
     let mut read = Vec::with_capacity(scene.entities.len());
     let mut problems = Vec::new();
     for SceneEntity { id, components } in scene.entities.iter() {
@@ -99,7 +104,7 @@ fn read_components<'r>(
                 });
                 continue;
             };
-            match (registration.read)(&source.ron) {
+            match read_one(registration, &source.ron) {
                 Ok(saved) => entity.components.push((registration, saved)),
                 Err(error) => {
                     let (line, column, message) = ron_syntax::locate_from(&error, source.at);

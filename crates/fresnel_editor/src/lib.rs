@@ -28,17 +28,24 @@
 //!   button moves the view, the wheel zooms towards the cursor, F frames the selection or the scene (as the View
 //!   menu does). A click selects what the cursor shows, through the sprites' transparency (Ctrl toggles, Shift
 //!   adds), a drag with the left button selects what shows within a box, Escape selects nothing; the selection is
-//!   outlined. Entities that draw nothing (lights, trigger zones, points) have icons, picked as sprites are.
-//! - **The menu bar**: File opens a scene of the content, saves it back to its file (Ctrl+S), and quits; Edit undoes
-//!   (Ctrl+Z) and redoes (Ctrl+Y) the edits; View frames the scene and shows the picture or one of the renderer's
-//!   debug views (a layer of the G-buffer, the light alone...).
+//!   outlined. Entities that draw nothing (lights, trigger zones, points) have icons, picked as sprites are. A
+//!   prefab or a sprite of the asset browser follows the cursor on the ground, on a grid, and a click places it
+//!   (R turns it); a handle over the selection raises it (ADR 0069).
+//! - **The menu bar**: File makes a new scene, opens a scene of the content, saves it back to its file (Ctrl+S),
+//!   and quits; Edit undoes (Ctrl+Z) and redoes (Ctrl+Y) the edits, copies (Ctrl+C), duplicates (Ctrl+D) and
+//!   deletes the selected entities, and makes a prefab of them; Ctrl+V pastes entities copied in any scene. View
+//!   frames the scene and shows the picture or one of the renderer's debug views (a layer of the G-buffer, the
+//!   light alone...).
+//! - **The tool bar**: the grid (shown, snapping with G, its cell and height step from [`EditorSettings::grid`]),
+//!   the height of the plane things are placed on, and what is being placed.
 //! - **The play bar**: Play (Ctrl+P) plays the scene as edited in the game, in the scene view, and Stop puts it back
 //!   as it was; Pause (Ctrl+Shift+P), Step (Ctrl+Alt+P, one tick), the game's speed, the volume of its sounds, the
 //!   scene view maximized while playing. While playing, the panels show the game's entities live, read-only.
 //! - **The entity list** (each entity by number, what it is and its tags, filtered by text; it shares the scene
 //!   view's selection, and a double click frames an entity), the **inspector** (the selected entities' components,
 //!   each field edited with a widget picked from its value and refined by [`InspectorHints`]; components added and
-//!   removed) and the **asset browser** (the content as one tree; a double click opens a scene), each panel
+//!   removed) and the **asset browser** (prefabs and sprites as thumbnails, scenes, scripts opened in the system's
+//!   text editor, and the content as one tree), each panel
 //!   resizable; the layout is saved when the editor closes and read back when it opens.
 //! - **The status bar**: the open scene, marked while it has unsaved changes, and the frame time. Unsaved changes
 //!   are asked about before closing the editor or opening another scene.
@@ -55,17 +62,24 @@
 mod document;
 mod editor_camera;
 mod entity_summary;
+mod group;
 mod hints;
 mod history;
 mod host;
 mod icons;
 mod layout;
+mod new_files;
 mod paint;
 mod panels;
 mod play;
+mod preview;
+mod scene_edits;
 mod scene_entities;
 mod scene_view;
 mod selection;
+#[cfg(test)]
+mod test_support;
+mod thumbnails;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -79,6 +93,7 @@ use fresnel_render::Camera;
 pub use crate::hints::{FieldHint, InspectorHints};
 use crate::host::EditorHost;
 pub use crate::play::MakeGame;
+pub use crate::scene_view::GridSettings;
 use crate::scene_view::SceneView;
 
 /// The editor window's width at first, in logical pixels: room for the panels around the scene.
@@ -101,6 +116,8 @@ pub struct EditorSettings {
     /// How Play makes the game: its app as the game's binary makes it, without its first scene, which Play spawns
     /// from the scene being edited. Without it, the editor cannot play.
     pub game: Option<MakeGame>,
+    /// The grid things are placed on at first: the game's kit's sizes. The tool bar changes it.
+    pub grid: GridSettings,
 }
 
 impl fmt::Debug for EditorSettings {
@@ -112,6 +129,7 @@ impl fmt::Debug for EditorSettings {
             .field("scene", &self.scene)
             .field("hints", &self.hints)
             .field("game", &self.game.as_ref().map(|_| "MakeGame"))
+            .field("grid", &self.grid)
             .finish()
     }
 }
@@ -126,6 +144,7 @@ impl EditorSettings {
             scene: None,
             hints: InspectorHints::default(),
             game: None,
+            grid: GridSettings::default(),
         }
     }
 }
@@ -156,7 +175,7 @@ pub fn run(
         .map_or_else(Camera::default, Camera::for_project);
     let mut host = EditorHost::new(
         settings.title.clone(),
-        SceneView::new(camera),
+        SceneView::new(camera, settings.grid),
         settings.hints,
         settings.game,
     );

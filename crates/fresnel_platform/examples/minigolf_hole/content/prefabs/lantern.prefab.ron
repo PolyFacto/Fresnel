@@ -1,0 +1,35 @@
+(
+    entities: {
+        1: (
+            AnimatedSprite: (
+                sprite: "sprites/post/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, 0.0, 0.0),
+            StaticCollider: "sprites/post/collision.fcol",
+            Tags: [
+                "lantern",
+            ],
+            Turn: 0,
+        ),
+        2: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.3,
+                ),
+                intensity_lm: 0.0,
+                range_m: 2.5,
+                casts_shadows: true,
+            ),
+            Position: (0.0, 0.0, 0.575),
+            Tags: [
+                "torch",
+            ],
+            Trigger: (
+                size_m: (1.6, 1.6, 1.4),
+            ),
+        ),
+    },
+)

@@ -13,7 +13,9 @@ use fresnel_core::{error, info};
 use fresnel_ecs::World;
 
 /// How scene files end (ADR 0040).
-const SCENE_EXTENSION: &str = ".scene.ron";
+pub(crate) const SCENE_EXTENSION: &str = ".scene.ron";
+/// How prefab files end (ADR 0069).
+pub(crate) const PREFAB_EXTENSION: &str = ".prefab.ron";
 
 /// The scene open in the editor, if any.
 #[derive(Debug, Default)]

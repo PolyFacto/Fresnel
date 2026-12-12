@@ -5,9 +5,11 @@
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
+use fresnel_assets::Handle;
 use fresnel_core::math::{UVec2, Vec2};
 
 use crate::camera::Camera;
+use crate::texture::Texture;
 
 /// A corner of an interface's triangle.
 ///
@@ -33,6 +35,10 @@ pub enum UiTexture {
     /// The scene, as the renderer drew it this frame through the scene view's camera
     /// ([`Renderer::render_ui`](crate::Renderer::render_ui)).
     Scene,
+    /// A texture of the world's [`Assets<Texture>`](fresnel_assets::Assets), as the scene's sprites read it: a
+    /// sprite's albedo, shown as a thumbnail. Its colors are not premultiplied: the renderer premultiplies them. Not
+    /// drawn while it loads.
+    Texture(Handle<Texture>),
 }
 
 /// The scene as an interface's panel shows it ([`UiTexture::Scene`]): seen through a camera of its own, into an

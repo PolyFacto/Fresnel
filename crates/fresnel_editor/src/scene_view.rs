@@ -1,22 +1,32 @@
 //! The scene view: the central panel, showing the scene through the editor's own camera, which the developer pans
-//! (dragging with the middle button), zooms (the wheel, towards the cursor) and frames (F, or the View menu); and
-//! where the developer selects what to edit (`scene_view/selecting.rs`). While playing, it shows the game through
-//! the game's camera, framed in the accent color, and the game hears the pointer over it (ADR 0068).
+//! (dragging with the middle button), zooms (the wheel, towards the cursor) and frames (F, or the View menu); where
+//! the developer selects what to edit (`scene_view/selecting.rs`), places prefabs and copies on the grid
+//! (`scene_view/placing.rs`, `scene_view/grid.rs`), and raises the selection (`scene_view/height_handle.rs`). While
+//! playing, it shows the game through the game's camera, framed in the accent color, and the game hears the pointer
+//! over it (ADR 0068).
 
+mod grid;
+mod height_handle;
+mod placing;
 mod selecting;
 
 use egui::{Color32, Key, LayerId, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2};
 use fresnel_app::Position;
+use fresnel_assets::SceneSpawner;
 use fresnel_core::math::{UVec2, Vec2, Vec3};
 use fresnel_ecs::World;
 use fresnel_platform::GameArea;
-use fresnel_render::{Camera, PickArea, ScenePanel};
+use fresnel_render::{Camera, CameraView, PickArea, ScenePanel};
 
 use crate::editor_camera::EditorCamera;
 use crate::paint::SCENE_TEXTURE;
-use crate::panels::PanelState;
+use crate::panels::{Action, PanelState};
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
+pub(crate) use grid::Grid;
+pub use grid::GridSettings;
+use height_handle::HeightHandle;
+pub(crate) use placing::Placement;
 use selecting::Selecting;
 
 /// What the scene's image shows of its texture: all of it.
@@ -26,6 +36,9 @@ const WHOLE_TEXTURE: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
 const ENTITY_FRAME_REACH_M: f32 = 1.0;
 /// Width of the frame around the view while the game plays, in points.
 const PLAYING_FRAME_WIDTH: f32 = 2.0;
+
+/// Where the scene view is: its camera, its rectangle in points, and the pixels in a point.
+type ViewPlace<'a> = (&'a CameraView, Rect, f32);
 
 /// What to frame in the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,11 +63,15 @@ pub(crate) struct SceneView {
     /// What to frame as soon as it has entities.
     frame_request: Option<FrameRequest>,
     selecting: Selecting,
+    grid: Grid,
+    /// What is being placed, if anything.
+    placement: Option<Placement>,
+    height_handle: HeightHandle,
 }
 
 impl SceneView {
-    /// A view through `camera`, until the developer moves it.
-    pub(crate) fn new(camera: Camera) -> Self {
+    /// A view through `camera`, until the developer moves it, its grid set up as `grid` says.
+    pub(crate) fn new(camera: Camera, grid: GridSettings) -> Self {
         Self {
             camera: EditorCamera::new(camera),
             panel: None,
@@ -62,7 +79,30 @@ impl SceneView {
             layer: None,
             frame_request: None,
             selecting: Selecting::default(),
+            grid: Grid::new(grid),
+            placement: None,
+            height_handle: HeightHandle::default(),
         }
+    }
+
+    /// The grid, as the developer sets it.
+    pub(crate) fn grid_mut(&mut self) -> &mut Grid {
+        &mut self.grid
+    }
+
+    /// Starts placing `placement`, in place of what was placed.
+    pub(crate) fn start_placing(&mut self, placement: Placement) {
+        self.placement = Some(placement);
+    }
+
+    /// Stops placing.
+    pub(crate) fn stop_placing(&mut self) {
+        self.placement = None;
+    }
+
+    /// What is being placed, if anything.
+    pub(crate) fn placement(&self) -> Option<&Placement> {
+        self.placement.as_ref()
     }
 
     /// Frames what `request` says, as soon as it has entities.
@@ -100,9 +140,16 @@ impl SceneView {
         self.selecting.receive(picked, entities, selection);
     }
 
-    /// Shows the scene of `state` in the space `ui` has left, on whole pixels; moves the camera, frames and changes
-    /// `selection` as the developer asks. While playing, shows the game through its camera, and nothing else.
-    pub(crate) fn show(&mut self, ui: &mut Ui, state: &PanelState<'_>, selection: &mut Selection) {
+    /// Shows the scene of `state` in the space `ui` has left, on whole pixels; moves the camera, frames, changes
+    /// `selection`, places and raises as the developer asks, the edits added to `actions`. While playing, shows the
+    /// game through its camera, and nothing else.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        state: &PanelState<'_>,
+        selection: &mut Selection,
+        actions: &mut Vec<Action>,
+    ) {
         let pixels_per_point = ui.ctx().pixels_per_point();
         let available = ui.available_rect_before_wrap();
         let pixel_min = (to_vec2(available.min) * pixels_per_point).round();
@@ -156,14 +203,35 @@ impl SceneView {
         if let Some(request) = self.frame_request {
             self.frame(request, size, state, selection);
         }
-        let view = self.camera.camera().view(size);
-        self.selecting.show(
-            ui,
-            &response,
-            (state.world, state.entities),
-            (&view, rect, pixels_per_point),
-            selection,
-        );
+        let camera = self.camera.camera();
+        let view = camera.view(size);
+        let place = (&view, rect, pixels_per_point);
+        // Placing this frame, even if this frame stops it: the key or the click stopping it selects nothing.
+        let is_placing = self.placement.is_some();
+        if let Some(placement) = &mut self.placement
+            && !placing::show(ui, &response, placement, (&self.grid, place), actions)
+        {
+            self.placement = None;
+        }
+        if self.grid.is_shown && !is_placing {
+            let center = response
+                .hover_pos()
+                .and_then(|point| {
+                    let pixel = to_pixels(point);
+                    self.grid.place_under(&view, pixel)
+                })
+                .unwrap_or(camera.target);
+            let color = ui.visuals().selection.bg_fill;
+            self.grid
+                .paint(&ui.painter_at(rect), place, (center, None), color);
+        }
+        let scene = (state.world, state.entities);
+        self.selecting
+            .show(ui, &response, scene, place, selection, !is_placing);
+        if !is_placing {
+            self.height_handle
+                .show(ui, scene, selection, (&self.grid, place), actions);
+        }
         self.panel = Some(ScenePanel {
             camera: self.camera.camera(),
             size,
@@ -188,8 +256,9 @@ impl SceneView {
         });
     }
 
-    /// Frames what `request` says of the open scene of `state`, a viewport of `size` pixels, once there are entities
-    /// with a position to frame. A request for the selection, none of which has a position, is dropped.
+    /// Frames what `request` says of the open scene of `state`, a viewport of `size` pixels, each entity with the
+    /// tiles around it, once the scene is spawned. A request for a scene, or a selection, none of whose entities has
+    /// a position is dropped: the view stays where it is.
     fn frame(
         &mut self,
         request: FrameRequest,
@@ -197,29 +266,32 @@ impl SceneView {
         state: &PanelState<'_>,
         selection: &Selection,
     ) {
-        if state.document.scene().is_none() {
+        let Some((scene, _)) = state.document.scene() else {
             self.frame_request = None;
             return;
-        }
-        let positions: Vec<Vec3> = match request {
-            FrameRequest::Scene => positions(state.world, state.entities.iter().map(|(_, e)| e)),
-            FrameRequest::Selection => {
-                let selected = selection
-                    .numbers()
-                    .filter_map(|number| state.entities.entity(number));
-                let reach = Vec3::splat(ENTITY_FRAME_REACH_M);
-                positions(state.world, selected)
-                    .into_iter()
-                    .flat_map(|position| [position - reach, position + reach])
-                    .collect()
-            }
         };
-        if !positions.is_empty() {
-            self.camera.frame(size, positions);
-            self.frame_request = None;
-        } else if request == FrameRequest::Selection {
-            self.frame_request = None;
+        let is_spawned = state
+            .world
+            .resource::<SceneSpawner>()
+            .and_then(|spawner| spawner.first_unused(scene))
+            .is_some();
+        if !is_spawned {
+            return;
         }
+        self.frame_request = None;
+        let entities: Vec<_> = match request {
+            FrameRequest::Scene => state.entities.iter().map(|(_, entity)| entity).collect(),
+            FrameRequest::Selection => selection
+                .numbers()
+                .filter_map(|number| state.entities.entity(number))
+                .collect(),
+        };
+        let reach = Vec3::splat(ENTITY_FRAME_REACH_M);
+        let points: Vec<Vec3> = positions(state.world, entities.into_iter())
+            .into_iter()
+            .flat_map(|position| [position - reach, position + reach])
+            .collect();
+        self.camera.frame(size, points);
     }
 }
 

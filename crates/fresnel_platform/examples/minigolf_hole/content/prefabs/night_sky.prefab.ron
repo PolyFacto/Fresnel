@@ -1,0 +1,19 @@
+(
+    entities: {
+        1: (
+            AmbientLight: (
+                sky: (
+                    red: 0.35,
+                    green: 0.45,
+                    blue: 0.9,
+                ),
+                ground: (
+                    red: 0.2,
+                    green: 0.2,
+                    blue: 0.25,
+                ),
+                illuminance_lux: 0.05,
+            ),
+        ),
+    },
+)

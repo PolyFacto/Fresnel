@@ -1,6 +1,6 @@
-//! The editor's panels around the scene view, laid out once per frame: the menu bar and its play bar, the status
-//! bar, the entity list, the inspector and the asset browser; the editor's shortcuts; the question asked before
-//! unsaved changes are lost. Panels read the world; what changes it comes back as [`Action`]s, applied once the
+//! The editor's panels around the scene view, laid out once per frame: the menu bar and its play bar, the tool bar
+//! (the grid, what is being placed), the status bar, the entity list, the inspector and the asset browser; the
+//! editor's shortcuts; the question asked before unsaved changes are lost, and the one naming a new file. Panels read the world; what changes it comes back as [`Action`]s, applied once the
 //! frame's interface is laid out. The selection and the play controls, the editor's and not the world's, they
 //! change directly.
 //!
@@ -11,11 +11,13 @@ mod asset_browser;
 mod entity_list;
 mod inspector;
 mod menu_bar;
+mod name_dialog;
 mod play_bar;
 mod status_bar;
+mod tool_bar;
 mod unsaved_dialog;
 
-use egui::{CentralPanel, Frame, Key, KeyboardShortcut, Modifiers, Panel, ScrollArea, Ui};
+use egui::{CentralPanel, Event, Frame, Key, KeyboardShortcut, Modifiers, Panel, ScrollArea, Ui};
 use fresnel_assets::VirtualPath;
 use fresnel_ecs::World;
 use fresnel_render::DebugView;
@@ -23,10 +25,13 @@ use fresnel_render::DebugView;
 use crate::document::Document;
 use crate::hints::InspectorHints;
 use crate::history::{Edit, History};
+use crate::new_files::NewFile;
 use crate::play::PlayControls;
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::SceneView;
 use crate::selection::Selection;
+use crate::thumbnails::Thumbnails;
+pub(crate) use name_dialog::Naming;
 pub(crate) use status_bar::{FrameRate, UNSAVED_MARK};
 
 /// Width of the side panels at first, in points.
@@ -42,6 +47,12 @@ const REDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y)
 /// Redoes the last edit undone, as other tools do it too.
 const REDO_SHIFTED: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
+/// Places a copy of the selected entities.
+const DUPLICATE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
+/// Deletes the selected entities.
+const DELETE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Delete);
+/// Turns the grid's snapping on or off.
+const SNAP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::G);
 
 /// What the developer asked for in a frame's interface, applied once it is laid out.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,8 +62,25 @@ pub(crate) enum Action {
     OpenScene(VirtualPath),
     /// Saves the open scene to its file.
     SaveScene,
-    /// Changes components of the open scene's entities, and records it in the history.
+    /// Changes the open scene's entities, and records it in the history.
     Edit(Edit),
+    /// Starts placing the prefab, or the packed sprite, described at this path of the content.
+    StartPlacing(VirtualPath),
+    /// Places what is being placed where it stands.
+    Place,
+    /// Copies the selected entities to the system's clipboard, as a prefab's text.
+    Copy,
+    /// Places the entities of this text, a prefab's, as pasted from the clipboard.
+    Paste(String),
+    /// Places a copy of the selected entities.
+    Duplicate,
+    /// Deletes the selected entities.
+    Delete,
+    /// Adds a file of this kind, named so, to the content: a scene, opened then, or a prefab of the selected
+    /// entities.
+    NewFile(NewFile, String),
+    /// Opens this file of the content in the system's application for it: a script in a text editor.
+    OpenInSystem(VirtualPath),
     /// Undoes the last edit.
     Undo,
     /// Redoes the last edit undone.
@@ -117,12 +145,14 @@ pub(crate) enum PlayState {
     Playing,
 }
 
-/// What the panels change in a frame, besides the world: the selection, the scene view, the play controls, and
-/// what the developer asked for.
+/// What the panels change in a frame, besides the world: the selection, the scene view, the play controls, the
+/// thumbnails asked for, the new file being named, and what the developer asked for.
 pub(crate) struct PanelChanges<'a> {
     pub(crate) selection: &'a mut Selection,
     pub(crate) scene_view: &'a mut SceneView,
     pub(crate) controls: &'a mut PlayControls,
+    pub(crate) thumbnails: &'a mut Thumbnails,
+    pub(crate) naming: &'a mut Option<Naming>,
     pub(crate) actions: &'a mut Vec<Action>,
 }
 
@@ -133,26 +163,33 @@ pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_
         selection,
         scene_view,
         controls,
+        thumbnails,
+        naming,
         actions,
     } = changes;
     play_bar::shortcuts(ui, state, controls, actions);
     if !state.is_playing() {
-        shortcuts(ui, actions);
+        shortcuts(ui, scene_view, actions);
     }
     if let Some(waiting) = state.waiting {
         unsaved_dialog::show(ui, state.document, waiting, actions);
     }
+    name_dialog::show(ui, state.world, naming, actions);
     // Outer panels first: each takes its side of what is left.
     Panel::top("editor.menu_bar").show(ui, |ui| {
-        menu_bar::show(ui, state, (selection, scene_view, &mut *controls), actions);
+        let menus = (&*selection, &mut *scene_view, &mut *controls, &mut *naming);
+        menu_bar::show(ui, state, menus, actions);
     });
+    if !state.is_playing() {
+        Panel::top("editor.tool_bar").show(ui, |ui| tool_bar::show(ui, scene_view));
+    }
     Panel::bottom("editor.status_bar").show(ui, |ui| status_bar::show(ui, state, controls));
     if !(state.is_playing() && controls.is_maximized) {
-        side_panels(ui, state, (selection, scene_view), actions);
+        side_panels(ui, state, (selection, scene_view, thumbnails), actions);
     }
     CentralPanel::default()
         .frame(Frame::NONE)
-        .show(ui, |ui| scene_view.show(ui, state, selection));
+        .show(ui, |ui| scene_view.show(ui, state, selection, actions));
 }
 
 impl PanelState<'_> {
@@ -167,7 +204,7 @@ impl PanelState<'_> {
 fn side_panels(
     ui: &mut Ui,
     state: &PanelState<'_>,
-    (selection, scene_view): (&mut Selection, &mut SceneView),
+    (selection, scene_view, thumbnails): (&mut Selection, &mut SceneView, &mut Thumbnails),
     actions: &mut Vec<Action>,
 ) {
     let is_editing = !state.is_playing();
@@ -193,15 +230,16 @@ fn side_panels(
         .show(ui, |ui| {
             filled(ui, |ui| {
                 ui.add_enabled_ui(is_editing, |ui| {
-                    asset_browser::show(ui, state.world, actions);
+                    asset_browser::show(ui, state, thumbnails, actions);
                 });
             });
         });
 }
 
-/// Answers the editing shortcuts: Ctrl+S saves, Ctrl+Z undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, unless a text field
-/// is being typed in: it undoes its own typing.
-fn shortcuts(ui: &Ui, actions: &mut Vec<Action>) {
+/// Answers the editing shortcuts: Ctrl+S saves; unless a text field is being typed in, which has its own, Ctrl+Z
+/// undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, Ctrl+C copies the selection, Ctrl+V pastes, Ctrl+D duplicates, Delete
+/// deletes, G turns the grid's snapping of `scene_view` on or off.
+fn shortcuts(ui: &Ui, scene_view: &mut SceneView, actions: &mut Vec<Action>) {
     if ui.input_mut(|input| input.consume_shortcut(&SAVE)) {
         actions.push(Action::SaveScene);
     }
@@ -214,11 +252,29 @@ fn shortcuts(ui: &Ui, actions: &mut Vec<Action>) {
             Some(Action::Redo)
         } else if input.consume_shortcut(&UNDO) {
             Some(Action::Undo)
+        } else if input.consume_shortcut(&DUPLICATE) {
+            Some(Action::Duplicate)
+        } else if input.consume_shortcut(&DELETE) {
+            Some(Action::Delete)
         } else {
             None
         }
     });
     actions.extend(action);
+    if ui.input_mut(|input| input.consume_shortcut(&SNAP)) {
+        let grid = scene_view.grid_mut();
+        grid.snaps = !grid.snaps;
+    }
+    // The window's events turn Ctrl+C and Ctrl+V into copying and pasting, the clipboard's text with it.
+    ui.input(|input| {
+        for event in &input.events {
+            match event {
+                Event::Copy => actions.push(Action::Copy),
+                Event::Paste(text) => actions.push(Action::Paste(text.clone())),
+                _ => {}
+            }
+        }
+    });
 }
 
 /// Shows `contents` in the whole of a resizable panel, scrolled when they outgrow it. A panel keeps the size of what
@@ -233,6 +289,7 @@ mod tests {
     use fresnel_render::Camera;
 
     use super::*;
+    use crate::scene_view::GridSettings;
 
     /// The window the panels are laid out in, in points.
     const WINDOW: Vec2 = Vec2::new(1600.0, 900.0);
@@ -269,11 +326,14 @@ mod tests {
         };
         let (mut selection, mut actions) = (Selection::default(), Vec::new());
         let mut controls = PlayControls::default();
+        let (mut thumbnails, mut naming) = (Thumbnails::default(), None);
         let mut output = context.run_ui(input, |ui| {
             let changes = PanelChanges {
                 selection: &mut selection,
                 scene_view: &mut *scene_view,
                 controls: &mut controls,
+                thumbnails: &mut thumbnails,
+                naming: &mut naming,
                 actions: &mut actions,
             };
             show(ui, &state, changes);
@@ -295,7 +355,7 @@ mod tests {
     #[test]
     fn panels_open_at_their_default_size_and_keep_the_size_they_are_dragged_to() {
         let context = Context::default();
-        let mut scene_view = SceneView::new(Camera::default());
+        let mut scene_view = SceneView::new(Camera::default(), GridSettings::default());
         let opened = frame(&context, &mut scene_view, Vec::new());
         assert!((opened - (WINDOW.x - 2.0 * SIDE_PANEL_WIDTH)).abs() <= EDGE_TOLERANCE);
 

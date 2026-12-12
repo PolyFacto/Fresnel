@@ -137,9 +137,10 @@ impl VirtualFileSystem {
         &self.changes
     }
 
-    /// The directory on disk of each layer, in mount order.
+    /// The directory on disk of each layer, in mount order: the last one is on top. Tools writing new content (the
+    /// editor) write into one of them.
     #[cfg(feature = "dev")]
-    pub(crate) fn layer_roots(&self) -> impl Iterator<Item = &Path> {
+    pub fn layer_roots(&self) -> impl DoubleEndedIterator<Item = &Path> {
         self.layers.iter().map(Layer::root)
     }
 

@@ -8,7 +8,7 @@ use ron::value::RawValue;
 use serde::Deserialize;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 
-use super::{ComponentSource, Scene, SceneEntity, SceneProblem};
+use super::{ComponentSource, FIRST_NUMBER, Scene, SceneEntity, SceneProblem};
 use crate::ron_syntax::{self, TextPosition};
 
 /// The file as written. Named like scenes, so that a file may start with `Scene(`.
@@ -17,6 +17,9 @@ use crate::ron_syntax::{self, TextPosition};
 struct SceneFile<'a> {
     #[serde(borrow)]
     entities: Entities<'a>,
+    /// The lowest number no entity of the file ever had, when its last entities were removed: `0` otherwise.
+    #[serde(default)]
+    next_entity: u32,
 }
 
 /// The entities of a file, by number (`1: (...)`), in the file's order.
@@ -58,8 +61,14 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Scene, SceneProblem> {
         })
         .collect();
     entities.sort_unstable_by_key(|entity| entity.id);
+    let first_unused = entities
+        .last()
+        .map_or(FIRST_NUMBER, |entity| entity.id.saturating_add(1))
+        .max(file.next_entity)
+        .max(FIRST_NUMBER);
     Ok(Scene {
         entities: entities.into(),
+        first_unused,
     })
 }
 
@@ -168,6 +177,19 @@ mod tests {
             }
         );
         assert!(scene.entities[1].components.is_empty());
+    }
+
+    #[test]
+    fn numbers_are_never_reused() {
+        assert_eq!(parse_text("(entities: {})").unwrap().first_unused, 1);
+        assert_eq!(
+            parse_text("(entities: {3: (), 8: ()})")
+                .unwrap()
+                .first_unused,
+            9
+        );
+        let removed_last = "(entities: {3: ()}, next_entity: 12)";
+        assert_eq!(parse_text(removed_last).unwrap().first_unused, 12);
     }
 
     #[test]

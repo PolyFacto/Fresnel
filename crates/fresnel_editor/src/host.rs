@@ -1,34 +1,44 @@
 //! The editor as the window's host: egui sees the window's events first, lays out the panels each frame, and the
 //! renderer draws the scene into the scene view and the panels around it (ADR 0065). The edits the panels ask for
-//! are made here, and recorded in the open scene's history (ADR 0067). Play puts the game's app in place of the
-//! edited one, and the game hears the pointer over the scene view (ADR 0068).
+//! are made here, and recorded in the open scene's history (ADR 0067): components changed, entities placed,
+//! pasted, duplicated, deleted (ADR 0069). Play puts the game's app in place of the edited one, and the game hears
+//! the pointer over the scene view (ADR 0068).
 
 use std::time::Duration;
 
 use egui::{Context, FullOutput, Id, RawInput, ViewportId, pos2};
 use egui_winit::State;
 use fresnel_app::App;
-use fresnel_assets::{Assets, Scene, VirtualPath, remove_component, save_scene, set_component};
+use fresnel_app::{Position, Turn};
+use fresnel_assets::{
+    Assets, BlankForm, Scene, SceneComponent, SceneRegistry, SceneValue, ValueStep, VirtualPath,
+    save_scene,
+};
 use fresnel_core::math::Vec2;
 use fresnel_core::{error, info, warn};
 use fresnel_ecs::{Entity, World};
 use fresnel_platform::{GameArea, Host, HostFlow};
-use fresnel_render::{DebugView, Renderer, SceneSelection, UiFrame};
+use fresnel_render::{AnimatedSprite, DebugView, Renderer, SceneSelection, UiFrame};
 use winit::event::{ElementState, WindowEvent};
 use winit::window::Window;
 
-use crate::document::Document;
+use crate::document::{Document, PREFAB_EXTENSION};
+use crate::group::Group;
 use crate::hints::InspectorHints;
-use crate::history::{Edit, History};
+use crate::history::{Components, Edit, History, make};
+use crate::new_files::{self, NewFile};
 use crate::paint::fill_frame;
 use crate::panels::{
-    self, Action, AfterSaving, FrameRate, PanelChanges, PanelState, PlayState, UNSAVED_MARK,
-    UnsavedAnswer,
+    self, Action, AfterSaving, FrameRate, Naming, PanelChanges, PanelState, PlayState,
+    UNSAVED_MARK, UnsavedAnswer,
 };
 use crate::play::{MakeGame, PlayControls, Playing, apply_volume};
+use crate::preview::Preview;
+use crate::scene_edits;
 use crate::scene_entities::SceneEntities;
-use crate::scene_view::{FrameRequest, SceneView};
-use crate::selection::Selection;
+use crate::scene_view::{FrameRequest, Placement, SceneView};
+use crate::selection::{SelectMode, Selection};
+use crate::thumbnails::Thumbnails;
 
 /// The editor around the app: its interface, the scene it edits and its history, what is selected of it, the
 /// scene view, and the game played.
@@ -67,6 +77,12 @@ pub(crate) struct EditorHost {
     controls: PlayControls,
     /// Where the cursor is in the window, in physical pixels, while it is in.
     cursor: Option<Vec2>,
+    /// The thumbnails the asset browser shows.
+    thumbnails: Thumbnails,
+    /// The new file being named, if any.
+    naming: Option<Naming>,
+    /// The entities showing what is being placed.
+    preview: Preview,
 }
 
 impl EditorHost {
@@ -100,6 +116,9 @@ impl EditorHost {
             playing: None,
             controls: PlayControls::default(),
             cursor: None,
+            thumbnails: Thumbnails::default(),
+            naming: None,
+            preview: Preview::default(),
         }
     }
 
@@ -111,6 +130,7 @@ impl EditorHost {
     /// Opens the scene at `path` of the content of `world`, closing the one open and forgetting its history, and
     /// frames it once it appears. Nothing is selected.
     pub(crate) fn open_scene(&mut self, world: &mut World, path: VirtualPath) {
+        self.stop_placing(world);
         self.document.open(world, path);
         self.history.clear();
         self.reloads_seen = world
@@ -122,16 +142,17 @@ impl EditorHost {
 
     /// Plays the open scene, as edited in `app`, in the game, which takes the edited app's place.
     fn play(&mut self, app: &mut App) {
-        let Some(make) = &self.make_game else {
+        if self.make_game.is_none() {
             warn!("this editor gives no game to play");
             return;
-        };
-        let Some((scene, path)) = self.document.scene() else {
-            return;
-        };
-        if self.playing.is_some() {
+        }
+        if self.document.scene().is_none() || self.playing.is_some() {
             return;
         }
+        self.stop_placing(app.world_mut());
+        let (Some(make), Some((scene, path))) = (&self.make_game, self.document.scene()) else {
+            return;
+        };
         let started = save_scene(app.world(), scene)
             .map_err(|problem| problem.to_string())
             .and_then(|text| {
@@ -193,11 +214,14 @@ impl EditorHost {
             &mut self.controls,
             &mut self.actions,
         );
+        let (thumbnails, naming) = (&mut self.thumbnails, &mut self.naming);
         self.context.run_ui(input, |ui| {
             let changes = PanelChanges {
                 selection: &mut *selection,
                 scene_view: &mut *scene_view,
                 controls: &mut *controls,
+                thumbnails: &mut *thumbnails,
+                naming: &mut *naming,
                 actions: &mut *actions,
             };
             panels::show(ui, &state, changes);
@@ -230,11 +254,27 @@ impl EditorHost {
                     self.save(world);
                 }
                 Action::Edit(edit) => self.edit(world, edit),
+                Action::StartPlacing(path) => self.start_placing(world, path),
+                Action::Place => self.place(world),
+                Action::Copy => self.copy(world),
+                Action::Paste(text) => self.paste(world, text),
+                Action::Duplicate => self.duplicate(world),
+                Action::Delete => self.delete(world),
+                Action::NewFile(kind, name) => flow = self.new_file(world, *kind, name),
+                Action::OpenInSystem(path) => {
+                    if let Err(problem) = new_files::open_in_system(world, path) {
+                        error!("{problem}");
+                    }
+                }
                 Action::Undo => {
-                    self.history.undo(world, &self.entities);
+                    if let Some((scene, _)) = self.document.scene() {
+                        self.history.undo(world, scene);
+                    }
                 }
                 Action::Redo => {
-                    self.history.redo(world, &self.entities);
+                    if let Some((scene, _)) = self.document.scene() {
+                        self.history.redo(world, scene);
+                    }
                 }
                 Action::AnswerUnsaved(answer) => flow = self.answer(world, *answer),
                 Action::Quit => flow = self.unless_unsaved(world, AfterSaving::Quit),
@@ -298,26 +338,184 @@ impl EditorHost {
         }
     }
 
-    /// Makes `edit` in `world`, and records the changes made in the history.
+    /// Makes `edit` in `world`, to the open scene, and records what was made in the history.
     fn edit(&mut self, world: &mut World, edit: &Edit) {
-        let mut made = Vec::with_capacity(edit.changes.len());
-        for change in &edit.changes {
-            let Some(entity) = self.entities.entity(change.number) else {
-                continue;
-            };
-            let result = match &change.after {
-                Some(value) => set_component(world, entity, change.component, value),
-                None => remove_component(world, entity, change.component),
-            };
-            match result {
-                Ok(()) => made.push(change.clone()),
-                Err(problem) => error!(
-                    "cannot change `{}` of entity {}: {problem}",
-                    change.component, change.number
-                ),
+        if let Some((scene, _)) = self.document.scene() {
+            self.history.record(make(world, scene, edit));
+        }
+    }
+
+    /// Starts placing the prefab, or the packed sprite, described at `path` of the content of `world`.
+    fn start_placing(&mut self, world: &mut World, path: &VirtualPath) {
+        let group = if path.as_str().ends_with(PREFAB_EXTENSION) {
+            read_prefab(world, path)
+        } else {
+            self.sprite_group(world, path)
+        };
+        match group {
+            Ok(group) => self.place_group(world, group, path.to_string()),
+            Err(problem) => error!("cannot place `{path}`: {problem}"),
+        }
+    }
+
+    /// The group of one entity showing the packed sprite described at `path`, playing its first animation, at the
+    /// group's origin, not turned.
+    fn sprite_group(&mut self, world: &World, path: &VirtualPath) -> Result<Group, String> {
+        let animation = self
+            .thumbnails
+            .sprite(path)
+            .map(|thumbnail| thumbnail.animation.clone())
+            .ok_or("its description is still loading, or failed to load")?;
+        let registry = world
+            .resource::<SceneRegistry>()
+            .ok_or("the game registered no scene component")?;
+        let blank = |name: &'static str| -> Option<(&'static str, SceneValue)> {
+            Some((name, registry.blank(name, BlankForm::Empty)?.ok()?))
+        };
+        let mut sprite =
+            blank(AnimatedSprite::NAME).ok_or("animated sprites are not registered")?;
+        for (field, value) in [("sprite", path.to_string()), ("animation", animation)] {
+            if let Some(target) = sprite.1.at_mut(&[ValueStep::Field(field)]) {
+                *target = SceneValue::String(value);
             }
         }
-        self.history.record(made, edit.target.clone());
+        let components: Components = [blank(Position::NAME), Some(sprite), blank(Turn::NAME)]
+            .into_iter()
+            .flatten()
+            .collect();
+        Ok(Group::from_values(vec![fresnel_assets::EntityValues {
+            number: 1,
+            components,
+        }]))
+    }
+
+    /// Starts placing `group`, called `name`, in place of what was being placed.
+    fn place_group(&mut self, world: &mut World, group: Group, name: String) {
+        self.preview.clear(world);
+        self.scene_view.start_placing(Placement::new(group, name));
+    }
+
+    /// Stops placing, and takes the preview out of `world`.
+    fn stop_placing(&mut self, world: &mut World) {
+        self.scene_view.stop_placing();
+        self.preview.clear(world);
+    }
+
+    /// Places what is being placed where it stands, in the open scene of `world`; selects what was placed.
+    fn place(&mut self, world: &mut World) {
+        let (Some((scene, _)), Some(placement)) =
+            (self.document.scene(), self.scene_view.placement())
+        else {
+            return;
+        };
+        let Some((edit, numbers)) = scene_edits::place(world, scene, placement) else {
+            return;
+        };
+        self.edit(world, &edit);
+        self.selection.apply(SelectMode::Replace, numbers);
+    }
+
+    /// The group of the selected entities of `world`, if any; a problem is logged.
+    fn selected_group(&self, world: &World) -> Option<Group> {
+        match scene_edits::selected_group(world, &self.entities, &self.selection) {
+            Ok(group) => group,
+            Err(problem) => {
+                error!("cannot copy the selection: {problem}");
+                None
+            }
+        }
+    }
+
+    /// Copies the selected entities of `world` to the system's clipboard, as a prefab's text.
+    fn copy(&self, world: &World) {
+        let (Some(group), Some(registry)) = (
+            self.selected_group(world),
+            world.resource::<SceneRegistry>(),
+        ) else {
+            return;
+        };
+        match registry.write_entities(&group.to_values()) {
+            Ok(text) => {
+                info!("entities copied: {}", group.len());
+                self.context.copy_text(text);
+            }
+            Err(problem) => error!("cannot copy the selection: {problem}"),
+        }
+    }
+
+    /// Starts placing the entities of `text`, pasted, if it holds a prefab's; otherwise says so.
+    fn paste(&mut self, world: &mut World, text: &str) {
+        let read = world
+            .resource::<SceneRegistry>()
+            .map(|registry| registry.read_entities(text.as_bytes()));
+        match read {
+            Some(Ok(entities)) => {
+                let group = Group::from_values(entities);
+                self.place_group(world, group, "the entities pasted".to_owned());
+            }
+            Some(Err(_)) | None => info!("the clipboard holds no entities to paste"),
+        }
+    }
+
+    /// Starts placing a copy of the selected entities of `world`, from their height.
+    fn duplicate(&mut self, world: &mut World) {
+        let Some(group) = self.selected_group(world) else {
+            return;
+        };
+        if let Some(origin) = group.origin() {
+            self.scene_view.grid_mut().plane_m = origin.z;
+        }
+        self.place_group(world, group, "a copy of the selection".to_owned());
+    }
+
+    /// Deletes the selected entities of `world`.
+    fn delete(&mut self, world: &mut World) {
+        match scene_edits::delete(world, &self.entities, &self.selection) {
+            Ok(edit) => {
+                self.edit(world, &edit);
+                self.selection.clear();
+            }
+            Err(problem) => error!("cannot delete the selection: {problem}"),
+        }
+    }
+
+    /// Adds a file of `kind` called `name` to the content of `world`: a new scene, then opened, or a prefab of the
+    /// selected entities.
+    fn new_file(&mut self, world: &mut World, kind: NewFile, name: &str) -> HostFlow {
+        let text = match kind {
+            NewFile::Scene => Ok(Vec::new()),
+            NewFile::Prefab => self
+                .selected_group(world)
+                .map(|group| group.to_values())
+                .ok_or_else(|| "nothing is selected".to_owned()),
+        }
+        .and_then(|entities| {
+            let registry = world
+                .resource::<SceneRegistry>()
+                .ok_or("the game registered no scene component")?;
+            registry
+                .write_entities(&entities)
+                .map_err(|problem| problem.to_string())
+        });
+        let beside = self.document.scene().map(|(_, path)| path.clone());
+        let written = kind.path(name).and_then(|path| {
+            let text = text?;
+            new_files::write(world, beside.as_ref(), &path, &text).map(|physical| (path, physical))
+        });
+        match written {
+            Ok((path, physical)) => {
+                info!(
+                    "{} `{path}` written to `{}`",
+                    kind.label(),
+                    physical.display()
+                );
+                if kind == NewFile::Scene {
+                    return self.unless_unsaved(world, AfterSaving::Open(path));
+                }
+            }
+            Err(problem) => error!("cannot make the {} `{name}`: {problem}", kind.label()),
+        }
+        HostFlow::Continue
     }
 
     /// Makes the unsaved edits again if the open scene's file reloaded in `world` since the last frame: saved by
@@ -335,7 +533,7 @@ impl EditorHost {
             .is_some_and(|new| new.contains(&scene));
         self.reloads_seen = reloaded.len();
         if is_reloaded {
-            self.history.reapply_unsaved(world, &self.entities);
+            self.history.reapply_unsaved(world, scene);
         }
     }
 
@@ -452,6 +650,7 @@ impl Host for EditorHost {
             apply_volume(app.world_mut(), &self.controls);
         } else {
             self.follow_reloads(app.world_mut());
+            self.thumbnails.update(app.world_mut());
         }
         let Some(input) = &mut self.input else {
             return Ok(HostFlow::Continue);
@@ -495,10 +694,39 @@ impl Host for EditorHost {
             &self.frame,
         )?;
         let flow = self.apply_actions(app, renderer);
+        if self.playing.is_none() {
+            self.preview
+                .follow(app.world_mut(), self.scene_view.placement());
+        }
         self.follow_gestures();
         self.update_title(window);
         Ok(flow)
     }
+}
+
+/// The group of the prefab at `path` of the content of `world`.
+///
+/// # Errors
+///
+/// Why it cannot be read: not in the content, not a prefab's form, a component that cannot be read.
+fn read_prefab(world: &World, path: &VirtualPath) -> Result<Group, String> {
+    let files = world
+        .resource::<fresnel_assets::VirtualFileSystem>()
+        .ok_or("the game gave the editor no content")?;
+    let registry = world
+        .resource::<SceneRegistry>()
+        .ok_or("the game registered no scene component")?;
+    let text = files.read(path).map_err(|problem| problem.to_string())?;
+    registry
+        .read_entities(&text)
+        .map(Group::from_values)
+        .map_err(|problems| {
+            problems
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
 }
 
 /// Sets `outlined` to the entities of `selection` among `entities`, which the renderer outlines; returns them.
