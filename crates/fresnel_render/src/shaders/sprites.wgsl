@@ -85,6 +85,11 @@ struct GBufferPixel {
 
 @vertex
 fn vertex_main(@builtin(vertex_index) corner_index: u32, sprite: Instance) -> Fragment {
+    return sprite_vertex(corner_index, sprite);
+}
+
+// The corner `corner_index` of the quad of `sprite`: what `vertex_main` gives, and what other vertex shaders start from.
+fn sprite_vertex(corner_index: u32, sprite: Instance) -> Fragment {
     // The quad is a strip of four corners: bottom-left, bottom-right, top-left, top-right.
     let corner = vec2<f32>(f32(corner_index & 1u), f32(corner_index >> 1u));
     let offset = (corner - sprite.anchor) * sprite.size;

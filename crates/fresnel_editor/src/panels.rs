@@ -1,6 +1,7 @@
 //! The editor's panels around the scene view, laid out once per frame: the menu bar, the status bar, the entity
 //! list, the inspector and the asset browser. Panels read the world; what changes it comes back as [`Action`]s,
-//! applied once the frame's interface is laid out.
+//! applied once the frame's interface is laid out. The selection, the editor's and not the world's, they change
+//! directly.
 
 mod asset_browser;
 mod entity_list;
@@ -14,7 +15,9 @@ use fresnel_ecs::World;
 use fresnel_render::DebugView;
 
 use crate::document::Document;
+use crate::scene_entities::SceneEntities;
 use crate::scene_view::SceneView;
+use crate::selection::Selection;
 pub(crate) use status_bar::FrameRate;
 
 /// Width of the side panels at first, in points.
@@ -39,31 +42,43 @@ pub(crate) enum Action {
 pub(crate) struct PanelState<'a> {
     pub(crate) world: &'a World,
     pub(crate) document: &'a Document,
+    /// The open scene's entities.
+    pub(crate) entities: &'a SceneEntities,
     pub(crate) debug_view: DebugView,
     pub(crate) frame_rate: &'a FrameRate,
 }
 
-/// Lays out the panels around the scene view in `ui`, the whole window, and adds what the developer asked for to
-/// `actions`.
-pub(crate) fn show(
-    ui: &mut Ui,
-    state: &PanelState<'_>,
-    scene_view: &mut SceneView,
-    actions: &mut Vec<Action>,
-) {
+/// What the panels change in a frame, besides the world: the selection, the scene view, and what the developer
+/// asked for.
+pub(crate) struct PanelChanges<'a> {
+    pub(crate) selection: &'a mut Selection,
+    pub(crate) scene_view: &'a mut SceneView,
+    pub(crate) actions: &'a mut Vec<Action>,
+}
+
+/// Lays out the panels around the scene view in `ui`, the whole window, showing `state`, and applies what the
+/// developer does to `changes`.
+pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_>) {
+    let PanelChanges {
+        selection,
+        scene_view,
+        actions,
+    } = changes;
     // Outer panels first: each takes its side of what is left.
     Panel::top("editor.menu_bar").show(ui, |ui| {
-        menu_bar::show(ui, state, scene_view, actions);
+        menu_bar::show(ui, state, (selection, scene_view), actions);
     });
     Panel::bottom("editor.status_bar").show(ui, |ui| status_bar::show(ui, state));
     Panel::left("editor.entities")
         .resizable(true)
         .default_size(SIDE_PANEL_WIDTH)
-        .show(ui, |ui| filled(ui, |ui| entity_list::show(ui, state)));
+        .show(ui, |ui| {
+            filled(ui, |ui| entity_list::show(ui, state, selection, scene_view));
+        });
     Panel::right("editor.inspector")
         .resizable(true)
         .default_size(SIDE_PANEL_WIDTH)
-        .show(ui, |ui| filled(ui, inspector::show));
+        .show(ui, |ui| filled(ui, |ui| inspector::show(ui, selection)));
     Panel::bottom("editor.assets")
         .resizable(true)
         .default_size(ASSET_BROWSER_HEIGHT)
@@ -72,7 +87,7 @@ pub(crate) fn show(
         });
     CentralPanel::default()
         .frame(Frame::NONE)
-        .show(ui, |ui| scene_view.show(ui, state.world, state.document));
+        .show(ui, |ui| scene_view.show(ui, state, selection));
 }
 
 /// Shows `contents` in the whole of a resizable panel, scrolled when they outgrow it. A panel keeps the size of what
@@ -101,10 +116,12 @@ mod tests {
     fn frame(context: &Context, scene_view: &mut SceneView, events: Vec<Event>) -> f32 {
         let world = World::new();
         let document = Document::default();
+        let entities = SceneEntities::default();
         let frame_rate = FrameRate::default();
         let state = PanelState {
             world: &world,
             document: &document,
+            entities: &entities,
             debug_view: DebugView::Picture,
             frame_rate: &frame_rate,
         };
@@ -113,8 +130,15 @@ mod tests {
             events,
             ..RawInput::default()
         };
-        let mut actions = Vec::new();
-        let mut output = context.run_ui(input, |ui| show(ui, &state, scene_view, &mut actions));
+        let (mut selection, mut actions) = (Selection::default(), Vec::new());
+        let mut output = context.run_ui(input, |ui| {
+            let changes = PanelChanges {
+                selection: &mut selection,
+                scene_view: &mut *scene_view,
+                actions: &mut actions,
+            };
+            show(ui, &state, changes);
+        });
         output.textures_delta.clear();
         let panel = scene_view.panel().expect("the scene view has an area");
         f32::from(u16::try_from(panel.size.x).expect("a window's width"))

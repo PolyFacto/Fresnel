@@ -42,7 +42,9 @@ use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::shadow_casters::{SHADOW_CHANNELS, ShadowCasters, ShadowLight};
 use crate::shadow_maps::ShadowMaps;
 use crate::shadows::{ShadowQuality, Shadows};
-use crate::sprite_pass::{FrameSprites, SpriteEntry, SpritePipelines, SpritePipelinesShape};
+use crate::sprite_pass::{
+    FrameSprites, SpriteEntry, SpritePipelines, SpritePipelinesShape, VERTEX_MAIN,
+};
 use crate::view_uniform::{ViewUniform, with_view};
 
 /// The passes of the shadows, timed together as one GPU zone.
@@ -277,6 +279,7 @@ impl HiddenStage {
             pages,
             &SpritePipelinesShape {
                 shader: HIDDEN_SHADER,
+                vertex: VERTEX_MAIN,
                 plain: SpriteEntry {
                     label: "render.shadows.hidden.plain",
                     fragment: "fragment_hidden_plain",

@@ -42,6 +42,7 @@ use crate::line_pass::LinePass;
 use crate::mesh_casters::MeshCasters;
 use crate::mipmap_bias::MipmapBias;
 use crate::output_pass::{DebugView, OutputPass, OutputReads, OutputTarget};
+use crate::picking::{ScenePicking, SceneSelection};
 use crate::profiling_overlay::ProfilingOverlay;
 use crate::quality::RenderQuality;
 use crate::screen_pass::begin_screen_pass;
@@ -105,6 +106,9 @@ pub struct Renderer {
     overlay: ProfilingOverlay,
     /// The painter of an interface's triangles, made when one is first drawn ([`render_ui`](Self::render_ui)).
     ui: Option<UiPass>,
+    /// The id layer, the outline and the picks of an editor's scene view, made when one is first drawn
+    /// ([`render_ui`](Self::render_ui)).
+    picking: Option<ScenePicking>,
 }
 
 impl Renderer {
@@ -160,6 +164,7 @@ impl Renderer {
         let overlay = ProfilingOverlay::new(&gpu.device, &gpu.queue, surface.format(), &textures);
         Ok(Self {
             ui: None,
+            picking: None,
             instance,
             gpu,
             surface,
@@ -263,8 +268,10 @@ impl Renderer {
 
     /// Draws a frame of an interface and presents it: the scene of `world` first, if the interface shows it,
     /// through the `scene` panel's camera into an image of the panel's size (as [`render`](Self::render) draws
-    /// into the window, but through that camera), then the triangles of `ui` over the cleared window, which may
-    /// show that image ([`UiTexture::Scene`](crate::UiTexture::Scene)).
+    /// into the window, but through that camera), with the outline of the entities `selection` selects over it,
+    /// then the triangles of `ui` over the cleared window, which may show that image
+    /// ([`UiTexture::Scene`](crate::UiTexture::Scene)). If `selection` picks an area of the panel, the entities
+    /// showing there come back a few frames later ([`take_picked`](Self::take_picked)).
     ///
     /// The images `ui` sets and frees are applied even when the frame is skipped: none of its changes is lost.
     ///
@@ -275,6 +282,7 @@ impl Renderer {
         &mut self,
         world: &World,
         scene: Option<ScenePanel>,
+        selection: &SceneSelection<'_>,
         ui: &UiFrame,
     ) -> Result<(), Error> {
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
@@ -283,13 +291,24 @@ impl Renderer {
             .ui
             .take()
             .unwrap_or_else(|| UiPass::new(device, self.surface.format(), &self.textures));
+        let mut picking = self.picking.take().unwrap_or_else(|| {
+            ScenePicking::new(
+                device,
+                &self.view,
+                (&self.textures, &self.pages),
+                self.surface.format(),
+            )
+        });
         ui_pass.update_images(device, queue, ui);
         let result = self.render_frame(|renderer, encoder, target| {
+            picking.receive();
             let scene_draws = scene.map_or(0, |scene| {
                 let image = ui_pass
                     .scene_target(&renderer.gpu.device, scene.size)
                     .clone();
-                renderer.draw_scene(world, scene, encoder, &image)
+                let draws = renderer.draw_scene(world, scene, encoder, &image);
+                draws
+                    + renderer.mark_scene(world, (scene, selection), &mut picking, encoder, &image)
             });
             let size = renderer.surface.size();
             ui_pass.prepare(&renderer.gpu.device, &renderer.gpu.queue, ui, size);
@@ -297,7 +316,16 @@ impl Renderer {
         });
         ui_pass.free_images(ui);
         self.ui = Some(ui_pass);
+        self.picking = Some(picking);
         result
+    }
+
+    /// The indices ([`Entity::index`](fresnel_ecs::Entity::index)) of the entities showing in the area of the
+    /// scene panel the latest pick asked for ([`SceneSelection::pick`]), sorted, once the GPU has sent them back: a
+    /// few frames after the pick, once. A pick asked for before the previous one came back replaces it. What shows
+    /// is what the sprites cover, through their transparency, the nearest at each pixel.
+    pub fn take_picked(&mut self) -> Option<Vec<u32>> {
+        self.picking.as_mut().and_then(ScenePicking::take_picked)
     }
 
     /// The largest side of an image, in pixels, this GPU holds: what an interface may give.
@@ -344,6 +372,35 @@ impl Renderer {
         }
         self.surface.after_present(&self.gpu.device);
         Ok(())
+    }
+
+    /// Prepares and records with `picking` what `selection` asks of the scene of `world`, drawn as the `scene` panel
+    /// sees it into `image`: the outline over it, the pick. Returns the draw calls.
+    fn mark_scene(
+        &mut self,
+        world: &World,
+        (scene, selection): (ScenePanel, &SceneSelection<'_>),
+        picking: &mut ScenePicking,
+        encoder: &mut CommandEncoder,
+        image: &TextureView,
+    ) -> u32 {
+        let empty = SpriteList::default();
+        let sprites = world.resource::<SpriteList>().unwrap_or(&empty);
+        let device = &self.gpu.device;
+        picking.prepare((device, &self.gpu.queue), sprites, scene.size, selection);
+        picking.record(
+            encoder,
+            &mut self.timer,
+            (
+                &FrameSprites {
+                    sprites: &self.sprites,
+                    textures: &self.textures,
+                    pages: &self.pages,
+                },
+                &self.view,
+            ),
+            (device, image),
+        )
     }
 
     /// Prepares and records the scene of `world` as the `scene` panel sees it, into `target`, of the panel's size;

@@ -5,13 +5,13 @@ use std::fmt::{self, Display};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fresnel_assets::SpriteLayer;
+use fresnel_assets::{PackedSprite, SpriteLayer};
 use serde::Deserialize;
 
 use crate::error::Error;
 
 /// Name of the description file, at the root of a sprite's directory: rendered, or packed.
-pub(crate) const DESCRIPTION_FILE: &str = "sprite.ron";
+pub(crate) const DESCRIPTION_FILE: &str = PackedSprite::DESCRIPTION_FILE;
 
 /// The description of a rendered sprite, read from its [`DESCRIPTION_FILE`].
 ///

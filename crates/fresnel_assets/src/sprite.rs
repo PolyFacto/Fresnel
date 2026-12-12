@@ -90,6 +90,9 @@ impl PackedSprite {
     /// The animation of a sprite rendered from a model without animation (a pillar, a crate): one frame, seen from
     /// every direction. Named so by the Blender render script (docs/asset-pipeline.md).
     pub const STATIC_ANIMATION: &'static str = "static";
+    /// Name of its description's file, at the root of its directory, which is named after the sprite
+    /// (`sprites/lantern/sprite.ron`): rendered, or packed.
+    pub const DESCRIPTION_FILE: &'static str = "sprite.ron";
     /// Name of the file of its [`ShadowMesh`](crate::ShadowMesh), next to its description, rendered or packed.
     pub const SHADOW_MESH_FILE: &'static str = "shadow.fshm";
 }

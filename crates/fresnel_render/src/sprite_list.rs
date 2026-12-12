@@ -110,15 +110,24 @@ impl DrawOrder {
         Self(self.0 | u128::from(row))
     }
 
+    /// The field at `position`, counted from the least significant.
+    fn field(self, position: u32) -> u32 {
+        (self.0 >> (position * Self::FIELD_BITS)) as u32
+    }
+
     /// The material.
     fn material(self) -> SpriteMaterial {
-        let field = |position: u32| (self.0 >> (position * Self::FIELD_BITS)) as u32;
-        SpriteMaterial::from_key((field(3), field(2)))
+        SpriteMaterial::from_key((self.field(3), self.field(2)))
+    }
+
+    /// The index of the sprite's entity.
+    fn entity(self) -> u32 {
+        self.field(1)
     }
 
     /// The row the sprite was gathered at.
     fn row(self) -> usize {
-        (self.0 as u32) as usize
+        self.field(0) as usize
     }
 }
 
@@ -146,6 +155,12 @@ impl SpriteList {
     /// The frame's sprites, grouped by material.
     pub(crate) fn instances(&self) -> &[SpriteInstance] {
         &self.instances
+    }
+
+    /// The index of the entity of each of the frame's sprites ([`Entity::index`]), in the order of
+    /// [`instances`](Self::instances).
+    pub(crate) fn entity_indices(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
+        self.order.iter().map(|order| order.entity())
     }
 
     /// The frame's draw calls, in order: runs of [`instances`](Self::instances) sharing a material, plain
@@ -364,7 +379,10 @@ mod tests {
     fn draw_orders_keep_their_fields() {
         let packed = SpriteMaterial::Packed(SpritePage::from_index(3));
         let order = DrawOrder::new(packed, 11).with_row(5);
-        assert_eq!((order.material(), order.row()), (packed, 5));
+        assert_eq!(
+            (order.material(), order.entity(), order.row()),
+            (packed, 11, 5)
+        );
         let plain = SpriteMaterial::Plain(GRASS);
         assert!(DrawOrder::new(plain, 11) < DrawOrder::new(plain, 12));
         assert!(DrawOrder::new(plain, 12) < DrawOrder::new(packed, 0));
@@ -492,6 +510,18 @@ mod tests {
             .current = Vec3::new(2.0, 0.0, 0.0);
         let list = prepare(&mut app, &jobs);
         assert_eq!(list.instances()[0].motion, Vec3::new(1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn each_sprite_names_its_entity_in_draw_order() {
+        let (mut app, jobs) = (app(CameraAngle::DIMETRIC), jobs());
+        let grass = spawn(&mut app, Vec3::ZERO, GRASS);
+        let stone = spawn(&mut app, Vec3::X, STONE);
+        let list = prepare(&mut app, &jobs);
+        assert_eq!(
+            list.entity_indices().collect::<Vec<_>>(),
+            [stone.index(), grass.index()]
+        );
     }
 
     #[test]

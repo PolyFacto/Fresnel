@@ -38,6 +38,9 @@ const INSTANCES: BufferContents = BufferContents {
     usage: BufferUsages::VERTEX,
 };
 
+/// The vertex entry point of the sprite shader: a corner of a sprite's quad, as [`SPRITE_SHADER`] places it.
+pub(crate) const VERTEX_MAIN: &str = "vertex_main";
+
 /// Corners of a sprite's quad, drawn as a triangle strip.
 pub(crate) const QUAD_CORNERS: u32 = 4;
 
@@ -54,6 +57,8 @@ pub(crate) struct SpriteOutput<'a> {
     pub(crate) label: &'a str,
     /// Its shader: [`SPRITE_SHADER`], or one following it with fragment shaders of its own.
     pub(crate) shader: &'a str,
+    /// The vertex shader's entry point: [`VERTEX_MAIN`] unless the shader places corners its own way.
+    pub(crate) vertex_entry: &'a str,
     /// The fragment shader's entry point.
     pub(crate) fragment_entry: &'a str,
     /// How the textures it reads are bound: group 1.
@@ -75,6 +80,8 @@ pub(crate) struct SpriteEntry<'a> {
 pub(crate) struct SpritePipelinesShape<'a> {
     /// Their shader: [`SPRITE_SHADER`], or one following it with fragment shaders of its own.
     pub(crate) shader: &'a str,
+    /// Their vertex shader's entry point: [`VERTEX_MAIN`] unless the shader places corners its own way.
+    pub(crate) vertex: &'a str,
     pub(crate) plain: SpriteEntry<'a>,
     pub(crate) packed: SpriteEntry<'a>,
     /// How the shader's own groups are bound, if it has any: group 2 on.
@@ -108,6 +115,7 @@ impl SpritePipelines {
                 &SpriteOutput {
                     label: entry.label,
                     shader: shape.shader,
+                    vertex_entry: shape.vertex,
                     fragment_entry: entry.fragment,
                     textures: layout,
                     groups: shape.groups,
@@ -149,6 +157,7 @@ impl SpritePass {
             pages,
             &SpritePipelinesShape {
                 shader: SPRITE_SHADER,
+                vertex: VERTEX_MAIN,
                 plain: SpriteEntry {
                     label: "render.sprites.plain",
                     fragment: "fragment_plain",
@@ -288,7 +297,7 @@ pub(crate) fn create_sprite_pipeline(
         layout: Some(&layout),
         vertex: VertexState {
             module: &shader,
-            entry_point: Some("vertex_main"),
+            entry_point: Some(output.vertex_entry),
             compilation_options: PipelineCompilationOptions::default(),
             buffers: &[Some(VertexBufferLayout {
                 array_stride: INSTANCE_SIZE,

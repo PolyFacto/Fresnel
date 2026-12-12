@@ -1,4 +1,5 @@
-//! The menu bar: File (open a scene of the content, save it, quit) and View (frame the scene, the debug views).
+//! The menu bar: File (open a scene of the content, save it, quit) and View (frame the scene or the selection, the
+//! debug views).
 
 use egui::{MenuBar, Ui};
 use fresnel_assets::VirtualFileSystem;
@@ -6,19 +7,20 @@ use fresnel_render::DebugView;
 
 use super::{Action, PanelState};
 use crate::document::scene_paths;
-use crate::scene_view::SceneView;
+use crate::scene_view::{FrameRequest, SceneView};
+use crate::selection::Selection;
 
 /// Shows the menu bar in `ui`.
 pub(super) fn show(
     ui: &mut Ui,
     state: &PanelState<'_>,
-    scene_view: &mut SceneView,
+    (selection, scene_view): (&Selection, &mut SceneView),
     actions: &mut Vec<Action>,
 ) {
     MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| file_menu(ui, state, actions));
         ui.menu_button("View", |ui| {
-            view_menu(ui, state.debug_view, scene_view, actions)
+            view_menu(ui, state.debug_view, (selection, scene_view), actions);
         });
     });
 }
@@ -52,9 +54,26 @@ fn file_menu(ui: &mut Ui, state: &PanelState<'_>, actions: &mut Vec<Action>) {
     }
 }
 
-fn view_menu(ui: &mut Ui, shown: DebugView, scene_view: &mut SceneView, actions: &mut Vec<Action>) {
-    if ui.button("Frame scene (F)").clicked() {
-        scene_view.request_frame();
+fn view_menu(
+    ui: &mut Ui,
+    shown: DebugView,
+    (selection, scene_view): (&Selection, &mut SceneView),
+    actions: &mut Vec<Action>,
+) {
+    let has_selection = !selection.is_empty();
+    let (scene_label, selection_label) = if has_selection {
+        ("Frame scene", "Frame selection (F)")
+    } else {
+        ("Frame scene (F)", "Frame selection")
+    };
+    if ui.button(scene_label).clicked() {
+        scene_view.request_frame(FrameRequest::Scene);
+    }
+    if ui
+        .add_enabled(has_selection, egui::Button::new(selection_label))
+        .clicked()
+    {
+        scene_view.request_frame(FrameRequest::Selection);
     }
     ui.separator();
     ui.label("Show");

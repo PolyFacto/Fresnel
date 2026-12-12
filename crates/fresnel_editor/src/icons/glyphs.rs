@@ -1,0 +1,171 @@
+//! What each icon shows, drawn with shapes rather than a font's glyphs (egui's default fonts hold no symbols):
+//! a bulb, a sun, the sky over the ground, a dashed zone, a page of script, a cross. Every glyph is drawn in a square
+//! of half-side `size` around the icon's center; the proportions below are fractions of `size`.
+
+use std::f32::consts::TAU;
+
+use egui::{Color32, Pos2, Rect, Shape, Stroke, StrokeKind, vec2};
+
+use super::Icon;
+
+/// The width of the glyphs' lines, in points.
+const LINE_WIDTH: f32 = 1.5;
+/// The light of lamps and of the sun: warm.
+const LIGHT_COLOR: Color32 = Color32::from_rgb(255, 214, 110);
+/// The base of a bulb.
+const BULB_BASE_COLOR: Color32 = Color32::from_rgb(170, 170, 170);
+/// The sky of the ambient light.
+const SKY_COLOR: Color32 = Color32::from_rgb(120, 160, 235);
+/// The ground of the ambient light.
+const GROUND_COLOR: Color32 = Color32::from_rgb(120, 100, 80);
+/// The edge of a trigger zone.
+const TRIGGER_COLOR: Color32 = Color32::from_rgb(120, 220, 140);
+
+/// A bulb's glass: its radius, and how far above the center it stands.
+const BULB_RADIUS: f32 = 0.6;
+const BULB_RISE: f32 = 0.2;
+/// A bulb's base, under its glass: its width and height, and how far below the center its middle is.
+const BULB_BASE_SIZE: egui::Vec2 = vec2(0.6, 0.4);
+const BULB_BASE_DROP: f32 = 0.6;
+/// The sun's disc, and where its rays start; they end at the glyph's edge.
+const SUN_RADIUS: f32 = 0.45;
+const RAY_START: f32 = 0.65;
+/// The sun's rays.
+const SUN_RAYS: u16 = 8;
+/// Segments of a half disc's arc.
+const ARC_SEGMENTS: u16 = 12;
+/// A zone's dashes and the gaps between them.
+const DASH_LENGTH: f32 = 0.5;
+const GAP_LENGTH: f32 = 0.25;
+/// A page of script: its half-width (its half-height is the glyph's), and its lines' margin from its edges.
+const PAGE_HALF_WIDTH: f32 = 0.75;
+const PAGE_MARGIN: f32 = 0.3;
+/// Lines written on a page of script.
+const PAGE_LINES: u16 = 3;
+/// The ring at the middle of a point's cross.
+const POINT_RING_RADIUS: f32 = 0.5;
+
+/// The shapes drawing `icon` in a square of half-side `size` around `center`.
+pub(super) fn glyph(icon: Icon, center: Pos2, size: f32) -> Vec<Shape> {
+    let stroke = |color| Stroke::new(LINE_WIDTH, color);
+    match icon {
+        Icon::Light => vec![
+            Shape::circle_filled(
+                center - vec2(0.0, BULB_RISE * size),
+                BULB_RADIUS * size,
+                LIGHT_COLOR,
+            ),
+            Shape::rect_filled(
+                Rect::from_center_size(
+                    center + vec2(0.0, BULB_BASE_DROP * size),
+                    BULB_BASE_SIZE * size,
+                ),
+                0.0,
+                BULB_BASE_COLOR,
+            ),
+        ],
+        Icon::Sun => {
+            let rays = (0..SUN_RAYS).map(|ray| {
+                let angle = f32::from(ray) * TAU / f32::from(SUN_RAYS);
+                let direction = vec2(angle.cos(), angle.sin());
+                Shape::line_segment(
+                    [
+                        center + direction * RAY_START * size,
+                        center + direction * size,
+                    ],
+                    stroke(LIGHT_COLOR),
+                )
+            });
+            [Shape::circle_filled(center, SUN_RADIUS * size, LIGHT_COLOR)]
+                .into_iter()
+                .chain(rays)
+                .collect()
+        }
+        Icon::Ambient => vec![
+            half_disc(center, size, (SKY_COLOR, -1.0)),
+            half_disc(center, size, (GROUND_COLOR, 1.0)),
+        ],
+        Icon::Trigger => {
+            let corners = [
+                (-1.0, -1.0),
+                (1.0, -1.0),
+                (1.0, 1.0),
+                (-1.0, 1.0),
+                (-1.0, -1.0),
+            ]
+            .map(|(x, y)| center + vec2(x, y) * size);
+            Shape::dashed_line(
+                &corners,
+                stroke(TRIGGER_COLOR),
+                DASH_LENGTH * size,
+                GAP_LENGTH * size,
+            )
+        }
+        Icon::Script => {
+            let page = Rect::from_center_size(center, vec2(PAGE_HALF_WIDTH, 1.0) * 2.0 * size);
+            let written = page.shrink(PAGE_MARGIN * size);
+            let lines = (0..PAGE_LINES).map(|line| {
+                let y =
+                    written.top() + written.height() * f32::from(line) / f32::from(PAGE_LINES - 1);
+                Shape::line_segment(
+                    [Pos2::new(written.left(), y), Pos2::new(written.right(), y)],
+                    stroke(Color32::WHITE),
+                )
+            });
+            [Shape::rect_stroke(
+                page,
+                0.0,
+                stroke(Color32::WHITE),
+                StrokeKind::Inside,
+            )]
+            .into_iter()
+            .chain(lines)
+            .collect()
+        }
+        Icon::Point => vec![
+            Shape::line_segment(
+                [center - vec2(size, 0.0), center + vec2(size, 0.0)],
+                stroke(Color32::WHITE),
+            ),
+            Shape::line_segment(
+                [center - vec2(0.0, size), center + vec2(0.0, size)],
+                stroke(Color32::WHITE),
+            ),
+            Shape::circle_stroke(center, POINT_RING_RADIUS * size, stroke(Color32::WHITE)),
+        ],
+    }
+}
+
+/// The half of the disc of `radius` around `center` above it (`side` -1) or below it (`side` 1), filled with
+/// `color`.
+fn half_disc(center: Pos2, radius: f32, (color, side): (Color32, f32)) -> Shape {
+    let points = (0..=ARC_SEGMENTS)
+        .map(|segment| {
+            let angle = f32::from(segment) * TAU / 2.0 / f32::from(ARC_SEGMENTS);
+            center + vec2(angle.cos(), side * angle.sin()) * radius
+        })
+        .collect();
+    Shape::convex_polygon(points, color, Stroke::NONE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::icons::ALL_ICONS;
+
+    #[test]
+    fn every_glyph_stays_within_its_square() {
+        let (center, size) = (Pos2::new(40.0, 30.0), 8.0);
+        let square = Rect::from_center_size(center, vec2(2.0, 2.0) * size).expand(LINE_WIDTH);
+        for icon in ALL_ICONS {
+            let shapes = glyph(icon, center, size);
+            assert!(!shapes.is_empty(), "{icon:?}");
+            for shape in shapes {
+                assert!(
+                    square.contains_rect(shape.visual_bounding_rect()),
+                    "{icon:?}"
+                );
+            }
+        }
+    }
+}
