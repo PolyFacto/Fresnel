@@ -16,7 +16,7 @@ Progress is tracked on the [GitHub Project board](https://github.com/users/PolyF
 | M4 | **Lighting v1** | G-buffer, deferred PBR, tiled light culling, HDR, bloom, tonemapping, anti-aliasing, quality presets | The first "stylish" render |
 | M5 | **Shadows v1** | Screen-space shadows chosen by prototype ([ADR 0052](decisions/0052-screen-space-shadows.md)), each sprite's thickness exported by Blender; made stable, smooth and cheap enough for the Low tier, with the presets' options | Pillars and characters cast shadows under torches and the sun |
 | M6 | **First playable prototype** | Luau integration and script API, collisions v1 (a rolling ball against the course's meshes, exported from Blender), aiming with mouse and stick, audio v1 | One mini golf hole played in the dark, lit by the ball |
-| M7 | **Editor v1** | egui shell, scene view, selection, inspector and undo, placement of prefabs, gizmos, overlays, Play mode, project settings | The founder builds a mini golf hole and plays it, without touching a text file |
+| M7 | **Editor v1** | egui shell, scene view, selection, inspector and undo, placement of prefabs, asset explorer, gizmos, overlays, Play mode, project settings | The founder builds a mini golf hole and plays it, without touching a text file |
 | M8 | **VFX v1** | How effects are made (ADR), GPU particles, deferred decals, particle editor | Fire, smoke, sparks and scorch marks in a lit scene, tuned in the editor |
 | Later | — | Volumes + post-processing, greybox primitives and live camera angles in the editor, game UI + text + localization, reflections, radiance cascades, Steam integration, networking, modding | Order set by the first game |
 

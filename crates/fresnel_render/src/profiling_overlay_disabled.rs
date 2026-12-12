@@ -6,7 +6,7 @@ use wgpu::{CommandEncoder, Device, Queue, TextureFormat, TextureView};
 
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
-use crate::output_pass::OutputView;
+use crate::output_pass::DebugView;
 use crate::quality::RenderQuality;
 
 /// Shows nothing.
@@ -29,7 +29,7 @@ impl ProfilingOverlay {
         _queue: &Queue,
         _viewport: UVec2,
         _quality: &RenderQuality,
-        _view: OutputView,
+        _view: DebugView,
     ) {
     }
 

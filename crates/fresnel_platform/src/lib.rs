@@ -51,6 +51,7 @@ mod error;
 mod frame_profile;
 #[cfg(feature = "dev")]
 mod gamepads;
+mod host;
 mod pacing;
 mod runner;
 mod settings;
@@ -64,10 +65,12 @@ use winit::event_loop::EventLoop;
 pub use error::Error;
 #[cfg(feature = "profiling")]
 pub use frame_profile::LastFrameProfile;
+pub use host::{Host, HostFlow};
 pub use pacing::FramePacing;
 pub use settings::{WindowMode, WindowSettings};
 pub use state::WindowState;
 
+use crate::host::GameHost;
 use crate::runner::Runner;
 
 /// Opens a window as `settings` describe, and runs a frame of `app` on `jobs` per displayed frame until the
@@ -97,8 +100,27 @@ use crate::runner::Runner;
 /// If called from another thread than the main one (`winit` forbids it on every system, for portability), or
 /// if a system panics (see [`App::frame`]).
 pub fn run(app: &mut App, jobs: &JobSystem, settings: WindowSettings) -> Result<(), Error> {
+    run_hosted(app, jobs, settings, &mut GameHost)
+}
+
+/// Runs `app` as [`run`] does, hosted by `host`: an editor, which sees the window's events before the game and
+/// draws the frames ([`Host`]).
+///
+/// # Errors
+///
+/// As [`run`]; [`Error::Render`] also when the host fails to draw a frame.
+///
+/// # Panics
+///
+/// As [`run`].
+pub fn run_hosted<H: Host>(
+    app: &mut App,
+    jobs: &JobSystem,
+    settings: WindowSettings,
+    host: &mut H,
+) -> Result<(), Error> {
     let event_loop = EventLoop::new().map_err(|source| Error::EventLoop { source })?;
-    let mut runner = Runner::new(app, jobs, settings);
+    let mut runner = Runner::new(app, jobs, host, settings);
     event_loop
         .run_app(&mut runner)
         .map_err(|source| Error::EventLoop { source })?;

@@ -26,6 +26,7 @@ fresnel_render = { path = "crates/fresnel_render" }
 fresnel_assets = { path = "crates/fresnel_assets" }
 fresnel_script = { path = "crates/fresnel_script" }
 fresnel_audio = { path = "crates/fresnel_audio" }
+fresnel_platform = { path = "crates/fresnel_platform" }
 
 # Math (ADR 0022), re-exported as `fresnel_core::math`: nothing else names it. `bytemuck` lets its types be uploaded
 # to the GPU as they are; `serde` lets scene files hold vectors, as `(2.0, 3.0, 0.0)` (ADR 0040).
@@ -44,6 +45,14 @@ gilrs = "0.11.2"
 # Vulkan everywhere, DX12 as Windows' fallback (ADR 0024). No GL, Metal or web backends. Shaders are written in
 # WGSL (ADR 0025).
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "dx12", "wgsl"] }
+
+# The editor's interface (ADR 0003, ADR 0006, ADR 0065), in fresnel_editor only, never in a game. `default_fonts`
+# embeds egui's fonts; `persistence` lets the layout of the panels be saved between sessions. Drawn by the engine's
+# own painter (fresnel_render), not egui-wgpu, which follows another wgpu version.
+egui = { version = "0.38.0", default-features = false, features = ["default_fonts", "persistence"] }
+# The window's events turned into egui's input, and its output (cursor icon, clipboard) applied to the window.
+# Default features off: no opening of web links; the clipboard, X11 and Wayland kept.
+egui-winit = { version = "0.38.0", default-features = false, features = ["clipboard", "wayland", "x11"] }
 
 # Audio device output (ADR 0003, ADR 0062): the sound card through WASAPI on Windows and ALSA on Linux (libasound,
 # which PipeWire and PulseAudio serve too). Mixing stays in-house. Default features: no JACK, no ASIO.

@@ -1,4 +1,4 @@
-//! The markers of the shadows debug view ([`OutputView::Shadows`](crate::output_pass::OutputView)): a circle
+//! The markers of the shadows debug view ([`DebugView::Shadows`](crate::output_pass::DebugView)): a circle
 //! around each point light casting shadows this frame, in the color its channel's shadows show in.
 
 use std::f32::consts::TAU;

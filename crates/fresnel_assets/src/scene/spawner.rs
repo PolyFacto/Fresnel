@@ -79,6 +79,13 @@ impl SceneSpawner {
         self.entities(scene)?.get(&id).copied()
     }
 
+    /// The entities `scene` spawned, each with its number in the file, by number: none before it spawned.
+    pub fn numbered(&self, scene: Handle<Scene>) -> impl Iterator<Item = (u32, Entity)> + '_ {
+        self.entities(scene)
+            .into_iter()
+            .flat_map(|entities| entities.iter().map(|(&id, &entity)| (id, entity)))
+    }
+
     /// Every entity the scenes spawned, in a stable order: scenes in the order they were asked for, the entities
     /// of each by number in its file. A scene's file reloaded gives its entities the same order as if it had
     /// been loaded so the first time: what depends on the order of a level's entities (the static world's bake)
@@ -88,6 +95,15 @@ impl SceneSpawner {
             .iter()
             .filter_map(|spawned| spawned.entities.as_ref())
             .flat_map(|entities| entities.values().copied())
+    }
+
+    /// Stops spawning `scene` and keeping it in step with its file; returns the entities it spawned, by number.
+    fn remove(&mut self, scene: Handle<Scene>) -> Option<BTreeMap<u32, Entity>> {
+        let position = self
+            .scenes
+            .iter()
+            .position(|spawned| spawned.scene == scene)?;
+        self.scenes.remove(position).entities
     }
 
     /// The entities of `scene`, by number in its file, once it was spawned.
@@ -186,6 +202,22 @@ fn report(
                 );
             }
         }
+    }
+}
+
+/// Despawns the entities `scene` spawned that are still alive, and forgets it: the world's [`SceneSpawner`] no
+/// longer keeps it in step with its file. An editor closing a scene calls it. Nothing happens if the spawner never
+/// asked for `scene`, or if the world holds no spawner.
+pub fn despawn_scene(world: &mut World, scene: Handle<Scene>) {
+    let Some(entities) = world
+        .resource_mut::<SceneSpawner>()
+        .and_then(|spawner| spawner.remove(scene))
+    else {
+        return;
+    };
+    for entity in entities.into_values() {
+        // An entity the game despawned already is no error.
+        let _ = world.despawn(entity);
     }
 }
 

@@ -1,7 +1,7 @@
 //! A file found in the virtual file system, to be read later, on any thread.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fresnel_core::{profile_count, profile_scope};
 
@@ -34,6 +34,13 @@ impl VirtualFile {
     #[must_use]
     pub fn path(&self) -> &VirtualPath {
         &self.path
+    }
+
+    /// Where the file lies on disk, in the layer that provides it: where a tool writing the file back (an editor
+    /// saving a scene) writes.
+    #[must_use]
+    pub fn physical_path(&self) -> &Path {
+        &self.physical
     }
 
     /// The file's bytes, read from its layer.

@@ -5,7 +5,8 @@ use std::thread;
 
 use fresnel_assets::{
     Assets, Error, Handle, SaveProblem, Scene, SceneComponent, SceneLoadContext, SceneRegistry,
-    SceneSaveContext, SceneSpawner, VirtualPath, save_scene, spawn_scenes, update_assets,
+    SceneSaveContext, SceneSpawner, VirtualPath, despawn_scene, save_scene, spawn_scenes,
+    update_assets,
 };
 use fresnel_ecs::{Component, Entity, Schedule, World};
 use fresnel_jobs::JobSystem;
@@ -297,6 +298,11 @@ fn spawned_entities_come_in_the_order_of_their_numbers() {
         .map(|id| game.entity(id).expect("spawned"))
         .to_vec();
     assert_eq!(game.spawned(), numbered);
+    let spawner = game.world.resource::<SceneSpawner>().expect("inserted");
+    let ids: Vec<u32> = spawner.numbered(game.scene).map(|(id, _)| id).collect();
+    assert_eq!(ids, [1, 2, 5]);
+    let other = Handle::<Scene>::from_index(1);
+    assert_eq!(spawner.numbered(other).count(), 0, "never spawned");
 }
 
 #[test]
@@ -309,6 +315,23 @@ fn a_scene_asked_for_twice_is_spawned_once() {
         .spawn(scene);
     game.settle();
     assert_eq!(game.world.len(), 3);
+}
+
+#[test]
+fn a_despawned_scene_leaves_the_world_and_can_be_spawned_again() {
+    let mut game = Game::new(&content("scene_despawned", CANONICAL));
+    let scene = game.scene;
+    despawn_scene(&mut game.world, scene);
+    assert!(game.world.is_empty());
+    assert_eq!(game.entity(1), None, "the spawner forgot it");
+    assert!(matches!(game.save(), Err(Error::SceneNotSpawned { .. })));
+    despawn_scene(&mut game.world, scene);
+    game.world
+        .resource_mut::<SceneSpawner>()
+        .expect("inserted")
+        .spawn(scene);
+    game.settle();
+    assert_eq!(game.world.len(), 3, "spawned again from its file");
 }
 
 #[cfg(feature = "dev")]

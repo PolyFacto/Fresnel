@@ -4,14 +4,15 @@ use std::mem::size_of;
 
 use fresnel_core::profile_set;
 use wgpu::{
-    BufferAddress, ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
-    PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, PrimitiveTopology, Queue,
-    RenderPass, RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource,
-    TextureFormat, VertexBufferLayout, VertexState, VertexStepMode, vertex_attr_array,
+    BufferAddress, BufferUsages, ColorTargetState, ColorWrites, Device, FragmentState,
+    MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState,
+    PrimitiveTopology, Queue, RenderPass, RenderPipeline, RenderPipelineDescriptor,
+    ShaderModuleDescriptor, ShaderSource, TextureFormat, VertexBufferLayout, VertexState,
+    VertexStepMode, vertex_attr_array,
 };
 
 use crate::debug_lines::LineVertex;
-use crate::frame_buffer::{BufferContents, FrameVertexBuffer};
+use crate::frame_buffer::{BufferContents, FrameBuffer};
 use crate::view_uniform::{ViewUniform, with_view};
 
 /// The line shader: flat colored segments of the world.
@@ -23,6 +24,7 @@ const VERTICES: BufferContents = BufferContents {
     items: "debug line segment ends",
     initial_capacity: 2048,
     group_len: 2,
+    usage: BufferUsages::VERTEX,
 };
 
 /// Bytes of a segment end in the vertex buffer.
@@ -31,7 +33,7 @@ const VERTEX_SIZE: BufferAddress = size_of::<LineVertex>() as BufferAddress;
 /// The line pipeline and the GPU buffer the segments are copied into each frame.
 pub(crate) struct LinePass {
     pipeline: RenderPipeline,
-    vertices: FrameVertexBuffer<LineVertex>,
+    vertices: FrameBuffer<LineVertex>,
 }
 
 impl LinePass {
@@ -80,7 +82,7 @@ impl LinePass {
         });
         Self {
             pipeline,
-            vertices: FrameVertexBuffer::new(device, VERTICES),
+            vertices: FrameBuffer::new(device, VERTICES),
         }
     }
 

@@ -150,6 +150,8 @@ mod taa_pass;
 mod test_support;
 mod texture;
 mod tonemapping;
+mod ui;
+mod ui_pass;
 mod view_uniform;
 
 pub use animated_sprite::AnimatedSprite;
@@ -164,6 +166,7 @@ pub use exposure::Exposure;
 pub use light::{AmbientLight, DirectionalLight, PointLight};
 pub use light_culling::LightCulling;
 pub use mipmap_bias::MipmapBias;
+pub use output_pass::DebugView;
 pub use presentation::add_render_systems;
 pub use quality::{QualityPreset, RenderQuality};
 pub use renderer::Renderer;
@@ -172,3 +175,4 @@ pub use shadows::{MAX_SHADOWED_LIGHTS, ShadowQuality, ShadowResolution, Shadows}
 pub use sprite::{Sprite, TextureRegion};
 pub use texture::Texture;
 pub use tonemapping::Tonemapping;
+pub use ui::{ScenePanel, UiFilter, UiFrame, UiImage, UiRect, UiTexture, UiVertex};

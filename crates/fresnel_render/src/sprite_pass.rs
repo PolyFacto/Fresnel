@@ -7,15 +7,15 @@ use std::time::Duration;
 use fresnel_core::log::Level;
 use fresnel_core::{log_every, profile_set};
 use wgpu::{
-    BindGroup, BindGroupLayout, BufferAddress, ColorTargetState, DepthStencilState, Device,
-    FragmentState, MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor,
+    BindGroup, BindGroupLayout, BufferAddress, BufferUsages, ColorTargetState, DepthStencilState,
+    Device, FragmentState, MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor,
     PrimitiveState, PrimitiveTopology, Queue, RenderPass, RenderPipeline, RenderPipelineDescriptor,
     ShaderModuleDescriptor, ShaderSource, VertexBufferLayout, VertexState, VertexStepMode,
     vertex_attr_array,
 };
 
 use crate::drawn_sprite::SpriteMaterial;
-use crate::frame_buffer::{BufferContents, FrameVertexBuffer};
+use crate::frame_buffer::{BufferContents, FrameBuffer};
 use crate::gbuffer::{color_target_states, depth_stencil_state};
 use crate::gpu_pages::{GpuPages, PageBinding};
 use crate::gpu_textures::{GpuTextures, TextureBinding};
@@ -35,6 +35,7 @@ const INSTANCES: BufferContents = BufferContents {
     items: "sprites",
     initial_capacity: 1024,
     group_len: 1,
+    usage: BufferUsages::VERTEX,
 };
 
 /// Corners of a sprite's quad, drawn as a triangle strip.
@@ -127,7 +128,7 @@ impl SpritePipelines {
 pub(crate) struct SpritePass {
     /// Plain sprites with the default material, packed sprites with every layer of their page.
     gbuffer: SpritePipelines,
-    instances: FrameVertexBuffer<SpriteInstance>,
+    instances: FrameBuffer<SpriteInstance>,
     /// The frame's batches, copied from the [`SpriteList`]: drawing reads no resource of the world.
     batches: Vec<SpriteBatch>,
 }
@@ -163,7 +164,7 @@ impl SpritePass {
         );
         Self {
             gbuffer,
-            instances: FrameVertexBuffer::new(device, INSTANCES),
+            instances: FrameBuffer::new(device, INSTANCES),
             batches: Vec::new(),
         }
     }

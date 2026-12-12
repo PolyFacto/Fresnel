@@ -1,0 +1,125 @@
+//! Editor of the Fresnel engine: a library each game builds its own editor binary with (ADR 0065), never shipped to
+//! players.
+//!
+//! A game's editor binary makes the app as the game does (its content, its project settings, its components known
+//! to scene files, the look of its scenes), then hands it to [`run`]: a window opens with the scene in the central
+//! panel, drawn by the real renderer through the editor's own camera, and the editor's panels around it, drawn with
+//! egui by the engine's painter.
+//!
+//! ```no_run
+//! use fresnel_app::{App, AppSettings};
+//! use fresnel_assets::VirtualPath;
+//! use fresnel_editor::EditorSettings;
+//! use fresnel_jobs::JobSystem;
+//!
+//! let jobs = JobSystem::new()?;
+//! let mut app = App::new(AppSettings::new(0));
+//! // .. the game's content, project settings and scene components, as the game adds them ..
+//! let mut settings = EditorSettings::new("My game editor", "target/editor/layout.ron");
+//! settings.scene = Some(VirtualPath::new("scenes/level.scene.ron")?);
+//! fresnel_editor::run(&mut app, &jobs, settings)?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! What the editor shows:
+//!
+//! - **The scene view**, the central panel: the open scene, lit, as the game draws it. Dragging with the middle
+//!   button moves the view, the wheel zooms towards the cursor, F frames the scene (as the View menu does).
+//! - **The menu bar**: File opens a scene of the content, saves it back to its file, and quits; View frames the
+//!   scene and shows the picture or one of the renderer's debug views (a layer of the G-buffer, the light alone...).
+//! - **The entity list**, the **inspector** and the **asset browser** (the content as one tree; a double click
+//!   opens a scene), each panel resizable; the layout is saved when the editor closes and read back when it opens.
+//! - **The status bar**: the open scene and the frame time.
+//!
+//! The editor is always a development build: the content reloads as its files change (a scene saved by hand
+//! changes in the view), and the debug views are available. In edit mode, the game's own systems do not run: the
+//! app shows the scene, the engine's presentation systems prepare it.
+//!
+//! Design notes: `docs/editor.md`.
+
+#![forbid(unsafe_code)]
+
+mod document;
+mod editor_camera;
+mod host;
+mod layout;
+mod paint;
+mod panels;
+mod scene_view;
+
+use std::path::PathBuf;
+
+use fresnel_app::App;
+use fresnel_assets::{ProjectSettings, VirtualPath};
+use fresnel_jobs::JobSystem;
+use fresnel_platform::WindowSettings;
+use fresnel_render::Camera;
+
+use crate::host::EditorHost;
+use crate::scene_view::SceneView;
+
+/// The editor window's width at first, in logical pixels: room for the panels around the scene.
+const WINDOW_WIDTH: u32 = 1600;
+/// The editor window's height at first, in logical pixels.
+const WINDOW_HEIGHT: u32 = 900;
+
+/// How a game's editor opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorSettings {
+    /// The window's title: the game's editor.
+    pub title: String,
+    /// Where the layout of the panels is kept between sessions: a file of the developer's machine, out of the
+    /// game's content and repository (`target/` suits).
+    pub layout_file: PathBuf,
+    /// The scene of the content to open at first, if any.
+    pub scene: Option<VirtualPath>,
+}
+
+impl EditorSettings {
+    /// An editor titled `title`, keeping its layout in `layout_file`, opening no scene.
+    #[must_use]
+    pub fn new(title: impl Into<String>, layout_file: impl Into<PathBuf>) -> Self {
+        Self {
+            title: title.into(),
+            layout_file: layout_file.into(),
+            scene: None,
+        }
+    }
+}
+
+/// Opens the editor's window on `app`, run on `jobs`, as `settings` say, until it is closed; then saves the layout
+/// of its panels.
+///
+/// `app` holds what the game gives it: its content ([`VirtualFileSystem`](fresnel_assets::VirtualFileSystem)), its
+/// [`ProjectSettings`] (the scene view looks from its camera angle), its components in the
+/// [`SceneRegistry`](fresnel_assets::SceneRegistry), and the look of its scenes ([`Exposure`](fresnel_render::Exposure),
+/// [`ClearColor`](fresnel_render::ClearColor)...). Call it from the main thread, once per process.
+///
+/// # Errors
+///
+/// Those of the window ([`fresnel_platform::run_hosted`]).
+///
+/// # Panics
+///
+/// As [`fresnel_platform::run_hosted`].
+pub fn run(
+    app: &mut App,
+    jobs: &JobSystem,
+    settings: EditorSettings,
+) -> Result<(), fresnel_platform::Error> {
+    let camera = app
+        .world()
+        .resource::<ProjectSettings>()
+        .map_or_else(Camera::default, Camera::for_project);
+    let mut host = EditorHost::new(SceneView::new(camera));
+    layout::load_layout(host.context(), &settings.layout_file);
+    if let Some(scene) = settings.scene {
+        host.open_scene(app.world_mut(), scene);
+    }
+    let mut window = WindowSettings::new(settings.title);
+    window.width = WINDOW_WIDTH;
+    window.height = WINDOW_HEIGHT;
+    let result = fresnel_platform::run_hosted(app, jobs, window, &mut host);
+    layout::save_layout(host.context(), &settings.layout_file);
+    result
+}

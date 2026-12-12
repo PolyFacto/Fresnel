@@ -73,6 +73,21 @@ adding any system. Simulation systems never read these resources
 Pausing the game when the window is minimized or loses focus is the game's decision: in a multiplayer game,
 the simulation must never stop.
 
+### Hosts
+
+`run` hosts the game: each frame, the renderer draws the world. `run_hosted(app, jobs, settings, host)` takes another
+`Host` instead, the editor's ([ADR 0065](../decisions/0065-editor-architecture.md)):
+
+| `Host` method | Called |
+|---|---|
+| `open(window, renderer)` | Once the window and its renderer exist, before the first frame |
+| `window_event(window, event) -> bool` | For each window event, before the runner; `true` when the host used it |
+| `render(app, renderer) -> HostFlow` | Each visible frame, after the app's frame, to draw it; `HostFlow::Exit` closes the window |
+
+An event the host used (a click on a panel, a key typed in a field) goes no further: neither the game's `Actions`
+nor the shortcuts see it. Resizing, scale factor, occlusion, modifiers, focus and closing are always handled by the
+runner, used or not.
+
 ### Features
 
 | Feature | Gives |

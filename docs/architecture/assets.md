@@ -55,6 +55,9 @@ layer with release builds.
 The name given to a layer (`base`, a mod's name) only appears in messages: every warning and error says which layer
 it comes from.
 
+A file opened from the virtual file system (`VirtualFileSystem::open`) tells where it lies on disk, in the layer that
+provides it (`physical_path()`): where a tool writing it back writes (the editor saving a scene).
+
 ## Virtual paths
 
 A `VirtualPath` names a file or a directory from the content's root: `sprites/hero/walk.png`. It has **one

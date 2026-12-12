@@ -1,5 +1,6 @@
 // The sRGB encoding and the dithering of what the 8-bit surface shows, shared by the output (`output_pass.rs`) and the
-// edge anti-aliasing (`fxaa_pass.rs`, `smaa_pass.rs`), whichever draws into the surface.
+// edge anti-aliasing (`fxaa_pass.rs`, `smaa_pass.rs`), whichever draws into the surface; the sRGB encoding also by an
+// interface's triangles (`ui_pass.rs`).
 
 // The sRGB transfer function's linear segment near black, its power above, and how it joins the two.
 const SRGB_LINEAR_LIMIT: f32 = 0.0031308;

@@ -14,7 +14,7 @@ struct Settings {
     target_depth: f32,
     // How much the depth buffer's value grows per meter along the view.
     depth_per_meter: f32,
-    // What the image shows: an `OutputView`.
+    // What the image shows: a `DebugView`.
     shown: u32,
     // Multiplies luminance into the value shown (`Exposure::scale`).
     exposure: f32,
@@ -42,7 +42,7 @@ var bloom_sampler: sampler;
 // Where the shadows are bound (`shadow_mask.wgsl`), after the G-buffer.
 const SHADOW_MASK_GROUP: u32 = 2u;
 
-// `OutputView` in `output_pass.rs`: the picture, the light alone, the shadows and the lights per tile come from the
+// `DebugView` in `output_pass.rs`: the picture, the light alone, the shadows and the lights per tile come from the
 // light buffer and its bloom; 11, the emission, is the layer shown when no other is.
 const SHOW_PICTURE: u32 = 0u;
 const SHOW_LIGHT_ALONE: u32 = 1u;

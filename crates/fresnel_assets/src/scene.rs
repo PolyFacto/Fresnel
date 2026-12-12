@@ -35,7 +35,7 @@ use std::sync::Arc;
 pub use component::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
 pub use registry::SceneRegistry;
 pub use save::save_scene;
-pub use spawner::{SceneSpawner, spawn_scenes};
+pub use spawner::{SceneSpawner, despawn_scene, spawn_scenes};
 
 use crate::Asset;
 use crate::ron_syntax::TextPosition;
