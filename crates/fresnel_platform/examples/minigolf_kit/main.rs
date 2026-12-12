@@ -140,6 +140,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     })?;
     let settings = ProjectSettings::load(content::PROJECT_FILE)?;
     let mut content = content::mount(DEFAULT_CONTENT_DIR, "examples/minigolf_kit/main.rs")?;
+    sounds::write()?;
     sounds::mount(&mut content)?;
     content.mount_directory("minigolf_kit", DEMO_CONTENT_DIR)?;
     let mut scenes = Assets::<Scene>::new();

@@ -7,12 +7,14 @@
 - Its interface (panels, inspectors, menus) uses **egui** ([ADR 0006](decisions/0006-egui-editor-in-house-game-ui.md)),
   drawn by the engine's renderer.
 - The scene view uses **the real engine**: what you see is exactly the game.
-- **Play** button: test instantly from the editor ([issue #144](https://github.com/PolyFacto/Fresnel/issues/144)).
+- **Play**: the scene as edited plays in the scene view, as the game runs it ([Play mode](#play-mode)).
 - Luau scripts and assets hot reload inside the editor.
 
 ## Running it
 
-A game's editor binary makes the app as the game does, then hands it to the editor:
+A game makes its app in one function, which its game binary and its editor binary both call: the game binary spawns
+its first scene in it and runs it, the editor plays the scene it edits in it. The editor binary makes the edited app
+with the game's content and scene components, but none of its systems, then hands it to the editor:
 
 ```rust
 let mut app = App::new(AppSettings::new(seed));
@@ -23,6 +25,7 @@ world.insert_resource(registry);  // its SceneRegistry: the engine's components 
 let mut settings = EditorSettings::new("My game editor", "target/editor/layout.ron");
 settings.scene = Some(VirtualPath::new("scenes/level.scene.ron")?);
 settings.hints.field("Health", "points").range(0.0, 100.0).slider();   // optional: see Inspector
+settings.game = Some(Box::new(game::make));   // Play: the game's app, without its first scene
 fresnel_editor::run(&mut app, &jobs, settings)?;
 ```
 
@@ -38,13 +41,14 @@ The engine's own editor opens the test kit's hole: build, render and pack the ki
   never saves where the editor looked.
 - **Menu bar**: File › Open scene (the content's `.scene.ron` files), Save scene (Ctrl+S, see [Saving](#saving)),
   Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z); View › Frame scene, and the debug view shown
-  ([rendering.md](architecture/rendering.md#debug-view)).
+  ([rendering.md](architecture/rendering.md#debug-view)); then the play bar ([Play mode](#play-mode)).
 - **Entities** (left: see [Selection](#selection)), **Inspector** (right), **Assets** (bottom: the content's tree, a double click on a scene opens
   it; an explorer that moves and renames files, their references following, comes with
   [issue #148](https://github.com/PolyFacto/Fresnel/issues/148)), **status bar** (the scene open, marked `•` while it has unsaved changes, and the frame time). Panels are resized by their edges; their sizes are kept
   between sessions in the settings' layout file.
 - **Edit mode runs no game**: no game system ticks, no rules script runs; the scene shows what its file says, and
-  saving the file elsewhere (by hand, from another tool) reloads it in the view. Scripts take effect with Play.
+  saving the file elsewhere (by hand, from another tool) reloads it in the view. Scripts take effect with
+  [Play](#play-mode).
 
 ## Selection
 
@@ -122,6 +126,32 @@ comments lost, [ADR 0040](decisions/0040-scene-files.md)).
 - Saving reloads the file in the view a moment later (hot reload): the edits made in between are made again, as are
   unsaved edits when another tool changes the file; all but after undoing past the last save and editing again,
   which the log says.
+
+## Play mode
+
+The scene as edited, unsaved changes included, plays in the scene view as the game runs it: its simulation, its
+scripts, its camera, its input, its sounds ([ADR 0068](decisions/0068-play-mode-in-an-app-of-its-own.md)).
+
+- **Play** (Ctrl+P, the play bar after the menus) makes the game as its binary does (`EditorSettings::game`) and
+  spawns the edited scene in it; the edited scene is set aside, untouched. **Stop** (Ctrl+P again) drops the game:
+  the scene is back exactly as it was, its selection and its history with it. A piece moved before playing again
+  changes the next game.
+- **Pause** (Ctrl+Shift+P) stands the game's time still and mutes its sounds; **Step** (Ctrl+Alt+P) runs one tick,
+  paused; the **speed** slows the game down to ×1/2, ×1/4 or ×1/8. Pausing before Play starts the game paused, on
+  its first tick.
+- **Volume**: the game's sounds, under the game's own balance; low at first.
+- **Maximize**: the scene view takes the panels' room while playing (the menu bar and the status bar stay).
+- The scene view shows the game through its own camera, framed in the accent color; the status bar says Playing or
+  Paused. The game hears the mouse over the scene view (where no menu covers it), follows the cursor wherever it
+  goes, and hears the keys unless a text field is typed in. The editor camera waits for Stop.
+- **While playing**, the entity list shows the played scene's entities and the inspector their values live,
+  read-only (a torch's light as its script sets it); opening, saving and editing wait for Stop, and quitting stops
+  the game first. The debug views work as while editing.
+- **Hot reload** while playing, as in the game: scripts, sprites, sounds, tuning. The played scene itself does not
+  reload when its file changes (it was read from the editor's text): the edited scene catches up at Stop
+  ([issue #154](https://github.com/PolyFacto/Fresnel/issues/154)).
+- Not yet: the entities the game spawns in code (the hole's ball, its aim) are not in the entity list
+  ([issue #153](https://github.com/PolyFacto/Fresnel/issues/153)).
 
 ## Isometric placement
 

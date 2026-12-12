@@ -2,7 +2,8 @@
 //! players.
 //!
 //! A game's editor binary makes the app as the game does (its content, its project settings, its components known
-//! to scene files, the look of its scenes), then hands it to [`run`]: a window opens with the scene in the central
+//! to scene files, the look of its scenes), gives the editor how to make the game for Play
+//! ([`EditorSettings::game`]), then hands the app to [`run`]: a window opens with the scene in the central
 //! panel, drawn by the real renderer through the editor's own camera, and the editor's panels around it, drawn with
 //! egui by the engine's painter.
 //!
@@ -31,6 +32,9 @@
 //! - **The menu bar**: File opens a scene of the content, saves it back to its file (Ctrl+S), and quits; Edit undoes
 //!   (Ctrl+Z) and redoes (Ctrl+Y) the edits; View frames the scene and shows the picture or one of the renderer's
 //!   debug views (a layer of the G-buffer, the light alone...).
+//! - **The play bar**: Play (Ctrl+P) plays the scene as edited in the game, in the scene view, and Stop puts it back
+//!   as it was; Pause (Ctrl+Shift+P), Step (Ctrl+Alt+P, one tick), the game's speed, the volume of its sounds, the
+//!   scene view maximized while playing. While playing, the panels show the game's entities live, read-only.
 //! - **The entity list** (each entity by number, what it is and its tags, filtered by text; it shares the scene
 //!   view's selection, and a double click frames an entity), the **inspector** (the selected entities' components,
 //!   each field edited with a widget picked from its value and refined by [`InspectorHints`]; components added and
@@ -41,7 +45,8 @@
 //!
 //! The editor is always a development build: the content reloads as its files change (a scene saved by hand
 //! changes in the view), and the debug views are available. In edit mode, the game's own systems do not run: the
-//! app shows the scene, the engine's presentation systems prepare it.
+//! app shows the scene, the engine's presentation systems prepare it. Play runs them in an app of the game's own,
+//! made by [`EditorSettings::game`], in place of the edited app until Stop (ADR 0068).
 //!
 //! Design notes: `docs/editor.md`.
 
@@ -57,10 +62,12 @@ mod icons;
 mod layout;
 mod paint;
 mod panels;
+mod play;
 mod scene_entities;
 mod scene_view;
 mod selection;
 
+use std::fmt;
 use std::path::PathBuf;
 
 use fresnel_app::App;
@@ -71,6 +78,7 @@ use fresnel_render::Camera;
 
 pub use crate::hints::{FieldHint, InspectorHints};
 use crate::host::EditorHost;
+pub use crate::play::MakeGame;
 use crate::scene_view::SceneView;
 
 /// The editor window's width at first, in logical pixels: room for the panels around the scene.
@@ -79,7 +87,6 @@ const WINDOW_WIDTH: u32 = 1600;
 const WINDOW_HEIGHT: u32 = 900;
 
 /// How a game's editor opens.
-#[derive(Clone, Debug, PartialEq)]
 pub struct EditorSettings {
     /// The window's title: the game's editor.
     pub title: String,
@@ -91,6 +98,22 @@ pub struct EditorSettings {
     /// How the inspector shows fields, where their values are not enough: the engine's components' hints, to
     /// which a game adds its own.
     pub hints: InspectorHints,
+    /// How Play makes the game: its app as the game's binary makes it, without its first scene, which Play spawns
+    /// from the scene being edited. Without it, the editor cannot play.
+    pub game: Option<MakeGame>,
+}
+
+impl fmt::Debug for EditorSettings {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EditorSettings")
+            .field("title", &self.title)
+            .field("layout_file", &self.layout_file)
+            .field("scene", &self.scene)
+            .field("hints", &self.hints)
+            .field("game", &self.game.as_ref().map(|_| "MakeGame"))
+            .finish()
+    }
 }
 
 impl EditorSettings {
@@ -102,6 +125,7 @@ impl EditorSettings {
             layout_file: layout_file.into(),
             scene: None,
             hints: InspectorHints::default(),
+            game: None,
         }
     }
 }
@@ -134,6 +158,7 @@ pub fn run(
         settings.title.clone(),
         SceneView::new(camera),
         settings.hints,
+        settings.game,
     );
     layout::load_layout(host.context(), &settings.layout_file);
     if let Some(scene) = settings.scene {
@@ -143,6 +168,8 @@ pub fn run(
     window.width = WINDOW_WIDTH;
     window.height = WINDOW_HEIGHT;
     let result = fresnel_platform::run_hosted(app, jobs, window, &mut host);
+    // Closed while playing: `app` is the edited app again.
+    host.stop(app);
     layout::save_layout(host.context(), &settings.layout_file);
     result
 }

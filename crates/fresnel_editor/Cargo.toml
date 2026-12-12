@@ -19,6 +19,8 @@ egui.workspace = true
 egui-winit.workspace = true
 fresnel_app.workspace = true
 fresnel_assets.workspace = true
+# The game's sounds, played in Play mode under the editor's volume.
+fresnel_audio.workspace = true
 fresnel_core.workspace = true
 fresnel_ecs.workspace = true
 fresnel_jobs.workspace = true
@@ -31,3 +33,7 @@ fresnel_script.workspace = true
 # The layout of the panels, saved between sessions.
 ron.workspace = true
 winit.workspace = true
+
+# The hole's game, which the engine's editor plays: its actions (aiming, the camera, starting again).
+[dev-dependencies]
+fresnel_input.workspace = true

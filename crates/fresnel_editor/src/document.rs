@@ -73,9 +73,7 @@ impl Document {
         };
         let scene = scenes.load(files, &path);
         world.insert_resource(scenes);
-        let mut spawner = world.remove_resource::<SceneSpawner>().unwrap_or_default();
-        spawner.spawn(scene);
-        world.insert_resource(spawner);
+        spawn(world, scene);
         info!("scene `{path}` opened");
         self.open = Some(OpenScene { scene, path });
     }
@@ -102,6 +100,13 @@ impl Document {
         })?;
         Ok(Some(path))
     }
+}
+
+/// Asks the scene spawner of `world` to spawn `scene`, giving it one if it has none.
+pub(crate) fn spawn(world: &mut World, scene: Handle<Scene>) {
+    let mut spawner = world.remove_resource::<SceneSpawner>().unwrap_or_default();
+    spawner.spawn(scene);
+    world.insert_resource(spawner);
 }
 
 /// Every scene file of the content `files`, by path.

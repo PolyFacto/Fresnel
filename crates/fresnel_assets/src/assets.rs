@@ -1,6 +1,7 @@
 //! The assets of one type: loaded once per path, in the background, named by handles.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
@@ -15,6 +16,15 @@ use crate::{Asset, Handle, LoadState, VirtualFileSystem, VirtualPath};
 /// Workers of the job system per asset loading at the same time, for each type of asset: half of them at most
 /// read and decode files, so the frame's own work always finds free workers.
 const WORKERS_PER_LOAD: usize = 2;
+
+/// The identity the next store of assets gets: each store made in the process has its own.
+static NEXT_STORE_ID: AtomicU64 = AtomicU64::new(0);
+
+/// Which [`Assets`] store a handle comes from: each store made has its own, whatever the type of its assets. What
+/// keeps copies of a store's assets by handle (textures on the GPU) starts over when the store it reads is
+/// another one, such as a world replaced by another (an editor's Play).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StoreId(u64);
 
 /// The assets of type `T`, a resource: each is named by a [`Handle`], loaded from its file in the background,
 /// and kept for the whole run.
@@ -78,6 +88,7 @@ pub struct Assets<T: Asset> {
     /// Behind a mutex only because a receiver is not `Sync`, which resources must be. It is only reached
     /// through `&mut self`, which needs no locking ([`Mutex::get_mut`]).
     receiver: Mutex<Receiver<Loaded<T>>>,
+    id: StoreId,
 }
 
 /// An asset, or where its loading stands, its file and its latest load.
@@ -113,6 +124,8 @@ impl<T: Asset> Default for Assets<T> {
             reloaded: Vec::new(),
             sender,
             receiver: Mutex::new(receiver),
+            // Only unique: no other memory is ordered by it.
+            id: StoreId(NEXT_STORE_ID.fetch_add(1, Ordering::Relaxed)),
         }
     }
 }
@@ -151,6 +164,12 @@ impl<T: Asset> Assets<T> {
         };
         self.by_path.insert(path.clone(), handle);
         handle
+    }
+
+    /// This store's identity, which no other store made in the process shares.
+    #[must_use]
+    pub fn id(&self) -> StoreId {
+        self.id
     }
 
     /// Adds `asset`, made in code rather than loaded: it is ready at once.

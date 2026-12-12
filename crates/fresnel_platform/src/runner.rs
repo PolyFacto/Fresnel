@@ -26,7 +26,7 @@ use crate::error::Error;
 use crate::frame_profile::LastFrameProfile;
 #[cfg(feature = "dev")]
 use crate::gamepads::Gamepads;
-use crate::host::{Host, HostFlow};
+use crate::host::{GameArea, Host, HostFlow};
 use crate::pacing::{FrameLimiter, FramePacing};
 use crate::settings::WindowSettings;
 #[cfg(feature = "dev")]
@@ -71,18 +71,13 @@ pub(crate) struct Runner<'a, H: Host> {
 }
 
 impl<'a, H: Host> Runner<'a, H> {
-    /// The runner of `app`, hosted by `host`, to which it adds the renderer's presentation systems (after the
-    /// game's) and, with the `profiling` feature, the [`LastFrameProfile`] resource. With the `dev` feature,
-    /// opens the gamepads.
+    /// The runner of `app`, hosted by `host`. With the `dev` feature, opens the gamepads.
     pub(crate) fn new(
         app: &'a mut App,
         jobs: &'a JobSystem,
         host: &'a mut H,
         settings: WindowSettings,
     ) -> Self {
-        fresnel_render::add_render_systems(app);
-        #[cfg(feature = "profiling")]
-        app.world_mut().insert_resource(LastFrameProfile::default());
         Self {
             app,
             jobs,
@@ -133,19 +128,42 @@ impl<'a, H: Host> Runner<'a, H> {
         self.collect_profile();
     }
 
-    /// Runs the app's frame with the real time since the previous one, after reporting the gamepads' events;
-    /// returns whether it succeeded.
+    /// Runs the app's frame with the game's time since the previous one, as the host has it pass, after preparing
+    /// the app and reporting the gamepads' events; returns whether it succeeded.
     fn run_app_frame(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        self.prepare_app();
         #[cfg(feature = "dev")]
         if let Some(gamepads) = &mut self.gamepads {
             gamepads.poll(self.app.world_mut().resource_mut::<Actions>());
         }
-        let elapsed = self.clock.lap(Instant::now());
+        let elapsed = self.host.game_time(self.clock.lap(Instant::now()));
         match self.app.frame(elapsed, self.jobs) {
             Ok(_) => true,
             Err(source) => {
                 self.fail(event_loop, Error::Frame { source });
                 false
+            }
+        }
+    }
+
+    /// Gives the app what it runs with, unless it has it already: the renderer's presentation systems (after the
+    /// game's), the [`FramePacing`] in use, the window's state as the game sees it (the host's game area) and,
+    /// with the `profiling` feature, the [`LastFrameProfile`] resource. Cheap once given: the host may have put
+    /// another app in place (an editor's Play), which gets them before its first frame.
+    fn prepare_app(&mut self) {
+        fresnel_render::add_render_systems(self.app);
+        let world = self.app.world_mut();
+        if world.resource::<FramePacing>().is_none() {
+            world.insert_resource(self.pacing);
+        }
+        #[cfg(feature = "profiling")]
+        if world.resource::<LastFrameProfile>().is_none() {
+            world.insert_resource(LastFrameProfile::default());
+        }
+        if let Some(open) = &self.window {
+            let state = game_window(open.state, self.host.game_area());
+            if world.resource::<WindowState>() != Some(&state) {
+                world.insert_resource(state);
             }
         }
     }
@@ -308,9 +326,15 @@ impl<'a, H: Host> Runner<'a, H> {
         }
     }
 
-    /// Reports where the cursor is to the game's actions, if it has some, or that it left the window (`None`): a
-    /// cursor that moves makes the keyboard and the mouse the last device used.
+    /// Reports where the cursor is in the window to the game's actions, if it has some, from the top-left corner
+    /// of the host's game area; or that it left the window (`None`). A cursor that moves makes the keyboard and the
+    /// mouse the last device used.
     fn report_cursor(&mut self, cursor: Option<Vec2>) {
+        let origin = self
+            .host
+            .game_area()
+            .map_or(Vec2::ZERO, |area| area.min.as_vec2());
+        let cursor = cursor.map(|cursor| cursor - origin);
         let Some(actions) = self.app.world_mut().resource_mut::<Actions>() else {
             return;
         };
@@ -346,9 +370,8 @@ impl<'a, H: Host> Runner<'a, H> {
         self.update_state(|state| state.set_mode(mode));
     }
 
-    /// Applies `change` to the window's state, gives the new state to the presentation, and keeps the renderer
-    /// the window's size. Window changes are rare (a resize, a toggle): replacing the resource, a few bytes, costs
-    /// nothing worth counting.
+    /// Applies `change` to the window's state, and keeps the renderer the window's size. The app sees the new
+    /// state from its next frame ([`prepare_app`](Self::prepare_app)).
     fn update_state(&mut self, change: impl FnOnce(&mut WindowState)) {
         let Some(open) = &mut self.window else {
             return;
@@ -356,7 +379,6 @@ impl<'a, H: Host> Runner<'a, H> {
         change(&mut open.state);
         open.renderer
             .resize(open.state.width(), open.state.height());
-        self.app.world_mut().insert_resource(open.state);
     }
 }
 
@@ -376,8 +398,6 @@ impl<H: Host> ApplicationHandler for Runner<'_, H> {
                     state.mode(),
                     self.pacing
                 );
-                self.app.world_mut().insert_resource(state);
-                self.app.world_mut().insert_resource(self.pacing);
                 self.host.open(&open.window, &open.renderer);
                 self.window = Some(open);
             }
@@ -413,6 +433,15 @@ impl<H: Host> ApplicationHandler for Runner<'_, H> {
             event_loop.set_control_flow(ControlFlow::wait_duration(HIDDEN_FRAME_INTERVAL));
         }
     }
+}
+
+/// The state of `window` as the game sees it: the size of the host's game `area`, if it shows in one.
+fn game_window(window: WindowState, area: Option<GameArea>) -> WindowState {
+    let mut state = window;
+    if let Some(area) = area {
+        state.set_size(area.size.x, area.size.y);
+    }
+    state
 }
 
 /// Creates the window `settings` describe, its state as the OS reports it, and its renderer.

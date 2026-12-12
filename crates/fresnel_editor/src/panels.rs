@@ -1,12 +1,17 @@
-//! The editor's panels around the scene view, laid out once per frame: the menu bar, the status bar, the entity
-//! list, the inspector and the asset browser; the editor's shortcuts; the question asked before unsaved changes
-//! are lost. Panels read the world; what changes it comes back as [`Action`]s, applied once the frame's interface
-//! is laid out. The selection, the editor's and not the world's, they change directly.
+//! The editor's panels around the scene view, laid out once per frame: the menu bar and its play bar, the status
+//! bar, the entity list, the inspector and the asset browser; the editor's shortcuts; the question asked before
+//! unsaved changes are lost. Panels read the world; what changes it comes back as [`Action`]s, applied once the
+//! frame's interface is laid out. The selection and the play controls, the editor's and not the world's, they
+//! change directly.
+//!
+//! While the game plays, the panels show the game's world: the played scene's entities, their values live. Nothing
+//! is edited then: the inspector and the asset browser are read-only, and the menus' edits off.
 
 mod asset_browser;
 mod entity_list;
 mod inspector;
 mod menu_bar;
+mod play_bar;
 mod status_bar;
 mod unsaved_dialog;
 
@@ -18,6 +23,7 @@ use fresnel_render::DebugView;
 use crate::document::Document;
 use crate::hints::InspectorHints;
 use crate::history::{Edit, History};
+use crate::play::PlayControls;
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::SceneView;
 use crate::selection::Selection;
@@ -55,6 +61,10 @@ pub(crate) enum Action {
     AnswerUnsaved(UnsavedAnswer),
     /// Shows this view of the scene: the picture, or a debug view.
     ShowDebugView(DebugView),
+    /// Plays the open scene, as edited, in the game.
+    Play,
+    /// Stops the game, back to the scene as edited.
+    Stop,
     /// Closes the editor, once the scene's changes are saved or dropped.
     Quit,
 }
@@ -81,9 +91,10 @@ pub(crate) enum UnsavedAnswer {
 
 /// What the panels show in a frame.
 pub(crate) struct PanelState<'a> {
+    /// The edited world, or the game's while it plays.
     pub(crate) world: &'a World,
     pub(crate) document: &'a Document,
-    /// The open scene's entities.
+    /// The open scene's entities, or the played scene's while the game plays.
     pub(crate) entities: &'a SceneEntities,
     pub(crate) debug_view: DebugView,
     pub(crate) frame_rate: &'a FrameRate,
@@ -92,13 +103,26 @@ pub(crate) struct PanelState<'a> {
     pub(crate) hints: &'a InspectorHints,
     /// What waits for the answer about unsaved changes, if anything.
     pub(crate) waiting: Option<&'a AfterSaving>,
+    pub(crate) play: PlayState,
 }
 
-/// What the panels change in a frame, besides the world: the selection, the scene view, and what the developer
-/// asked for.
+/// Where Play stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlayState {
+    /// The game's editor binary gives no game to play.
+    NoGame,
+    /// Editing: the open scene can be played.
+    Stopped,
+    /// The game plays.
+    Playing,
+}
+
+/// What the panels change in a frame, besides the world: the selection, the scene view, the play controls, and
+/// what the developer asked for.
 pub(crate) struct PanelChanges<'a> {
     pub(crate) selection: &'a mut Selection,
     pub(crate) scene_view: &'a mut SceneView,
+    pub(crate) controls: &'a mut PlayControls,
     pub(crate) actions: &'a mut Vec<Action>,
 }
 
@@ -108,17 +132,45 @@ pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_
     let PanelChanges {
         selection,
         scene_view,
+        controls,
         actions,
     } = changes;
-    shortcuts(ui, actions);
+    play_bar::shortcuts(ui, state, controls, actions);
+    if !state.is_playing() {
+        shortcuts(ui, actions);
+    }
     if let Some(waiting) = state.waiting {
         unsaved_dialog::show(ui, state.document, waiting, actions);
     }
     // Outer panels first: each takes its side of what is left.
     Panel::top("editor.menu_bar").show(ui, |ui| {
-        menu_bar::show(ui, state, (selection, scene_view), actions);
+        menu_bar::show(ui, state, (selection, scene_view, &mut *controls), actions);
     });
-    Panel::bottom("editor.status_bar").show(ui, |ui| status_bar::show(ui, state));
+    Panel::bottom("editor.status_bar").show(ui, |ui| status_bar::show(ui, state, controls));
+    if !(state.is_playing() && controls.is_maximized) {
+        side_panels(ui, state, (selection, scene_view), actions);
+    }
+    CentralPanel::default()
+        .frame(Frame::NONE)
+        .show(ui, |ui| scene_view.show(ui, state, selection));
+}
+
+impl PanelState<'_> {
+    /// Whether the game plays.
+    pub(crate) fn is_playing(&self) -> bool {
+        self.play == PlayState::Playing
+    }
+}
+
+/// Lays out the entity list, the inspector and the asset browser in `ui`; the last two are read-only while the
+/// game plays.
+fn side_panels(
+    ui: &mut Ui,
+    state: &PanelState<'_>,
+    (selection, scene_view): (&mut Selection, &mut SceneView),
+    actions: &mut Vec<Action>,
+) {
+    let is_editing = !state.is_playing();
     Panel::left("editor.entities")
         .resizable(true)
         .default_size(SIDE_PANEL_WIDTH)
@@ -129,20 +181,25 @@ pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_
         .resizable(true)
         .default_size(SIDE_PANEL_WIDTH)
         .show(ui, |ui| {
-            filled(ui, |ui| inspector::show(ui, state, selection, actions));
+            filled(ui, |ui| {
+                ui.add_enabled_ui(is_editing, |ui| {
+                    inspector::show(ui, state, selection, actions);
+                });
+            });
         });
     Panel::bottom("editor.assets")
         .resizable(true)
         .default_size(ASSET_BROWSER_HEIGHT)
         .show(ui, |ui| {
-            filled(ui, |ui| asset_browser::show(ui, state.world, actions));
+            filled(ui, |ui| {
+                ui.add_enabled_ui(is_editing, |ui| {
+                    asset_browser::show(ui, state.world, actions);
+                });
+            });
         });
-    CentralPanel::default()
-        .frame(Frame::NONE)
-        .show(ui, |ui| scene_view.show(ui, state, selection));
 }
 
-/// Answers the editor's shortcuts: Ctrl+S saves, Ctrl+Z undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, unless a text field
+/// Answers the editing shortcuts: Ctrl+S saves, Ctrl+Z undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, unless a text field
 /// is being typed in: it undoes its own typing.
 fn shortcuts(ui: &Ui, actions: &mut Vec<Action>) {
     if ui.input_mut(|input| input.consume_shortcut(&SAVE)) {
@@ -203,6 +260,7 @@ mod tests {
             history: &history,
             hints: &hints,
             waiting: None,
+            play: PlayState::Stopped,
         };
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),
@@ -210,10 +268,12 @@ mod tests {
             ..RawInput::default()
         };
         let (mut selection, mut actions) = (Selection::default(), Vec::new());
+        let mut controls = PlayControls::default();
         let mut output = context.run_ui(input, |ui| {
             let changes = PanelChanges {
                 selection: &mut selection,
                 scene_view: &mut *scene_view,
+                controls: &mut controls,
                 actions: &mut actions,
             };
             show(ui, &state, changes);

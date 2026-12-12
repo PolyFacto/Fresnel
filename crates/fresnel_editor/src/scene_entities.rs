@@ -1,10 +1,8 @@
-//! The open scene's entities in a frame: each with its number in the scene's file, the editor's name for it, and
-//! the world's.
+//! The open scene's entities in a frame, edited or played: each with its number in the scene's file, the editor's
+//! name for it, and the world's.
 
-use fresnel_assets::SceneSpawner;
+use fresnel_assets::{Handle, Scene, SceneSpawner};
 use fresnel_ecs::{Entity, World};
-
-use crate::document::Document;
 
 /// The open scene's entities, by number, gathered once a frame.
 #[derive(Debug, Default)]
@@ -14,10 +12,10 @@ pub(crate) struct SceneEntities {
 }
 
 impl SceneEntities {
-    /// Gathers the entities the open scene of `document` spawned in `world`: none before it spawned.
-    pub(crate) fn gather(&mut self, world: &World, document: &Document) {
+    /// Gathers the entities `scene` spawned in `world`: none before it spawned, or without a scene.
+    pub(crate) fn gather(&mut self, world: &World, scene: Option<Handle<Scene>>) {
         self.by_number.clear();
-        let Some((scene, _)) = document.scene() else {
+        let Some(scene) = scene else {
             return;
         };
         if let Some(spawner) = world.resource::<SceneSpawner>() {
