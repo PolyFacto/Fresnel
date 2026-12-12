@@ -15,8 +15,8 @@ use fresnel_core::{profile_count, profile_scope, profile_set};
 use fresnel_ecs::World;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 use wgpu::{
-    CommandEncoder, CommandEncoderDescriptor, Instance, RenderPassDescriptor, SurfaceTexture,
-    TextureView, TextureViewDescriptor,
+    CommandEncoder, CommandEncoderDescriptor, Instance, RenderPassDescriptor, TextureView,
+    TextureViewDescriptor,
 };
 
 use crate::adapter::{backends_from_env, choose_adapter, create_instance};
@@ -41,7 +41,7 @@ use crate::lighting_pass::LightingPass;
 use crate::line_pass::LinePass;
 use crate::mesh_casters::MeshCasters;
 use crate::mipmap_bias::MipmapBias;
-use crate::output_pass::{OutputPass, OutputReads, OutputTarget, OutputView};
+use crate::output_pass::{DebugView, OutputPass, OutputReads, OutputTarget};
 use crate::profiling_overlay::ProfilingOverlay;
 use crate::quality::RenderQuality;
 use crate::screen_pass::begin_screen_pass;
@@ -57,6 +57,8 @@ use crate::surface::{WindowSurface, WindowTarget, create_surface};
 use crate::taa_pass::TaaPass;
 use crate::texture::Texture;
 use crate::tonemapping::Tonemapping;
+use crate::ui::{ScenePanel, UiFrame};
+use crate::ui_pass::UiPass;
 use crate::view_uniform::{GpuView, ViewUniform};
 
 /// The render pass filling the G-buffer with the world's sprites. Also its name in the GPU timings.
@@ -101,6 +103,8 @@ pub struct Renderer {
     timer: GpuTimer,
     text: TextLayer,
     overlay: ProfilingOverlay,
+    /// The painter of an interface's triangles, made when one is first drawn ([`render_ui`](Self::render_ui)).
+    ui: Option<UiPass>,
 }
 
 impl Renderer {
@@ -155,6 +159,7 @@ impl Renderer {
         let text = TextLayer::new(&gpu.device, &gpu.queue, surface.format(), &textures);
         let overlay = ProfilingOverlay::new(&gpu.device, &gpu.queue, surface.format(), &textures);
         Ok(Self {
+            ui: None,
             instance,
             gpu,
             surface,
@@ -197,10 +202,22 @@ impl Renderer {
     /// logs it. With the `dev` feature: the windowed runner calls it when the developer presses its key.
     #[cfg(feature = "dev")]
     pub fn show_next_debug_view(&mut self) {
-        let shown = self.output.show_next();
-        self.lights
-            .show_light_alone(shown == OutputView::LightAlone);
-        info!("debug view: {shown:?}");
+        self.set_debug_view(self.debug_view().next());
+    }
+
+    /// Shows `view` instead of the picture from the next frame on, or the picture again; logs it. With the `dev`
+    /// feature: an editor's menu chooses it.
+    #[cfg(feature = "dev")]
+    pub fn set_debug_view(&mut self, view: DebugView) {
+        self.output.show(view);
+        self.lights.show_light_alone(view == DebugView::LightAlone);
+        info!("debug view: {}", view.name());
+    }
+
+    /// What the frames show: the picture, or a debug view.
+    #[must_use]
+    pub fn debug_view(&self) -> DebugView {
+        self.output.shown()
     }
 
     /// Shows the profiling overlay over the frames, or hides it. With the `profiling` feature: the windowed
@@ -234,6 +251,67 @@ impl Renderer {
     /// - [`Error::DeviceLost`] if the GPU stopped working: nothing more can be drawn.
     /// - [`Error::Surface`] if the window's surface was lost and cannot be created again.
     pub fn render(&mut self, world: &World) -> Result<(), Error> {
+        let camera = world.resource::<Camera>().copied().unwrap_or_default();
+        self.render_frame(|renderer, encoder, target| {
+            let scene = ScenePanel {
+                camera,
+                size: renderer.surface.size(),
+            };
+            renderer.draw_scene(world, scene, encoder, target)
+        })
+    }
+
+    /// Draws a frame of an interface and presents it: the scene of `world` first, if the interface shows it,
+    /// through the `scene` panel's camera into an image of the panel's size (as [`render`](Self::render) draws
+    /// into the window, but through that camera), then the triangles of `ui` over the cleared window, which may
+    /// show that image ([`UiTexture::Scene`](crate::UiTexture::Scene)).
+    ///
+    /// The images `ui` sets and frees are applied even when the frame is skipped: none of its changes is lost.
+    ///
+    /// # Errors
+    ///
+    /// As [`render`](Self::render).
+    pub fn render_ui(
+        &mut self,
+        world: &World,
+        scene: Option<ScenePanel>,
+        ui: &UiFrame,
+    ) -> Result<(), Error> {
+        let (device, queue) = (&self.gpu.device, &self.gpu.queue);
+        // Out of the renderer while it draws, which borrows the renderer whole.
+        let mut ui_pass = self
+            .ui
+            .take()
+            .unwrap_or_else(|| UiPass::new(device, self.surface.format(), &self.textures));
+        ui_pass.update_images(device, queue, ui);
+        let result = self.render_frame(|renderer, encoder, target| {
+            let scene_draws = scene.map_or(0, |scene| {
+                let image = ui_pass
+                    .scene_target(&renderer.gpu.device, scene.size)
+                    .clone();
+                renderer.draw_scene(world, scene, encoder, &image)
+            });
+            let size = renderer.surface.size();
+            ui_pass.prepare(&renderer.gpu.device, &renderer.gpu.queue, ui, size);
+            scene_draws + ui_pass.draw(encoder, target, size, ui, &mut renderer.timer)
+        });
+        ui_pass.free_images(ui);
+        self.ui = Some(ui_pass);
+        result
+    }
+
+    /// The largest side of an image, in pixels, this GPU holds: what an interface may give.
+    #[must_use]
+    pub fn max_image_side(&self) -> u32 {
+        self.gpu.device.limits().max_texture_dimension_2d
+    }
+
+    /// Acquires the window's next image, records the frame's GPU work into it with `record`, which returns its
+    /// draw calls, submits it and presents the image. The frame is skipped when there is no image to draw into.
+    fn render_frame(
+        &mut self,
+        record: impl FnOnce(&mut Self, &mut CommandEncoder, &TextureView) -> u32,
+    ) -> Result<(), Error> {
         self.gpu.check()?;
         let frame = {
             profile_scope!(ACQUIRE_ZONE);
@@ -246,8 +324,20 @@ impl Renderer {
         self.gpu.poll();
         self.timer.read_back();
         self.culling.read_back(self.lights.max_lights_per_tile());
-        self.prepare(world);
-        self.submit(&frame);
+        {
+            profile_scope!("render.submit");
+            let target = frame.texture.create_view(&TextureViewDescriptor::default());
+            let mut encoder = self
+                .gpu
+                .device
+                .create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("render.frame"),
+                });
+            let draws = record(self, &mut encoder, &target);
+            profile_set!("render.draw_calls", u64::from(draws));
+            self.timer.resolve(&mut encoder);
+            self.gpu.queue.submit([encoder.finish()]);
+        }
         {
             profile_scope!("render.present");
             self.gpu.queue.present(frame);
@@ -256,16 +346,29 @@ impl Renderer {
         Ok(())
     }
 
+    /// Prepares and records the scene of `world` as the `scene` panel sees it, into `target`, of the panel's size;
+    /// returns the draw calls.
+    fn draw_scene(
+        &mut self,
+        world: &World,
+        scene: ScenePanel,
+        encoder: &mut CommandEncoder,
+        target: &TextureView,
+    ) -> u32 {
+        self.prepare(world, scene);
+        self.record(encoder, target)
+    }
+
     /// Copies what the frame draws from `world` to the GPU: the camera, the new textures and pages, the sprites,
     /// the lights, the bloom's and the output's settings, the debug lines, the screen text, and the profiling
     /// overlay if it shows.
-    /// Follows the window's size and the [`RenderQuality`] with the G-buffer, the light buffer, the bloom's levels,
+    /// Follows the `scene`'s size and the [`RenderQuality`] with the G-buffer, the light buffer, the bloom's levels,
     /// the tiles of the light culling and the anti-aliasing's textures.
-    fn prepare(&mut self, world: &World) {
-        let is_resized = self.follow_window_size();
+    fn prepare(&mut self, world: &World, scene: ScenePanel) {
+        let is_resized = self.follow_size(scene.size);
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
-        let camera = world.resource::<Camera>().copied().unwrap_or_default();
-        let camera_view = camera.view(self.surface.size());
+        let camera = scene.camera;
+        let camera_view = camera.view(scene.size);
         let mipmap_bias = world.resource::<MipmapBias>().copied().unwrap_or_default();
         let quality = world
             .resource::<RenderQuality>()
@@ -353,14 +456,13 @@ impl Renderer {
         let sprites = world.resource::<SpriteList>().unwrap_or(&empty);
         self.sprites.prepare(device, queue, sprites);
         self.prepare_lines(world, camera_view.axes());
-        self.prepare_hud(world, &quality);
+        self.prepare_hud(world, &quality, scene.size);
     }
 
-    /// Copies what is drawn flat over the frame to the GPU: the screen text of `world`, and the profiling overlay,
-    /// showing `quality`, if it shows.
-    fn prepare_hud(&mut self, world: &World, quality: &RenderQuality) {
+    /// Copies what is drawn flat over the frame, of `viewport` pixels, to the GPU: the screen text of `world`, and
+    /// the profiling overlay, showing `quality`, if it shows.
+    fn prepare_hud(&mut self, world: &World, quality: &RenderQuality, viewport: UVec2) {
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
-        let viewport = self.surface.size();
         self.text
             .prepare(device, queue, viewport, world.resource::<ScreenText>());
         self.overlay
@@ -394,7 +496,7 @@ impl Renderer {
     /// light casting shadows, facing the camera of `axes`.
     fn prepare_lines(&mut self, world: &World, axes: CameraAxes) {
         let world_lines = world.resource::<DebugLines>();
-        let vertices = if self.output.shown() == OutputView::Shadows {
+        let vertices = if self.output.shown() == DebugView::Shadows {
             self.marked_lines.clear();
             if let Some(lines) = world_lines {
                 self.marked_lines.extend_from(lines);
@@ -408,10 +510,11 @@ impl Renderer {
             .prepare(&self.gpu.device, &self.gpu.queue, vertices);
     }
 
-    /// Makes the G-buffer and the light buffer again when the window's size changed; returns whether it did.
-    fn follow_window_size(&mut self) -> bool {
+    /// Makes the G-buffer and the light buffer again when the scene is drawn at another `size` than the previous
+    /// frame; returns whether it did.
+    fn follow_size(&mut self, size: UVec2) -> bool {
         let device = &self.gpu.device;
-        let size = self.surface.size().max(UVec2::ONE);
+        let size = size.max(UVec2::ONE);
         if size == self.gbuffer.size() {
             return false;
         }
@@ -420,28 +523,21 @@ impl Renderer {
         true
     }
 
-    /// Records the frame's GPU work into `frame` and submits it: the G-buffer's pass, the light culling's, the
-    /// shadows', the lighting's, the temporal anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, the
-    /// screen text's if there is any, then the profiling overlay's if it shows.
-    fn submit(&mut self, frame: &SurfaceTexture) {
-        profile_scope!("render.submit");
-        let view = frame.texture.create_view(&TextureViewDescriptor::default());
-        let mut encoder = self
-            .gpu
-            .device
-            .create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("render.frame"),
-            });
-        let sprite_draws = self.fill_gbuffer(&mut encoder);
+    /// Records the scene's GPU work into `encoder`, drawing into `target`: the G-buffer's pass, the light culling's,
+    /// the shadows', the lighting's, the temporal anti-aliasing's, the bloom's, the output's, the edge
+    /// anti-aliasing's, the screen text's if there is any, then the profiling overlay's if it shows; returns their
+    /// draw calls.
+    fn record(&mut self, encoder: &mut CommandEncoder, target: &TextureView) -> u32 {
+        let sprite_draws = self.fill_gbuffer(encoder);
         self.culling.record(
-            &mut encoder,
+            encoder,
             &mut self.timer,
             &self.view,
             &self.gbuffer,
             &self.lights,
         );
         let shadow_draws = self.shadows.record(
-            &mut encoder,
+            encoder,
             &mut self.timer,
             &self.view,
             &self.gbuffer,
@@ -451,32 +547,25 @@ impl Renderer {
                 pages: &self.pages,
             },
         );
-        let lighting_draws = self.light(&mut encoder);
+        let lighting_draws = self.light(encoder);
         let taa_draws = self.taa.record(
-            &mut encoder,
+            encoder,
             &mut self.timer,
             self.lighting.target(),
             &self.gbuffer,
         );
-        let bloom_draws = self.bloom.record(&mut encoder, &mut self.timer);
-        let output_draws = self.draw_image(&mut encoder, &view);
-        let text_draws = self.text.draw(&mut encoder, &view, &mut self.timer);
-        let overlay_draws = self.overlay.draw(&mut encoder, &view, &mut self.timer);
-        profile_set!(
-            "render.draw_calls",
-            u64::from(
-                sprite_draws
-                    + shadow_draws
-                    + lighting_draws
-                    + taa_draws
-                    + bloom_draws
-                    + output_draws
-                    + text_draws
-                    + overlay_draws
-            )
-        );
-        self.timer.resolve(&mut encoder);
-        self.gpu.queue.submit([encoder.finish()]);
+        let bloom_draws = self.bloom.record(encoder, &mut self.timer);
+        let output_draws = self.draw_image(encoder, target);
+        let text_draws = self.text.draw(encoder, target, &mut self.timer);
+        let overlay_draws = self.overlay.draw(encoder, target, &mut self.timer);
+        sprite_draws
+            + shadow_draws
+            + lighting_draws
+            + taa_draws
+            + bloom_draws
+            + output_draws
+            + text_draws
+            + overlay_draws
     }
 
     /// Records the pass filling the G-buffer with the frame's sprites; returns its draw calls.

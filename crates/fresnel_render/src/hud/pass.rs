@@ -3,13 +3,13 @@
 
 use fresnel_core::math::UVec2;
 use wgpu::{
-    BindGroup, BlendState, ColorTargetState, ColorWrites, CommandEncoder, Device, FilterMode,
-    LoadOp, Operations, Queue, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
-    StoreOp, TextureFormat, TextureView,
+    BindGroup, BlendState, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device,
+    FilterMode, LoadOp, Operations, Queue, RenderPassColorAttachment, RenderPassDescriptor,
+    RenderPipeline, StoreOp, TextureFormat, TextureView,
 };
 
 use super::font;
-use crate::frame_buffer::{BufferContents, FrameVertexBuffer};
+use crate::frame_buffer::{BufferContents, FrameBuffer};
 use crate::gpu_textures::{GpuTextures, create_sampler, upload_texture};
 use crate::gpu_timer::GpuTimer;
 use crate::sprite_list::SpriteInstance;
@@ -27,7 +27,7 @@ pub(crate) struct HudPass {
     view: ViewUniform,
     /// The font's atlas, sampled at the nearest pixel: drawn at whole multiples of its pixels, text stays sharp.
     font: BindGroup,
-    quads: FrameVertexBuffer<SpriteInstance>,
+    quads: FrameBuffer<SpriteInstance>,
 }
 
 impl HudPass {
@@ -66,13 +66,14 @@ impl HudPass {
             items: "HUD quads",
             initial_capacity: INITIAL_QUADS,
             group_len: 1,
+            usage: BufferUsages::VERTEX,
         };
         Self {
             label,
             pipeline,
             view,
             font,
-            quads: FrameVertexBuffer::new(device, quads),
+            quads: FrameBuffer::new(device, quads),
         }
     }
 

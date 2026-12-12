@@ -493,7 +493,8 @@ over the pixel's area, as a still image rendered at many times the resolution wo
 
 With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
 picture, the light alone, the shadows, the lights per tile, then each layer of the G-buffer in turn, the bloom
-alone, the motion, then the picture again; the view shown is logged (`debug view: Normal`) and written in the
+alone, the motion, then the picture again; the editor's View menu picks one directly (`Renderer::set_debug_view`,
+from `DebugView::ALL`, each with its `name()`). The view shown is logged (`debug view: Normal`) and written in the
 [profiling overlay](#profiling-overlay) (`View: Normal`). Where nothing was drawn, the layers show black.
 
 | View | Shows |
@@ -861,8 +862,28 @@ colored, and drawn over everything (no depth test). Uses: grids and axes in demo
 
 The segments go to a GPU vertex buffer each frame (24 bytes per end). It starts at 2048 ends and doubles when
 the segments outgrow it; beyond the GPU's largest buffer (256 MiB at the minimum limits, about 5 million
-segments), the last segments are left out with a warning. Sprites and lines share this growing buffer
-(`frame_buffer.rs`).
+segments), the last segments are left out with a warning. Sprites, lines and the editor's UI share this growing buffer
+(`frame_buffer.rs`), as vertices or indices.
+
+### Editor UI
+
+The editor's interface (egui, [ADR 0065](../decisions/0065-editor-architecture.md)) is drawn by the renderer, in
+types of its own, so that `fresnel_render` knows nothing of egui. Each frame, the editor fills a `UiFrame` and calls
+`Renderer::render_ui(world, scene, &ui)` instead of `render(world)`:
+
+- **The UI**: triangles of `UiVertex` (position in points, texture coordinates, an sRGB-encoded premultiplied
+  color), each mesh with its clip rectangle and texture (`UiTexture::Image(id)` or `UiTexture::Scene`); and the
+  texture changes since the last frame (`set_texture`, whole or a part, `free_texture`), in RGBA8 sRGB with a
+  `UiFilter`. Colors are blended in sRGB, premultiplied, as egui expects; on an sRGB surface the shader decodes
+  the result first.
+- **The scene** (`Option<ScenePanel>`: a camera and a size in pixels): drawn by the whole pipeline into an image of
+  that size (`render.ui.scene`, remade when the size changes), which the UI samples as `UiTexture::Scene`, without
+  filtering. The world's `Camera` is not read: the editor's camera is its own.
+- **The pass** (`render.ui`): clears the surface black, then draws the meshes with a scissor per clip rectangle.
+  Vertices and indices grow like the other buffers; beyond the largest buffer, the UI is not drawn that frame, with
+  a warning. It is created on the first `render_ui`: a game never builds it.
+
+`render_ui` shares everything else with `render`: profiling zones, timestamp queries, presentation.
 
 ### Shaders
 
@@ -883,13 +904,14 @@ they use, joined at compile time (`with_view!`).
 | `lighting.wgsl` | The light buffer: each pixel of the G-buffer lit ([Lighting pass](#lighting-pass)) |
 | `tonemapping.wgsl` | Nothing: the tonemappers, AgX and ACES filmic, used by the output |
 | `filters.wgsl` | Nothing: the luminance of a linear color and the tent filter, shared by the bloom, the output, FXAA and the temporal anti-aliasing |
-| `dither.wgsl` | Nothing: sRGB encoding and decoding, and the dithering into the surface, shared by the output, FXAA and SMAA |
+| `dither.wgsl` | Nothing: sRGB encoding and decoding, and the dithering into the surface, shared by the output, FXAA, SMAA and the editor's UI |
 | `bloom.wgsl` | The bloom's levels: each step down (`downsample_first`, `downsample_first_quarter`, `downsample_next`) and up (`upsample`) ([Bloom](#bloom)) |
 | `output.wgsl` | The frame's image: the light buffer blended with its bloom, tonemapped, or for the debug view the lights per tile, a layer of the G-buffer or the bloom alone; dithered into the surface (`fragment_main`), or sRGB-encoded for the anti-aliasing (`fragment_encoded`) |
 | `taa.wgsl` | The frame's light blended with its history into the light buffer and the next history ([Temporal anti-aliasing](#temporal-anti-aliasing)) |
 | `fxaa.wgsl` | The image smoothed by FXAA into the surface, dithered ([Anti-aliasing](#anti-aliasing)) |
 | `smaa.wgsl` | SMAA's three passes: the edges (`detect_edges`), their blending weights (`blending_weights`), the image blended into the surface, dithered (`blend_neighborhood`) |
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
+| `ui.wgsl` | The editor's UI: textured triangles in points, premultiplied, decoded for an sRGB surface (`fragment_main`) or kept encoded (`fragment_encoded`) ([Editor UI](#editor-ui)) |
 
 ### Verification
 
@@ -909,7 +931,7 @@ from files on disk: a packed sprite drawn on its anchor with its page and depth 
 loaded, the frame and direction following time and heading, a missing animation playing the first, a failed
 description drawing nothing, a re-exported description showing its new frames), the G-buffer (its targets
 within what every GPU draws into at once, 24 bytes per pixel), a page ready once its six layers are and failed
-with any, the debug views' cycle, lighting (lumens spread over the sphere into candelas, the directional light's
+with any, the debug views' cycle and their names, lighting (lumens spread over the sphere into candelas, the directional light's
 direction from its heading and elevation, the default ambient light showing base colors as they are at the default
 exposure, each exposure step halving the brightness, point lights interpolated between ticks, left out without a
 position, sorted brightest first then by entity, ten thousand listed, one directional and one ambient light used
@@ -928,7 +950,7 @@ the coarsest the same share of the screen at every resolution, a quarter resolut
 reaching as far, at least one level and at most what the size allows; the debug views numbered as the shader reads
 them), the lights and the emission's
 brightness in scene files, the depth buffer's units per meter along the view under every angle, textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
-transparency, images too large, invalid and truncated files), the growing buffer's limits, and the camera: the target exactly at the center under every
+transparency, images too large, invalid and truncated files), the growing buffer's limits, the editor's UI (its shader valid, its vertex layout as the shader reads it, clip rectangles to pixels, empty meshes left out, texture changes kept in order, partial updates fitting their texture), and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
 isometric, axis directions in top-down and side views), the round trips screen →
 ground → screen and ground → screen → ground under every angle and window shape (16:9, 16:10, 21:9, 4:3, a

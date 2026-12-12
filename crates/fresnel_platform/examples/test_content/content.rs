@@ -8,10 +8,11 @@ use std::path::PathBuf;
 use fresnel_assets::VirtualFileSystem;
 use fresnel_core::error;
 
-/// The project settings the test content is rendered with, and drawn at.
+/// The project settings the test content is rendered with, and drawn at. Reached through the crates' directory, so
+/// that the examples of another crate (the engine's editor) find it too.
 pub const PROJECT_FILE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/examples/test_content/project.ron"
+    "/../fresnel_platform/examples/test_content/project.ron"
 );
 
 /// The content: the directory the command line gives (its first argument not starting with `--`, a flag), or

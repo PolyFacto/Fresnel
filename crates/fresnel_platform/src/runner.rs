@@ -26,6 +26,7 @@ use crate::error::Error;
 use crate::frame_profile::LastFrameProfile;
 #[cfg(feature = "dev")]
 use crate::gamepads::Gamepads;
+use crate::host::{Host, HostFlow};
 use crate::pacing::{FrameLimiter, FramePacing};
 use crate::settings::WindowSettings;
 #[cfg(feature = "dev")]
@@ -47,14 +48,15 @@ struct OpenWindow {
     renderer: Renderer,
 }
 
-/// Drives an [`App`] from the window's event loop.
+/// Drives an [`App`] from the window's event loop, hosted by `H`: the game alone, or an editor.
 ///
 /// While the window is visible, each pass of the loop asks for a redraw, and the redraw runs a frame, then
-/// renders it: VSync and the frame limiter ([`FramePacing`]) pace the loop. While it is hidden, frames run
-/// every [`HIDDEN_FRAME_INTERVAL`] instead, so that the simulation keeps pace with real time, and draw nothing.
-pub(crate) struct Runner<'a> {
+/// the host renders it: VSync and the frame limiter ([`FramePacing`]) pace the loop. While it is hidden, frames
+/// run every [`HIDDEN_FRAME_INTERVAL`] instead, so that the simulation keeps pace with real time, and draw nothing.
+pub(crate) struct Runner<'a, H: Host> {
     app: &'a mut App,
     jobs: &'a JobSystem,
+    host: &'a mut H,
     settings: WindowSettings,
     window: Option<OpenWindow>,
     clock: FrameClock,
@@ -68,16 +70,23 @@ pub(crate) struct Runner<'a> {
     error: Option<Error>,
 }
 
-impl<'a> Runner<'a> {
-    /// The runner of `app`, to which it adds the renderer's presentation systems (after the game's) and, with
-    /// the `profiling` feature, the [`LastFrameProfile`] resource. With the `dev` feature, opens the gamepads.
-    pub(crate) fn new(app: &'a mut App, jobs: &'a JobSystem, settings: WindowSettings) -> Self {
+impl<'a, H: Host> Runner<'a, H> {
+    /// The runner of `app`, hosted by `host`, to which it adds the renderer's presentation systems (after the
+    /// game's) and, with the `profiling` feature, the [`LastFrameProfile`] resource. With the `dev` feature,
+    /// opens the gamepads.
+    pub(crate) fn new(
+        app: &'a mut App,
+        jobs: &'a JobSystem,
+        host: &'a mut H,
+        settings: WindowSettings,
+    ) -> Self {
         fresnel_render::add_render_systems(app);
         #[cfg(feature = "profiling")]
         app.world_mut().insert_resource(LastFrameProfile::default());
         Self {
             app,
             jobs,
+            host,
             window: None,
             clock: FrameClock::new(),
             pacing: settings.pacing,
@@ -157,12 +166,18 @@ impl<'a> Runner<'a> {
         }
     }
 
+    /// Has the host draw the frame; closes the window if it asks to.
     fn render(&mut self, event_loop: &ActiveEventLoop) {
         let Some(open) = &mut self.window else {
             return;
         };
-        if let Err(source) = open.renderer.render(self.app.world()) {
-            self.fail(event_loop, Error::Render { source });
+        match self.host.render(&open.window, self.app, &mut open.renderer) {
+            Ok(HostFlow::Continue) => {}
+            Ok(HostFlow::Exit) => {
+                info!("window closed by its host");
+                event_loop.exit();
+            }
+            Err(source) => self.fail(event_loop, Error::Render { source }),
         }
     }
 
@@ -188,7 +203,8 @@ impl<'a> Runner<'a> {
         }
     }
 
-    fn handle_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+    /// Answers `event`, which the host used if `is_used`: then only the window follows it.
+    fn handle_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent, is_used: bool) {
         match event {
             WindowEvent::CloseRequested => {
                 info!("window closed");
@@ -206,14 +222,17 @@ impl<'a> Runner<'a> {
                 debug!("window occluded: {is_occluded}");
                 self.update_state(|state| state.set_occluded(is_occluded));
             }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.is_alt_held = modifiers.state().alt_key();
+            }
+            WindowEvent::Focused(is_focused) => self.set_focused(is_focused),
+            // The host used it: neither the game nor the shortcuts hear it.
+            _ if is_used => {}
             WindowEvent::CursorMoved { position, .. } => {
                 // Sub-pixel precision is all a cursor needs: `f32` keeps it on any screen.
                 self.report_cursor(Some(Vec2::new(position.x as f32, position.y as f32)));
             }
             WindowEvent::CursorLeft { .. } => self.report_cursor(None),
-            WindowEvent::ModifiersChanged(modifiers) => {
-                self.is_alt_held = modifiers.state().alt_key();
-            }
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
@@ -268,7 +287,6 @@ impl<'a> Runner<'a> {
             WindowEvent::MouseInput { state, button, .. } => {
                 self.report_button(ButtonInput::Mouse(button), state);
             }
-            WindowEvent::Focused(is_focused) => self.set_focused(is_focused),
             _ => {}
         }
     }
@@ -340,7 +358,7 @@ impl<'a> Runner<'a> {
     }
 }
 
-impl ApplicationHandler for Runner<'_> {
+impl<H: Host> ApplicationHandler for Runner<'_, H> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -358,6 +376,7 @@ impl ApplicationHandler for Runner<'_> {
                 );
                 self.app.world_mut().insert_resource(state);
                 self.app.world_mut().insert_resource(self.pacing);
+                self.host.open(&open.window, &open.renderer);
                 self.window = Some(open);
             }
             Err(error) => self.fail(event_loop, error),
@@ -372,7 +391,11 @@ impl ApplicationHandler for Runner<'_> {
         }
         profile_scope!("platform.event");
         profile_count!("platform.events", 1);
-        self.handle_event(event_loop, event);
+        let is_used = self
+            .window
+            .as_ref()
+            .is_some_and(|open| self.host.window_event(&open.window, &event));
+        self.handle_event(event_loop, event, is_used);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

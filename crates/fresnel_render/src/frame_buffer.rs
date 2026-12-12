@@ -1,4 +1,4 @@
-//! Vertex buffers refilled every frame, grown when the frame's items outgrow them.
+//! Vertex and index buffers refilled every frame, grown when the frame's items outgrow them.
 
 use std::marker::PhantomData;
 use std::mem::size_of;
@@ -13,7 +13,7 @@ use wgpu::{BufferAddress, BufferDescriptor, BufferSlice, BufferUsages, Device, Q
 /// every frame.
 const OVERFLOW_REPORT_INTERVAL: Duration = Duration::from_secs(1);
 
-/// What a [`FrameVertexBuffer`] holds, for its GPU label and its messages.
+/// What a [`FrameBuffer`] holds, for its GPU label and its messages.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BufferContents {
     /// Name of the buffer in graphics debuggers.
@@ -24,14 +24,16 @@ pub(crate) struct BufferContents {
     pub(crate) initial_capacity: usize,
     /// Items only drawn together (2 for the ends of a segment): the buffer never keeps part of a group.
     pub(crate) group_len: usize,
+    /// What the buffer is bound as: [`BufferUsages::VERTEX`] or [`BufferUsages::INDEX`].
+    pub(crate) usage: BufferUsages,
 }
 
-/// A vertex buffer of items `T`, refilled every frame.
+/// A vertex or index buffer of items `T`, refilled every frame.
 ///
 /// It starts at [`BufferContents::initial_capacity`] items and doubles when a frame's items outgrow it, so that
 /// it stops growing (and allocating) once it fits the busiest frame. Beyond the largest buffer the GPU accepts,
 /// the last items are left out, with a warning.
-pub(crate) struct FrameVertexBuffer<T> {
+pub(crate) struct FrameBuffer<T> {
     contents: BufferContents,
     buffer: wgpu::Buffer,
     /// Items `buffer` can hold.
@@ -41,19 +43,14 @@ pub(crate) struct FrameVertexBuffer<T> {
     items: PhantomData<T>,
 }
 
-impl<T: Pod> FrameVertexBuffer<T> {
+impl<T: Pod> FrameBuffer<T> {
     /// Bytes of an item.
     const ITEM_SIZE: BufferAddress = size_of::<T>() as BufferAddress;
 
     pub(crate) fn new(device: &Device, contents: BufferContents) -> Self {
         Self {
             contents,
-            buffer: create_buffer(
-                device,
-                contents.label,
-                contents.initial_capacity,
-                Self::ITEM_SIZE,
-            ),
+            buffer: create_buffer(device, contents, contents.initial_capacity, Self::ITEM_SIZE),
             capacity: contents.initial_capacity,
             len: 0,
             items: PhantomData,
@@ -83,8 +80,7 @@ impl<T: Pod> FrameVertexBuffer<T> {
                 "{} buffer grown to {} {}",
                 self.contents.label, self.capacity, self.contents.items
             );
-            self.buffer =
-                create_buffer(device, self.contents.label, self.capacity, Self::ITEM_SIZE);
+            self.buffer = create_buffer(device, self.contents, self.capacity, Self::ITEM_SIZE);
         }
         self.len = u32::try_from(items.len()).expect("capped by `max_len`");
         if !items.is_empty() {
@@ -98,7 +94,7 @@ impl<T: Pod> FrameVertexBuffer<T> {
         self.len
     }
 
-    /// The whole buffer, to bind as a vertex buffer.
+    /// The whole buffer, to bind as a vertex or index buffer.
     pub(crate) fn slice(&self) -> BufferSlice<'_> {
         self.buffer.slice(..)
     }
@@ -121,17 +117,17 @@ fn max_len(max_buffer_size: u64, item_size: BufferAddress, group_len: usize) -> 
     max - max % group_len
 }
 
-/// A vertex buffer of `capacity` items of `item_size` bytes.
+/// A buffer holding `contents`, of `capacity` items of `item_size` bytes.
 fn create_buffer(
     device: &Device,
-    label: &str,
+    contents: BufferContents,
     capacity: usize,
     item_size: BufferAddress,
 ) -> wgpu::Buffer {
     device.create_buffer(&BufferDescriptor {
-        label: Some(label),
+        label: Some(contents.label),
         size: capacity as BufferAddress * item_size,
-        usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+        usage: contents.usage | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
 }

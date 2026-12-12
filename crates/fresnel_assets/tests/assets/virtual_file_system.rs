@@ -41,6 +41,32 @@ fn last_mounted_layer_overrides_files() {
 }
 
 #[test]
+fn a_file_lies_on_disk_in_the_layer_that_provides_it() {
+    let base = Content::new("physical", "base");
+    base.file("items/sword.ron", "base sword")
+        .file("items/shield.ron", "base shield");
+    let top = Content::new("physical", "top");
+    top.file("items/sword.ron", "top sword");
+
+    let file_system = mount(&[&base, &top]);
+    let physical = |text| {
+        file_system
+            .open(&path(text))
+            .expect("the test file exists")
+            .physical_path()
+            .to_owned()
+    };
+    assert_eq!(
+        physical("items/sword.ron"),
+        top.root.join("items/sword.ron")
+    );
+    assert_eq!(
+        physical("items/shield.ron"),
+        base.root.join("items/shield.ron")
+    );
+}
+
+#[test]
 fn directories_list_every_layer_once_sorted() {
     let base = Content::new("listing", "base");
     base.file("items/sword.ron", "")

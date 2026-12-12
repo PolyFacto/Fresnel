@@ -54,7 +54,7 @@ const BLOOM_SAMPLER_BINDING: u32 = 6;
 /// Where the output binds the shadows (`SHADOW_MASK_GROUP` in `shaders/output.wgsl`), after the G-buffer.
 const SHADOW_MASK_GROUP: u32 = GBUFFER_GROUP + 1;
 
-/// The color each channel of the shadow mask shows its light's shadows in, in the [`OutputView::Shadows`] view
+/// The color each channel of the shadow mask shows its light's shadows in, in the [`DebugView::Shadows`] view
 /// (`CHANNEL_COLORS` in `shaders/output.wgsl`), and the color of the markers around the point lights casting them.
 pub(crate) const SHADOW_CHANNEL_COLORS: [Color; SHADOW_CHANNELS] = [
     Color::new(1.0, 0.3, 0.3),
@@ -63,10 +63,13 @@ pub(crate) const SHADOW_CHANNEL_COLORS: [Color; SHADOW_CHANNELS] = [
     Color::new(1.0, 0.9, 0.2),
 ];
 
-/// What the frame's image shows: the picture, the light alone, or a layer of the G-buffer, to check what sprites
-/// fill it with.
+/// What the frame's image shows: the picture, or, to check what the frame is made of, a debug view: the light
+/// alone, the shadows, the lights per tile, a layer of the G-buffer, the bloom or the motion.
+///
+/// With the `dev` feature, the renderer shows the one [`Renderer::set_debug_view`](crate::Renderer::set_debug_view)
+/// chooses; otherwise always the picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum OutputView {
+pub enum DebugView {
     /// The lit picture.
     #[default]
     Picture,
@@ -101,9 +104,9 @@ pub(crate) enum OutputView {
     Motion,
 }
 
-impl OutputView {
+impl DebugView {
     /// Every view, in the order the debug key cycles through them (`SHOW_*` in `shaders/output.wgsl`).
-    const ALL: [Self; 14] = [
+    pub const ALL: [Self; 14] = [
         Self::Picture,
         Self::LightAlone,
         Self::Shadows,
@@ -124,6 +127,27 @@ impl OutputView {
     #[cfg(any(feature = "dev", test))]
     pub(crate) fn next(self) -> Self {
         Self::ALL[(self.code() as usize + 1) % Self::ALL.len()]
+    }
+
+    /// The view's name, for menus and messages: "Picture", "Light alone"...
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Picture => "Picture",
+            Self::LightAlone => "Light alone",
+            Self::Shadows => "Shadows",
+            Self::LightsPerTile => "Lights per tile",
+            Self::Albedo => "Albedo",
+            Self::Normal => "Normal",
+            Self::Depth => "Depth",
+            Self::Thickness => "Thickness",
+            Self::Roughness => "Roughness",
+            Self::Metallic => "Metallic",
+            Self::AmbientOcclusion => "Ambient occlusion",
+            Self::Emission => "Emission",
+            Self::Bloom => "Bloom",
+            Self::Motion => "Motion",
+        }
     }
 
     /// The view's number, as the shader reads it.
@@ -152,7 +176,7 @@ struct OutputSettings {
     target_depth: f32,
     /// How much the depth buffer's value grows per meter along the view.
     depth_per_meter: f32,
-    /// An [`OutputView::code`].
+    /// An [`DebugView::code`].
     shown: u32,
     /// [`Exposure::scale`]: what the emission view multiplies emission by.
     exposure: f32,
@@ -179,7 +203,7 @@ pub(crate) struct OutputPass {
     /// The light buffer, the settings, the frame's lights and the bloom: made again whenever the light buffer, the
     /// lights' buffers or the bloom's levels are.
     bind_group: BindGroup,
-    shown: OutputView,
+    shown: DebugView,
 }
 
 impl OutputPass {
@@ -218,7 +242,7 @@ impl OutputPass {
             layout,
             settings,
             bind_group,
-            shown: OutputView::default(),
+            shown: DebugView::default(),
         }
     }
 
@@ -228,15 +252,14 @@ impl OutputPass {
     }
 
     /// The view the frame's image shows.
-    pub(crate) fn shown(&self) -> OutputView {
+    pub(crate) fn shown(&self) -> DebugView {
         self.shown
     }
 
-    /// Shows the next view of [`OutputView`]; returns it.
+    /// Shows `view` from the next frame on.
     #[cfg(feature = "dev")]
-    pub(crate) fn show_next(&mut self) -> OutputView {
-        self.shown = self.shown.next();
-        self.shown
+    pub(crate) fn show(&mut self, view: DebugView) {
+        self.shown = view;
     }
 
     /// Sets the frame's settings: the depth seen through `camera`, looking at `target`, the `exposure`, the
@@ -397,15 +420,15 @@ mod tests {
     #[test]
     fn the_views_are_numbered_as_the_shader_reads_them() {
         let shader = include_str!("shaders/output.wgsl");
-        assert_eq!(OutputView::Shadows.code(), 2);
+        assert_eq!(DebugView::Shadows.code(), 2);
         assert!(shader.contains("const SHOW_SHADOWS: u32 = 2u;"));
-        assert_eq!(OutputView::Thickness.code(), 7);
+        assert_eq!(DebugView::Thickness.code(), 7);
         assert!(shader.contains("const SHOW_THICKNESS: u32 = 7u;"));
-        assert_eq!(OutputView::Emission.code(), 11);
-        assert_eq!(OutputView::Bloom.code(), 12);
+        assert_eq!(DebugView::Emission.code(), 11);
+        assert_eq!(DebugView::Bloom.code(), 12);
         assert!(shader.contains("const SHOW_AMBIENT_OCCLUSION: u32 = 10u;"));
         assert!(shader.contains("const SHOW_BLOOM: u32 = 12u;"));
-        assert_eq!(OutputView::Motion.code(), 13);
+        assert_eq!(DebugView::Motion.code(), 13);
         assert!(shader.contains("const SHOW_MOTION: u32 = 13u;"));
     }
 
@@ -429,14 +452,22 @@ mod tests {
     }
 
     #[test]
+    fn every_view_has_a_name_of_its_own() {
+        let mut names: Vec<&str> = DebugView::ALL.iter().map(|view| view.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), DebugView::ALL.len());
+    }
+
+    #[test]
     fn the_views_cycle_through_every_layer_from_the_picture() {
-        let mut view = OutputView::default();
+        let mut view = DebugView::default();
         let mut seen = vec![view];
-        for _ in 1..OutputView::ALL.len() {
+        for _ in 1..DebugView::ALL.len() {
             view = view.next();
             seen.push(view);
         }
-        assert_eq!(seen, OutputView::ALL);
-        assert_eq!(view.next(), OutputView::Picture, "back to the picture");
+        assert_eq!(seen, DebugView::ALL);
+        assert_eq!(view.next(), DebugView::Picture, "back to the picture");
     }
 }

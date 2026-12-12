@@ -21,7 +21,7 @@ use wgpu::{CommandEncoder, Device, Queue, TextureFormat, TextureView};
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
 use crate::hud::{Hud, HudPass, scale_for};
-use crate::output_pass::OutputView;
+use crate::output_pass::DebugView;
 use crate::quality::RenderQuality;
 use history::{FrameHistory, FrameSample};
 use layout::draw_overlay;
@@ -104,7 +104,7 @@ impl ProfilingOverlay {
         queue: &Queue,
         viewport: UVec2,
         quality: &RenderQuality,
-        view: OutputView,
+        view: DebugView,
     ) {
         if !self.is_visible {
             return;

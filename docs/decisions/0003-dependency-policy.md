@@ -16,7 +16,7 @@ audio mixing and spatialization, asset formats.
 |---|---|---|
 | `wgpu` | Graphics API | Engine |
 | `winit` | Window, keyboard and mouse events | Engine |
-| `egui` (+ wgpu/winit integration) | Editor interface | Editor only |
+| `egui` + `egui-winit` | Editor interface; drawn by the engine's own painter, not `egui-wgpu` ([ADR 0065](0065-editor-architecture.md)) | Editor only |
 | `serde` + `ron` | Serialization; text format for scenes, prefabs, configs ([ADR 0010](0010-scene-format.md)) | Engine, tools |
 | `steamworks` | Steam Input, achievements, cloud saves | Engine (Steam builds) |
 | `gilrs` | Gamepads outside Steam | **Development builds only** |

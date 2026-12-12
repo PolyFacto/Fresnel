@@ -116,7 +116,7 @@ pub use project::{ProjectSettings, SettingsProblem};
 pub use ron_syntax::{RonProblem, decode_ron};
 pub use scene::{
     SaveProblem, Scene, SceneComponent, SceneLoadContext, SceneProblem, SceneRegistry,
-    SceneSaveContext, SceneSpawner, save_scene, spawn_scenes,
+    SceneSaveContext, SceneSpawner, despawn_scene, save_scene, spawn_scenes,
 };
 pub use shadow_mesh::{ShadowMesh, ShadowMeshProblem};
 pub use sprite::{

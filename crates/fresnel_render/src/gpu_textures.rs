@@ -267,7 +267,7 @@ fn create_texture(device: &Device, queue: &Queue, texture: &Texture) -> TextureV
 
 /// The bind group giving `view`, sampled by `sampler`, to pipelines declaring `layout` (a
 /// [`GpuTextures::layout`]).
-fn create_bind_group(
+pub(crate) fn create_bind_group(
     device: &Device,
     layout: &BindGroupLayout,
     sampler: &Sampler,

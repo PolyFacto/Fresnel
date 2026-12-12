@@ -2,11 +2,46 @@
 
 ## Principles
 
-- The editor is a **separate binary**, never shipped to players.
-- Its interface (panels, inspectors, menus) uses **egui** ([ADR 0006](decisions/0006-egui-editor-in-house-game-ui.md)).
+- The editor is a **separate binary**, never shipped to players: each game builds its own from the
+  `fresnel_editor` library ([ADR 0065](decisions/0065-editor-architecture.md)).
+- Its interface (panels, inspectors, menus) uses **egui** ([ADR 0006](decisions/0006-egui-editor-in-house-game-ui.md)),
+  drawn by the engine's renderer.
 - The scene view uses **the real engine**: what you see is exactly the game.
-- **Play** button: test instantly from the editor.
+- **Play** button: test instantly from the editor ([issue #144](https://github.com/PolyFacto/Fresnel/issues/144)).
 - Luau scripts and assets hot reload inside the editor.
+
+## Running it
+
+A game's editor binary makes the app as the game does, then hands it to the editor:
+
+```rust
+let mut app = App::new(AppSettings::new(seed));
+let world = app.world_mut();
+world.insert_resource(content);   // the game's VirtualFileSystem
+world.insert_resource(project);   // its ProjectSettings
+world.insert_resource(registry);  // its SceneRegistry: the engine's components and the game's
+let mut settings = EditorSettings::new("My game editor", "target/editor/layout.ron");
+settings.scene = Some(VirtualPath::new("scenes/level.scene.ron")?);
+fresnel_editor::run(&mut app, &jobs, settings)?;
+```
+
+The engine's own editor opens the test kit's hole: build, render and pack the kit first
+(`crates/fresnel_platform/examples/minigolf_kit/main.rs`), then
+`cargo run -p fresnel_editor --example minigolf_hole --release`.
+
+## The shell
+
+- **Scene view**, the central panel: the scene through the **editor camera**, the project's angle; middle button
+  drag pans, the wheel zooms toward the cursor, **F** (cursor over the view) or View › Frame scene shows the whole
+  scene. The editor camera is not the game's: saving a scene never saves where the editor looked.
+- **Menu bar**: File › Open scene (the content's `.scene.ron` files), Save scene (back to the file the scene came
+  from, in the engine's form, [scenes.md](architecture/scenes.md#saving)), Quit; View › Frame scene, and the debug
+  view shown ([rendering.md](architecture/rendering.md#debug-view)).
+- **Entities** (left), **Inspector** (right), **Assets** (bottom: the content's tree, a double click on a scene opens
+  it), **status bar** (the scene open, the frame time). Panels are resized by their edges; their sizes are kept
+  between sessions in the settings' layout file.
+- **Edit mode runs no game**: no game system ticks, no rules script runs; the scene shows what its file says, and
+  saving the file elsewhere (by hand, from another tool) reloads it in the view. Scripts take effect with Play.
 
 ## Isometric placement
 
@@ -24,7 +59,8 @@ In isometric, one screen point maps to a whole line in depth. Hence:
 
 ## Visual debugging
 
-- **Per-layer G-buffer views**: albedo, normals, depth, roughness, metallic, emission, lighting only
+- **Per-layer G-buffer views**, chosen from the View menu: albedo, normals, depth, roughness, metallic, emission,
+  light alone, shadows, lights per tile, bloom, motion
 - Light, volume and collision overlays
 
 ## Project settings

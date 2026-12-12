@@ -166,7 +166,11 @@ A scene asked for twice is spawned once. Entities spawned by a scene carry nothi
 `SceneSpawner` knows which entity each number became (`entity(scene, number)`). `spawned()` gives every entity the
 scenes spawned in a stable order, scenes in the order they were asked for, each one's entities by number, whatever
 order they were spawned in by reloads: the static world is baked in that order
-([physics.md](physics.md#how-the-bake-works)).
+([physics.md](physics.md#how-the-bake-works)). `numbered(scene)` gives one scene's entities with their numbers, in
+the same order: the editor lists and frames them.
+
+`despawn_scene(world, scene)` despawns a scene's entities and forgets it: the editor closes a scene this way before
+opening another. Asked for again, it spawns anew.
 
 ### Hot reload
 
@@ -230,7 +234,7 @@ Compiled with the `profiling` feature only ([profiling.md](profiling.md)).
 - Integration tests (`fresnel_assets`, `tests/assets/scenes.rs`), with test components and assets on disk: a file
   loaded and saved again unchanged; a file written by hand saved in the engine's form; all or nothing; despawned
   entities and unregistered components left out of the save; an asset made in code refused; a scene asked for
-  twice spawned once. With `dev`: a reload updating entities in place (kept, changed, removed, despawned,
+  twice spawned once; a despawned scene leaving the world and spawning again; one scene's entities by number. With `dev`: a reload updating entities in place (kept, changed, removed, despawned,
   spawned, gameplay components untouched), a reload that cannot be read changing nothing, a scene spawning once
   fixed, a scene whose file failed to load spawning once it loads.
 - `fresnel_render`: the engine's components (`Position`, `Sprite` with every field, `AnimatedSprite` with a heading

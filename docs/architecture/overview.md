@@ -38,7 +38,7 @@
 | `fresnel_script` | Luau scripts from the content, run in sandboxed VMs (`mlua`), one at each tick of the simulation, one each frame for the presentation, reloaded while the game runs; the script API, whose components the crates owning them expose (`fresnel_physics`, `fresnel_render` depend on it) |
 | `fresnel_ui` | Game UI (in-house), Unicode text shaping and rendering |
 | `fresnel_steam` | Steamworks integration |
-| `fresnel_editor` | Editor (egui), separate binary |
+| `fresnel_editor` | Editor (egui), a library each game runs from an editor binary of its own, never shipped ([ADR 0065](../decisions/0065-editor-architecture.md), [editor.md](../editor.md)) |
 | `fresnel_tools` | Command-line tools: sprites rendered from Blender models, atlas packing, asset cooking |
 
 All crates live in `crates/<name>/` inside a single Cargo workspace. The root `Cargo.toml` owns the shared package

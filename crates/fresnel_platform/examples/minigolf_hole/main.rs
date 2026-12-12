@@ -44,6 +44,7 @@ mod ball;
 mod camera;
 #[path = "../test_content/content.rs"]
 mod content;
+mod look;
 #[path = "../minigolf_kit/music.rs"]
 mod music;
 mod scorecard;
@@ -63,7 +64,7 @@ use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_input::{Bindings, ButtonAction, ButtonInput, GamepadButton, KeyCode};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
-use fresnel_render::{Camera, ClearColor, Color, Exposure, ScreenText, Texture};
+use fresnel_render::{Camera, ScreenText, Texture};
 
 use crate::aim::Aim;
 use crate::ball::{Shot, TEE};
@@ -99,9 +100,6 @@ const RESTART: ButtonAction = ButtonAction::new("hole.restart");
 
 /// The height of the view, in meters: a few tiles around the ball.
 const VIEW_HEIGHT_M: f32 = 5.0;
-/// Exposure of the dark: the ball's and the torches' light, a few dozen lumens, read well.
-const EV100: f32 = 0.0;
-const BACKGROUND: Color = Color::new(0.002, 0.002, 0.004);
 
 fn main() -> Result<(), Box<dyn Error>> {
     fresnel_core::log::init(LogConfig {
@@ -137,8 +135,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..Camera::for_project(&settings)
     });
     world.insert_resource(settings);
-    world.insert_resource(Exposure { ev100: EV100 });
-    world.insert_resource(ClearColor(BACKGROUND));
+    look::insert(world);
     world.insert_resource(HoleCamera::default());
     world.insert_resource(ScreenText::new());
     world.insert_resource(Aim::default());

@@ -12,7 +12,7 @@ use super::history::{FrameHistory, HISTORY_LEN, Stats};
 use super::summary::{Entry, Report};
 use crate::color::Color;
 use crate::hud::{CHAR_ADVANCE, Hud, LINE_HEIGHT};
-use crate::output_pass::OutputView;
+use crate::output_pass::DebugView;
 use crate::quality::RenderQuality;
 
 /// Font pixels from the window's corner to the panel, and from the panel's edges to what it holds.
@@ -66,7 +66,7 @@ pub(crate) fn draw_overlay(
     report: &Report,
     history: &FrameHistory,
     quality: &RenderQuality,
-    view: OutputView,
+    view: DebugView,
     text: &mut String,
 ) {
     let column_width = COLUMN_CHARS as f32 * CHAR_ADVANCE;
@@ -93,7 +93,13 @@ pub(crate) fn draw_overlay(
         Some(shadows) => write_line(hud, text, line(1), TEXT, format_args!("Shadows: {shadows}")),
         None => write_line(hud, text, line(1), TEXT, format_args!("Shadows: off")),
     };
-    write_line(hud, text, line(2), TEXT, format_args!("View: {view:?}"));
+    write_line(
+        hud,
+        text,
+        line(2),
+        TEXT,
+        format_args!("View: {}", view.name()),
+    );
     at.y += SETTINGS_LINES as f32 * LINE_HEIGHT + GAP;
     draw_left_column(hud, report, text, at);
     let right = Vec2::new(
@@ -432,7 +438,7 @@ mod tests {
             &report,
             &history_of(&[2_000_000; 10]),
             &RenderQuality::default(),
-            OutputView::default(),
+            DebugView::default(),
             &mut text,
         );
         let panel = hud.instances()[0];
