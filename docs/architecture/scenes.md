@@ -90,6 +90,7 @@ Scene files end with **`.scene.ron`**: the type reads in the name, and every too
 | `Turn` | Quarter turns counterclockwise seen from above, 0 to 3: `Turn: 1` | |
 | `StaticCollider` | The path of a model's collision: `StaticCollider: "sprites/straight/collision.fcol"` | |
 | `Trigger` | A trigger zone's box around the entity's position, in meters: `Trigger: (size_m: (0.5, 0.5, 0.4))` | |
+| `Volume` | `shape`: `Box(size_m: (x, y, z), heading_deg)` (compass), `Cylinder(radius_m, height_m)`, `Sphere(radius_m)` or `Everywhere`; `margin_m` (the blend margin outside the shape), `priority`: `Volume: (shape: Sphere(radius_m: 3.0), margin_m: 1.0, priority: 1)` ([volumes.md](volumes.md)) | Heading 0, margin 0, priority 0 |
 | `Tags` | Names scripts find the entity by: `Tags: ["torch"]` | |
 | `Script`, `PresentationScript` | The path of the script the entity runs, in the simulation or the presentation: `PresentationScript: "scripts/cup_zone.luau"` | |
 
@@ -101,6 +102,9 @@ as modeled. `StaticCollider` (`fresnel_physics`, [physics.md](physics.md#collisi
 `Position` and `Turn` by `fresnel_physics::add_static_world` (or `register_scene_components`), before the scenes
 spawn, with `Trigger`. `Tags`, `Script` and `PresentationScript` (`fresnel_script`,
 [scripting.md](scripting.md#scripts-attached-to-entities)) are registered when scripting is added.
+
+`Volume` (`fresnel_volumes`) is registered by `add_render_systems`, as the rendering's components are; a global
+volume, `Volume: (shape: Everywhere)`, needs no `Position`.
 
 An animated sprite starts its animation when spawned: its time is not written. Lights are described in
 [rendering.md](rendering.md#lighting): a scene carries its sun and its ambient light on any entity.

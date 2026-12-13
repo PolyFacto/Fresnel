@@ -181,7 +181,8 @@ volume, pitch or gain is ramped over at least 5 ms.
 
 - The mixer is tested offline (`Audio::with_offline_output`): what comes out of the speakers for volumes, buses,
   mutes, fades, pitches, the voice limit, reloads and streams. CI machines have no sound card.
-- `tests/no_allocation.rs` counts the allocator's calls while mixing every kind of voice and command: none.
+- `tests/no_allocation.rs` counts the allocator's calls while mixing every kind of voice and command: none
+  (`fresnel_core::allocation_count`, the counting allocator the volumes' test shares).
 - The lock-free queue is model-checked by `loom` (`RUSTFLAGS="--cfg loom" cargo test -p fresnel_audio --lib
   --release loom_tests`) and run under Miri (`cargo +nightly miri test -p fresnel_audio --lib queue::`) in CI's
   Concurrency job.

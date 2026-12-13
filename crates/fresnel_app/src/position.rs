@@ -3,8 +3,10 @@
 
 use fresnel_assets::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
 use fresnel_core::math::Vec3;
-use fresnel_ecs::{Component, Query};
+use fresnel_ecs::{Component, Entity, Query, World};
 use fresnel_jobs::JobSystem;
+
+use crate::FrameTime;
 
 /// Positions per batch of the parallel copy at the start of each tick: copying one takes a few nanoseconds, so
 /// a batch is a few microseconds of work.
@@ -80,6 +82,18 @@ impl Position {
         // Not `Vec3::lerp`, which blends both ends and lets an entity that stands still waver by rounding errors.
         self.previous + (self.current - self.previous) * interpolation
     }
+}
+
+/// Where `entity` is drawn in this frame, between the two last ticks ([`Position::interpolated`] at the
+/// [`FrameTime`]'s interpolation, or where it stands without one): where the sounds following it are heard from,
+/// where the volumes are weighed when it is their reference. `None` if it has no `Position`.
+#[must_use]
+pub fn drawn_position(world: &World, entity: Entity) -> Option<Vec3> {
+    let position = world.get::<Position>(entity)?;
+    Some(match world.resource::<FrameTime>() {
+        Some(frame) => position.interpolated(frame.interpolation()),
+        None => position.current,
+    })
 }
 
 /// Records where every entity stands as where it stood when the tick began, in parallel on `jobs`: the system

@@ -136,6 +136,31 @@ impl<C: ScriptComponent> ComponentDescription<C> {
         self
     }
 
+    /// A field only some of the component's values have, such as a shape's radius, which a box lacks: `get` gives
+    /// `None`, which scripts read as `nil`, where it is missing, and `set` the error a script writing it there gets.
+    pub fn optional_field<T: ScriptType + 'static>(
+        &mut self,
+        name: &'static str,
+        get: fn(&C) -> Option<T>,
+        set: fn(&mut C, T) -> Result<(), String>,
+    ) -> &mut Self {
+        self.fields.push(Field {
+            name,
+            luau_type: T::LUAU_TYPE,
+            is_optional: true,
+            get: Box::new(move |world, entity| {
+                world.get::<C>(entity).map(|component| {
+                    get(component).map_or(ScriptValue::Nil, |value| value.to_script())
+                })
+            }),
+            set: Some(Box::new(move |world, entity, value| {
+                let value = convert::<T>(value, world)?;
+                set(component_mut::<C>(world, entity)?, value)
+            })),
+        });
+        self
+    }
+
     /// A field scripts read but never write: `Ball[ball].velocity`.
     pub fn read_only<T: ScriptType + 'static>(
         &mut self,
@@ -288,13 +313,22 @@ impl ComponentAccess {
                 (access.set)(world, entity, &ScriptValue::List(Vec::new()))
             }
             (Assigned::Fields(fields), None, Some(insert)) => {
+                if let Some((name, _)) = fields.iter().find(|(name, _)| self.field(name).is_none())
+                {
+                    return Err(self.no_field(name));
+                }
                 insert(world, entity)?;
-                fields.iter().try_for_each(|(name, value)| {
-                    let field = self.field(name).ok_or_else(|| self.no_field(name))?;
+                // In the order the component describes its fields, whatever the table's: a shape is set before
+                // its radius.
+                self.fields.iter().try_for_each(|field| {
+                    let Some((_, value)) = fields.iter().find(|(name, _)| name == field.name)
+                    else {
+                        return Ok(());
+                    };
                     let set = field
                         .set
                         .as_ref()
-                        .ok_or_else(|| self.read_only_field(name))?;
+                        .ok_or_else(|| self.read_only_field(field.name))?;
                     set(world, entity, value)
                 })
             }
@@ -340,7 +374,7 @@ pub(crate) enum Assigned<'a> {
     Nothing,
     /// A value, for a component that is one value.
     Value(&'a ScriptValue),
-    /// A table of fields, by name, sorted.
+    /// A table of fields, by name, sorted; set in the order the component describes them.
     Fields(&'a [(String, ScriptValue)]),
 }
 

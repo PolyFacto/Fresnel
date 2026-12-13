@@ -163,6 +163,8 @@ mod tonemapping;
 mod ui;
 mod ui_pass;
 mod view_uniform;
+#[cfg(feature = "dev")]
+mod volume_lines;
 
 pub use animated_sprite::AnimatedSprite;
 pub use anti_aliasing::AntiAliasing;

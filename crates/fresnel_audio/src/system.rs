@@ -1,11 +1,11 @@
 //! The audio in an app: its resources and its systems, in the presentation.
 
-use fresnel_app::{App, FrameTime, Position};
+use fresnel_app::{App, FrameTime, drawn_position};
 use fresnel_assets::{
     Asset, Assets, Handle, VirtualFileSystem, VirtualPath, load_asset, update_assets,
 };
 use fresnel_core::math::Vec3;
-use fresnel_ecs::{Entity, Res, ResMut, Resource, World};
+use fresnel_ecs::{Res, ResMut, Resource, World};
 use fresnel_script::{Presentation, register_library};
 
 use crate::scripting::AUDIO_LIBRARY;
@@ -86,16 +86,6 @@ pub fn add_audio(app: &mut App, settings: &VirtualPath) -> Result<(), Error> {
         place_voices(world, &mut positions);
     });
     Ok(())
-}
-
-/// Where `entity` is drawn in this frame, between the two last ticks: where the sounds following it are heard
-/// from. `None` if it has no `Position`.
-pub(crate) fn drawn_position(world: &World, entity: Entity) -> Option<Vec3> {
-    let position = world.get::<Position>(entity)?;
-    Some(match world.resource::<FrameTime>() {
-        Some(frame) => position.interpolated(frame.interpolation()),
-        None => position.current,
-    })
 }
 
 /// Hears the voices placed in the world from the listener, those following an entity from where it is drawn,

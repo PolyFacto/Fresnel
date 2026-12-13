@@ -16,6 +16,7 @@ use fresnel_core::info;
 use fresnel_core::math::UVec2;
 use fresnel_core::profile::FrameProfile;
 use fresnel_core::profile_scope;
+use fresnel_ecs::World;
 use wgpu::{CommandEncoder, Device, Queue, TextureFormat, TextureView};
 
 use crate::gpu_textures::GpuTextures;
@@ -24,7 +25,7 @@ use crate::hud::{Hud, HudPass, scale_for};
 use crate::output_pass::DebugView;
 use crate::quality::RenderQuality;
 use history::{FrameHistory, FrameSample};
-use layout::draw_overlay;
+use layout::{Shown, draw_overlay};
 use summary::Summary;
 
 /// The overlay's CPU zones (recording a frame, laying the overlay out) and its GPU pass.
@@ -97,7 +98,7 @@ impl ProfilingOverlay {
     }
 
     /// Lays the overlay out for a window of `viewport` physical pixels, the frame drawn at `quality` and showing
-    /// `view`, and copies it to the GPU, if it shows.
+    /// `view`, the volumes of `world` weighed, and copies it to the GPU, if it shows.
     pub(crate) fn prepare(
         &mut self,
         device: &Device,
@@ -105,6 +106,7 @@ impl ProfilingOverlay {
         viewport: UVec2,
         quality: &RenderQuality,
         view: DebugView,
+        world: &World,
     ) {
         if !self.is_visible {
             return;
@@ -115,8 +117,11 @@ impl ProfilingOverlay {
             &mut self.hud,
             self.summary.report(),
             &self.history,
-            quality,
-            view,
+            Shown {
+                quality,
+                view,
+                world,
+            },
             &mut self.text,
         );
         self.pass

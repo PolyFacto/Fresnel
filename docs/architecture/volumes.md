@@ -1,12 +1,12 @@
 # Volume system
 
 > Crate `fresnel_volumes`. Decided in [ADR 0080](../decisions/0080-volumes-and-post-processing.md)
-> ([issue #186](https://github.com/PolyFacto/Fresnel/issues/186)); not implemented yet: volumes
-> ([#187](https://github.com/PolyFacto/Fresnel/issues/187)), post-processing by volume
-> ([#188](https://github.com/PolyFacto/Fresnel/issues/188)), the editor
-> ([#189](https://github.com/PolyFacto/Fresnel/issues/189)), height fog
+> ([issue #186](https://github.com/PolyFacto/Fresnel/issues/186)). Volumes and their weights are implemented
+> ([#187](https://github.com/PolyFacto/Fresnel/issues/187)); not yet what they carry: post-processing by volume
+> ([#188](https://github.com/PolyFacto/Fresnel/issues/188)), height fog
 > ([#197](https://github.com/PolyFacto/Fresnel/issues/197)), volumetric lighting
-> ([#198](https://github.com/PolyFacto/Fresnel/issues/198)).
+> ([#198](https://github.com/PolyFacto/Fresnel/issues/198)); nor the editor's handles
+> ([#189](https://github.com/PolyFacto/Fresnel/issues/189)).
 
 A **generic volume system**: one mechanism, reused by several features. A place's mood (colder and darker in a
 crypt, warmer in a clearing, mist at the bottom of a pit) is a volume: a shape in the world, and what it brings.
@@ -19,18 +19,44 @@ editor handle it as any component.
 | `Volume` field | Meaning | Default |
 |---|---|---|
 | `shape` | A `VolumeShape`, below | |
-| `margin_m` | The blend margin, **outside the shape**: the weight is 1 inside, falling to 0 over `margin_m` beyond it (smoothstep of the distance); 0 is a hard edge | 0 |
+| `margin_m` | The blend margin, **outside the shape**: the weight is 1 inside, falling to 0 over `margin_m` beyond it (smoothstep of the distance: no kink where the fade starts or ends); 0 is a hard edge | 0 |
 | `priority` | Volumes apply in priority order, lowest first; equal priorities by entity, smallest first | 0 |
 
 | `VolumeShape` | Fields | Placed |
 |---|---|---|
-| `Box` | `size_m`, `heading_deg` | Centered on the position, as a trigger zone, turned about the vertical |
+| `Box` | `size_m`, `heading` (radians in code and scripts, `heading_deg` in scene files) | Centered on the position, as a trigger zone, turned about the vertical: its own y axis points along its heading, a compass seen from above (0 along +Y, 90° along +X) |
 | `Cylinder` | `radius_m`, `height_m` | Vertical, centered |
 | `Sphere` | `radius_m` | Centered |
 | `Everywhere` | | The **global volume**: weight always 1, no position needed |
 
+A volume's **weight** at a point (`Volume::weight`) comes from its shape's distance to the point
+(`VolumeShape::distance`: 0 inside or on the surface; for a box, the distance to its nearest face, edge or corner,
+measured in its own turned axes; for a cylinder, across and along its axis combined): 1 inside, then
+`1 − smoothstep(distance / margin_m)` across the margin, 0 beyond. A shaped volume without a `Position` weighs 0.
+
 **Later**: a polygon drawn point by point on the ground with a height, fitting a room of any outline; a turned box
 stands for it until then ([roadmap](../roadmap.md), Later).
+
+## The weights, each frame
+
+**The reference point** (`VolumeReference`, a resource per game): `CameraTarget` (default, the point the view
+centers on) or `Entity(entity)` (e.g. the player: where it is drawn this frame, its interpolated `Position`; the
+camera's target again while it is gone or has no `Position`).
+
+**`VolumeWeights`**, a resource: the volumes weighing something at the reference point (`VolumeWeight`: entity,
+priority, weight), in the order they apply, contiguous; `point()` is where they were weighed, `weight(entity)` one
+volume's weight (0 for any other entity). The presentation stage `volumes.weigh` computes it each frame: every
+volume, against one point, without a spatial index (a level holds a few dozen). It is an exclusive system: it reads
+the reference entity's position and every volume's, weighs them into storage it keeps, then swaps that storage with
+the resource's, so that **nothing is allocated once both have grown** (checked by a test counting the allocator's
+calls). Volumes stand at their interpolated `Position`, as everything drawn.
+
+**Where it runs**: `fresnel_volumes::add_volumes(app, camera_target)` adds the resources, the stage, and the scene
+files' and scripts' knowledge of `Volume`. Only `fresnel_render` knows the camera, and `fresnel_volumes` never
+depends on it: `add_render_systems` calls `add_volumes` with a function reading the `Camera`'s target, right before
+its own stage, `render.prepare`. Games add nothing. The weights therefore follow the camera of the frame drawn,
+after the game's systems and its presentation scripts moved it: what the renderer blends (#188) matches the
+picture; **a presentation script reading a weight sees the last frame's**, 16 ms late at 60 Hz.
 
 ## What volumes carry
 
@@ -45,12 +71,15 @@ Other components on the volume's entity; `fresnel_volumes` knows shapes and weig
 | Environment map (reflections) | | | M9 |
 
 **Blending**: each field starts from the engine's default; each volume naming it, in priority order, moves it towards
-its own value by its weight. Global volumes set the base: a game's look is a global volume in its scene, edited in
-the editor. Exposure blends in EV, colors per channel.
+its own value by its weight: `value = mix(value, volume's, weight)`. Global volumes set the base: a game's look is a
+global volume in its scene, edited in the editor. Exposure blends in EV, colors per channel.
 
-**The reference point** (`VolumeReference`, per game): `CameraTarget` (default, the point the view centers on) or
-`Entity(entity)` (e.g. the player). Each frame, the presentation computes every volume's weight there, into a
-resource listing those of nonzero weight in priority order, without allocating.
+In code, a user implements `VolumeEffect` for its component: `type Blended` (every field resolved, its `Default`
+the engine's defaults) and `blend_into(&self, blended, weight)`, which calls `mix_field(&mut blended.field,
+self.field, weight)` for each optional field (a value implementing `Mix`: `f32` now, colors with #188). Then
+`weights.blend::<PostProcess>(world)` gives the blended values at the reference point: each volume weighing
+something and carrying the component, in the order they apply. Tested: priorities, equal priorities, nested volumes,
+a field named by one volume only, two global volumes.
 
 ## Trigger zones stay apart
 
@@ -70,12 +99,54 @@ takes the volumes' ([ADR 0080](../decisions/0080-volumes-and-post-processing.md#
     PostProcess: (exposure_ev100: -0.5, temperature_k: 4500.0, saturation: 0.8),
     Fog: (density: 0.4, height_m: 0.3, falloff_m: 0.8),
 )
+// The scene's look: a global volume, without a position.
+(
+    Volume: (shape: Everywhere),
+)
 ```
+
+`Volume` is an engine component of scene files ([scenes.md](scenes.md)): `shape` is `Box(size_m, heading_deg)`,
+`Cylinder(radius_m, height_m)`, `Sphere(radius_m)` or `Everywhere`; a heading, a margin and a priority of 0 are left
+out. `PostProcess` and `Fog` come with #188 and #197.
+
+## From Luau
+
+`Volume` is read and written as any component ([scripting.md](scripting.md#components)):
+
+```lua
+Volume[crypt].margin_m = 2
+Volume[crypt].heading = math.rad(45)           -- a box's sizes: size_m, heading
+local flash = world.spawn({ Volume = { priority = 100 } })   -- global until given a shape
+world.spawn({ Position = p, Volume = { shape = "Sphere", radius_m = 3, margin_m = 1 } })
+if Volume[pit].radius_m == nil then ... end    -- nil where the shape lacks it
+```
+
+A shape's sizes are fields of their own, nil for a shape without them; writing one there stops the script with an
+error (`a Box volume has no radius_m`). A new `shape` starts at its default size (a 1 m cube, a cylinder of 1 m
+radius and 2 m high, a sphere of 1 m radius); fields given together are set shape first.
+
+Presentation scripts read the weights through the `volumes` library: `volumes.weight(volume)`, from 0 to 1, as of
+the last frame drawn. The simulation's scripts do not have it: the simulation must not depend on the camera.
+
+## Debugging
+
+- **The volumes' debug view** (`dev` builds, F4 until `debug view: Volumes`, or the editor's View menu): the picture,
+  each volume's shape drawn in cyan lines and its margin fainter around it ([rendering.md](rendering.md#debug-view)).
+- **The profiling overlay** (F3): the reference point, then each volume weighing something there, in the order they
+  apply: its first tag (or its entity), its shape, its weight
+  ([rendering.md](rendering.md#profiling-overlay)).
+- **The demo**: `cargo run -p fresnel_platform --example volumes --features dev,profiling --release`: a turned box,
+  a cylinder and a sphere, each with a margin, around a global volume; the camera's target goes round through each,
+  their weights listed on screen (Space pauses).
 
 ## Editor
 
 Volumes are drawn and edited directly in the isometric view (see [editor.md](../editor.md), #189), as trigger zones
 are: veiled faces, the footprint on the ground; each shape's handles; the margin as a fainter outline with its own
 knob. The inspector ticks which fields a volume names. While editing, the scene view's focus is the reference point:
-panning into a volume previews its mood. Development builds draw volumes as debug lines, and the profiling overlay
-lists the weights at the reference point.
+panning into a volume previews its mood.
+
+## Performance
+
+Weighing 100 volumes of every shape against the reference point costs **1.35 µs** a frame
+([performance.md](../performance.md#volumes)): nothing to optimize for the few dozen a level holds.

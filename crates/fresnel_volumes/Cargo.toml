@@ -1,0 +1,40 @@
+[package]
+name = "fresnel_volumes"
+description = "Volumes of the Fresnel engine: shapes placed in the world, weighed each frame at the camera's focus, whose effects (post-processing, fog, audio) each user blends."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# Benchmarks live in benches/ (ADR 0016).
+bench = false
+
+# Presentation side, and never on fresnel_render, which depends on it (ADR 0080): the simulation never depends on
+# this crate, so that headless runs build without it (docs/architecture/overview.md).
+[dependencies]
+# Volumes are weighed in the app's presentation, once per frame, at their entities' interpolated `Position`.
+fresnel_app.workspace = true
+# Volumes are written in scene files (ADR 0040).
+fresnel_assets.workspace = true
+fresnel_core.workspace = true
+fresnel_ecs.workspace = true
+# Scripts read and write volumes, and the presentation's read their weights (ADR 0060).
+fresnel_script.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+# The scene form of a volume, read and written as scene files hold it.
+ron.workspace = true
+
+# Benchmarks use criterion's harness (ADR 0016), not libtest's.
+[[bench]]
+name = "weights"
+harness = false

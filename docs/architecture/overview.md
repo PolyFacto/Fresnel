@@ -30,7 +30,7 @@
 | `fresnel_input` | The player's buttons as actions through rebindable bindings, each press seen once by the ticks and once by the frames: keyboard, mouse, and gamepads (through `gilrs` in development builds, Steam Input later) |
 | `fresnel_render` | Rendering layer on top of wgpu: GPU choice, the window's surface, G-buffer, lighting, post-processing; knows neither `winit` nor the platform |
 | `fresnel_physics` | Collisions and dynamics: the crowds' spatial grid, the static world baked from placed pieces and its queries, the rolling ball, trigger zones; on top of `fresnel_app`, whose positions it reads |
-| `fresnel_volumes` | Generic volume system: shapes placed as components, their weights at the camera's focus each frame, which post-processing, fog and audio blend ([volumes.md](volumes.md), [ADR 0080](../decisions/0080-volumes-and-post-processing.md)) |
+| `fresnel_volumes` | Generic volume system: shapes placed as components, their weights at the camera's focus each frame, which post-processing, fog and audio blend ([volumes.md](volumes.md), [ADR 0080](../decisions/0080-volumes-and-post-processing.md)); on `fresnel_app`, `fresnel_assets` and `fresnel_script`, never on `fresnel_render`, which adds it to every game with the camera's target |
 | `fresnel_assets` | Layered virtual file system (mods), loading, atlases, hot reload, scenes |
 | `fresnel_net` | Transport abstraction, replication (later, see ADR 0012) |
 | `fresnel_loc` | String tables, language selection |
@@ -47,7 +47,8 @@ enforces the [coding conventions](../process/coding-conventions.md); every membe
 `[lints] workspace = true`. The toolchain version is pinned in `rust-toolchain.toml`.
 
 The exact split will be adjusted during the first implementation. Hard rule: the simulation crates must never depend
-on `fresnel_render`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that a headless server can be built.
+on `fresnel_render`, `fresnel_volumes`, `fresnel_audio`, `fresnel_ui` or `fresnel_editor`, so that a headless server
+can be built.
 
 ## Application loop
 

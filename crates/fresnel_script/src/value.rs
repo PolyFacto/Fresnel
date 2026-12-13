@@ -81,6 +81,27 @@ impl ScriptType for f32 {
     }
 }
 
+impl ScriptType for i32 {
+    const LUAU_TYPE: &'static str = "number";
+
+    fn to_script(&self) -> ScriptValue {
+        ScriptValue::Number(f64::from(*self))
+    }
+
+    fn from_script(value: &ScriptValue, _: &World) -> Option<Self> {
+        match *value {
+            // Whole numbers within range only: a script giving 1.5 made a mistake.
+            ScriptValue::Number(number)
+                if number.fract() == 0.0
+                    && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&number) =>
+            {
+                Some(number as i32)
+            }
+            _ => None,
+        }
+    }
+}
+
 impl ScriptType for bool {
     const LUAU_TYPE: &'static str = "boolean";
 
@@ -224,6 +245,23 @@ mod tests {
             entity_from_number(entity_number(reused), &world),
             Some(reused)
         );
+    }
+
+    #[test]
+    fn whole_numbers_within_range_are_integers() {
+        let world = World::new();
+        assert_eq!(i32::from_script(&3_i32.to_script(), &world), Some(3));
+        assert_eq!(
+            i32::from_script(&ScriptValue::Number(-7.0), &world),
+            Some(-7)
+        );
+        for wrong in [1.5, f64::NAN, f64::INFINITY, 1.0e12] {
+            assert_eq!(
+                i32::from_script(&ScriptValue::Number(wrong), &world),
+                None,
+                "{wrong}"
+            );
+        }
     }
 
     #[test]

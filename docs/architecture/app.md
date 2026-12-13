@@ -97,6 +97,7 @@ in parallel before the game's stages run.
 | `previous()` | Where it stood when the tick began |
 | `teleport(point)` | Moves it at once: drawn there from the next frame, without sliding from where it was |
 | `interpolated(t)` | `previous + (current - previous) × t`: where to draw it, `t` being the frame's `interpolation()` |
+| `drawn_position(world, entity)` | An entity's `interpolated` position at the world's `FrameTime` (its `current` without one), `None` without a `Position`: where sounds following it are heard from, where volumes are weighed when it is their reference |
 
 The engine gives the factor and the two positions; the presentation draws in between (the sprite renderer does
 it for every sprite, [rendering.md](rendering.md#sprites)). The drawn position lags the simulation by at most

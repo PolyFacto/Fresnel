@@ -14,7 +14,7 @@ use fresnel_script::{
     EventType, Library, LibraryFunction, Presentation, Script, ScriptEvent, ScriptEvents,
     ScriptStatus, ScriptValue, Simulation, Tags, register_events, register_library,
 };
-use game::{Counter, Game, LOAD_TIMEOUT, Probe, path};
+use game::{Counter, Game, LOAD_TIMEOUT, Layer, Mark, Probe, path};
 
 /// The game script of most tests.
 const RULES: &str = "scripts/rules.luau";
@@ -99,12 +99,55 @@ return {
 }
 
 #[test]
+fn fields_are_set_in_the_order_the_component_describes_them() {
+    let mut game = Game::new(
+        "ordered_fields",
+        &[(
+            RULES,
+            r#"
+return {
+    start = function(state)
+        -- The radius comes before the shape in the table's order, yet the ring is made first.
+        world.spawn({ Mark = { radius = 3, shape = "ring" }, Layer = -2, Tags = { "ring" } })
+        state.dot = world.spawn({ Mark = {}, Tags = { "dot" } })
+    end,
+    tick = function(state)
+        if Mark[state.dot].radius == nil then
+            Tags[state.dot] = { "dot", "without radius" }
+        end
+    end,
+}
+"#,
+        )],
+    );
+    game.add_script(RULES);
+    game.tick_until(RULES, ScriptStatus::Running);
+    game.tick();
+    let ring = game.tagged("ring")[0];
+    assert_eq!(
+        game.world().get::<Mark>(ring),
+        Some(&Mark::Ring { radius: 3.0 })
+    );
+    assert_eq!(game.world().get::<Layer>(ring), Some(&Layer(-2)));
+    assert_eq!(game.tagged("without radius").len(), 1, "read as nil");
+}
+
+#[test]
 fn mistakes_stop_the_script_at_their_line() {
     for (test, source) in [
         ("unknown_field", "Probe[state.probe].valeu = 1"),
         ("read_only_field", "Probe[state.probe].total = 1"),
         ("wrong_type", "Probe[state.probe].value = \"one\""),
         ("unknown_component", "world.spawn({ Sprit = 1 })"),
+        (
+            "missing_field",
+            "Mark[world.spawn({ Mark = {} })].radius = 1",
+        ),
+        (
+            "unknown_field_spawned",
+            "world.spawn({ Mark = { radius = 1, shap = \"ring\" } })",
+        ),
+        ("fractional_integer", "Layer[state.probe] = 1.5"),
     ] {
         let source = format!(
             "return {{\n    start = function(state) state.probe = world.spawn({{ Probe = {{}} }}) end,\n    tick = function(state)\n        {source}\n    end,\n}}"
