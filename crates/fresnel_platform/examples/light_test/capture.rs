@@ -2,7 +2,7 @@
 //! shows, `--capture-all` saves every shot, then every light panned across the grading volumes, then quits. Each capture is a directory of the output, named after what
 //! is on: `fresnel.png`, the frame as the window showed it, and `shot.json`, what Blender needs to render the same
 //! view (`fresnel_tools light-reference`): the camera, the exposure and the grading the volumes blend there, the
-//! lights that are on and the sprites.
+//! lights that are on, the fog volumes that are on and the sprites.
 //!
 //! Before a capture, the text leaves the screen and the frames settle (the temporal anti-aliasing's and the shadows'
 //! histories), then the window's frame is copied back (`Renderer::capture_next_frame`).
@@ -15,13 +15,14 @@ use fresnel_app::{App, FrameTime, Position};
 use fresnel_assets::{Assets, PackedSprite, ProjectSettings};
 use fresnel_core::math::Vec3;
 use fresnel_core::{error, info};
-use fresnel_ecs::{Query, Res, ResMut, Resource};
+use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::{Host, HostFlow};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, AreaLight, Camera, Color, DirectionalLight, FramePostProcess,
-    PointLight, Renderer, SpotLight, Texture, Tonemapping,
+    AmbientLight, AnimatedSprite, AreaLight, BlendedFog, Camera, Color, DirectionalLight, Fog,
+    FramePostProcess, PointLight, Renderer, SpotLight, Texture, Tonemapping,
 };
+use fresnel_volumes::{Volume, VolumeShape};
 use winit::event::WindowEvent;
 use winit::window::Window;
 
@@ -124,9 +125,10 @@ pub fn describe(
     view: (Res<Camera>, Res<FramePostProcess>, Res<Tonemapping>),
     models: (Res<ProjectSettings>, Res<Assets<PackedSprite>>),
     sky: (Query<&AmbientLight>, Query<&DirectionalLight>),
-    bulbs: Query<Bulb>,
+    bulbs: (Query<Bulb>, Query<FogVolume>),
     sprites: Query<(&AnimatedSprite, &Position)>,
 ) {
+    let (bulbs, fogs) = bulbs;
     let Step::Settling { name, left_secs } = &mut captures.step else {
         return;
     };
@@ -155,6 +157,7 @@ pub fn describe(
         project.sprite_directions
     );
     describe_lights(&mut json, &sky.0, &sky.1, &bulbs);
+    describe_fogs(&mut json, &fogs);
     let sprites: Vec<String> = sprites
         .iter()
         .filter_map(|(sprite, position)| {
@@ -292,6 +295,67 @@ fn describe_lights(
         })
         .collect();
     let _ = writeln!(json, "  \"areas\": [\n{}\n  ],", areas.join(",\n"));
+}
+
+/// A volume carrying fog: its entity, the volume, its fog and its position, if it has one.
+type FogVolume = (
+    Entity,
+    &'static Volume,
+    &'static Fog,
+    Option<&'static Position>,
+);
+
+/// Writes the fog volumes that are on into `json`, in the order they apply, and the engine's defaults they blend
+/// from: each volume's shape, place, margin and the fields its fog names (`null` for the others).
+fn describe_fogs(json: &mut String, fogs: &Query<FogVolume>) {
+    let defaults = BlendedFog::DEFAULT;
+    let _ = writeln!(
+        json,
+        "  \"fog_defaults\": {{\"density\": {}, \"height_m\": {}, \"falloff_m\": {}, \"color\": {}}},",
+        defaults.density,
+        defaults.height_m,
+        defaults.falloff_m,
+        color(defaults.color)
+    );
+    let mut ordered: Vec<_> = fogs.iter().collect();
+    ordered.sort_by_key(|(entity, volume, _, _)| (volume.priority, *entity));
+    let described: Vec<String> = ordered
+        .into_iter()
+        .map(|(_, volume, fog, position)| {
+            let shape = match volume.shape {
+                VolumeShape::Box { size_m, heading } => {
+                    format!("\"size_m\": {}, \"heading_rad\": {heading}", vector(size_m))
+                }
+                VolumeShape::Cylinder { radius_m, height_m } => {
+                    format!("\"radius_m\": {radius_m}, \"height_m\": {height_m}")
+                }
+                VolumeShape::Sphere { radius_m } => format!("\"radius_m\": {radius_m}"),
+                VolumeShape::Everywhere => String::new(),
+            };
+            let shape = if shape.is_empty() {
+                String::new()
+            } else {
+                format!(", {shape}")
+            };
+            format!(
+                "    {{\"shape\": \"{}\"{shape}, \"position\": {}, \"margin_m\": {}, \"fog\": {{\"density\": {}, \
+                 \"height_m\": {}, \"falloff_m\": {}, \"color\": {}}}}}",
+                volume.shape.name(),
+                position.map_or_else(|| "null".to_owned(), |p| vector(p.current)),
+                volume.margin_m,
+                named(fog.density),
+                named(fog.height_m),
+                named(fog.falloff_m),
+                fog.color.map_or_else(|| "null".to_owned(), color)
+            )
+        })
+        .collect();
+    let _ = writeln!(json, "  \"fogs\": [\n{}\n  ],", described.join(",\n"));
+}
+
+/// An optional value as JSON: `null` when not named.
+fn named(value: Option<f32>) -> String {
+    value.map_or_else(|| "null".to_owned(), |value| value.to_string())
 }
 
 /// A vector as JSON: `[x, y, z]`.

@@ -93,6 +93,18 @@ impl VolumeShape {
             Self::Everywhere => 0.0,
         }
     }
+
+    /// The radius of the smallest sphere around the shape's position holding the whole shape, in meters: infinite
+    /// for [`Everywhere`](Self::Everywhere). What tells whether a camera may show some of it.
+    #[must_use]
+    pub fn bounding_radius(&self) -> f32 {
+        match *self {
+            Self::Box { size_m, .. } => (size_m * HALF).length(),
+            Self::Cylinder { radius_m, height_m } => Vec2::new(radius_m, height_m * HALF).length(),
+            Self::Sphere { radius_m } => radius_m,
+            Self::Everywhere => f32::INFINITY,
+        }
+    }
 }
 
 /// The directions of a box of `heading` (radians, as a compass seen from above) along its own x and y axes, in
@@ -176,6 +188,49 @@ mod tests {
     #[test]
     fn everywhere_is_at_no_distance() {
         assert_eq!(VolumeShape::Everywhere.distance(Vec3::splat(1e6)), 0.0);
+    }
+
+    #[test]
+    fn every_point_of_a_shape_lies_within_its_bounding_radius() {
+        // Each shape and its farthest point from its position: a corner, the rim's edge, a pole.
+        let shapes = [
+            (
+                VolumeShape::Box {
+                    size_m: Vec3::new(4.0, 2.0, 1.0),
+                    heading: 0.0,
+                },
+                Vec3::new(2.0, 1.0, 0.5),
+            ),
+            (
+                VolumeShape::Cylinder {
+                    radius_m: 2.0,
+                    height_m: 3.0,
+                },
+                Vec3::new(0.0, 2.0, 1.5),
+            ),
+            (
+                VolumeShape::Sphere { radius_m: 1.5 },
+                Vec3::new(0.0, 0.0, -1.5),
+            ),
+        ];
+        for (shape, farthest) in shapes {
+            let radius = shape.bounding_radius();
+            assert_eq!(shape.distance(farthest), 0.0, "{shape:?}");
+            assert_near(radius, farthest.length());
+            // Beyond the radius, in every direction along the axes and their diagonals, lies outside.
+            for x in -1..=1 {
+                for y in -1..=1 {
+                    for z in -1..=1 {
+                        let direction = Vec3::new(x as f32, y as f32, z as f32).normalize_or_zero();
+                        if direction != Vec3::ZERO {
+                            let beyond = direction * (radius + TOLERANCE);
+                            assert!(shape.distance(beyond) > 0.0, "{shape:?} at {beyond}");
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(VolumeShape::Everywhere.bounding_radius(), f32::INFINITY);
     }
 
     #[test]

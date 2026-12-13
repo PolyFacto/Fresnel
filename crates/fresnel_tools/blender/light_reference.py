@@ -27,12 +27,21 @@ exposure above, the view's own left at 0, so that the grading sees what Fresnel'
 fields of the same names), then the saturation, an *RGB to BW* node mixed with the image by Fresnel's `saturation`.
 Fresnel's vignette and film grain have no node: Blender renders without them.
 
+The fog volumes that are on (ADR 0080) become one volume, a box around the view filled with a *Principled Volume*:
+its density and color blended at each point from the engine's defaults by each fog volume in the order they apply,
+by its weight there (1 in its shape, a smoothstep down to 0 across its margin), as Fresnel's GPU blends them; the
+density at a height `density × exp(−(z − height) / falloff)`. The *Principled Volume*'s *Color* is the mist's albedo
+and its *Absorption Color* black: it takes out `density` of the light per meter, scatters back `color` of it.
+
 As in Fresnel: point and spot lights are points (no radius, no soft falloff), no light bounces (Fresnel has no global
 illumination), the model's own `Collision` collection is not rendered, and the floor hides neither the world's ground
 from what stands on it nor any light from itself (`FLOOR_MODELS`). Unlike Fresnel, by design: what glows lights what
 is around it, the sky is hidden by what stands around a surface, not only by the model's own ambient occlusion, and
 every surface is seen as it is, not as a sprite rendered from one of a few directions; an area light's shadows
-soften away from what casts them, where Fresnel casts them from its center.
+soften away from what casts them, where Fresnel casts them from its center. And the fog: Cycles integrates the mist
+along each ray, through and out of the volumes' shapes, where Fresnel reads the fog where the surface lies and takes it
+as reaching up forever; and Cycles' mist dims the light scattered deep in it, the mist shadowing itself, which
+Fresnel's does not. The mist is hidden from shadow rays: it dims no light reaching a surface, as in Fresnel.
 """
 
 import json
@@ -70,6 +79,19 @@ SCENE_TYPES = {"CAMERA", "LIGHT", "LIGHT_PROBE", "SPEAKER"}
 
 # GPU backends tried, in order, before the CPU.
 GPU_BACKENDS = ("OPTIX", "CUDA", "HIP", "ONEAPI")
+
+# Fog: the box holding the mist, around the camera's target, in meters: wide enough for the view's rays to cross the
+# mist from far above, the camera looking down. It ends just under the floor (Z = 0), which hides nothing from the
+# light: below it, the mist would keep thickening, and darken the light of the ground below the horizon, which stands
+# for what the floor sends back.
+FOG_DOMAIN_HALF_WIDTH_M = 40.0
+FOG_DOMAIN_BOTTOM_M = -0.01
+FOG_DOMAIN_TOP_M = 15.0
+# The least falloff and the largest exponent the density is read with, as Fresnel's (`shaders/fog_density.wgsl`).
+MIN_FOG_FALLOFF_M = 0.01
+MAX_FOG_EXPONENT = 80.0
+# The distance below which a point stands in a shape without a margin: rounding.
+INSIDE_M = 1e-6
 
 # The files of a capture.
 DESCRIPTION_FILE = "shot.json"
@@ -112,6 +134,7 @@ def render_capture(models, capture):
     setup_render(scene, shot)
     place_camera(scene, shot)
     light(scene, shot)
+    fog(scene, shot)
     for sprite, collection in zip(shot["sprites"], load_models(models, shot["sprites"])):
         place(scene, sprite, collection, shot["sprite_directions"])
     scene.render.filepath = os.path.abspath(os.path.join(capture, REFERENCE_FILE))
@@ -310,6 +333,171 @@ def world(scene, ambient):
     links.new(axes.outputs["Z"], above.inputs[0])
     links.new(above.outputs[0], mix.inputs["Factor"])
     links.new(mix.outputs["Result"], background.inputs["Color"])
+
+
+def fog(scene, shot):
+    """The fog volumes that are on, in a box around the view, as one *Principled Volume*; nothing without any."""
+    volumes = shot.get("fogs", [])
+    if not volumes:
+        return
+    target = Vector(shot["camera"]["target"])
+    mesh = bpy.data.meshes.new("fog")
+    half = FOG_DOMAIN_HALF_WIDTH_M
+    low, high = FOG_DOMAIN_BOTTOM_M, FOG_DOMAIN_TOP_M
+    corners = [(target.x + x * half, target.y + y * half, z) for z in (low, high) for y in (-1, 1) for x in (-1, 1)]
+    # Turning counterclockwise seen from outside: their normals point out, as a volume's must for rays to enter it.
+    faces = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)]
+    mesh.from_pydata(corners, [], faces)
+    domain = bpy.data.objects.new("fog", mesh)
+    # Hidden from shadow rays: the mist dims no light on its way to a surface, as Fresnel's; the light test's
+    # clearing then shows as without fog. Cycles still dims the light scattered deep in the mist by the mist itself.
+    domain.visible_shadow = False
+    scene.collection.objects.link(domain)
+    material = bpy.data.materials.new("fog")
+    material.use_nodes = True
+    domain.data.materials.append(material)
+    graph = FogGraph(scene, material.node_tree)
+    defaults = shot["fog_defaults"]
+    density = graph.value(defaults["density"])
+    height = graph.value(defaults["height_m"])
+    falloff = graph.value(defaults["falloff_m"])
+    color = graph.color(defaults["color"])
+    for index, volume in enumerate(volumes):
+        weight = graph.weight(index, volume)
+        named = volume["fog"]
+        if named["density"] is not None:
+            density = graph.mix(density, graph.value(named["density"]), weight)
+        if named["height_m"] is not None:
+            height = graph.mix(height, graph.value(named["height_m"]), weight)
+        if named["falloff_m"] is not None:
+            falloff = graph.mix(falloff, graph.value(named["falloff_m"]), weight)
+        if named["color"] is not None:
+            color = graph.mix(color, graph.color(named["color"]), weight, "RGBA")
+    # density × exp(min((height − z) / max(falloff, least), largest)).
+    z = graph.separate(graph.node("ShaderNodeNewGeometry").outputs["Position"])[2]
+    exponent = graph.math("DIVIDE", graph.math("SUBTRACT", height, z), graph.math("MAXIMUM", falloff, MIN_FOG_FALLOFF_M))
+    at_height = graph.math("MULTIPLY", density, graph.math("EXPONENT", graph.math("MINIMUM", exponent, MAX_FOG_EXPONENT)))
+    volume = graph.node("ShaderNodeVolumePrincipled")
+    volume.inputs["Absorption Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    graph.links.new(color, volume.inputs["Color"])
+    graph.links.new(at_height, volume.inputs["Density"])
+    output = graph.tree.nodes["Material Output"]
+    graph.links.new(volume.outputs["Volume"], output.inputs["Volume"])
+    for link in list(output.inputs["Surface"].links):
+        graph.links.remove(link)
+
+
+class FogGraph:
+    """The nodes of the fog's material, built socket by socket."""
+
+    def __init__(self, scene, tree):
+        self.scene = scene
+        self.tree = tree
+        self.links = tree.links
+        for node in list(tree.nodes):
+            if node.type != "OUTPUT_MATERIAL":
+                tree.nodes.remove(node)
+
+    def node(self, kind, **settings):
+        new = self.tree.nodes.new(kind)
+        for name, value in settings.items():
+            setattr(new, name, value)
+        return new
+
+    def value(self, number):
+        node = self.node("ShaderNodeValue")
+        node.outputs[0].default_value = number
+        return node.outputs[0]
+
+    def color(self, rgb):
+        node = self.node("ShaderNodeRGB")
+        node.outputs[0].default_value = (*rgb, 1.0)
+        return node.outputs[0]
+
+    def connect(self, socket, value):
+        """Gives `socket` `value`: a number, or a socket linked to it."""
+        if isinstance(value, (int, float)):
+            socket.default_value = value
+        else:
+            self.links.new(value, socket)
+
+    def math(self, operation, first, second=None):
+        node = self.node("ShaderNodeMath", operation=operation)
+        self.connect(node.inputs[0], first)
+        if second is not None:
+            self.connect(node.inputs[1], second)
+        return node.outputs[0]
+
+    def vector_math(self, operation, first, second=None):
+        node = self.node("ShaderNodeVectorMath", operation=operation)
+        self.connect(node.inputs[0], first)
+        if second is not None:
+            if isinstance(second, (tuple, list)):
+                node.inputs[1].default_value = second
+            else:
+                self.links.new(second, node.inputs[1])
+        return node.outputs["Value" if operation == "LENGTH" else "Vector"]
+
+    def separate(self, vector):
+        node = self.node("ShaderNodeSeparateXYZ")
+        self.links.new(vector, node.inputs[0])
+        return node.outputs
+
+    def combine(self, x, y):
+        node = self.node("ShaderNodeCombineXYZ")
+        self.connect(node.inputs[0], x)
+        self.connect(node.inputs[1], y)
+        return node.outputs[0]
+
+    def mix(self, value, towards, weight, data_type="FLOAT"):
+        """`value` moved towards `towards` by `weight`: `towards × weight + value × (1 − weight)`."""
+        node = self.node("ShaderNodeMix", data_type=data_type, clamp_factor=False)
+        # The node holds the sockets of every data type: those of `data_type` are the enabled ones.
+        factor, first, second = [socket for socket in node.inputs if socket.enabled][:3]
+        self.connect(factor, weight)
+        self.links.new(value, first)
+        self.links.new(towards, second)
+        return [socket for socket in node.outputs if socket.enabled][0]
+
+    def weight(self, index, volume):
+        """How much each point stands in `volume`: 1 for a global volume, else 1 in its shape, a smoothstep down
+        to 0 across its margin (Fresnel's `Volume::weight`)."""
+        shape = volume["shape"]
+        if shape == "Everywhere":
+            return 1.0
+        # The point in the volume's own axes: an empty at its place, turned by its heading (a compass: its own +Y
+        # along the heading).
+        empty = bpy.data.objects.new(f"fog_volume_{index}", None)
+        empty.location = volume["position"]
+        empty.rotation_euler = (0.0, 0.0, -volume.get("heading_rad", 0.0))
+        self.scene.collection.objects.link(empty)
+        coordinates = self.node("ShaderNodeTexCoord", object=empty)
+        local = coordinates.outputs["Object"]
+        if shape == "Box":
+            half = [size / 2 for size in volume["size_m"]]
+            outside = self.vector_math("SUBTRACT", self.vector_math("ABSOLUTE", local), half)
+            distance = self.vector_math("LENGTH", self.vector_math("MAXIMUM", outside, (0.0, 0.0, 0.0)))
+        elif shape == "Cylinder":
+            x, y, z = self.separate(local)
+            across = self.math("MAXIMUM", self.math("SUBTRACT", self.vector_math("LENGTH", self.combine(x, y)),
+                                                    volume["radius_m"]), 0.0)
+            along = self.math("MAXIMUM", self.math("SUBTRACT", self.math("ABSOLUTE", z), volume["height_m"] / 2), 0.0)
+            distance = self.vector_math("LENGTH", self.combine(across, along))
+        elif shape == "Sphere":
+            distance = self.math("MAXIMUM", self.math("SUBTRACT", self.vector_math("LENGTH", local),
+                                                      volume["radius_m"]), 0.0)
+        else:
+            raise ReferenceError(f"a fog volume of an unknown shape `{shape}`")
+        margin = volume["margin_m"]
+        if margin <= 0:
+            return self.math("LESS_THAN", distance, INSIDE_M)
+        fade = self.node("ShaderNodeMapRange", interpolation_type="SMOOTHSTEP", clamp=True)
+        self.links.new(distance, fade.inputs["Value"])
+        fade.inputs["From Min"].default_value = 0.0
+        fade.inputs["From Max"].default_value = margin
+        fade.inputs["To Min"].default_value = 1.0
+        fade.inputs["To Max"].default_value = 0.0
+        return fade.outputs["Result"]
 
 
 def load_models(models, sprites):

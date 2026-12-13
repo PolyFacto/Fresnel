@@ -1010,6 +1010,41 @@ What it means for the games:
 - Blending the volumes' looks on the CPU (`render.post_process`) costs what weighing them does
   ([Volumes](#volumes)): microseconds.
 
+### Height fog ([#197](https://github.com/PolyFacto/Fresnel/issues/197), December 2026)
+
+Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round,
+VSync off), Windows 11, 2026-12-13. A temporary change, not kept, spawned fog volumes: boxes of 1 km around the nave,
+turned, with a margin, each naming every field, so that every pixel blends each of them, the worst case. With none,
+the lighting skips the fog. `render.lighting` and the GPU frame, in milliseconds, one run each:
+
+| Resolution | Preset | No fog volume | 1 fog volume | 16 fog volumes | GPU frame, none → 16 |
+|---|---|---|---|---|---|
+| 1920×1080 | Low | 0.101 | 0.087 | 0.230 | 0.710 → 0.710 |
+| 1920×1080 | Medium | 0.093 | 0.088 | 0.257 | 0.804 → 0.762 |
+| 1920×1080 | High | 0.114 | 0.106 | 0.266 | 0.877 → 0.922 |
+| 1920×1080 | Ultra | 0.096 | 0.101 | 0.262 | 1.366 → 1.574 |
+| 3840×2160 | Low | 0.417 | 0.436 | 1.006 | 2.520 → 2.985 |
+| 3840×2160 | Medium | 0.418 | 0.463 | 1.039 | 2.737 → 3.224 |
+| 3840×2160 | High | 0.381 | 0.456 | 1.014 | 3.107 → 3.626 |
+| 3840×2160 | Ultra | 0.385 | 0.396 | 0.823 | 4.940 → 5.334 |
+
+The other passes move by up to 30 % between runs, as noted for the presets; at 1080p, the one volume's lighting is
+within that noise.
+
+What it means for the games:
+
+- **A scene without fog pays nothing**: the lighting checks one count and goes on.
+- **One fog volume costs the lighting about a tenth more at 4K** (0.04 ms), nothing measurable at 1080p: the blend,
+  one exponential and the mist's color per pixel.
+- **Each fog volume in view costs every pixel** (its shape's distance and its weight), wherever the volume stands:
+  16 cost 0.15 ms at 1080p and 0.6 ms at 4K, about 10 µs and 40 µs each. A place's few volumes (a global haze, a
+  pit, a crypt) cost hundredths of a millisecond; 32, the most the frame takes, about 0.3 ms at 1080p.
+- **Low keeps its target**: on the GPUs of [ADR 0011](decisions/0011-hardware-targets.md), about a twentieth of this
+  one, a scene's few fog volumes would cost around 0.5 ms at 1080p, 16 around 3 ms, over the 11 ms or so estimated
+  there: within 60 FPS, to confirm on the hardware ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+- Gathering the fog volumes on the CPU (`render.fog`) is a query and a sort of a few dozen entries, as weighing the
+  volumes ([Volumes](#volumes)): not measured apart.
+
 ## Volumes
 
 The volumes' weights at the reference point, each frame ([volumes.md](architecture/volumes.md#the-weights-each-frame)):

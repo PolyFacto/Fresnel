@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::animated_sprite::AnimatedSprite;
 use crate::color::Color;
+use crate::fog::Fog;
 use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotLight};
 use crate::post_process::PostProcess;
 use crate::shows_through::ShowsThrough;
@@ -26,7 +27,8 @@ use crate::sprite::{Sprite, TextureRegion};
 static ANIMATION_NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
 /// Makes the engine's components known to scene files: `Position`, `Turn`, `Sprite`, `AnimatedSprite`,
-/// `ShowsThrough`, `PointLight`, `SpotLight`, `AreaLight`, `DirectionalLight`, `AmbientLight` and `PostProcess`.
+/// `ShowsThrough`, `PointLight`, `SpotLight`, `AreaLight`, `DirectionalLight`, `AmbientLight`, `PostProcess` and
+/// `Fog`.
 pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
     registry
         .register::<Position>()
@@ -39,7 +41,8 @@ pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
         .register::<AreaLight>()
         .register::<DirectionalLight>()
         .register::<AmbientLight>()
-        .register::<PostProcess>();
+        .register::<PostProcess>()
+        .register::<Fog>();
 }
 
 /// A [`Sprite`] as scene files write it: `Sprite: (texture: "sprites/pillar.png", size: (1.0, 3.0))`, with
@@ -153,6 +156,20 @@ impl SceneComponent for ShowsThrough {
 /// temperature_k: 4500.0)`.
 impl SceneComponent for PostProcess {
     const NAME: &'static str = "PostProcess";
+    type Saved = Self;
+
+    fn from_saved(saved: Self, _context: &mut SceneLoadContext<'_>) -> Self {
+        saved
+    }
+
+    fn to_saved(&self, _context: &SceneSaveContext<'_>) -> Result<Self, SaveProblem> {
+        Ok(*self)
+    }
+}
+
+/// A [`Fog`] as scene files write it, the fields it names only: `Fog: (density: 0.4, height_m: 0.3)`.
+impl SceneComponent for Fog {
+    const NAME: &'static str = "Fog";
     type Saved = Self;
 
     fn from_saved(saved: Self, _context: &mut SceneLoadContext<'_>) -> Self {
@@ -360,6 +377,15 @@ mod tests {
             ),
         ),
         12: (
+            Fog: (
+                density: 0.4,
+                height_m: 0.3,
+                color: (
+                    red: 0.8,
+                    green: 0.85,
+                    blue: 0.9,
+                ),
+            ),
             Position: (15.0, 6.0, 1.5),
             Volume: (
                 shape: Box(

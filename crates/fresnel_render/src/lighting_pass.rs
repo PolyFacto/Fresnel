@@ -1,6 +1,7 @@
 //! Lights the G-buffer (ADR 0043): each pixel under the frame's lights, those its tile lists (ADR 0044),
 //! physically based, area lights through their tables (ADR 0079), kept off what the shadows say hides them
-//! (ADR 0053), into the light buffer, an HDR image multiplied by the exposure.
+//! (ADR 0053), veiled by the height fog of the volumes there (ADR 0080), into the light buffer, an HDR image
+//! multiplied by the exposure.
 
 use fresnel_core::math::UVec2;
 use wgpu::{
@@ -10,6 +11,7 @@ use wgpu::{
 };
 
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
+use crate::gpu_fog::GpuFogBuffer;
 use crate::gpu_lights::{GpuLights, LightBuffer, lights_entries, lights_layout_entries};
 use crate::gpu_textures::{create_sampler, texture_entry};
 use crate::lookup_texture::LookupTexture;
@@ -26,6 +28,7 @@ const SHADER: &str = with_view!(
     "shaders/shadow_settings.wgsl",
     "shaders/shadow_edges.wgsl",
     "shaders/shadow_mask.wgsl",
+    "shaders/fog_density.wgsl",
     "shaders/lighting.wgsl",
     "shaders/area_light.wgsl"
 );
@@ -69,6 +72,8 @@ const AREA_LIGHT_TABLE_SIZE: u32 = 64;
 /// Where the lighting shader binds the area lights' tables and their sampler, after the frame's lights.
 const AREA_LIGHT_TABLE_BINDINGS: [u32; 2] = [4, 5];
 const AREA_LIGHT_SAMPLER_BINDING: u32 = 6;
+/// Where the lighting shader binds the frame's fog (`fog` in `shaders/lighting.wgsl`), after the area lights' tables.
+const FOG_BINDING: u32 = 7;
 
 /// The area lights' tables on the GPU, and the sampler filtering between their cells.
 struct AreaLightTables {
@@ -101,21 +106,21 @@ pub(crate) struct LightingPass {
     /// The light buffer, the G-buffer's size.
     target: TextureView,
     area_light_tables: AreaLightTables,
-    /// The lighting, the lights, the tiles' lists and the area lights' tables, bound as [`LIGHTS_GROUP`]: made
-    /// again whenever the lights' buffers are.
+    /// The lighting, the lights, the tiles' lists, the area lights' tables and the fog, bound as [`LIGHTS_GROUP`]:
+    /// made again whenever the lights' buffers are.
     bind_group: BindGroup,
 }
 
 impl LightingPass {
     /// The pass lighting `gbuffer` with `lights` through the camera of `view`, kept off what the shadows hide,
     /// read through `shadow_mask` (a [`ShadowPass::mask_layout`](crate::shadow_pass::ShadowPass::mask_layout)),
-    /// into a light buffer of the G-buffer's size.
+    /// veiled by `fog`, into a light buffer of the G-buffer's size.
     pub(crate) fn new(
         device: &Device,
         queue: &Queue,
         view: &ViewUniform,
         gbuffer: &GBuffer,
-        lights: &GpuLights,
+        (lights, fog): (&GpuLights, &GpuFogBuffer),
         shadow_mask: &BindGroupLayout,
     ) -> Self {
         let layout = create_layout(device);
@@ -136,7 +141,7 @@ impl LightingPass {
         Self {
             pipeline,
             area_light_pipeline,
-            bind_group: create_bind_group(device, &layout, lights, &area_light_tables),
+            bind_group: create_bind_group(device, &layout, (lights, fog), &area_light_tables),
             layout,
             target: LIGHT_BUFFER.create(device, gbuffer.size()),
             area_light_tables,
@@ -148,9 +153,10 @@ impl LightingPass {
         self.target = LIGHT_BUFFER.create(device, size);
     }
 
-    /// Reads `lights`, whose buffers were made again.
-    pub(crate) fn bind(&mut self, device: &Device, lights: &GpuLights) {
-        self.bind_group = create_bind_group(device, &self.layout, lights, &self.area_light_tables);
+    /// Reads `lights`, whose buffers were made again, and `fog`.
+    pub(crate) fn bind(&mut self, device: &Device, lights: &GpuLights, fog: &GpuFogBuffer) {
+        self.bind_group =
+            create_bind_group(device, &self.layout, (lights, fog), &self.area_light_tables);
     }
 
     /// The light buffer, which the pass draws into.
@@ -191,7 +197,7 @@ const LIGHT_BUFFERS: [LightBuffer; 4] = [
     LightBuffer::Tiles { is_written: false },
 ];
 
-/// How the lighting shader declares the frame's lights and the area lights' tables.
+/// How the lighting shader declares the frame's lights, the area lights' tables and the fog.
 fn create_layout(device: &Device) -> BindGroupLayout {
     let [lighting, lights, shapes, tiles] =
         lights_layout_entries(0, ShaderStages::FRAGMENT, LIGHT_BUFFERS);
@@ -202,19 +208,20 @@ fn create_layout(device: &Device) -> BindGroupLayout {
         ty: BindingType::Sampler(SamplerBindingType::Filtering),
         count: None,
     };
+    let fog = GpuFogBuffer::layout_entry(FOG_BINDING, ShaderStages::FRAGMENT);
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("render.lighting"),
         entries: &[
-            lighting, lights, shapes, tiles, matrices, amplitudes, sampler,
+            lighting, lights, shapes, tiles, matrices, amplitudes, sampler, fog,
         ],
     })
 }
 
-/// The bind group giving `lights` and the area lights' `tables` to the lighting shader.
+/// The bind group giving `lights`, the area lights' `tables` and `fog` to the lighting shader.
 fn create_bind_group(
     device: &Device,
     layout: &BindGroupLayout,
-    lights: &GpuLights,
+    (lights, fog): (&GpuLights, &GpuFogBuffer),
     tables: &AreaLightTables,
 ) -> BindGroup {
     let [lighting, lights, shapes, tiles] = lights_entries(0, lights, LIGHT_BUFFERS);
@@ -230,7 +237,14 @@ fn create_bind_group(
         label: Some("render.lighting"),
         layout,
         entries: &[
-            lighting, lights, shapes, tiles, matrices, amplitudes, sampler,
+            lighting,
+            lights,
+            shapes,
+            tiles,
+            matrices,
+            amplitudes,
+            sampler,
+            fog.entry(FOG_BINDING),
         ],
     })
 }
@@ -274,6 +288,13 @@ mod tests {
         {
             assert!(shader.contains(&format!("@group(2) @binding({binding})")));
         }
+    }
+
+    #[test]
+    fn the_fog_is_bound_where_the_shader_reads_it() {
+        assert!(include_str!("shaders/lighting.wgsl").contains(&format!(
+            "@group(2) @binding({FOG_BINDING})\nvar<uniform> fog: Fog;"
+        )));
     }
 
     #[test]

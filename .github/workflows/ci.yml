@@ -95,10 +95,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # gilrs (gamepads in development builds, fresnel_platform's `dev` feature) links libudev on Linux: the
-      # all-features steps below build it. cpal (fresnel_audio's output device) links ALSA's libasound.
+      # all-features steps below build it. cpal (fresnel_audio's output device) links ALSA's libasound. The runners
+      # have no GPU: Mesa's lavapipe, a Vulkan GPU in software, runs the tests comparing shaders with the engine's
+      # Rust (fresnel_render's `gpu_device`); Windows' runners have WARP, DX12's.
       - name: Install system libraries (Linux)
         if: needs.changes.outputs.builds == 'true' && runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev mesa-vulkan-drivers
 
       - name: Format
         if: *builds
