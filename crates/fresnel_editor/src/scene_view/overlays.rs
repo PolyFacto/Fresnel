@@ -1,7 +1,8 @@
 //! Overlays: what the scene holds beyond its picture, drawn over the scene view for the whole scene as the View menu
 //! turns them on. The static world's collision: each piece's triangles where it stands, turned with it
 //! ([`PlacedMesh::triangles`]), in its surface's color ([`Color::of_name`], as the demos draw it), with a legend of
-//! the surfaces. The trigger zones' boxes and the point lights' reaches, drawn as their gizmos draw them. Those of the
+//! the surfaces. The trigger zones' boxes, and the lights: point lights' reaches, spot lights' cones, area lights'
+//! rectangles, drawn as their gizmos draw them. Those of the
 //! selection are brighter; while editing, the selection's zones and lights are left to their gizmos. Shown while
 //! playing too, through the game's camera: the ball against what it collides with.
 //!
@@ -13,9 +14,9 @@ use fresnel_assets::{Assets, CollisionMesh};
 use fresnel_core::math::Vec3;
 use fresnel_ecs::{Entity, World};
 use fresnel_physics::{PlacedMesh, StaticCollider, Trigger};
-use fresnel_render::{Color, PointLight};
+use fresnel_render::{AreaLight, Color, PointLight, SpotLight};
 
-use super::gizmos::{Mark, Sight, lay_out_box, lay_out_reach};
+use super::gizmos::{Cone, Mark, Sight, lay_out_box, lay_out_cone, lay_out_panel, lay_out_reach};
 use crate::icons::{LIGHT_COLOR, TRIGGER_COLOR};
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
@@ -50,8 +51,8 @@ pub(crate) struct Overlays {
     pub(crate) collision: bool,
     /// The trigger zones' boxes.
     pub(crate) triggers: bool,
-    /// The point lights' reaches.
-    pub(crate) light_ranges: bool,
+    /// The lights: point lights' reaches, spot lights' cones, area lights' rectangles.
+    pub(crate) lights: bool,
     /// The collision's edges, in points, each with its color: kept from frame to frame, cleared each frame.
     edges: Vec<([Pos2; 2], Color32)>,
     /// The zones' and lights' marks, kept from frame to frame, cleared each frame.
@@ -97,14 +98,33 @@ impl Overlays {
                 let color = TRIGGER_COLOR.gamma_multiply(opacity);
                 lay_out_box(position, trigger.size_m, color, sight, &mut self.marks);
             }
-            if self.light_ranges
-                && let Some(light) = world.get::<PointLight>(entity)
-            {
-                let color = LIGHT_COLOR.gamma_multiply(opacity);
-                lay_out_reach(position, light.range_m, color, sight, &mut self.marks);
+            if self.lights {
+                self.lay_out_lights(world, entity, position, opacity, sight);
             }
         }
         self.legend.retain(|surface| surface.is_drawn);
+    }
+
+    /// Lays out the lights `entity` of `world` holds, standing at `position`, at `opacity`, in the view of `sight`.
+    fn lay_out_lights(
+        &mut self,
+        world: &World,
+        entity: Entity,
+        position: Vec3,
+        opacity: f32,
+        sight: &Sight<'_>,
+    ) {
+        let color = LIGHT_COLOR.gamma_multiply(opacity);
+        if let Some(light) = world.get::<PointLight>(entity) {
+            lay_out_reach(position, light.range_m, color, sight, &mut self.marks);
+        }
+        if let Some(light) = world.get::<SpotLight>(entity) {
+            let cone = Cone::new(position, light);
+            lay_out_cone(&cone, color, sight, &mut self.marks);
+        }
+        if let Some(light) = world.get::<AreaLight>(entity) {
+            lay_out_panel(position, light, color, sight, &mut self.marks);
+        }
     }
 
     /// Lays out the collision of `entity` of `world`, standing at `position`, if it is a piece whose mesh is among
@@ -246,7 +266,7 @@ mod tests {
         .expect("a valid mesh")
     }
 
-    /// A world of two pieces of felt, numbered 1 and 2, and a trigger zone with a light, numbered 3.
+    /// A world of two pieces of felt, numbered 1 and 2, and a trigger zone with lights of every kind, numbered 3.
     fn scene() -> (World, SceneEntities) {
         let mut world = World::new();
         let mut meshes = Assets::<CollisionMesh>::new();
@@ -265,6 +285,8 @@ mod tests {
             Position::new(Vec3::new(0.0, 2.0, 0.5)),
             Trigger::new(Vec3::splat(0.5)),
             PointLight::new(Color::WHITE, TORCH_LM, TORCH_RANGE_M),
+            SpotLight::new(Color::WHITE, TORCH_LM, TORCH_RANGE_M),
+            AreaLight::new(Color::WHITE, TORCH_LM, TORCH_RANGE_M, 1.0, 0.5),
         ));
         let entities = SceneEntities::from_numbered(vec![(1, first), (2, second), (3, torch)]);
         (world, entities)
@@ -306,18 +328,18 @@ mod tests {
         let sight = Sight::new((&view, VIEW, 1.0), &grid, Vec3::ZERO);
         let mut overlays = Overlays {
             triggers: true,
-            light_ranges: true,
+            lights: true,
             ..Overlays::default()
         };
         let mut selection = Selection::default();
         overlays.lay_out((&world, &entities), &selection, &sight, true);
         let shown = overlays.marks.len();
         assert!(shown > 0);
-        overlays.light_ranges = false;
+        overlays.lights = false;
         overlays.lay_out((&world, &entities), &selection, &sight, true);
         assert!(overlays.marks.len() < shown, "the zone alone");
 
-        overlays.light_ranges = true;
+        overlays.lights = true;
         selection.apply(SelectMode::Replace, [3]);
         overlays.lay_out((&world, &entities), &selection, &sight, true);
         assert!(overlays.marks.is_empty(), "left to the gizmos");

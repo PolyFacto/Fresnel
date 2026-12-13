@@ -32,6 +32,7 @@ use crate::group::Group;
 use crate::hints::InspectorHints;
 use crate::history::{Components, Edit, History, make};
 use crate::new_files::{self, NewFile};
+use crate::new_lights::NewLight;
 use crate::paint::fill_frame;
 use crate::panels::{
     self, Action, AfterSaving, ContentBrowser, FrameRate, Naming, PanelChanges, PanelState,
@@ -306,7 +307,8 @@ impl EditorHost {
                 Action::Paste(text) => self.paste(world, text),
                 Action::Duplicate => self.duplicate(world),
                 Action::Delete => self.delete(world),
-                Action::NewEntity => self.new_entity(world),
+                Action::NewEntity => self.new_entity(world, None),
+                Action::NewLight(light) => self.new_entity(world, Some(*light)),
                 Action::NewFile(kind, path) => flow = self.new_file(world, *kind, path),
                 Action::Content(op) => self.change_content(world, op),
                 Action::AskDelete(paths) => self.ask_delete(world, paths.clone()),
@@ -643,14 +645,20 @@ impl EditorHost {
         self.place_group(world, group, "a copy of the selection".to_owned());
     }
 
-    /// Makes a new entity in the open scene of `world`, holding only a position at the center of the scene view, on
-    /// the grid's plane, in place of what was being placed; selects it, for the inspector to add its components.
-    fn new_entity(&mut self, world: &mut World) {
+    /// Makes a new entity in the open scene of `world`, in place of what was being placed, and selects it: holding
+    /// only a position at the center of the scene view, on the grid's plane, for the inspector to add its
+    /// components; or a new `light`, lit, over that place.
+    fn new_entity(&mut self, world: &mut World, light: Option<NewLight>) {
         let Some((scene, _)) = self.document.scene() else {
             return;
         };
         self.stop_placing(world);
-        match scene_edits::new_entity(world, scene, self.scene_view.center_place()) {
+        let at = self.scene_view.center_place();
+        let made = match light {
+            None => scene_edits::new_entity(world, scene, at),
+            Some(light) => scene_edits::new_light(world, scene, at, light),
+        };
+        match made {
             Ok((edit, number)) => {
                 self.edit(world, &edit);
                 self.selection.apply(SelectMode::Replace, [number]);

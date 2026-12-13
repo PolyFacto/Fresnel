@@ -5,7 +5,10 @@ use fresnel_app::Position;
 use fresnel_assets::{Assets, PackedSprite, SceneRegistry, VirtualPath};
 use fresnel_ecs::{Entity, World};
 use fresnel_physics::Trigger;
-use fresnel_render::{AmbientLight, AnimatedSprite, DirectionalLight, PointLight, Sprite, Texture};
+use fresnel_render::{
+    AmbientLight, AnimatedSprite, AreaLight, DirectionalLight, PointLight, SpotLight, Sprite,
+    Texture,
+};
 use fresnel_script::{PresentationScript, Script, Tags};
 
 /// Scene components that say where an entity stands or how it is found, not what it is: never its main one.
@@ -79,6 +82,8 @@ fn main_name(world: &World, entity: Entity, components: &[&'static str]) -> Stri
     }
     let kinds = [
         (world.get::<PointLight>(entity).is_some(), "Point light"),
+        (world.get::<SpotLight>(entity).is_some(), "Spot light"),
+        (world.get::<AreaLight>(entity).is_some(), "Area light"),
         (
             world.get::<DirectionalLight>(entity).is_some(),
             "Directional light",

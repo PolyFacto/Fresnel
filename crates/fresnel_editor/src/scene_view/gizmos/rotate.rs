@@ -1,5 +1,5 @@
 //! Turning the selection around the vertical through the gizmos' anchor: a ring on the ground, shown when a
-//! selected entity can face another way (a piece with a `Turn`, a sprite with a heading). Dragging it turns every
+//! selected entity can face another way (a piece with a `Turn`, a sprite with a heading, a spot or an area light). Dragging it turns every
 //! selected entity by the angle the pointer swept around the anchor (`crate::turning`): by quarter turns when a
 //! piece with a `Turn` is selected, as pieces only turn so; else freely, by steps of angles while the grid snaps.
 
@@ -8,7 +8,7 @@ use std::f32::consts::{PI, TAU};
 use fresnel_app::Turn;
 use fresnel_assets::SceneComponent;
 use fresnel_core::math::Vec3;
-use fresnel_render::AnimatedSprite;
+use fresnel_render::{AnimatedSprite, AreaLight, SpotLight};
 
 use super::marks::Mark;
 use super::{AXIS_COLORS, Dragged, Gesture, Handle, Selected, Sight};
@@ -16,6 +16,13 @@ use crate::turning::{QUARTER_TURN_DEG, QUARTERS, Rotation, nearest_quarters, tur
 
 /// The ring's radius on the screen, in points: around the arrows.
 const RING_RADIUS: f32 = 80.0;
+/// The components of an entity that can face another way.
+const TURNING: [&str; 4] = [
+    Turn::NAME,
+    AnimatedSprite::NAME,
+    SpotLight::NAME,
+    AreaLight::NAME,
+];
 /// Where the world's vertical axis lies in the axes: the ring takes its color.
 const VERTICAL: usize = 2;
 
@@ -29,7 +36,7 @@ pub(super) fn lay_out(
 ) {
     let turns = selected
         .iter()
-        .any(|entity| entity.has(Turn::NAME) || entity.has(AnimatedSprite::NAME));
+        .any(|entity| TURNING.iter().any(|&name| entity.has(name)));
     let points_per_meter = sight.points_per_meter();
     let Some(anchor) = anchor.filter(|_| turns && points_per_meter > 0.0) else {
         return;

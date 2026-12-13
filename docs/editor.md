@@ -42,7 +42,8 @@ The engine's own editor opens the test kit's hole: build, render and pack the ki
   never saves where the editor looked.
 - **Menu bar**: File › New scene… (see [New files](#new-files)), Open scene (the content's `.scene.ron` files), Save
   scene, or Save prefab (Ctrl+S, see [Saving](#saving)), Project settings… (see [Project settings](#project-settings)),
-  Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), New entity, Copy, Duplicate, Delete, Make prefab…
+  Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), New entity, New light ›, Copy, Duplicate, Delete, Make
+  prefab…
   ([Placement](#placement)); View › Frame scene, the overlays, the light a prefab is shown under
   ([Editing a prefab](#editing-a-prefab)), and the debug view shown
   ([rendering.md](architecture/rendering.md#debug-view)); then the play bar ([Play mode](#play-mode)).
@@ -64,8 +65,9 @@ What the founder edits is selected in the scene view or in the entity list; both
   lantern's bars reaches the felt behind), the nearest sprite at that pixel. **Ctrl** toggles an entity in or out
   of the selection, **Shift** adds it. **Dragging** with the left button draws a box that selects everything showing
   within it (with the same keys). **Escape**, or a click on nothing, selects nothing.
-- **Icons** stand for the entities that draw nothing: a bulb for a point light, a sun for a directional light, the
-  sky over the ground for the ambient light, a dashed square for a trigger zone, a page for an entity holding only a
+- **Icons** stand for the entities that draw nothing: a bulb for a point light, a lamp's shade over its beam for a
+  spot light, a glowing panel for an area light, a sun for a directional light, the sky over the ground for the
+  ambient light, a dashed square for a trigger zone, a page for an entity holding only a
   script, a cross for a point (where the ball is put). They are drawn over the scene and picked first; the icons of
   entities standing nowhere (the ambient light) line up along the view's top edge.
 - **Highlight**: an orange outline around the selected sprites (the whole sprite, through what stands in front of
@@ -78,8 +80,8 @@ What the founder edits is selected in the scene view or in the entity list; both
   below the rows selects nothing. A double click frames the entity in the view; the list scrolls to what is selected
   in the view.
 - **A right click in the entity list** ([issue #170](https://github.com/PolyFacto/Fresnel/issues/170)): on an
-  entity (selected first unless the selection holds it, which then stays as it is), New entity, Copy, Paste,
-  Duplicate, Delete, Make prefab…; on the empty part of the list, New entity and Paste. They are the Edit menu's
+  entity (selected first unless the selection holds it, which then stays as it is), New entity, New light ›, Copy,
+  Paste, Duplicate, Delete, Make prefab…; on the empty part of the list, New entity, New light › and Paste. They are the Edit menu's
   entries, defined once: same command, same history step (Ctrl+Z undoes it), same shortcut shown. Those that cannot
   apply are greyed out, all of them while playing. **Paste** needs entities in the system's clipboard: the editor
   reads it at each right click, not every frame, which is why the Edit menu has no Paste (Ctrl+V pastes).
@@ -106,7 +108,8 @@ The right panel edits the selected entities' components without touching the sce
 - **Hints** refine a field where its value is not enough, given by the game's editor binary
   (`EditorSettings::hints`): `range(min, max)`, `slider()`, `asset(".png")` (a "…" button picks a file of the content
   whose name ends so), `unit("m")`, `drag_speed(5.0)`. The engine's components come with theirs: assets for sprites,
-  scripts and collisions, non-negative intensities and sizes, `Turn` as a 0–3 slider.
+  scripts and collisions, non-negative intensities and sizes, `Turn` as a 0–3 slider, a spot light's cone (0–180°)
+  and blend (0–1) as sliders, aims' elevations from −90° (straight down) to 90°.
 - Texts change once typed (Enter, or leaving the field): a path typed letter by letter would load each unfinished one.
 - **Add component** lists the registered components the selected entities do not all hold; the new one starts blank
   (zeros, empty texts and lists, each field's default: a sprite's tint white, its region the whole texture), given
@@ -257,6 +260,11 @@ gizmos' vertical arrow moves it up and down ([Gizmos](#gizmos)).
   to a cell's center when the grid snaps), selected for the inspector's **Add component** to fill it (a trigger zone,
   a light, a script). It has a new number and an icon where it stands; one that should stand nowhere (a script
   alone) has its position removed in the inspector, and its icon goes to the row along the view's top edge.
+- **New light ›** ([issue #185](https://github.com/PolyFacto/Fresnel/issues/185)): a point, spot or area light,
+  already lit, 2 m over the center of the view on the plane, selected: a point light of 800 lm reaching 3 m; a spot
+  of 800 lm reaching 8 m in Blender's cone (45°, blend 0.15); an area light of 2,000 lm, 1 × 0.5 m, reaching 6 m;
+  spot and area lights shining straight down. A light added blank through **Add component** would give no light
+  and reach nowhere.
 - Placed pieces move, turn and resize with the [gizmos](#gizmos). A drag starting on a sprite draws a selection
   box: it does not move the sprite.
 
@@ -309,12 +317,30 @@ selection of pieces standing on cells turns around one of them, and stays on cel
 - **Turning**: a ring on the ground, shown when a selected entity can face another way (a piece with a `Turn`, a
   sprite with a heading). Dragging it around turns the selection by the angle swept: positions turn around the
   gizmos, pieces turn their `Turn`, trigger zones swap their sides, sprites without a `Turn` face the new way
-  (`heading_deg`). By quarter turns when a piece with a `Turn` is selected, as pieces only turn so; else freely, by
+  (`heading_deg`), spot and area lights shine the new way (`aim_heading_deg`): a lamp placed turned keeps its light
+  on the right side. Shown for spot and area lights too. By quarter turns when a piece with a `Turn` is selected, as pieces only turn so; else freely, by
   15° steps while the grid snaps.
 - **Point lights**: the sphere the range reaches, drawn as isometric shows it: its equator (the circle around the
   light at its height) with a knob, its outline faint, and the pool where it meets the ground (the grid's plane
   height), veiled. Dragging the equator sizes the range; the other selected lights' ranges grow by as much. By
   height steps while snapping.
+- **Spot lights**: the cone cut at its range, as the overlay draws it (below), a knob on its edge and one at its
+  tip. Dragging the edge opens or closes the cone (`cone_angle_deg`, by 15° steps while snapping); the tip sizes
+  the range along the axis (by height steps). The other selected spots open by as much; the other selected lights'
+  ranges, of every kind, grow by as much, as a point light's equator grows them.
+- **Area lights**: the rectangle, as the overlay draws it, and a knob on the middle of each side. Dragging one
+  moves that side and the opposite one as much the other way, so that the rectangle keeps its center, the entity's
+  position (`width_m`, `height_m`); with **Shift** held, the dragged side alone moves and the position half as far,
+  as a trigger zone's face. The other selected area lights grow by as much; by height steps while snapping.
+- **Aiming** a spot or an area light: the sun's dome (below) around the light, turned over: the knob is where the
+  light shines, its line from the light its axis, and a line goes from the knob to its foot on the circle around
+  the light. Dragging the knob moves the foot: its direction from the light is the aim's heading, and the nearer the
+  light, the farther from the horizon (`aim_heading_deg`, `aim_elevation_deg`, by 15° steps while snapping). The
+  light stays in the half it aimed at when grabbed, under the horizon or over it, a light along the horizon going
+  down: dragging the knob over the edge of the dome would leap between the two, and almost every lamp of a hole
+  shines down, or along the horizon for a window. To light upwards (a spot on the ground lighting a sign), type a
+  positive elevation in the inspector once: the knob then turns it in the upper half. The other selected spot and
+  area lights turn by as much.
 - **The sun** (a directional light): a dome over the ground, around the entity, or around the view's center if it
   stands nowhere. The knob is the sun in the sky, its line to the dome's center the way its light goes, and a line
   drops to its foot on the ground. Dragging the knob moves the foot across the ground: its direction from the center
@@ -331,7 +357,7 @@ Handles are drawn over the guides (veils, outlines, footprints). Where handles c
 on its light), the one drawn on top, the knob, is grabbed.
 
 Entities have no scale: a sprite shows at the size it was rendered at ([ADR 0026](decisions/0026-sprite-renderer.md)).
-Later, with the features they handle: spotlight cones, volume blend margins, point-by-point polygon editing, decals'
+Later, with the features they handle: volume blend margins, point-by-point polygon editing, decals'
 and effects' boxes.
 
 ## Visual debugging
@@ -344,8 +370,11 @@ and effects' boxes.
     surface's color, with a legend of the surfaces in the view's bottom right corner. A surface's color comes from
     its name, the same in every game and in the demos; two names may share one, which the legend shows.
   - **Trigger zones**: each zone's box, as its gizmo draws it.
-  - **Light ranges**: each point light's reach (the sphere's outline, its equator, its pool of light on the grid's
-    plane), as its gizmo draws it.
+  - **Lights**: each point light's reach (the sphere's outline, its equator, its pool of light on the grid's
+    plane); each spot light's cone cut at its range (its edge: the circle at its range and the cone's outline from
+    the light, which a cone seen along its axis lacks), the circle where its blend starts and its axis, faint, and
+    the pool where it meets the grid's plane, veiled; each area light's rectangle, veiled when its lit side faces
+    the camera, with a short line the way its lit side faces. As their gizmos draw them.
   - **Grid**: the same as the tool bar's, while editing; drawn by the renderer, not with the overlays
     ([ADR 0077](decisions/0077-editor-grid-drawn-by-the-renderer.md)).
 

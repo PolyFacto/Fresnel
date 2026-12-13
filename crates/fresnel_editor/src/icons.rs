@@ -12,7 +12,8 @@ use fresnel_core::math::Vec2;
 use fresnel_ecs::{Entity, World};
 use fresnel_physics::Trigger;
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, CameraView, DirectionalLight, PointLight, Sprite,
+    AmbientLight, AnimatedSprite, AreaLight, CameraView, DirectionalLight, PointLight, SpotLight,
+    Sprite,
 };
 use fresnel_script::{PresentationScript, Script};
 
@@ -40,6 +41,10 @@ const SELECTED_COLOR: Color32 = Color32::from_rgb(255, 161, 39);
 pub(crate) enum Icon {
     /// A point light.
     Light,
+    /// A spot light.
+    Spot,
+    /// An area light.
+    Area,
     /// A directional light: the sun or the moon.
     Sun,
     /// The ambient light of the sky and the ground.
@@ -63,6 +68,8 @@ impl Icon {
         }
         let kinds = [
             (world.get::<PointLight>(entity).is_some(), Self::Light),
+            (world.get::<SpotLight>(entity).is_some(), Self::Spot),
+            (world.get::<AreaLight>(entity).is_some(), Self::Area),
             (world.get::<DirectionalLight>(entity).is_some(), Self::Sun),
             (world.get::<AmbientLight>(entity).is_some(), Self::Ambient),
             (world.get::<Trigger>(entity).is_some(), Self::Trigger),
@@ -79,8 +86,10 @@ impl Icon {
 
 /// Every icon, for tests.
 #[cfg(test)]
-const ALL_ICONS: [Icon; 6] = [
+const ALL_ICONS: [Icon; 8] = [
     Icon::Light,
+    Icon::Spot,
+    Icon::Area,
     Icon::Sun,
     Icon::Ambient,
     Icon::Trigger,

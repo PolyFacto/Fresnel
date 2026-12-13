@@ -1,5 +1,6 @@
 //! What each icon shows, drawn with shapes rather than a font's glyphs (egui's default fonts hold no symbols):
-//! a bulb, a sun, the sky over the ground, a dashed zone, a page of script, a cross. Every glyph is drawn in a square
+//! a bulb, a lamp's shade and its beam, a glowing panel, a sun, the sky over the ground, a dashed zone, a page of
+//! script, a cross. Every glyph is drawn in a square
 //! of half-side `size` around the icon's center; the proportions below are fractions of `size`.
 
 use std::f32::consts::TAU;
@@ -27,6 +28,17 @@ const BULB_RISE: f32 = 0.2;
 /// A bulb's base, under its glass: its width and height, and how far below the center its middle is.
 const BULB_BASE_SIZE: egui::Vec2 = vec2(0.6, 0.4);
 const BULB_BASE_DROP: f32 = 0.6;
+/// A spot light's shade, its corners from its narrow top to its wide bottom; its beam goes on from its bottom,
+/// widening to the glyph's edge.
+const SHADE: [(f32, f32); 4] = [(-0.25, -0.9), (0.25, -0.9), (0.55, -0.25), (-0.55, -0.25)];
+const BEAM: [(f32, f32); 4] = [(-0.55, -0.25), (0.55, -0.25), (0.95, 0.9), (-0.95, 0.9)];
+/// How opaque a spot light's beam is: light, not matter.
+const BEAM_OPACITY: f32 = 0.6;
+/// An area light's panel: its top-left and bottom-right corners.
+const PANEL: [(f32, f32); 2] = [(-0.9, -0.75), (0.9, 0.15)];
+/// The rays under an area light's panel: where each one is across, and where they start and end downwards.
+const PANEL_RAYS: [f32; 3] = [-0.6, 0.0, 0.6];
+const PANEL_RAY_SPAN: (f32, f32) = (0.4, 0.9);
 /// The sun's disc, and where its rays start; they end at the glyph's edge.
 const SUN_RADIUS: f32 = 0.45;
 const RAY_START: f32 = 0.65;
@@ -64,6 +76,8 @@ pub(super) fn glyph(icon: Icon, center: Pos2, size: f32) -> Vec<Shape> {
                 BULB_BASE_COLOR,
             ),
         ],
+        Icon::Spot => spot(center, size),
+        Icon::Area => area(center, size),
         Icon::Sun => {
             let rays = (0..SUN_RAYS).map(|ray| {
                 let angle = f32::from(ray) * TAU / f32::from(SUN_RAYS);
@@ -134,6 +148,35 @@ pub(super) fn glyph(icon: Icon, center: Pos2, size: f32) -> Vec<Shape> {
             Shape::circle_stroke(center, POINT_RING_RADIUS * size, stroke(Color32::WHITE)),
         ],
     }
+}
+
+/// A spot light's glyph in a square of half-side `size` around `center`: its shade over its beam.
+fn spot(center: Pos2, size: f32) -> Vec<Shape> {
+    let shape = |corners: [(f32, f32); 4], color| {
+        let points = corners
+            .iter()
+            .map(|&(x, y)| center + vec2(x, y) * size)
+            .collect();
+        Shape::convex_polygon(points, color, Stroke::NONE)
+    };
+    vec![
+        shape(BEAM, LIGHT_COLOR.gamma_multiply(BEAM_OPACITY)),
+        shape(SHADE, BULB_BASE_COLOR),
+    ]
+}
+
+/// An area light's glyph in a square of half-side `size` around `center`: its panel, its rays under it.
+fn area(center: Pos2, size: f32) -> Vec<Shape> {
+    let [top_left, bottom_right] = PANEL.map(|(x, y)| center + vec2(x, y) * size);
+    let panel = Shape::rect_filled(Rect::from_min_max(top_left, bottom_right), 0.0, LIGHT_COLOR);
+    let (start, end) = PANEL_RAY_SPAN;
+    let rays = PANEL_RAYS.iter().map(|&x| {
+        Shape::line_segment(
+            [center + vec2(x, start) * size, center + vec2(x, end) * size],
+            Stroke::new(LINE_WIDTH, LIGHT_COLOR),
+        )
+    });
+    [panel].into_iter().chain(rays).collect()
 }
 
 /// The half of the disc of `radius` around `center` above it (`side` -1) or below it (`side` 1), filled with

@@ -1,5 +1,5 @@
-//! The edits that create and delete the open scene's entities: placing a group, making a new entity, deleting the
-//! selection; and the group the selection makes, to copy, duplicate or make a prefab of (ADR 0069).
+//! The edits that create and delete the open scene's entities: placing a group, making a new entity or a new light,
+//! deleting the selection; and the group the selection makes, to copy, duplicate or make a prefab of (ADR 0069).
 
 use fresnel_app::Position;
 use fresnel_assets::{BlankForm, Handle, Scene, SceneComponent, SceneRegistry, SceneSpawner};
@@ -8,6 +8,7 @@ use fresnel_ecs::World;
 
 use crate::group::Group;
 use crate::history::{Components, Edit, EntityChange};
+use crate::new_lights::{self, NewLight};
 use crate::saved_values::set_point;
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::Placement;
@@ -35,13 +36,48 @@ pub(crate) fn new_entity(
     scene: Handle<Scene>,
     at: Vec3,
 ) -> Result<(Edit, u32), String> {
+    new_holding(world, scene, at, Vec::new())
+}
+
+/// The edit creating a new entity in `scene` of `world`, holding a new `light`, lit, standing
+/// [`new_lights::HEIGHT_M`] over `at`, numbered after every number the scene ever used, and its number.
+///
+/// # Errors
+///
+/// Why it cannot be made: the scene is not open, or the game registered no position or no such light.
+pub(crate) fn new_light(
+    world: &World,
+    scene: Handle<Scene>,
+    at: Vec3,
+    light: NewLight,
+) -> Result<(Edit, u32), String> {
+    let registry = world
+        .resource::<SceneRegistry>()
+        .ok_or("the game registered no scene component")?;
+    let component = light.component_value(registry)?;
+    new_holding(
+        world,
+        scene,
+        at + Vec3::Z * new_lights::HEIGHT_M,
+        vec![component],
+    )
+}
+
+/// The edit creating a new entity in `scene` of `world`, holding a position at `at` and `others`, and its number.
+fn new_holding(
+    world: &World,
+    scene: Handle<Scene>,
+    at: Vec3,
+    others: Components,
+) -> Result<(Edit, u32), String> {
     let mut position = world
         .resource::<SceneRegistry>()
         .and_then(|registry| registry.blank(Position::NAME, BlankForm::Empty))
         .ok_or("the game registered no position")??;
     set_point(&mut position, at);
-    let (edit, numbers) =
-        create(world, scene, [vec![(Position::NAME, position)]]).ok_or("the scene is not open")?;
+    let mut components = vec![(Position::NAME, position)];
+    components.extend(others);
+    let (edit, numbers) = create(world, scene, [components]).ok_or("the scene is not open")?;
     let number = *numbers.first().expect("one entity is created");
     Ok((edit, number))
 }
@@ -133,6 +169,7 @@ pub(crate) fn selected_group(
 mod tests {
     use fresnel_app::Position;
     use fresnel_core::math::Vec3;
+    use fresnel_render::SpotLight;
 
     use super::*;
     use crate::history::{History, scene_entity};
@@ -169,6 +206,25 @@ mod tests {
 
         history.undo(&mut world, scene);
         assert_eq!(scene_entity(&world, scene, number), None);
+    }
+
+    #[test]
+    fn a_new_light_stands_over_the_view_s_center_lit() {
+        let (mut world, scene) = scene_world(SCENE, |registry| {
+            registry.register::<Position>().register::<SpotLight>();
+        });
+        let (edit, number) = new_light(&world, scene, Vec3::ZERO, NewLight::Spot).expect("made");
+        crate::history::make(&mut world, scene, &edit);
+        let entity = scene_entity(&world, scene, number).expect("created");
+        assert_eq!(
+            world
+                .get::<Position>(entity)
+                .map(|position| position.current),
+            Some(Vec3::Z * new_lights::HEIGHT_M)
+        );
+        let light = world.get::<SpotLight>(entity).expect("a spot");
+        assert!(light.intensity_lm > 0.0 && light.range_m > 0.0, "{light:?}");
+        assert!(new_light(&world, scene, Vec3::ZERO, NewLight::Area).is_err());
     }
 
     #[test]
