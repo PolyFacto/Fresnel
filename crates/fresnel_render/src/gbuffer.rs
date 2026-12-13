@@ -121,6 +121,11 @@ impl GBuffer {
         &self.layout
     }
 
+    /// The depth buffer, for passes that read it along with textures of their own.
+    pub(crate) fn depth(&self) -> &TextureView {
+        &self.textures.depth
+    }
+
     /// The G-buffer's textures, to bind as group [`GBUFFER_GROUP`] of the passes reading it.
     pub(crate) fn bind_group(&self) -> &BindGroup {
         &self.textures.bind_group

@@ -5,34 +5,72 @@
 //!
 //! [`Renderer::render_ui`]: crate::Renderer::render_ui
 
-mod outline;
 mod pick;
 mod sprite_entities;
-mod sprite_layer;
 
 use fresnel_core::math::UVec2;
 use fresnel_ecs::Entity;
-use wgpu::{CommandEncoder, Device, Queue, TextureFormat, TextureView};
+use wgpu::{
+    CommandEncoder, Device, Queue, TextureFormat, TextureSampleType, TextureUsages, TextureView,
+};
 
 use crate::gpu_pages::GpuPages;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
+use crate::mask_overlay::{MaskOverlay, OverlayShape};
+use crate::sprite_layer::{LayerShape, SpriteLayer};
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::FrameSprites;
 use crate::view_uniform::{ViewUniform, with_view};
-use outline::OutlinePass;
 use pick::PickReadback;
 use sprite_entities::SpriteEntities;
-use sprite_layer::{ID_LAYER, SELECTION_MASK, SpriteLayer};
 
-/// The sprites' shader, with the picking layers' vertex and fragment shaders (`picking/sprite_layer.rs`): here,
-/// where the shaders' paths start.
+/// The sprites' shader, with the picking layers' vertex and fragment shaders: here, where the shaders' paths start.
 const ID_SHADER: &str = with_view!(
     "shaders/octahedral.wgsl",
     "shaders/thickness.wgsl",
     "shaders/sprites.wgsl",
     "shaders/picking_ids.wgsl"
 );
+/// The vertex entry point of the picking layers: sprites without the jitter, with their entity, so that the layers
+/// stay still from frame to frame where the picture settles.
+const VERTEX_IDS: &str = "vertex_ids";
+
+/// The id layer: each pixel keeps the index of the entity whose sprite shows there, plus one (0 where none is), as
+/// the G-buffer keeps its colors (the same coverage, the same depth per pixel, the nearest kept). Copied from where
+/// a pick reads it.
+const ID_LAYER: LayerShape = LayerShape {
+    label: "render.picking.ids",
+    shader: ID_SHADER,
+    vertex: VERTEX_IDS,
+    fragments: ("fragment_ids_plain", "fragment_ids_packed"),
+    format: TextureFormat::R32Uint,
+    depth: Some("render.picking.depth"),
+    usage: TextureUsages::COPY_SRC,
+};
+
+/// The selection mask: 1 where a selected entity's sprite covers the pixel, hidden or not, 0 elsewhere. The outline
+/// is drawn around it: sprites touching at the same depth (two tiles' coinciding edges), whose pixels the depth test
+/// shares out unevenly, leave it whole.
+const SELECTION_MASK: LayerShape = LayerShape {
+    label: "render.picking.mask",
+    shader: ID_SHADER,
+    vertex: VERTEX_IDS,
+    fragments: ("fragment_mask_plain", "fragment_mask_packed"),
+    format: TextureFormat::R8Uint,
+    depth: None,
+    usage: TextureUsages::empty(),
+};
+
+/// The outline of the selected entities, blended over the scene's picture around the selection mask.
+const OUTLINE: OverlayShape = OverlayShape {
+    label: "render.picking.outline",
+    shader: concat!(
+        include_str!("shaders/screen_triangle.wgsl"),
+        include_str!("shaders/picking_outline.wgsl")
+    ),
+    mask: TextureSampleType::Uint,
+};
 
 /// What an editor marks on the scene it shows in a panel, and asks of it, in a frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -75,7 +113,7 @@ pub(crate) struct ScenePicking {
     entities: SpriteEntities,
     ids: SpriteLayer,
     mask: SpriteLayer,
-    outline: OutlinePass,
+    outline: MaskOverlay,
     pick: PickReadback,
     /// The area the frame picks, within the panel.
     requested: Option<PickArea>,
@@ -96,7 +134,7 @@ impl ScenePicking {
             ids: SpriteLayer::new(device, reads, entities.layout(), ID_LAYER),
             mask: SpriteLayer::new(device, reads, entities.layout(), SELECTION_MASK),
             entities,
-            outline: OutlinePass::new(device, format),
+            outline: MaskOverlay::new(device, OUTLINE, format),
             pick: PickReadback::default(),
             requested: None,
         }
@@ -143,7 +181,7 @@ impl ScenePicking {
             draws += self.mask.record(encoder, timer, sprites, entities);
             draws += self
                 .outline
-                .record(encoder, timer, device, (self.mask.image(), image));
+                .record(encoder, timer, device, (self.mask.image(), image, None));
         }
         if let Some(area) = self.requested.take() {
             draws += self.ids.record(encoder, timer, sprites, entities);
@@ -179,8 +217,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_layers_shader_compiles() {
+    fn the_shaders_compile() {
         crate::view_uniform::assert_shader_is_valid(ID_SHADER);
+        crate::view_uniform::assert_shader_is_valid(OUTLINE.shader);
     }
 
     #[test]

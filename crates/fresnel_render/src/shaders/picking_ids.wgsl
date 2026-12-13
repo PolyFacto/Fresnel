@@ -1,4 +1,4 @@
-// The picking layers of an editor's scene view (`picking/sprite_layer.rs`, ADR 0066): the sprites drawn again
+// The picking layers of an editor's scene view (`picking.rs`, `sprite_layer.rs`, ADR 0066): the sprites drawn again
 // without the temporal anti-aliasing's jitter, so that the layers stay still from frame to frame where the picture
 // settles. The id layer keeps, at each pixel, the entity whose sprite shows there, as the G-buffer keeps its
 // colors: the same coverage, the same depth per pixel, the nearest kept (`fragment_ids_*`). The selection mask
@@ -41,9 +41,8 @@ fn vertex_ids(
     sprite: Instance,
 ) -> IdVertex {
     let fragment = sprite_vertex(corner_index, sprite);
-    // The view is orthographic: `w` is 1, and the steady position is the clip position without the jitter.
     return IdVertex(
-        vec4<f32>(fragment.steady_position, fragment.clip_position.zw),
+        steady_clip(fragment),
         fragment.uv,
         fragment.tint,
         fragment.depth_range,

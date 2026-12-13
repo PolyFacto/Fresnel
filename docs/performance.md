@@ -843,3 +843,28 @@ What it means for the games:
   tool warns above 2,000 triangles a model.
 - On the minimum tier, by estimate (ten to twenty times slower), 0.1 to 0.3 ms at 1080p with one moving light: within
   the shadows' budget. To measure on the reference GPU (#105).
+
+### Showing through ([#164](https://github.com/PolyFacto/Fresnel/issues/164), December 2026)
+
+Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, Windows 11). The mini golf hole demo
+(`examples/minigolf_hole`), its ball resting behind the tree, at 1920×1080, High, read from the profiling overlay
+(one run each, its averages over the last second).
+
+| | `render.silhouettes.mask` | `render.silhouettes` |
+|---|---|---|
+| Silhouettes over the whole screen (rejected) | 0.002 | 0.109 |
+| Within a scissor around the ball (kept) | 0.002 | 0.004 |
+
+GPU memory: the mask, 4 bytes a pixel (8 MB at 1080p, 33 MB at 4K), made the first frame something shows through.
+CPU: the sprites' colors gathered with the sprites, 4 bytes each, copied in draw order only while an entity shows
+through.
+
+What it means for the games:
+
+- **Showing the ball through what hides it costs nothing measurable**: 0.006 ms at 1080p, and nothing at all in a
+  frame where nothing shows through.
+- **The outline's search must stay around what shows through**: over the whole screen it cost as much as the temporal
+  anti-aliasing, for a few pixels of silhouette ([ADR 0076](decisions/0076-silhouettes-of-what-shows-through.md)).
+- **The mask grows with the sprites on screen**, whose quads it draws all again (the others collapsed to a point),
+  and the silhouettes with the screen area of what shows through: a character filling the screen would cost as much as
+  the whole screen did.

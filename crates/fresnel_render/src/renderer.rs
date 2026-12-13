@@ -51,6 +51,7 @@ use crate::shadow_casters::SHADOW_FADE_SECS;
 use crate::shadow_markers::mark_shadow_casters;
 use crate::shadow_pass::{ShadowFrame, ShadowPass};
 use crate::shadows::{ShadowQuality, Shadows};
+use crate::shows_through_pass::ShowsThroughPass;
 use crate::sprite_list::SpriteList;
 use crate::sprite_pass::{FrameSprites, SpritePass};
 use crate::sprite_sheet::SpriteSheets;
@@ -98,6 +99,7 @@ pub struct Renderer {
     bloom: BloomPass,
     output: OutputPass,
     anti_aliasing: AntiAliasingPass,
+    shows_through: ShowsThroughPass,
     lines: LinePass,
     /// The world's debug lines and the shadows debug view's markers, kept from frame to frame.
     marked_lines: DebugLines,
@@ -158,6 +160,8 @@ impl Renderer {
             shadows.mask_layout(),
         );
         let anti_aliasing = AntiAliasingPass::new(&gpu.device, &gpu.queue, surface.format());
+        let shows_through =
+            ShowsThroughPass::new(&gpu.device, (&view, &textures, &pages), surface.format());
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
         let timer = GpuTimer::new(&gpu.device, &gpu.queue);
         let text = TextLayer::new(&gpu.device, &gpu.queue, surface.format(), &textures);
@@ -181,6 +185,7 @@ impl Renderer {
             bloom,
             output,
             anti_aliasing,
+            shows_through,
             lines,
             marked_lines: DebugLines::new(),
             timer,
@@ -519,6 +524,8 @@ impl Renderer {
         let empty = SpriteList::default();
         let sprites = world.resource::<SpriteList>().unwrap_or(&empty);
         self.sprites.prepare(device, queue, sprites);
+        self.shows_through
+            .prepare((device, queue), (sprites, &camera_view), &self.gbuffer);
         self.prepare_lines(world, camera_view.axes());
         self.prepare_hud(world, &quality, scene.size);
     }
@@ -587,12 +594,24 @@ impl Renderer {
         true
     }
 
-    /// Records the scene's GPU work into `encoder`, drawing into `target`: the G-buffer's pass, the light culling's,
-    /// the shadows', the lighting's, the temporal anti-aliasing's, the bloom's, the output's, the edge
-    /// anti-aliasing's, the screen text's if there is any, then the profiling overlay's if it shows; returns their
-    /// draw calls.
+    /// Records the scene's GPU work into `encoder`, drawing into `target`: the G-buffer's pass, the mask of what
+    /// shows through if anything does, the light culling's, the shadows', the lighting's, the temporal
+    /// anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, the silhouettes of what shows through,
+    /// the screen text's if there is any, then the profiling overlay's if it shows; returns their draw calls.
     fn record(&mut self, encoder: &mut CommandEncoder, target: &TextureView) -> u32 {
         let sprite_draws = self.fill_gbuffer(encoder);
+        let mask_draws = self.shows_through.record_mask(
+            encoder,
+            &mut self.timer,
+            (
+                &FrameSprites {
+                    sprites: &self.sprites,
+                    textures: &self.textures,
+                    pages: &self.pages,
+                },
+                &self.view,
+            ),
+        );
         self.culling.record(
             encoder,
             &mut self.timer,
@@ -620,14 +639,21 @@ impl Renderer {
         );
         let bloom_draws = self.bloom.record(encoder, &mut self.timer);
         let output_draws = self.draw_image(encoder, target);
+        let silhouette_draws = self.shows_through.record_silhouettes(
+            encoder,
+            &mut self.timer,
+            (&self.gpu.device, target),
+        );
         let text_draws = self.text.draw(encoder, target, &mut self.timer);
         let overlay_draws = self.overlay.draw(encoder, target, &mut self.timer);
         sprite_draws
+            + mask_draws
             + shadow_draws
             + lighting_draws
             + taa_draws
             + bloom_draws
             + output_draws
+            + silhouette_draws
             + text_draws
             + overlay_draws
     }

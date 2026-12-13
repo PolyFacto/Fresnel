@@ -4,7 +4,8 @@
 // The world's sprites fill the G-buffer (`gbuffer.rs`), opaque, their coverage tested against a half: plain
 // sprites (`fragment_plain`) with the default material, packed sprites (`fragment_packed`) with every layer of
 // their page, their depth and their thickness per pixel. The shadows draw them again, for what the screen hides
-// (`shadow_hidden.wgsl`). The profiling overlay blends its quads over the frame (`fragment_blended`).
+// (`shadow_hidden.wgsl`), and so do the picking (`picking_ids.wgsl`) and what shows through
+// (`shows_through_mask.wgsl`). The profiling overlay blends its quads over the frame (`fragment_blended`).
 
 // The batch's textures (`gpu_textures.rs`, `gpu_pages.rs`). Plain sprites and the overlay bind the first two;
 // packed sprites bind them all, a layer of their page each.
@@ -106,6 +107,13 @@ fn sprite_vertex(corner_index: u32, sprite: Instance) -> Fragment {
     fragment.steady_position = steady_clip_position(world).xy;
     fragment.previous_position = (view.previous_view_projection * vec4<f32>(world - sprite.motion, 1.0)).xy;
     return fragment;
+}
+
+// Where `fragment` shows in clip space without the jitter: what layers that must stay still from frame to frame
+// where the picture settles draw at (`picking_ids.wgsl`, `shows_through_mask.wgsl`).
+fn steady_clip(fragment: Fragment) -> vec4<f32> {
+    // The view is orthographic: `w` is 1, and the steady position is the clip position without the jitter.
+    return vec4<f32>(fragment.steady_position, fragment.clip_position.zw);
 }
 
 // The G-buffer's colors of a pixel of `fragment`, of base color `albedo`, facing `normal`, of material `orm`,

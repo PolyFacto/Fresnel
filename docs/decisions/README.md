@@ -80,6 +80,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0073](0073-shadow-casting-setting.md) | What casts a static model's shadows is a pack setting: `object` (ADR 0061's rule per object, the default), `collision` (its collision, stand-ins included, for the whole model) or `screen_space`; `pack` refuses a sprite rendered otherwise; the `Shadow` collection dropped | Accepted |
 | [0074](0074-content-browser.md) | Content browser: one Unreal-like browser (tree, tiles, search, kind filters), placing by dragging, no folder imposed; moves, renames, copies and deletions in every layer holding an entry; scenes and prefabs naming a moved path rewritten as text, Luau pointed at; assets keep their handles across moves | Accepted |
 | [0075](0075-prefabs-edited-as-documents.md) | Prefabs edited as the editor's document, as scenes are: numbers kept as edited, no Play; shown under an ambient light of the editor's, neutral at the game's exposure or none (the dark); New prefab… in the content browser | Accepted |
+| [0076](0076-silhouettes-of-what-shows-through.md) | Silhouettes of what shows through: a `ShowsThrough` component the game puts on what must stay visible; a mask after the G-buffer (no jitter, depth compared where the G-buffer sampled, 5 mm margin), an outline of 2 pixels and a 35 % fill blended after the image around those sprites only; no fading of what hides them | Accepted |
 
 ## Template
 
