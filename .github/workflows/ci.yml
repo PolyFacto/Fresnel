@@ -1,6 +1,8 @@
 # Checks every pull request and every push to `main` on both target platforms (ADR 0008).
 # The job names ("Check (Linux)", "Check (Windows)") are the required status checks of the `main` ruleset:
 # renaming them requires updating the ruleset in the same change. "Concurrency (Linux)" is not required.
+# A pull request changing only Markdown files (docs, ADRs) builds nothing: the required checks run with every step
+# skipped, which reports success (skipping the workflow by path would leave them pending and block the merge).
 # Third-party actions are pinned to a full commit SHA (the tag is kept in a comment) so that a moved or
 # compromised tag cannot change what runs here.
 name: CI
@@ -25,8 +27,39 @@ env:
   RUSTDOCFLAGS: -D warnings
 
 jobs:
+  # Whether the change needs building: always on `main`; on a pull request, unless it changes only `*.md` files.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      builds: ${{ steps.files.outputs.builds }}
+    steps:
+      # A pull request's checkout is its merge into the base branch, whose first parent is the base.
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      # The diff on a line of its own: if it fails, the step fails (and the checks with it) instead of building
+      # nothing. An empty diff builds.
+      - name: Find changed files
+        id: files
+        run: |
+          builds=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            if ! printf '%s\n' "$changed" | grep -qvE '\.md$'; then
+              echo 'Only Markdown files changed: nothing to build.'
+              builds=false
+            fi
+          fi
+          echo "builds=$builds" >> "$GITHUB_OUTPUT"
+
   check:
     name: Check (${{ matrix.name }})
+    needs: changes
     runs-on: ${{ matrix.os }}
     # A hung job is cancelled instead of consuming the default six hours.
     timeout-minutes: 30
@@ -42,15 +75,20 @@ jobs:
     defaults:
       run:
         shell: bash
+    # Every step is skipped when nothing builds: the job itself must run, since a matrix job skipped as a whole
+    # reports under its unexpanded name, "Check (${{ matrix.name }})", and never satisfies the ruleset.
     steps:
       - name: Checkout
+        if: &builds needs.changes.outputs.builds == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Installs the toolchain pinned in rust-toolchain.toml, with its components.
       - name: Install Rust toolchain
+        if: *builds
         run: rustup toolchain install
 
       - name: Cache build artifacts
+        if: *builds
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Only `main` writes the shared cache; pull requests reuse it without growing it.
@@ -59,31 +97,38 @@ jobs:
       # gilrs (gamepads in development builds, fresnel_platform's `dev` feature) links libudev on Linux: the
       # all-features steps below build it. cpal (fresnel_audio's output device) links ALSA's libasound.
       - name: Install system libraries (Linux)
-        if: runner.os == 'Linux'
+        if: needs.changes.outputs.builds == 'true' && runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev
 
       - name: Format
+        if: *builds
         run: cargo fmt --all -- --check
 
       # Lint, test and documentation run twice: with default features, as games ship, and with all features
       # (profiling and other development tooling), whose code is otherwise never compiled.
       # `--locked` fails if Cargo.lock is out of date instead of silently updating it.
       - name: Lint
+        if: *builds
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Lint (all features)
+        if: *builds
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
       - name: Test
+        if: *builds
         run: cargo test --workspace --locked
 
       - name: Test (all features)
+        if: *builds
         run: cargo test --workspace --all-features --locked
 
       - name: Documentation
+        if: *builds
         run: cargo doc --workspace --no-deps --locked
 
       - name: Documentation (all features)
+        if: *builds
         run: cargo doc --workspace --no-deps --all-features --locked
 
   # Model checking and undefined-behavior detection of the lock-free, `unsafe` code of fresnel_jobs and
@@ -91,6 +136,8 @@ jobs:
   # both tools check the code, not the platform.
   concurrency:
     name: Concurrency (Linux)
+    needs: changes
+    if: needs.changes.outputs.builds == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
