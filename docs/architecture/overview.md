@@ -30,7 +30,7 @@
 | `fresnel_input` | The player's buttons as actions through rebindable bindings, each press seen once by the ticks and once by the frames: keyboard, mouse, and gamepads (through `gilrs` in development builds, Steam Input later) |
 | `fresnel_render` | Rendering layer on top of wgpu: GPU choice, the window's surface, G-buffer, lighting, post-processing; knows neither `winit` nor the platform |
 | `fresnel_physics` | Collisions and dynamics: the crowds' spatial grid, the static world baked from placed pieces and its queries, the rolling ball, trigger zones; on top of `fresnel_app`, whose positions it reads |
-| `fresnel_volumes` | Generic volume system |
+| `fresnel_volumes` | Generic volume system: shapes placed as components, their weights at the camera's focus each frame, which post-processing, fog and audio blend ([volumes.md](volumes.md), [ADR 0080](../decisions/0080-volumes-and-post-processing.md)) |
 | `fresnel_assets` | Layered virtual file system (mods), loading, atlases, hot reload, scenes |
 | `fresnel_net` | Transport abstraction, replication (later, see ADR 0012) |
 | `fresnel_loc` | String tables, language selection |

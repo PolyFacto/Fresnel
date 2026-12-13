@@ -2,7 +2,8 @@
 
 - **Status**: Accepted; every point light at every pixel, 64 at most, is superseded by
   [0044](0044-tiled-light-culling.md): each pixel reads the lights its tile lists, thousands at most; the temporary
-  clip by [0045](0045-tonemapping-and-dithering.md): the output tonemaps and dithers
+  clip by [0045](0045-tonemapping-and-dithering.md): the output tonemaps and dithers; the `Exposure` games set by
+  [0080](0080-volumes-and-post-processing.md): volumes set it, automatic exposure waiting for a game that needs it
 - **Date**: 2026-12-09
 
 ## Context
