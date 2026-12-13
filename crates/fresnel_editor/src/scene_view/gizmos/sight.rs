@@ -110,9 +110,20 @@ impl<'a> Sight<'a> {
         center: Vec3,
         radius_m: f32,
     ) -> impl Iterator<Item = Pos2> + '_ {
+        self.circle(center, (Vec3::X, Vec3::Y), radius_m)
+    }
+
+    /// The circle of `radius_m` meters around `center` on the plane of the unit vectors `across`, at right angles,
+    /// as the screen shows it.
+    pub(super) fn circle(
+        &self,
+        center: Vec3,
+        across: (Vec3, Vec3),
+        radius_m: f32,
+    ) -> impl Iterator<Item = Pos2> + '_ {
         circle_angles().map(move |angle| {
             let (sin, cos) = angle.sin_cos();
-            self.to_screen(center + Vec3::new(cos, sin, 0.0) * radius_m)
+            self.to_screen(center + (across.0 * cos + across.1 * sin) * radius_m)
         })
     }
 
@@ -135,7 +146,7 @@ pub(super) fn screen_circle(center: Pos2, radius: f32) -> impl Iterator<Item = P
 }
 
 /// The angles of the corners of a circle's segments, in radians.
-fn circle_angles() -> impl Iterator<Item = f32> {
+pub(super) fn circle_angles() -> impl Iterator<Item = f32> {
     (0..CIRCLE_SEGMENTS).map(|index| index as f32 * std::f32::consts::TAU / CIRCLE_SEGMENTS as f32)
 }
 

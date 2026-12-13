@@ -1,17 +1,21 @@
 //! Gizmos: handles drawn over the scene view that change the selected entities by hand. Arrows move them along the
 //! world's axes and a square on the ground moves them across it (`translate`), a ring turns them (`rotate`), a
-//! circle sizes a point light's range and a dome places the sun (`lights`), knobs on a trigger zone's faces size its
-//! box (`trigger`).
+//! circle sizes a point light's range (`lights`), knobs on a spot light's cone open it and size its range (`spot`),
+//! knobs on an area light's sides size it (`area`), a dome places the sun and aims spot and area lights (`dome`),
+//! knobs on a trigger zone's faces size its box (`trigger`).
 //!
 //! Each gizmo lays out its marks from the selected entities' saved forms; the handle nearest the pointer is
 //! highlighted, and dragging it with the left button changes every selected entity it applies to, each frame, as
 //! one gesture of the history (ADR 0067). Handles keep their size on the screen whatever the zoom. While a handle
 //! is grabbed, the view selects nothing.
 
+mod area;
+mod dome;
 mod lights;
 mod marks;
 mod rotate;
 mod sight;
+mod spot;
 mod translate;
 mod trigger;
 
@@ -21,28 +25,33 @@ use fresnel_assets::{SceneComponent, SceneRegistry, SceneValue, ValueStep};
 use fresnel_core::math::Vec3;
 use fresnel_ecs::World;
 use fresnel_physics::Trigger;
-use fresnel_render::{AnimatedSprite, DirectionalLight, PointLight};
+use fresnel_render::{AnimatedSprite, AreaLight, DirectionalLight, PointLight, SpotLight};
 
 use crate::history::{ComponentChange, Components, Edit, EditTarget};
 use crate::panels::Action;
 use crate::saved_values::{number_at, point_of, set_number_at, set_point};
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
+pub(super) use area::lay_out_panel;
+use dome::Bearing;
 pub(super) use lights::lay_out_reach;
 pub(super) use marks::Mark;
 use marks::hot_handle;
 pub(super) use sight::Sight;
 #[cfg(test)]
 pub(super) use sight::tests as sight_tests;
+pub(super) use spot::{Cone, lay_out_cone};
 pub(super) use trigger::lay_out_box;
 
 /// The components gizmos change.
-const CHANGED: [&str; 6] = [
+const CHANGED: [&str; 8] = [
     Position::NAME,
     Turn::NAME,
     AnimatedSprite::NAME,
     Trigger::NAME,
     PointLight::NAME,
+    SpotLight::NAME,
+    AreaLight::NAME,
     DirectionalLight::NAME,
 ];
 /// The world's axes, X, Y and Z.
@@ -67,10 +76,18 @@ enum Handle {
     Move(translate::Movement),
     /// Turns the selection around the gizmos' anchor.
     Rotate,
-    /// Sizes the range of the point light of this number, and the other selected lights' by as much.
+    /// Sizes the range of the point light of this number along its equator, and the other selected lights' by as
+    /// much.
     Range(u32),
-    /// Places the sun of this number, and turns and raises the other selected suns by as much.
-    Sun(u32),
+    /// Sizes the range of the spot light of this number along its axis, and the other selected lights' by as much.
+    Reach(u32),
+    /// Opens or closes the cone of the spot light of this number, and the other selected spots' by as much.
+    Cone(u32),
+    /// Turns the entity of this number as its bearing says (places the sun, aims a spot or an area light), and the
+    /// other selected entities holding it by as much.
+    Bearing(Bearing, u32),
+    /// Sizes an area light's rectangle through one of its sides.
+    Side(area::Side),
     /// Sizes a trigger zone's box through one of its faces.
     Face(trigger::Face),
 }
@@ -82,7 +99,9 @@ impl Handle {
             Self::Move(_) => Position::NAME,
             Self::Rotate => Turn::NAME,
             Self::Range(_) => PointLight::NAME,
-            Self::Sun(_) => DirectionalLight::NAME,
+            Self::Reach(_) | Self::Cone(_) => SpotLight::NAME,
+            Self::Bearing(bearing, _) => bearing.component(),
+            Self::Side(_) => AreaLight::NAME,
             Self::Face(_) => Trigger::NAME,
         }
     }
@@ -164,15 +183,67 @@ impl Gesture<'_> {
         after
     }
 
-    /// The entities as they started, the number at `path` of their component `name` grown by `growth`, never
+    /// The entities as they started, the number at `path` of their components `names` grown by `growth`, never
     /// below [`SMALLEST_M`]: what the grabbed one gained, the others gain.
-    fn grow(&self, name: &str, path: &[ValueStep], growth: f32) -> Vec<Selected> {
+    fn grow(&self, names: &[&str], path: &[ValueStep], growth: f32) -> Vec<Selected> {
         self.changed(|entity| {
-            if let Some(size) = entity.number(name, path) {
-                entity.set_number(name, path, (size + growth).max(SMALLEST_M));
+            for &name in names {
+                if let Some(size) = entity.number(name, path) {
+                    entity.set_number(name, path, (size + growth).max(SMALLEST_M));
+                }
             }
         })
     }
+
+    /// The entities as they started, sized as `sizing` moves the grabbed one's side, in the view of `sight`, and
+    /// the grabbed one's new size. The side and the opposite one move as much, so that each keeps its center; with
+    /// Shift held, the dragged side alone moves, and each entity moves half its growth along `outwards`, the way its
+    /// own side faces. By steps of heights while the grid snaps; the others grow by as much, never below
+    /// [`SMALLEST_M`].
+    fn size_by_side(
+        &self,
+        sizing: &SideSizing<'_>,
+        sight: &Sight<'_>,
+        outwards: impl Fn(&Selected) -> Option<Vec3>,
+    ) -> (Vec<Selected>, f32) {
+        let is_one_side = self.modifiers.shift;
+        // Both sides move as much, or the dragged one alone.
+        let sides_moved = if is_one_side { 1.0 } else { 2.0 };
+        let SideSizing {
+            component,
+            path,
+            was,
+            moved,
+        } = *sizing;
+        let sized = sight
+            .grid
+            .snap_length(was + sides_moved * moved)
+            .max(SMALLEST_M);
+        let after = self.changed(|entity| {
+            let Some(size) = entity.number(component, path) else {
+                return;
+            };
+            let grown = (size + sized - was).max(SMALLEST_M);
+            entity.set_number(component, path, grown);
+            if is_one_side && let Some(outwards) = outwards(entity) {
+                // The opposite side stays: the center, the entity's position, moves half as far as the side.
+                entity.move_by(outwards * (grown - size) / 2.0);
+            }
+        });
+        (after, sized)
+    }
+}
+
+/// A side of a box or a rectangle dragged: what it sizes.
+#[derive(Clone, Copy)]
+struct SideSizing<'a> {
+    component: &'static str,
+    /// Where the size lies in the component's saved form, in meters.
+    path: &'a [ValueStep],
+    /// The grabbed entity's size when the drag started, and how far the pointer moved its side outwards, in
+    /// meters.
+    was: f32,
+    moved: f32,
 }
 
 /// What a drag made of the selected entities: their components, and what it shows beside the pointer.
@@ -208,7 +279,10 @@ impl Drag {
             Handle::Move(movement) => translate::drag(movement, &gesture, sight),
             Handle::Rotate => rotate::drag(&gesture, sight),
             Handle::Range(number) => lights::drag_range(number, &gesture, sight),
-            Handle::Sun(number) => lights::drag_sun(number, &gesture, sight),
+            Handle::Reach(number) => spot::drag_reach(number, &gesture, sight),
+            Handle::Cone(number) => spot::drag_cone(number, &gesture, sight),
+            Handle::Bearing(bearing, number) => dome::drag(bearing, number, &gesture, sight),
+            Handle::Side(side) => area::drag(side, &gesture, sight),
             Handle::Face(face) => trigger::drag(face, &gesture, sight),
         }
     }
@@ -259,6 +333,10 @@ impl Gizmos {
         translate::lay_out(anchor, sight, &mut self.marks);
         rotate::lay_out(&selected, anchor, sight, &mut self.marks);
         lights::lay_out(&selected, sight, &mut self.marks);
+        spot::lay_out(&selected, sight, &mut self.marks);
+        area::lay_out(&selected, sight, &mut self.marks);
+        dome::lay_out(Bearing::Sun, &selected, sight, &mut self.marks);
+        dome::lay_out(Bearing::Aim, &selected, sight, &mut self.marks);
         trigger::lay_out(&selected, sight, &mut self.marks);
         let (is_pressed, is_down, pointer, modifiers) = ui.input(|input| {
             let pointer = &input.pointer;
@@ -393,6 +471,19 @@ mod tests {
 
     use super::*;
 
+    /// A struct named `name` of `fields`, numbers.
+    pub(super) fn fields(name: &'static str, fields: Vec<(&'static str, f32)>) -> SceneValue {
+        SceneValue::Struct {
+            name,
+            shape: Shape::Fields(
+                fields
+                    .into_iter()
+                    .map(|(field, value)| (field, SceneValue::Number(Number::F32(value))))
+                    .collect(),
+            ),
+        }
+    }
+
     pub(super) fn vec3(point: Vec3) -> SceneValue {
         let number = |value| SceneValue::Number(Number::F32(value));
         SceneValue::Struct {
@@ -446,10 +537,7 @@ mod tests {
     fn growing_gives_every_entity_the_same_growth_down_to_the_smallest_size() {
         let range = [ValueStep::Field("range_m")];
         let light = |number, range_m: f32| {
-            let value = SceneValue::Struct {
-                name: "SavedPointLight",
-                shape: Shape::Fields(vec![("range_m", SceneValue::Number(Number::F32(range_m)))]),
-            };
+            let value = fields("SavedPointLight", vec![("range_m", range_m)]);
             entity(number, Vec3::ZERO, vec![(PointLight::NAME, value)])
         };
         let started = [light(1, 2.0), light(2, 0.5)];
@@ -460,7 +548,7 @@ mod tests {
             from: Pos2::ZERO,
             to: Pos2::ZERO,
         };
-        let grown = gesture.grow(PointLight::NAME, &range, -1.0);
+        let grown = gesture.grow(&[PointLight::NAME], &range, -1.0);
         assert_eq!(grown[0].number(PointLight::NAME, &range), Some(1.0));
         assert_eq!(grown[1].number(PointLight::NAME, &range), Some(SMALLEST_M));
     }

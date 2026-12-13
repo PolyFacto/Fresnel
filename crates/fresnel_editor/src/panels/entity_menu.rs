@@ -1,12 +1,13 @@
 //! The entries editing the open scene's entities, shared by the Edit menu and the entity list's right-click menus:
 //! wherever one is offered, it runs the same command and shows the same shortcut. Those that cannot apply are greyed
-//! out, and all of them while the game plays.
+//! out, and all of them while the game plays. New light opens a menu of the lights it makes.
 
 use egui::{Button, Ui};
 use fresnel_assets::VirtualPath;
 
 use super::{Action, NameFor, Naming, PanelState};
 use crate::new_files::NewFile;
+use crate::new_lights::NewLight;
 use crate::selection::Selection;
 
 /// An entry editing the open scene's entities.
@@ -14,6 +15,8 @@ use crate::selection::Selection;
 pub(super) enum EntityEntry {
     /// Makes a new entity at the center of the scene view.
     NewEntity,
+    /// Opens the menu of the lights it makes over the center of the scene view, lit.
+    NewLight,
     /// Copies the selection to the system's clipboard.
     Copy,
     /// Places the entities the system's clipboard holds.
@@ -28,7 +31,7 @@ pub(super) enum EntityEntry {
 
 /// The Edit menu's entries, after Undo and Redo.
 pub(super) const EDIT_MENU: &[&[EntityEntry]] = &[
-    &[EntityEntry::NewEntity],
+    &[EntityEntry::NewEntity, EntityEntry::NewLight],
     &[
         EntityEntry::Copy,
         EntityEntry::Duplicate,
@@ -38,7 +41,7 @@ pub(super) const EDIT_MENU: &[&[EntityEntry]] = &[
 ];
 /// The menu of a right click on an entity of the list.
 pub(super) const ENTITY_MENU: &[&[EntityEntry]] = &[
-    &[EntityEntry::NewEntity],
+    &[EntityEntry::NewEntity, EntityEntry::NewLight],
     &[
         EntityEntry::Copy,
         EntityEntry::Paste,
@@ -48,8 +51,11 @@ pub(super) const ENTITY_MENU: &[&[EntityEntry]] = &[
     &[EntityEntry::MakePrefab],
 ];
 /// The menu of a right click on the empty part of the list.
-pub(super) const EMPTY_LIST_MENU: &[&[EntityEntry]] =
-    &[&[EntityEntry::NewEntity, EntityEntry::Paste]];
+pub(super) const EMPTY_LIST_MENU: &[&[EntityEntry]] = &[&[
+    EntityEntry::NewEntity,
+    EntityEntry::NewLight,
+    EntityEntry::Paste,
+]];
 
 /// What the entries act on besides the panels' state: the selection, the folder prefabs go into (the content
 /// browser's), the new file being named.
@@ -64,6 +70,7 @@ impl EntityEntry {
     fn label(self) -> &'static str {
         match self {
             Self::NewEntity => "New entity",
+            Self::NewLight => "New light",
             Self::Copy => "Copy",
             Self::Paste => "Paste",
             Self::Duplicate => "Duplicate",
@@ -80,28 +87,29 @@ impl EntityEntry {
             Self::Paste => Some("Ctrl+V"),
             Self::Duplicate => Some("Ctrl+D"),
             Self::Delete => Some("Delete"),
-            Self::MakePrefab => None,
+            Self::NewLight | Self::MakePrefab => None,
         }
     }
 
-    /// Whether it applies in `state` to `selection`: never while the game plays; a new entity and a paste need an
-    /// open scene, a paste entities in the clipboard; the others need a selection.
+    /// Whether it applies in `state` to `selection`: never while the game plays; a new entity, a new light and a
+    /// paste need an open scene, a paste entities in the clipboard; the others need a selection.
     fn is_enabled(self, state: &PanelState<'_>, selection: &Selection) -> bool {
         if state.is_playing() {
             return false;
         }
         let has_scene = state.document.scene().is_some();
         match self {
-            Self::NewEntity => has_scene,
+            Self::NewEntity | Self::NewLight => has_scene,
             Self::Paste => has_scene && state.pasteable.is_some(),
             Self::Copy | Self::Duplicate | Self::Delete | Self::MakePrefab => !selection.is_empty(),
         }
     }
 
-    /// Runs it: an action for the frame, or the prefab's name asked for.
+    /// Runs it: an action for the frame, or the prefab's name asked for. New light runs from its own menu.
     fn run(self, state: &PanelState<'_>, target: &mut EntityTarget<'_>, actions: &mut Vec<Action>) {
         let action = match self {
             Self::NewEntity => Action::NewEntity,
+            Self::NewLight => return,
             Self::Copy => Action::Copy,
             Self::Paste => match state.pasteable {
                 Some(text) => Action::Paste(text.to_owned()),
@@ -134,16 +142,31 @@ pub(super) fn show(
             ui.separator();
         }
         for &entry in *group {
+            let is_enabled = entry.is_enabled(state, target.selection);
+            if entry == EntityEntry::NewLight {
+                ui.add_enabled_ui(is_enabled, |ui| new_light_menu(ui, actions));
+                continue;
+            }
             let mut button = Button::new(entry.label());
             if let Some(shortcut) = entry.shortcut() {
                 button = button.shortcut_text(shortcut);
             }
-            let is_enabled = entry.is_enabled(state, target.selection);
             if ui.add_enabled(is_enabled, button).clicked() {
                 entry.run(state, &mut target, actions);
             }
         }
     }
+}
+
+/// Shows the menu of the lights New light makes in `ui`, making the one clicked.
+fn new_light_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
+    ui.menu_button(EntityEntry::NewLight.label(), |ui| {
+        for light in NewLight::ALL {
+            if ui.button(light.label()).clicked() {
+                actions.push(Action::NewLight(light));
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -203,12 +226,13 @@ mod tests {
         document.open(&mut world, path);
         assert_eq!(
             enabled(&document, PlayState::Stopped, None, &none),
-            [EntityEntry::NewEntity]
+            [EntityEntry::NewEntity, EntityEntry::NewLight]
         );
         assert_eq!(
             enabled(&document, PlayState::Stopped, entities, &selected),
             [
                 EntityEntry::NewEntity,
+                EntityEntry::NewLight,
                 EntityEntry::Copy,
                 EntityEntry::Paste,
                 EntityEntry::Duplicate,

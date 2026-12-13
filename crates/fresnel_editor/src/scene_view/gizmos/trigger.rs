@@ -12,7 +12,7 @@ use fresnel_core::math::Vec3;
 use fresnel_physics::Trigger;
 
 use super::marks::Mark;
-use super::{AXES, AXIS_NAMES, Dragged, Gesture, Handle, SMALLEST_M, Selected, Sight};
+use super::{AXES, AXIS_NAMES, Dragged, Gesture, Handle, Selected, SideSizing, Sight};
 use crate::icons::TRIGGER_COLOR;
 
 /// A box's corners, each a choice of side along X, Y and Z: the bits of its index.
@@ -152,27 +152,14 @@ fn spread(around: usize, axis: usize) -> usize {
 /// The selected trigger zones grown as the `gesture` moves `face`, in the view of `sight`.
 pub(super) fn drag(face: Face, gesture: &Gesture<'_>, sight: &Sight<'_>) -> Option<Dragged> {
     let (center, size) = zone(gesture.grabbed(face.number)?)?;
-    let moved = sight.moved_along(center, face.outwards(), gesture.from, gesture.to)?;
-    let is_one_face = gesture.modifiers.shift;
-    // Both faces move as much, or the dragged one alone.
-    let faces_moved = if is_one_face { 1.0 } else { 2.0 };
-    let was = size[face.axis];
-    let sized = sight
-        .grid
-        .snap_length(was + faces_moved * moved)
-        .max(SMALLEST_M);
     let path = size_along(face.axis);
-    let after = gesture.changed(|entity| {
-        let Some(size) = entity.number(Trigger::NAME, &path) else {
-            return;
-        };
-        let grown = (size + sized - was).max(SMALLEST_M);
-        entity.set_number(Trigger::NAME, &path, grown);
-        if is_one_face {
-            // The opposite face stays: the center, the entity's position, moves half as far as the face.
-            entity.move_by(face.outwards() * (grown - size) / 2.0);
-        }
-    });
+    let sizing = SideSizing {
+        component: Trigger::NAME,
+        path: &path,
+        was: size[face.axis],
+        moved: sight.moved_along(center, face.outwards(), gesture.from, gesture.to)?,
+    };
+    let (after, sized) = gesture.size_by_side(&sizing, sight, |_| Some(face.outwards()));
     Some(Dragged {
         after,
         label: format!("{} {sized:.2} m", AXIS_NAMES[face.axis]),

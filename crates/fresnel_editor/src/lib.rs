@@ -76,6 +76,7 @@ mod host;
 mod icons;
 mod layout;
 mod new_files;
+mod new_lights;
 mod paint;
 mod panels;
 mod play;

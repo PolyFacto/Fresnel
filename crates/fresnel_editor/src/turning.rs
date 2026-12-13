@@ -1,14 +1,15 @@
 //! Turning an entity around a vertical axis, through its components' saved forms: its position turns around the
-//! axis, a piece of the static world turns with it (its `Turn`, its trigger zone's sides), and a sprite without a
-//! `Turn` faces the new way. Placing a group turned (R) and the rotation gizmo both turn entities so.
+//! axis, a piece of the static world turns with it (its `Turn`, its trigger zone's sides), a sprite without a
+//! `Turn` faces the new way, and spot and area lights shine the new way. Placing a group turned (R) and the rotation
+//! gizmo both turn entities so.
 
 use std::f32::consts::FRAC_PI_2;
 
 use fresnel_app::{Position, Turn};
-use fresnel_assets::{SceneComponent, ValueStep};
+use fresnel_assets::{SceneComponent, SceneValue, ValueStep};
 use fresnel_core::math::{Quat, Vec3};
 use fresnel_physics::Trigger;
-use fresnel_render::AnimatedSprite;
+use fresnel_render::{AnimatedSprite, AreaLight, SpotLight};
 
 use crate::history::Components;
 use crate::saved_values::{number_at, point_of, set_number_at, set_point, swap_numbers};
@@ -24,6 +25,8 @@ const TRIGGER_SIZE_X: [ValueStep; 2] = [ValueStep::Field("size_m"), ValueStep::E
 const TRIGGER_SIZE_Y: [ValueStep; 2] = [ValueStep::Field("size_m"), ValueStep::Element(1)];
 /// Where a sprite's heading lies in its saved form, in degrees.
 pub(crate) const SPRITE_HEADING: [ValueStep; 1] = [ValueStep::Field("heading_deg")];
+/// Where the heading of a spot or an area light's aim lies in its saved form, in degrees.
+pub(crate) const AIM_HEADING: [ValueStep; 1] = [ValueStep::Field("aim_heading_deg")];
 
 /// A turn around a vertical axis, counterclockwise seen from above.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,15 +77,21 @@ pub(crate) fn turn(components: &mut Components, pivot: Vec3, rotation: Rotation)
             (Trigger::NAME, Rotation::Quarters(quarters)) if quarters % 2 == 1 => {
                 swap_numbers(value, &TRIGGER_SIZE_X, &TRIGGER_SIZE_Y);
             }
-            // A compass heading grows clockwise: turning counterclockwise takes from it.
             (AnimatedSprite::NAME, _) if !has_turn => {
-                if let Some(heading) = number_at(value, &SPRITE_HEADING) {
-                    let turned = (heading - rotation.degrees()).rem_euclid(WHOLE_TURN_DEG);
-                    set_number_at(value, &SPRITE_HEADING, turned);
-                }
+                turn_heading(value, &SPRITE_HEADING, rotation)
             }
+            (SpotLight::NAME | AreaLight::NAME, _) => turn_heading(value, &AIM_HEADING, rotation),
             _ => {}
         }
+    }
+}
+
+/// Turns the compass heading at `path` in `value`, in degrees, by `rotation`.
+fn turn_heading(value: &mut SceneValue, path: &[ValueStep], rotation: Rotation) {
+    if let Some(heading) = number_at(value, path) {
+        // A compass heading grows clockwise: turning counterclockwise takes from it.
+        let turned = (heading - rotation.degrees()).rem_euclid(WHOLE_TURN_DEG);
+        set_number_at(value, path, turned);
     }
 }
 
@@ -94,7 +103,7 @@ pub(crate) fn nearest_quarters(angle: f32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use fresnel_assets::{Number, SceneValue, Shape};
+    use fresnel_assets::{Number, Shape};
 
     use super::*;
 
@@ -186,6 +195,25 @@ mod tests {
             ),
         );
         assert!((heading(&hero) - 345.0).abs() < TOLERANCE);
+    }
+
+    #[test]
+    fn a_light_turns_its_aim_with_its_piece() {
+        let aim = |heading_deg: f32| SceneValue::Struct {
+            name: "SavedSpotLight",
+            shape: Shape::Fields(vec![(
+                "aim_heading_deg",
+                SceneValue::Number(Number::F32(heading_deg)),
+            )]),
+        };
+        let mut lamp: Components = vec![
+            (Turn::NAME, SceneValue::Number(Number::U8(0))),
+            (SpotLight::NAME, aim(30.0)),
+            (AreaLight::NAME, aim(0.0)),
+        ];
+        turn(&mut lamp, Vec3::ZERO, Rotation::Quarters(1));
+        assert_eq!(component(&lamp, SpotLight::NAME), &aim(300.0));
+        assert_eq!(component(&lamp, AreaLight::NAME), &aim(270.0));
     }
 
     #[test]

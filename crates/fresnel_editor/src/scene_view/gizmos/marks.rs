@@ -171,7 +171,7 @@ mod tests {
             Mark::handle(Handle::Rotate, Color32::WHITE).segment(pos2(0.0, 0.0), pos2(100.0, 0.0)),
             Mark::handle(Handle::Range(4), Color32::WHITE).knob(pos2(50.0, 10.0)),
             Mark::guide(Color32::WHITE).segment(pos2(0.0, 6.0), pos2(100.0, 6.0)),
-            Mark::handle(Handle::Sun(9), Color32::WHITE).fill(vec![
+            Mark::handle(Handle::Cone(9), Color32::WHITE).fill(vec![
                 pos2(200.0, 0.0),
                 pos2(220.0, 0.0),
                 pos2(220.0, 20.0),
@@ -179,7 +179,7 @@ mod tests {
         ];
         assert_eq!(hot_handle(&marks, pos2(10.0, 3.0)), Some(Handle::Rotate));
         assert_eq!(hot_handle(&marks, pos2(50.0, 7.0)), Some(Handle::Range(4)));
-        assert_eq!(hot_handle(&marks, pos2(215.0, 5.0)), Some(Handle::Sun(9)));
+        assert_eq!(hot_handle(&marks, pos2(215.0, 5.0)), Some(Handle::Cone(9)));
         assert_eq!(
             hot_handle(&marks, pos2(10.0, 30.0)),
             None,
