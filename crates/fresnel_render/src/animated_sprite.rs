@@ -330,7 +330,14 @@ mod tests {
             .world()
             .resource::<SpriteSheets>()
             .expect("added with the systems");
-        assert_eq!(sheets.pages(), [layers]);
+        assert_eq!(
+            sheets
+                .pages()
+                .iter()
+                .map(|page| page.layers)
+                .collect::<Vec<_>>(),
+            [layers]
+        );
     }
 
     #[test]

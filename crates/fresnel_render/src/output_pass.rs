@@ -92,6 +92,9 @@ pub enum DebugView {
     Shadows,
     /// The picture, with each volume's shape drawn in lines, and its blend margin fainter around it.
     Volumes,
+    /// The picture, with each decal's box drawn in lines, the axis it projects along brighter, and the sprites
+    /// refusing decals tinted magenta.
+    Decals,
     /// The lights each tile of the light culling lists, as a heat map over the picture in grey.
     LightsPerTile,
     /// The base color, unlit.
@@ -120,11 +123,12 @@ pub enum DebugView {
 
 impl DebugView {
     /// Every view, in the order the debug key cycles through them (`SHOW_*` in `shaders/output.wgsl`).
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Picture,
         Self::LightAlone,
         Self::Shadows,
         Self::Volumes,
+        Self::Decals,
         Self::LightsPerTile,
         Self::Albedo,
         Self::Normal,
@@ -152,6 +156,7 @@ impl DebugView {
             Self::LightAlone => "Light alone",
             Self::Shadows => "Shadows",
             Self::Volumes => "Volumes",
+            Self::Decals => "Decals",
             Self::LightsPerTile => "Lights per tile",
             Self::Albedo => "Albedo",
             Self::Normal => "Normal",
@@ -167,9 +172,12 @@ impl DebugView {
     }
 
     /// Whether the view shows the picture, as the player sees it or with something drawn over it: the picture,
-    /// the light alone and the volumes, which grain as the picture does.
+    /// the light alone, the volumes and the decals, which grain as the picture does.
     pub(crate) fn shows_picture(self) -> bool {
-        matches!(self, Self::Picture | Self::LightAlone | Self::Volumes)
+        matches!(
+            self,
+            Self::Picture | Self::LightAlone | Self::Volumes | Self::Decals
+        )
     }
 
     /// The view's number, as the shader reads it.
@@ -448,14 +456,16 @@ mod tests {
         assert!(shader.contains("const SHOW_SHADOWS: u32 = 2u;"));
         assert_eq!(DebugView::Volumes.code(), 3);
         assert!(shader.contains("const SHOW_VOLUMES: u32 = 3u;"));
-        assert_eq!(DebugView::Thickness.code(), 8);
-        assert!(shader.contains("const SHOW_THICKNESS: u32 = 8u;"));
-        assert_eq!(DebugView::Emission.code(), 12);
-        assert_eq!(DebugView::Bloom.code(), 13);
-        assert!(shader.contains("const SHOW_AMBIENT_OCCLUSION: u32 = 11u;"));
-        assert!(shader.contains("const SHOW_BLOOM: u32 = 13u;"));
-        assert_eq!(DebugView::Motion.code(), 14);
-        assert!(shader.contains("const SHOW_MOTION: u32 = 14u;"));
+        assert_eq!(DebugView::Decals.code(), 4);
+        assert!(shader.contains("const SHOW_DECALS: u32 = 4u;"));
+        assert_eq!(DebugView::Thickness.code(), 9);
+        assert!(shader.contains("const SHOW_THICKNESS: u32 = 9u;"));
+        assert_eq!(DebugView::Emission.code(), 13);
+        assert_eq!(DebugView::Bloom.code(), 14);
+        assert!(shader.contains("const SHOW_AMBIENT_OCCLUSION: u32 = 12u;"));
+        assert!(shader.contains("const SHOW_BLOOM: u32 = 14u;"));
+        assert_eq!(DebugView::Motion.code(), 15);
+        assert!(shader.contains("const SHOW_MOTION: u32 = 15u;"));
     }
 
     #[test]

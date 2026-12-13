@@ -28,7 +28,8 @@ use crate::shadows::{MAX_SHADOWED_LIGHTS, ShadowQuality, ShadowResolution};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QualityPreset {
     /// The minimum PC (GTX 1050 Ti class) and the Steam Deck, at 60 frames per second: the cheapest edge smoothing,
-    /// the bloom from a quarter of the screen, a thousand lights, two of them casting shadows.
+    /// the bloom from a quarter of the screen, a thousand lights, two of them casting shadows, decals without their
+    /// relief.
     Low,
     /// Sharper edges (SMAA), the bloom's tightest glow, two thousand lights, three casting shadows.
     Medium,
@@ -80,6 +81,7 @@ impl QualityPreset {
             Self::Ultra => (4_096, ShadowQuality::DEFAULT_POINT_MAP_PX),
         };
         RenderQuality {
+            decal_relief: !matches!(self, Self::Low),
             anti_aliasing,
             bloom: Some(bloom),
             light_culling: LightCulling {
@@ -150,6 +152,10 @@ pub struct RenderQuality {
     /// What the shadows may cost, or `None` for no shadows at all: no pass runs, every light passes through what
     /// stands in its way.
     pub shadows: Option<ShadowQuality>,
+    /// Whether [`Decal`](crate::Decal)s lay their relief over the surfaces they land on, which costs a copy of the
+    /// G-buffer's normals in frames drawing one (8 bytes a pixel); without it, they keep the surface's relief and
+    /// bring their color, roughness, metallic, ambient occlusion and glow alone. The decals drawn stay the game's.
+    pub decal_relief: bool,
 }
 
 impl RenderQuality {
@@ -173,7 +179,7 @@ impl Resource for RenderQuality {}
 
 impl fmt::Display for RenderQuality {
     /// As the profiling overlay and the logs show it: the preset or `Custom`, then each effect but the shadows, which
-    /// show on a line of their own ([`ShadowQuality`]'s), in a line of at most 50 characters.
+    /// show on a line of their own ([`ShadowQuality`]'s), and the decals' relief, in a line of at most 50 characters.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.preset() {
             Some(preset) => write!(formatter, "{preset}")?,
@@ -215,6 +221,18 @@ mod tests {
         assert_eq!(quality.bloom, Some(BloomResolution::default()));
         assert_eq!(quality.light_culling, LightCulling::default());
         assert_eq!(quality.shadows, Some(ShadowQuality::default()));
+        assert!(quality.decal_relief);
+    }
+
+    #[test]
+    fn only_low_keeps_decals_flat() {
+        for preset in QualityPreset::ALL {
+            assert_eq!(
+                preset.quality().decal_relief,
+                preset != QualityPreset::Low,
+                "{preset}"
+            );
+        }
     }
 
     #[test]

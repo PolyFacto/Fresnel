@@ -59,11 +59,15 @@ fn push_shape(
     let ground = [Vec3::X, Vec3::Y];
     match shape {
         VolumeShape::Box { size_m, heading } => {
-            push_box(
-                lines,
+            let [right, forward] = heading_axes(heading);
+            let half_size = size_m * 0.5 + grown_m;
+            lines.push_box(
                 center,
-                heading_axes(heading),
-                size_m * 0.5 + grown_m,
+                [
+                    right * half_size.x,
+                    forward * half_size.y,
+                    Vec3::Z * half_size.z,
+                ],
                 color,
             );
         }
@@ -83,32 +87,6 @@ fn push_shape(
             lines.push_circle(center, ground, radius_m, color);
         }
         VolumeShape::Everywhere => {}
-    }
-}
-
-/// Adds the twelve edges of the box at `center` whose own x and y axes are `axes`, `half_size` meters from its
-/// center along each.
-fn push_box(
-    lines: &mut DebugLines,
-    center: Vec3,
-    [right, forward]: [Vec3; 2],
-    half_size: Vec3,
-    color: Color,
-) {
-    // Corner `index`'s bits say on which side of each axis it lies.
-    let corner = |index: u8| {
-        let side = |bit: u8| if index & bit == 0 { -1.0 } else { 1.0 };
-        center
-            + right * side(1) * half_size.x
-            + forward * side(2) * half_size.y
-            + Vec3::Z * side(4) * half_size.z
-    };
-    for index in 0..8 {
-        for bit in [1, 2, 4] {
-            if index & bit == 0 {
-                lines.push(corner(index), corner(index | bit), color);
-            }
-        }
     }
 }
 

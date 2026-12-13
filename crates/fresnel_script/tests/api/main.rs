@@ -12,9 +12,9 @@ use fresnel_core::math::deterministic;
 use fresnel_ecs::{Entity, World};
 use fresnel_script::{
     EventType, Library, LibraryFunction, Presentation, Script, ScriptEvent, ScriptEvents,
-    ScriptStatus, ScriptValue, Simulation, Tags, register_events, register_library,
+    ScriptFile, ScriptStatus, ScriptValue, Simulation, Tags, register_events, register_library,
 };
-use game::{Counter, Game, LOAD_TIMEOUT, Layer, Mark, Probe, path};
+use game::{Badge, Counter, Game, LOAD_TIMEOUT, Layer, Mark, Probe, path};
 
 /// The game script of most tests.
 const RULES: &str = "scripts/rules.luau";
@@ -163,6 +163,43 @@ return {
     };
     assert_eq!(limit("limited"), None, "unset by nil");
     assert_eq!(limit("free"), Some(5.0));
+}
+
+#[test]
+fn assets_are_named_by_their_path() {
+    let mut game = Game::new(
+        "asset_fields",
+        &[(
+            RULES,
+            r#"
+return {
+    start = function(state)
+        state.badge = world.spawn({ Badge = { script = "scripts/rules.luau" }, Tags = { "badge" } })
+    end,
+    tick = function(state)
+        if Badge[state.badge].script == "scripts/rules.luau" then
+            Counter[state.badge] = 1
+        end
+    end,
+}
+"#,
+        )],
+    );
+    game.add_script(RULES);
+    game.tick_until(RULES, ScriptStatus::Running);
+    game.tick();
+    let badge = game.tagged("badge")[0];
+    let world = game.world();
+    let script = world.get::<Badge>(badge).expect("a badge").0;
+    let loaded = world
+        .resource::<Assets<ScriptFile>>()
+        .and_then(|scripts| scripts.find(&path(RULES)));
+    assert_eq!(Some(script), loaded, "the script's own file, loaded once");
+    assert_eq!(
+        world.get::<Counter>(badge),
+        Some(&Counter(1.0)),
+        "read back"
+    );
 }
 
 #[test]

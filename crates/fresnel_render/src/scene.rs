@@ -1,6 +1,7 @@
 //! The engine's components in scene files (ADR 0040): what describes each, assets named by their path, angles in
 //! degrees, fields at their default value left out, optional fields only when named.
 
+mod decals;
 mod lights;
 
 use std::collections::BTreeSet;
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::animated_sprite::AnimatedSprite;
 use crate::color::Color;
+use crate::decal::Decal;
 use crate::fog::Fog;
 use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotLight};
 use crate::post_process::PostProcess;
@@ -27,8 +29,8 @@ use crate::sprite::{Sprite, TextureRegion};
 static ANIMATION_NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
 /// Makes the engine's components known to scene files: `Position`, `Turn`, `Sprite`, `AnimatedSprite`,
-/// `ShowsThrough`, `PointLight`, `SpotLight`, `AreaLight`, `DirectionalLight`, `AmbientLight`, `PostProcess` and
-/// `Fog`.
+/// `ShowsThrough`, `PointLight`, `SpotLight`, `AreaLight`, `DirectionalLight`, `AmbientLight`, `PostProcess`,
+/// `Fog` and `Decal`.
 pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
     registry
         .register::<Position>()
@@ -42,7 +44,8 @@ pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
         .register::<DirectionalLight>()
         .register::<AmbientLight>()
         .register::<PostProcess>()
-        .register::<Fog>();
+        .register::<Fog>()
+        .register::<Decal>();
 }
 
 /// A [`Sprite`] as scene files write it: `Sprite: (texture: "sprites/pillar.png", size: (1.0, 3.0))`, with
@@ -419,6 +422,26 @@ mod tests {
                     height_m: 3.0,
                 ),
                 priority: -1,
+            ),
+        ),
+        15: (
+            Decal: (
+                sprite: "sprites/scorch/sprite.ron",
+                aim_heading_deg: 7.5,
+                aim_elevation_deg: -45.0,
+                scale: 1.5,
+                layers: (
+                    normal: 0.5,
+                ),
+                emission_nits: 30.0,
+                lifetime_s: 20.0,
+                fade_out_s: 2.0,
+            ),
+            Position: (3.0, 1.0, 0.0),
+        ),
+        16: (
+            Decal: (
+                sprite: "sprites/scorch/sprite.ron",
             ),
         ),
     },

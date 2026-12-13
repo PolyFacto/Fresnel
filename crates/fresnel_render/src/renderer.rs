@@ -27,6 +27,8 @@ use crate::bloom_pass::BloomPass;
 use crate::camera::{Camera, CameraAxes, CameraView};
 use crate::clear_color::ClearColor;
 use crate::debug_lines::DebugLines;
+use crate::decal_list::DecalList;
+use crate::decal_pass::DecalPass;
 use crate::error::Error;
 use crate::film_grain::FilmGrain;
 use crate::fog::FogVolumes;
@@ -99,6 +101,7 @@ pub struct Renderer {
     pages: GpuPages,
     gbuffer: GBuffer,
     sprites: SpritePass,
+    decals: DecalPass,
     lights: GpuLights,
     fog: GpuFogBuffer,
     culling: LightCullingPass,
@@ -156,6 +159,7 @@ impl Renderer {
         let pages = GpuPages::new(&gpu.device);
         let gbuffer = GBuffer::new(&gpu.device, surface.size());
         let sprites = SpritePass::new(&gpu.device, &view, &textures, &pages);
+        let decals = DecalPass::new(&gpu.device, &view, &pages);
         let lights = GpuLights::new(&gpu.device, gbuffer.size());
         let culling = LightCullingPass::new(&gpu.device, &view, &gbuffer, &lights);
         let shadows = ShadowPass::new(&gpu.device, &view, &gbuffer, &textures, &pages);
@@ -204,6 +208,7 @@ impl Renderer {
             pages,
             gbuffer,
             sprites,
+            decals,
             lights,
             culling,
             shadows,
@@ -236,7 +241,7 @@ impl Renderer {
     }
 
     /// Shows the next view of the frame: its picture, the light alone (white base colors, no emission), the shadows,
-    /// the volumes, the lights each tile of the screen pays for, then each layer of the G-buffer in turn (albedo, normals, depth, thickness,
+    /// the volumes, the decals, the lights each tile of the screen pays for, then each layer of the G-buffer in turn (albedo, normals, depth, thickness,
     /// roughness, metallic, ambient occlusion, emission), the bloom alone, the motion of each pixel, then the picture again;
     /// logs it. With the `dev` feature: the windowed runner calls it when the developer presses its key.
     #[cfg(feature = "dev")]
@@ -295,7 +300,7 @@ impl Renderer {
     }
 
     /// Draws a frame of `world` and presents it: fills the G-buffer with the sprites the presentation prepared
-    /// (see [`add_render_systems`](crate::add_render_systems)), lists the lights reaching each tile of the screen
+    /// (see [`add_render_systems`](crate::add_render_systems)), lays the decals on it, lists the lights reaching each tile of the screen
     /// within the limits of the [`RenderQuality`], lights it with them under the [`FramePostProcess`]' exposure,
     /// the [`ClearColor`] where nothing was drawn, blends it with the previous frames if its [`AntiAliasing`] says
     /// to, blooms it as [`Bloom`], the frame and the quality say, grades it as the frame says, makes the image from it
@@ -488,7 +493,7 @@ impl Renderer {
     }
 
     /// Copies what the frame draws from `world` to the GPU: the camera, the new textures and pages, the sprites,
-    /// the lights, the bloom's and the output's settings, the debug lines, the screen text, and the profiling
+    /// the decals, the lights, the bloom's and the output's settings, the debug lines, the screen text, and the profiling
     /// overlay if it shows.
     /// Follows the `scene`'s size and the [`RenderQuality`] with the G-buffer, the light buffer, the bloom's levels,
     /// the tiles of the light culling and the anti-aliasing's textures.
@@ -571,6 +576,22 @@ impl Renderer {
             );
         }
         self.prepare_output(world, (&camera_view, camera.target), &post_process);
+        self.anti_aliasing
+            .prepare(&self.gpu.device, anti_aliasing, self.gbuffer.size());
+        self.prepare_draws(world, (quality, is_resized), &camera_view);
+        self.prepare_lines(world, camera_view.axes());
+        self.prepare_hud(world, &quality, scene.size);
+    }
+
+    /// Copies what the G-buffer and the passes after it draw from `world` to the GPU: the new textures and pages,
+    /// the sprites, the decals as the [`RenderQuality`] wants them, and the sprites showing through, seen through
+    /// `camera_view`; `is_resized` when the G-buffer was made again.
+    fn prepare_draws(
+        &mut self,
+        world: &World,
+        (quality, is_resized): (RenderQuality, bool),
+        camera_view: &CameraView,
+    ) {
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         if let Some(textures) = world.resource::<Assets<Texture>>() {
             self.textures.update(device, queue, textures);
@@ -578,15 +599,22 @@ impl Renderer {
         if let Some(sheets) = world.resource::<SpriteSheets>() {
             self.pages.update(device, &self.textures, sheets.pages());
         }
-        self.anti_aliasing
-            .prepare(device, anti_aliasing, self.gbuffer.size());
         let empty = SpriteList::default();
         let sprites = world.resource::<SpriteList>().unwrap_or(&empty);
         self.sprites.prepare(device, queue, sprites);
+        let no_decals = DecalList::default();
+        let decals = world.resource::<DecalList>().unwrap_or(&no_decals);
+        self.decals.prepare(
+            (device, queue),
+            decals,
+            (
+                quality.decal_relief,
+                self.output.shown() == DebugView::Decals,
+            ),
+            (&self.gbuffer, is_resized),
+        );
         self.shows_through
-            .prepare((device, queue), (sprites, &camera_view), &self.gbuffer);
-        self.prepare_lines(world, camera_view.axes());
-        self.prepare_hud(world, &quality, scene.size);
+            .prepare((device, queue), (sprites, camera_view), &self.gbuffer);
     }
 
     /// Copies the output's settings to the GPU: the frame's `post_process` and `world`'s tonemapper, seen through
@@ -644,17 +672,26 @@ impl Renderer {
     }
 
     /// Copies the debug lines of `world` to the GPU, with, while the shadows' debug view shows, a circle around each
-    /// light casting shadows, facing the camera of `axes`, and while the volumes' shows, the volumes' outlines.
+    /// light casting shadows, facing the camera of `axes`, while the volumes' shows, the volumes' outlines, and while
+    /// the decals' shows, their boxes.
     fn prepare_lines(&mut self, world: &World, axes: CameraAxes) {
         let world_lines = world.resource::<DebugLines>();
         let shown = self.output.shown();
-        let vertices = if matches!(shown, DebugView::Shadows | DebugView::Volumes) {
+        let vertices = if matches!(
+            shown,
+            DebugView::Shadows | DebugView::Volumes | DebugView::Decals
+        ) {
             self.marked_lines.clear();
             if let Some(lines) = world_lines {
                 self.marked_lines.extend_from(lines);
             }
             if shown == DebugView::Shadows {
                 mark_shadow_casters(&mut self.marked_lines, self.lights.casters(), axes);
+            }
+            if shown == DebugView::Decals
+                && let Some(decals) = world.resource::<DecalList>()
+            {
+                decals.mark(&mut self.marked_lines);
             }
             #[cfg(feature = "dev")]
             if shown == DebugView::Volumes
@@ -683,7 +720,7 @@ impl Renderer {
         true
     }
 
-    /// Records the scene's GPU work into `encoder`, drawing into `target`: the G-buffer's pass, the mask of what
+    /// Records the scene's GPU work into `encoder`, drawing into `target`: the G-buffer's pass, the decals', the mask of what
     /// shows through if anything does, the light culling's, the shadows', the lighting's, the temporal
     /// anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, `grid`'s if given, the silhouettes of
     /// what shows through, the screen text's if there is any, then the profiling overlay's if it shows; returns
@@ -695,6 +732,11 @@ impl Renderer {
         grid: Option<SceneGrid>,
     ) -> u32 {
         let sprite_draws = self.fill_gbuffer(encoder);
+        let decal_draws = self.decals.record(
+            (encoder, &mut self.timer),
+            (&self.view, &self.pages),
+            &self.gbuffer,
+        );
         let mask_draws = self.shows_through.record_mask(
             encoder,
             &mut self.timer,
@@ -743,6 +785,7 @@ impl Renderer {
         let text_draws = self.text.draw(encoder, target, &mut self.timer);
         let overlay_draws = self.overlay.draw(encoder, target, &mut self.timer);
         sprite_draws
+            + decal_draws
             + mask_draws
             + shadow_draws
             + lighting_draws

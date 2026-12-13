@@ -58,6 +58,31 @@ impl DebugLines {
         }
     }
 
+    /// Adds the twelve edges of the box at `center` reaching `half_sides` from it, three perpendicular vectors of
+    /// the world, colored `color`.
+    pub(crate) fn push_box(&mut self, center: Vec3, half_sides: [Vec3; 3], color: Color) {
+        // Corner `index`'s bits say on which side of each half side it lies.
+        let corner = |index: u8| {
+            half_sides
+                .iter()
+                .zip([1, 2, 4])
+                .fold(center, |corner, (half_side, bit)| {
+                    if index & bit == 0 {
+                        corner - *half_side
+                    } else {
+                        corner + *half_side
+                    }
+                })
+        };
+        for index in 0..8 {
+            for bit in [1, 2, 4] {
+                if index & bit == 0 {
+                    self.push(corner(index), corner(index | bit), color);
+                }
+            }
+        }
+    }
+
     /// Removes every segment, keeping the memory they used for the next ones.
     pub fn clear(&mut self) {
         self.vertices.clear();

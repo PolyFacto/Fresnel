@@ -31,6 +31,11 @@
 //! sharing a page are drawn together. Pages have mipmaps, read at the level the sprite's size on screen asks for,
 //! biased by the [`MipmapBias`] resource (ADR 0048), so that their fine detail stays steady as the camera moves.
 //!
+//! An entity with a `Position` and a [`Decal`] lays a mark on the world (ADR 0081): an image rendered from above
+//! (a packed sprite of a decal), projected through a box onto the packed sprites taking decals (static models, by
+//! default), whose look it changes after they are drawn, lit like them. Decals with a lifetime fade out and are
+//! removed by the simulation, the oldest first beyond the [`DecalLimit`] resource.
+//!
 //! Lights are components too, in physical units: a [`PointLight`] at an entity's `Position` (lumens), a
 //! [`SpotLight`] shining from it into a cone (lumens, Blender's cone), one [`DirectionalLight`] for the sun or the
 //! moon (lux), one [`AmbientLight`] for the sky and the ground (lux). Every
@@ -67,7 +72,7 @@
 //!   the display with VSync on), sorting the sprites and putting them in order (`render.sprites.sort`,
 //!   `render.sprites.fill`), recording and submitting the GPU work (`render.submit`) and presenting
 //!   (`render.present`), counts frames skipped for want of an image (`render.skipped_frames`) and sets the
-//!   sprites (`render.sprites`), draw calls (`render.draw_calls`) and debug line segments
+//!   sprites (`render.sprites`), decals (`render.decals`), draw calls (`render.draw_calls`) and debug line segments
 //!   (`render.debug_lines`) drawn, the point lights lighting the frame (`render.lights`), the tiles touched by
 //!   more lights than they list (`render.light_tiles_full`) and the most lights touching a tile
 //!   (`render.lights_per_tile_max`), through `fresnel_core`'s profiling. Times each render and compute pass on the GPU
@@ -94,6 +99,9 @@ mod camera;
 mod clear_color;
 mod color;
 mod debug_lines;
+mod decal;
+mod decal_list;
+mod decal_pass;
 mod drawn_sprite;
 mod error;
 mod exposure;
@@ -180,6 +188,7 @@ pub use camera::{Camera, CameraAngle, CameraView};
 pub use clear_color::ClearColor;
 pub use color::Color;
 pub use debug_lines::DebugLines;
+pub use decal::{Decal, DecalLayers, DecalLimit};
 pub use error::Error;
 pub use exposure::Exposure;
 pub use fog::{BlendedFog, Fog};

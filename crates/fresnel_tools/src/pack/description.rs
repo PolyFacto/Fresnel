@@ -16,12 +16,13 @@ const HEADER: &str = "// Packed into atlases by `fresnel_tools pack` (docs/asset
 const LINES_DEPTH: usize = 5;
 
 /// The description of `rendered` packed as `layout` says: `frames` are the rendered sprite's, in the order of
-/// [`RenderedSprite::frames`], with their coverage; `shadow_mesh` says whether its shadow mesh is carried with it.
+/// [`RenderedSprite::frames`], with their coverage; `shadow_mesh` says whether its shadow mesh is carried with it;
+/// `decals`, whether decals land on it as its pack settings say, its model's default if they do not.
 pub(super) fn describe(
     rendered: &RenderedSprite,
-    frames: &[Frame<'_>],
-    layout: &Layout,
+    (frames, layout): (&[Frame<'_>], &Layout),
     shadow_mesh: bool,
+    decals: Option<bool>,
 ) -> PackedSprite {
     let (anchor_x, anchor_y) = rendered.packed_anchor_px();
     let mut packed = frames
@@ -59,6 +60,9 @@ pub(super) fn describe(
         animations,
         shadow_mesh,
         model: rendered.model.clone(),
+        // A decal's texture takes none; a sprite records its model's default, which the engine then needs not guess.
+        decals: (!rendered.decal).then(|| decals.unwrap_or_else(|| rendered.is_static())),
+        decal: rendered.decal,
     }
 }
 
@@ -103,6 +107,7 @@ mod tests {
             }],
             model: Some("art/hero.blend".to_owned()),
             shadow: fresnel_assets::ShadowCasting::ScreenSpace,
+            decal: false,
         }
     }
 
@@ -161,7 +166,7 @@ mod tests {
                 }),
             ],
         };
-        let packed = describe(&rendered, &frames, &layout, false);
+        let packed = describe(&rendered, (&frames, &layout), false, None);
         let walk = &packed.animations[0];
         assert_eq!(walk.frames.len(), 2);
         assert_eq!(
@@ -208,7 +213,7 @@ mod tests {
                 frames.len()
             ],
         };
-        let packed = describe(&rendered, &frames, &layout, false);
+        let packed = describe(&rendered, (&frames, &layout), false, None);
         let text = to_text(&packed);
         assert!(text.starts_with(HEADER));
         let frame_lines = text

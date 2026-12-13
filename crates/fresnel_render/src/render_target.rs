@@ -2,7 +2,7 @@
 
 use fresnel_core::math::UVec2;
 use wgpu::{
-    Device, Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
+    Device, Extent3d, Texture, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
     TextureView, TextureViewDescriptor,
 };
 
@@ -28,23 +28,33 @@ impl RenderTarget {
         size: UVec2,
         usage: TextureUsages,
     ) -> TextureView {
-        let size = size.max(UVec2::ONE);
-        device
-            .create_texture(&TextureDescriptor {
-                label: Some(self.label),
-                size: Extent3d {
-                    width: size.x,
-                    height: size.y,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: self.format,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | usage,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
+        self.create_texture(device, size, usage)
             .create_view(&TextureViewDescriptor::default())
+    }
+
+    /// The texture [`create_with_usage`](Self::create_with_usage) makes, for whoever needs other views of it, or
+    /// to copy it.
+    pub(crate) fn create_texture(
+        self,
+        device: &Device,
+        size: UVec2,
+        usage: TextureUsages,
+    ) -> Texture {
+        let size = size.max(UVec2::ONE);
+        device.create_texture(&TextureDescriptor {
+            label: Some(self.label),
+            size: Extent3d {
+                width: size.x,
+                height: size.y,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: self.format,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | usage,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
     }
 }

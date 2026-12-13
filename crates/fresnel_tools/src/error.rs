@@ -267,6 +267,13 @@ pub(crate) enum RenderChange {
         /// How the settings ask for them to be cast.
         expected: ShadowCasting,
     },
+    /// Whether it is a decal's texture, rendered from straight above.
+    Decal {
+        /// Whether it was rendered as one.
+        found: bool,
+        /// Whether the settings say it is one.
+        expected: bool,
+    },
 }
 
 impl RenderChange {
@@ -280,6 +287,10 @@ impl RenderChange {
                 format!("casting its shadows by `{}`", found.name()),
                 format!("`{}`", expected.name()),
             ),
+            Self::Decal { found, expected } => {
+                let kind = |is_decal: bool| if is_decal { "a decal" } else { "a sprite" };
+                (format!("as {}", kind(*found)), kind(*expected).to_owned())
+            }
         }
     }
 }

@@ -206,8 +206,8 @@ impl SpotLight {
     }
 }
 
-/// The elevation of a light aimed straight down, in radians: spot and area lights' default.
-const STRAIGHT_DOWN: f32 = -FRAC_PI_2;
+/// The elevation of a light aimed straight down, in radians: spot and area lights' default, and decals'.
+pub(crate) const STRAIGHT_DOWN: f32 = -FRAC_PI_2;
 
 /// Smallest width of a spot's edge, in the cosine of the angle from its axis: a blend of 0 gives a hard edge, a
 /// millionth of the cosine wide, without dividing by zero.
@@ -364,8 +364,7 @@ impl AreaLight {
     /// The way its width runs: a horizontal unit vector of the world, the right of its aim's heading.
     #[must_use]
     pub fn right(&self) -> Vec3 {
-        let (heading_sin, heading_cos) = self.aim_heading.sin_cos();
-        Vec3::new(heading_cos, -heading_sin, 0.0)
+        heading_right(self.aim_heading)
     }
 
     /// Its luminance, in candelas per square meter (nits): the same over its lit side, in every direction. A
@@ -435,7 +434,7 @@ impl DirectionalLight {
 
 /// The unit vector of the world towards `heading` (radians, 0 towards +Y, π/2 towards +X) and `elevation` (radians
 /// above the horizon).
-fn heading_elevation_direction(heading: f32, elevation: f32) -> Vec3 {
+pub(crate) fn heading_elevation_direction(heading: f32, elevation: f32) -> Vec3 {
     let (heading_sin, heading_cos) = heading.sin_cos();
     let (elevation_sin, elevation_cos) = elevation.sin_cos();
     Vec3::new(
@@ -443,6 +442,13 @@ fn heading_elevation_direction(heading: f32, elevation: f32) -> Vec3 {
         heading_cos * elevation_cos,
         elevation_sin,
     )
+}
+
+/// The right of the compass `heading`, in radians, seen from above: a horizontal unit vector of the world, +X for a
+/// heading of 0 (towards +Y).
+pub(crate) fn heading_right(heading: f32) -> Vec3 {
+    let (heading_sin, heading_cos) = heading.sin_cos();
+    Vec3::new(heading_cos, -heading_sin, 0.0)
 }
 
 impl Default for DirectionalLight {

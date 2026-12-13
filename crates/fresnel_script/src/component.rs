@@ -3,6 +3,7 @@
 use std::any::TypeId;
 use std::fmt::Write as _;
 
+use fresnel_assets::{Asset, Assets, Handle, VirtualPath, load_asset};
 use fresnel_ecs::{Component, Entity, QueryState, With, World};
 
 use crate::value::{ScriptType, ScriptValue};
@@ -217,6 +218,37 @@ impl<C: ScriptComponent> ComponentDescription<C> {
                 })
             }),
             set: None,
+        });
+        self
+    }
+
+    /// A field naming an asset of type `A` by the path of its file, read through `get` and written through `set`:
+    /// `Decal[scorch].sprite = "sprites/scorch/sprite.ron"`. Writing a path loads its asset from the world's files
+    /// if it is not loaded yet; reading gives the path it was loaded from, `nil` for an asset made in code.
+    pub fn asset_field<A: Asset>(
+        &mut self,
+        name: &'static str,
+        get: fn(&C) -> Handle<A>,
+        set: fn(&mut C, Handle<A>),
+    ) -> &mut Self {
+        self.fields.push(Field {
+            name,
+            luau_type: VirtualPath::LUAU_TYPE,
+            is_optional: true,
+            get: Box::new(move |world, entity| {
+                let component = world.get::<C>(entity)?;
+                let path = world
+                    .resource::<Assets<A>>()
+                    .and_then(|assets| assets.path(get(component)));
+                Some(path.map_or(ScriptValue::Nil, VirtualPath::to_script))
+            }),
+            set: Some(Box::new(move |world, entity, value| {
+                let path = convert::<VirtualPath>(value, world)?;
+                let handle = load_asset::<A>(world, &path)
+                    .ok_or_else(|| format!("cannot load `{path}`: the game has no files"))?;
+                set(component_mut::<C>(world, entity)?, handle);
+                Ok(())
+            })),
         });
         self
     }

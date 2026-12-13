@@ -10,7 +10,7 @@ use wgpu::{
 use crate::gpu_textures::{
     GpuTextures, TEXTURE_BINDING, TextureState, sampler_binding, sampler_entry, texture_entry,
 };
-use crate::sprite_sheet::{PageLayers, SpritePage};
+use crate::sprite_sheet::{SheetPage, SpritePage};
 
 /// Layers of a page.
 const LAYERS: usize = SpriteLayer::ALL.len();
@@ -24,6 +24,8 @@ const LAYER_BINDINGS: [u32; LAYERS] = [TEXTURE_BINDING, 2, 3, 4, 5, 6];
 pub(crate) struct GpuPages {
     layout: BindGroupLayout,
     pages: Vec<GpuPage>,
+    /// Whether decals land on each page's sprites, by [`SpritePage`] index (ADR 0081).
+    takes_decals: Vec<bool>,
 }
 
 /// A page on the GPU.
@@ -86,6 +88,7 @@ impl GpuPages {
         Self {
             layout,
             pages: Vec::new(),
+            takes_decals: Vec::new(),
         }
     }
 
@@ -96,10 +99,13 @@ impl GpuPages {
 
     /// Binds the layers of each of `pages` that became ready, or whose layers were copied again, from
     /// `textures`.
-    pub(crate) fn update(&mut self, device: &Device, textures: &GpuTextures, pages: &[PageLayers]) {
+    pub(crate) fn update(&mut self, device: &Device, textures: &GpuTextures, pages: &[SheetPage]) {
         self.pages.resize_with(pages.len(), || GpuPage::Waiting);
-        for (page, layers) in self.pages.iter_mut().zip(pages) {
-            let layers = layers.map(|layer| match textures.get(layer) {
+        self.takes_decals.clear();
+        self.takes_decals
+            .extend(pages.iter().map(|page| page.takes_decals));
+        for (page, sheet_page) in self.pages.iter_mut().zip(pages) {
+            let layers = sheet_page.layers.map(|layer| match textures.get(layer) {
                 TextureState::Ready(texture) => Loaded::Ready(texture),
                 TextureState::Failed => Loaded::Failed,
                 TextureState::Loading | TextureState::Unknown => Loaded::Waiting,
@@ -120,6 +126,14 @@ impl GpuPages {
                 Loaded::Waiting => {}
             }
         }
+    }
+
+    /// Whether decals land on the sprites of `page` (ADR 0081).
+    pub(crate) fn takes_decals(&self, page: SpritePage) -> bool {
+        self.takes_decals
+            .get(page.index() as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     /// What the sprite pass binds to draw the sprites of `page`.

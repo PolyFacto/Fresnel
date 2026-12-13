@@ -6,7 +6,7 @@ as:
     blender --background --factory-startup <model.blend> --python render_sprites.py -- --output <dir>
         --collision-source <file> --shadow-source <file> --camera-elevation-rad <a> --camera-yaw-rad <a>
         --directions <n> --pixels-per-meter <p> --supersampling <s> --shadow <object|collision|screen_space>
-        [--model <path from the game's root>]
+        [--model <path from the game's root>] [--decal]
 
 Frames are rendered `s` times larger than the sprite is packed, each rendered pixel one surface: the packer
 averages each square of `s` × `s` rendered pixels into one (ADR 0049).
@@ -30,6 +30,10 @@ all of it (`collision`); or all in screen space (`screen_space`). The objects ca
 triangles exported into the shadow source file, and the pixels showing what that mesh stands for have no thickness
 in the back depth layer, so that they cast no shadow in screen space as well; the tool writes the shadow mesh. Every
 object of an animated model casts its shadows in screen space.
+
+A decal's texture (`--decal`, ADR 0081) is a static model, a plane lying at z = 0 around the origin, rendered from
+straight above (the tool gives that camera) from one direction: its albedo's alpha is its coverage times its
+material's Alpha, graded, while the surface itself renders opaque; nothing of it collides nor casts a shadow.
 """
 
 import json
@@ -106,6 +110,9 @@ MATERIAL_CHANNELS = (
     ("roughness", "VALUE", "Roughness", 0.5),
     ("metallic", "VALUE", "Metallic", 0.0),
 )
+# A decal's opacity, read from its Principled BSDF's Alpha into a pass of its own, the surface then rendered opaque:
+# Cycles' own transparency would let the other passes through to the empty background.
+OPACITY_CHANNEL = ("opacity", "VALUE", "Alpha", 1.0)
 
 
 class RenderError(Exception):
@@ -153,6 +160,8 @@ def parse_arguments():
     )
     # The model's path from the game's root, which the description carries for the editor; left out when unknown.
     parser.add_argument("--model")
+    # The model is a decal's texture (ADR 0081).
+    parser.add_argument("--decal", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
     # Blender reads relative paths from the model's directory, Python from the working directory: make them agree.
     args.output = os.path.abspath(args.output)
@@ -168,15 +177,21 @@ def render(args):
     model = model_objects(scene)
     rig = find_rig(model)
     animations = list_animations(rig, scene)
-    # Before the materials are fixed for rendering: a face without material must be reported, not given one.
-    collided = export_collision(model, args.collision_source)
-    if is_static(animations):
-        export_shadow(model, collided, args)
-    elif args.shadow == SHADOW_BY_COLLISION:
-        report(
-            "warn", "an animated model casts its shadows in screen space: its collision would not follow its poses"
-        )
-    fix_materials(model, scene.view_layers[0])
+    if args.decal:
+        if not is_static(animations):
+            raise RenderError("a decal's texture has no animation: remove the file's actions, or its armature")
+    else:
+        # Before the materials are fixed for rendering: a face without material must be reported, not given one.
+        collided = export_collision(model, args.collision_source)
+        if is_static(animations):
+            export_shadow(model, collided, args)
+        elif args.shadow == SHADOW_BY_COLLISION:
+            report(
+                "warn",
+                "an animated model casts its shadows in screen space: its collision would not follow its poses",
+            )
+    channels = (*MATERIAL_CHANNELS, OPACITY_CHANNEL) if args.decal else MATERIAL_CHANNELS
+    fix_materials(model, scene.view_layers[0], channels)
     reach_m = farthest_reach(scene, rig, animations)
     # Packed pixels: the rendered frames are `supersampling` times larger.
     size_px = 2 * (math.ceil(reach_m * args.pixels_per_meter) + PADDING_PX)
@@ -187,7 +202,7 @@ def render(args):
     back = setup_back_scene(scene, [turntable, *model])
     place_back_camera(back, args, size_px, camera_distance_m, reach_m)
     staging = os.path.join(args.output, STAGING_DIRECTORY)
-    build_compositor(scene, back, staging, camera_distance_m, reach_m)
+    build_compositor(scene, back, staging, (camera_distance_m, reach_m), args.decal)
     for animation in animations:
         render_animation((scene, back), rig, turntable, animation, args, staging)
     os.rmdir(staging)
@@ -397,10 +412,11 @@ def play(rig, animation):
         rig.animation_data.action_slot = animation.action.slots[0]
 
 
-def fix_materials(model, view_layer):
-    """Makes every surface write its base color, roughness and metallic to render passes (AOVs), from its
-    Principled BSDF. Cycles has no pass for them: its diffuse color pass, for one, is black on metal."""
-    for name, aov_type, _, _ in MATERIAL_CHANNELS:
+def fix_materials(model, view_layer, channels):
+    """Makes every surface write `channels` (its base color, roughness and metallic, and a decal's opacity) to
+    render passes (AOVs), from its Principled BSDF. Cycles has no pass for them: its diffuse color pass, for one,
+    is black on metal."""
+    for name, aov_type, _, _ in channels:
         aov = view_layer.aovs.add()
         aov.name = name
         aov.type = aov_type
@@ -421,17 +437,19 @@ def fix_materials(model, view_layer):
                 slot.material = fallback
             materials.add(slot.material)
     for material in materials:
-        write_material_channels(material)
+        write_material_channels(material, channels)
         write_shadow_mesh_mark(material)
 
 
-def write_material_channels(material):
+def write_material_channels(material, channels):
+    """Makes `material` write `channels` to their render passes. A channel read from the BSDF's Alpha leaves the
+    surface opaque: its pass holds the opacity instead."""
     material.use_nodes = True
     tree = material.node_tree
     principled = surface_bsdf(material)
     if principled is None:
         report("warn", f"material `{material.name}` has no Principled BSDF: its layers take default values")
-    for name, aov_type, socket, default in MATERIAL_CHANNELS:
+    for name, aov_type, socket, default in channels:
         output = tree.nodes.new("ShaderNodeOutputAOV")
         output.aov_name = name
         target = output.inputs["Color" if aov_type == "COLOR" else "Value"]
@@ -440,6 +458,12 @@ def write_material_channels(material):
             tree.links.new(source.links[0].from_socket, target)
         else:
             target.default_value = source.default_value if source is not None else default
+    opacity_socket = OPACITY_CHANNEL[2]
+    if principled is not None and any(socket == opacity_socket for _, _, socket, _ in channels):
+        alpha = principled.inputs[opacity_socket]
+        for link in list(alpha.links):
+            tree.links.remove(link)
+        alpha.default_value = 1.0
 
 
 def write_shadow_mesh_mark(material):
@@ -579,9 +603,11 @@ def add_camera(scene, elevation, yaw, args, size_px, distance_m, reach_m):
     scene.camera = camera
 
 
-def build_compositor(scene, back, staging, camera_distance_m, reach_m):
+def build_compositor(scene, back, staging, distances_m, is_decal):
     """Turns the render passes, those of `scene` and the depth of `back`, into the layers, written by one file
-    output into `staging`, one file per layer named `<layer>_<frame>.png`."""
+    output into `staging`, one file per layer named `<layer>_<frame>.png`. `distances_m` are the camera's distance
+    from the anchor and the model's reach; a decal's albedo is as transparent as its opacity pass says."""
+    camera_distance_m, reach_m = distances_m
     scene.use_nodes = True
     tree = scene.node_tree
     tree.nodes.clear()
@@ -592,6 +618,8 @@ def build_compositor(scene, back, staging, camera_distance_m, reach_m):
     layers = Compositor(tree, passes, output)
 
     coverage = layers.math("GREATER_THAN", passes.outputs["Alpha"], COVERAGE_THRESHOLD)
+    if is_decal:
+        coverage = layers.math("MULTIPLY", coverage, layers.surface(OPACITY_CHANNEL[0]))
     albedo = tree.nodes.new("CompositorNodeSetAlpha")
     albedo.mode = "REPLACE_ALPHA"
     tree.links.new(layers.surface("base_color"), albedo.inputs["Image"])
@@ -767,6 +795,8 @@ def write_description(args, size_px, reach_m, animations, scene):
         f"    directions: {args.directions},",
         f"    shadow: {args.shadow},",
     ]
+    if args.decal:
+        lines.append("    decal: true,")
     if args.model is not None:
         lines.append(f"    model: {json.dumps(args.model)},")
     lines += [

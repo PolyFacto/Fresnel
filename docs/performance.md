@@ -1045,6 +1045,48 @@ What it means for the games:
 - Gathering the fog volumes on the CPU (`render.fog`) is a query and a sort of a few dozen entries, as weighing the
   volumes ([Volumes](#volumes)): not measured apart.
 
+### Decals ([#102](https://github.com/PolyFacto/Fresnel/issues/102), December 2026)
+
+Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round,
+VSync off), Windows 11, 2026-12-13. `--decals` covers the nave's floor with 256 scorch marks, as many as the
+default `DecalLimit`: a grid of 8 across and 32 along, each mark about 2 m wide, 1.75 m from the next across and
+1 m along. Every pixel of the floor lies under two or three boxes: the worst case of a battle's aftermath. One run
+each, in milliseconds:
+
+| Resolution | Preset | `render.decals` | GPU frame, none → 256 |
+|---|---|---|---|
+| 1920×1080 | Low | 0.110 | 0.648 → 0.827 |
+| 1920×1080 | Medium | 0.143 | 0.722 → 1.007 |
+| 1920×1080 | High | 0.148 | 0.804 → 1.065 |
+| 1920×1080 | Ultra | 0.147 | 1.253 → 1.536 |
+| 3840×2160 | Low | 0.504 | 2.494 → 2.872 |
+| 3840×2160 | Medium | 0.583 | 2.690 → 3.344 |
+| 3840×2160 | High | 0.594 | 3.070 → 3.658 |
+| 3840×2160 | Ultra | 0.593 | 4.209 → 5.448 |
+
+`render.decals` holds the copy of the normals (from Medium) and the pass. Without decals the zone is empty and the
+frame pays nothing. The other passes move by up to 30 % between runs, as noted for the presets: the frame grew a
+little more than the pass did, and the 4K Ultra run without decals was a slow one (7 ms on the CPU).
+
+GPU memory: the stencil, 1 byte a pixel in the G-buffer's depth (2 MB at 1080p, 8 MB at 4K, or up to 4 bytes where
+the driver pads it); from Medium, the copy of the normals, 8 bytes a pixel (17 MB at 1080p, 66 MB at 4K), made the
+first frame a decal is drawn. CPU: 80 bytes of instance a decal; gathering and sorting them is a query and a sort,
+not measured apart.
+
+What it means for the games:
+
+- **A floor covered with 256 marks costs about 0.15 ms at 1080p, 0.6 ms at 4K**: each pixel inside a box reads the
+  depth, tests the stencil, rebuilds its position and samples four layers. The cost follows the screen area the
+  boxes cover, not their count: a few marks here and there cost hundredths of a millisecond.
+- **The relief costs a quarter more**: the copy of the normals and the normals' blend, 0.03 ms at 1080p and 0.08 ms
+  at 4K. Low saves that.
+- **Boxes deeper than needed cost more**: a box is drawn wherever it covers the screen, and a pixel is rejected only
+  once its depth is read. A mark laid flat on a flat floor gains nothing from a 1 m depth; the default suits uneven
+  ground, and games may lower `depth_m` for marks laid by the hundred.
+- **Low keeps its target**: on the GPUs of [ADR 0011](decisions/0011-hardware-targets.md), about a twentieth of
+  this one, the same floor would cost around 2 ms at 1080p, over the 11 ms or so estimated there: within 60 FPS, to
+  confirm on the hardware ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+
 ## Volumes
 
 The volumes' weights at the reference point, each frame ([volumes.md](architecture/volumes.md#the-weights-each-frame)):

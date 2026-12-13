@@ -45,6 +45,14 @@ impl SpritePage {
 /// The textures holding the layers of an atlas page, in the order of [`SpriteLayer::ALL`].
 pub(crate) type PageLayers = [Handle<Texture>; SpriteLayer::ALL.len()];
 
+/// An atlas page of a packed sprite: the textures of its layers, and whether decals land on what it draws
+/// ([`PackedSprite::takes_decals`], ADR 0081).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SheetPage {
+    pub(crate) layers: PageLayers,
+    pub(crate) takes_decals: bool,
+}
+
 /// A packed sprite ready to draw.
 #[derive(Debug)]
 pub(crate) struct SpriteSheet {
@@ -53,6 +61,8 @@ pub(crate) struct SpriteSheet {
     animations: Vec<SheetAnimation>,
     /// The mesh casting its model's shadows, if it has one.
     shadow_mesh: Option<Handle<ShadowMesh>>,
+    /// Whether it is a decal's image, drawn by a [`Decal`](crate::Decal), never by an [`AnimatedSprite`].
+    is_decal: bool,
 }
 
 /// A mesh casting the shadows of a sprite drawn this frame: the sprite's model, as the direction it is seen from
@@ -116,6 +126,7 @@ impl SpriteSheet {
             name,
             animations,
             shadow_mesh,
+            is_decal: packed.decal,
         }
     }
 
@@ -204,14 +215,14 @@ fn frame_sprite(
 pub(crate) struct SpriteSheets {
     sheets: AssetMirror<PackedSprite, SpriteSheet>,
     /// Every page of every sheet, once each, by [`SpritePage`] index: the renderer binds their layers.
-    pages: Vec<PageLayers>,
+    pages: Vec<SheetPage>,
 }
 
 impl Resource for SpriteSheets {}
 
 impl SpriteSheets {
-    /// Every page of the sheets, by [`SpritePage`] index: the textures of its layers.
-    pub(crate) fn pages(&self) -> &[PageLayers] {
+    /// Every page of the sheets, by [`SpritePage`] index: the textures of its layers, whether decals land on it.
+    pub(crate) fn pages(&self) -> &[SheetPage] {
         &self.pages
     }
 
@@ -250,7 +261,13 @@ impl SpriteSheets {
                 .map(|page| {
                     let layers = SpriteLayer::ALL
                         .map(|layer| textures.load(files, &beside(&layer.page_file(page))));
-                    page_of(known_pages, layers)
+                    page_of(
+                        known_pages,
+                        SheetPage {
+                            layers,
+                            takes_decals: sprite.takes_decals(),
+                        },
+                    )
                 })
                 .collect();
             let shadow_mesh = sprite
@@ -272,6 +289,15 @@ impl SpriteSheets {
         let Some(Mirrored::Ready(sheet)) = self.sheets.get(sprite.sprite) else {
             return None;
         };
+        if sheet.is_decal {
+            log_every!(
+                REPORT_INTERVAL,
+                Level::Warn,
+                "{} is a decal's image: an animated sprite does not draw it, a `Decal` does",
+                sheet.name
+            );
+            return None;
+        }
         sheet.animation(sprite.animation).or_else(|| {
             let first = sheet.animations.first()?;
             log_every!(
@@ -301,6 +327,25 @@ impl SpriteSheets {
             emission_nits: sprite.emission_nits,
             ..*frame
         })
+    }
+
+    /// What the decal showing `sprite` lays on the world: the image's one frame, as a sprite of it would show; `None`
+    /// until the packed sprite is ready, if it failed, or if it is not a decal's image, which is reported.
+    pub(crate) fn decal_of(&self, sprite: Handle<PackedSprite>) -> Option<&DrawnSprite> {
+        let Some(Mirrored::Ready(sheet)) = self.sheets.get(sprite) else {
+            return None;
+        };
+        if !sheet.is_decal {
+            log_every!(
+                REPORT_INTERVAL,
+                Level::Warn,
+                "{} is not a decal's image (pack setting `decal: true`): a `Decal` does not draw it",
+                sheet.name
+            );
+            return None;
+        }
+        let animation = sheet.animations.first()?;
+        animation.frames.first()?.as_ref()
     }
 
     /// The mesh casting the shadows of `sprite`, on an entity turned by `turn` if any, turned as the direction it
@@ -340,12 +385,12 @@ impl SpriteSheets {
 
 /// The page of `pages` whose layers are `layers`, added if it is not there. Textures are loaded once per file:
 /// a sheet made again after its description reloads finds its pages under the same handles, hence the same pages.
-fn page_of(pages: &mut Vec<PageLayers>, layers: PageLayers) -> SpritePage {
+fn page_of(pages: &mut Vec<SheetPage>, page: SheetPage) -> SpritePage {
     let index = pages
         .iter()
-        .position(|known| *known == layers)
+        .position(|known| *known == page)
         .unwrap_or_else(|| {
-            pages.push(layers);
+            pages.push(page);
             pages.len() - 1
         });
     SpritePage::from_index(
@@ -409,6 +454,8 @@ mod tests {
             }],
             shadow_mesh: false,
             model: None,
+            decals: None,
+            decal: false,
         }
     }
 
@@ -521,8 +568,10 @@ mod tests {
     #[test]
     fn a_page_is_listed_once() {
         let mut pages = Vec::new();
-        let layers =
-            |first: u32| SpriteLayer::ALL.map(|layer| Handle::from_index(first + layer as u32));
+        let layers = |first: u32| SheetPage {
+            layers: SpriteLayer::ALL.map(|layer| Handle::from_index(first + layer as u32)),
+            takes_decals: true,
+        };
         let first = page_of(&mut pages, layers(0));
         let second = page_of(&mut pages, layers(5));
         assert_eq!(page_of(&mut pages, layers(0)), first, "made again");

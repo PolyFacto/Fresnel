@@ -159,6 +159,38 @@ and emission but not their relief, the number of decals staying the game's at ev
 - The debug view gains **`Decals`**: the picture, each decal's box drawn in lines (the projection's axis brighter),
   and the pixels refusing decals tinted. The profiling overlay counts the decals drawn and their draw calls.
 
+### As built
+
+[Issue #102](https://github.com/PolyFacto/Fresnel/issues/102) built the decision, amending it on these points:
+
+- **A flag per page, not a bit of the sort key.** The G-buffer pass sets the stencil's reference whenever a batch's
+  value changes. Every page of a sprite sheet records whether its sprites take decals; a sprite taking decals and
+  one refusing them never share a page, since their sprites differ. The sort key and the batches stay as they were.
+- **Two stencil values, not one.** Sprites taking decals write 1. Plain sprites and sprites refusing decals write 2.
+  Nothing drawn stays 0. The pass tests for 1, and the `Decals` debug view tints the 2s. Without the second value it
+  could not tell a refusing sprite from the background.
+- **At Low, the surface's normal is read from the target itself, not rebuilt from the depth's derivatives.** The
+  flat pipeline does not draw into the normal and motion target. It can therefore bind that target as a texture
+  without a copy, so the angle fade uses the surface's own normal at every preset. Low keeps no copy of the normals,
+  as decided.
+- **The textures render every layer.** `render` renders a decal's model as any static model: its depth and back
+  depth are flat, and the packed pages keep them. They are a few kilobytes, and the pipeline needs no second path.
+  Collision and shadow meshes are not written, as decided.
+- **No culling on the CPU.** The presentation system gathers every decal, oldest first. The GPU clips the boxes
+  outside the view after their 36 vertices, which costs less than testing each box against the view on the CPU for a
+  few hundred decals.
+- **Names.** In Rust, durations end in `_secs` (`fade_in_secs`, `lifetime_secs`, `fade_out_secs`) and the aim is in
+  radians (`aim_heading`, `aim_elevation`), as on the lights' components. Scene files write the aim in degrees
+  (`aim_heading_deg`, `aim_elevation_deg`) and the durations as `fade_in_s`, `lifetime_s` and `fade_out_s`, the
+  editor's unit for seconds, and leave out the fields still at their default. Scripts weigh the layers
+  as `albedo_weight`, `normal_weight` and `orm_weight`. They name the decal's sprite by its path in the content, as
+  scene files do: writing a path loads the asset. `fresnel_script` gained `asset_field` for that, which any
+  component naming an asset can use.
+- **The mip level** of each pixel comes from the box's size on the screen against its page's texels: the box's
+  half sides in pixels are computed per vertex, and the level is computed per pixel. It is offset by the sprites'
+  mipmap bias, so `MipmapBias` steadies decals as it steadies sprites.
+- **The overlay** counts the decals drawn (`render.decals`). Their draw calls are counted with the frame's.
+
 ## Consequences
 
 - Marks wrap over floors and walls of pre-rendered sprites, lit, shadowed and bloomed like the surface, at the cost

@@ -1,6 +1,7 @@
-//! What scripts see of the rendering (ADR 0060): colors, lights, the look of sprites, and the post-processing and fog
-//! volumes carry.
+//! What scripts see of the rendering (ADR 0060): colors, lights, the look of sprites, decals, and the post-processing
+//! and fog volumes carry.
 
+use fresnel_assets::Handle;
 use fresnel_core::math::Vec3;
 use fresnel_ecs::World;
 use fresnel_script::{
@@ -8,7 +9,8 @@ use fresnel_script::{
 };
 
 use crate::{
-    AnimatedSprite, AreaLight, Color, Fog, PointLight, PostProcess, ShowsThrough, SpotLight, Sprite,
+    AnimatedSprite, AreaLight, Color, Decal, Fog, PointLight, PostProcess, ShowsThrough, SpotLight,
+    Sprite,
 };
 
 /// A light a script spawns before giving it its fields: white, and dark until given its intensity.
@@ -29,9 +31,11 @@ const SCRIPTED_AREA: AreaLight = AreaLight::new(
 const SCRIPTED_AREA_SIDE_M: f32 = 1.0;
 /// The range of a light a script spawns, until it gives another, in meters: a lamp's.
 const SCRIPTED_LIGHT_RANGE_M: f32 = 5.0;
+/// A decal a script spawns before giving it its fields: [`Decal::new`]'s, showing nothing until given its `sprite`.
+const SCRIPTED_DECAL: Decal = Decal::new(Handle::from_index(u32::MAX));
 
 /// Makes the rendering's components known to scripts: [`PointLight`], [`SpotLight`], [`AreaLight`], [`Sprite`],
-/// [`AnimatedSprite`], [`ShowsThrough`], [`PostProcess`] and [`Fog`].
+/// [`AnimatedSprite`], [`ShowsThrough`], [`PostProcess`], [`Fog`] and [`Decal`].
 pub(crate) fn register_script_components(world: &mut World) {
     register_component::<PointLight>(world);
     register_component::<SpotLight>(world);
@@ -41,6 +45,7 @@ pub(crate) fn register_script_components(world: &mut World) {
     register_component::<ShowsThrough>(world);
     register_component::<PostProcess>(world);
     register_component::<Fog>(world);
+    register_component::<Decal>(world);
 }
 
 /// A color is a `vector` to scripts: red, green and blue, linear.
@@ -297,6 +302,84 @@ impl ScriptComponent for Fog {
     fn describe(description: &mut ComponentDescription<Self>) {
         fields_or_nil!(description, density, height_m, falloff_m, color)
             .constructed_by(Self::default);
+    }
+}
+
+/// `world.spawn({ Position = p, Decal = { sprite = "sprites/scorch/sprite.ron", lifetime_secs = 20,
+/// fade_out_secs = 2 } })` lays a scorch mark that fades out after 20 seconds: laid flat, at its image's size,
+/// unless given its other fields. `Decal[mark].opacity = 0.5`. Angles in radians, as `SpotLight`'s aim; the layers'
+/// weights are `albedo_weight`, `normal_weight` and `orm_weight`.
+impl ScriptComponent for Decal {
+    const NAME: &'static str = "Decal";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        description
+            .asset_field(
+                "sprite",
+                |decal| decal.sprite,
+                |decal, sprite| decal.sprite = sprite,
+            )
+            .field(
+                "aim_heading",
+                |decal| decal.aim_heading,
+                |decal, heading| decal.aim_heading = heading,
+            )
+            .field(
+                "aim_elevation",
+                |decal| decal.aim_elevation,
+                |decal, elevation| decal.aim_elevation = elevation,
+            )
+            .field(
+                "scale",
+                |decal| decal.scale,
+                |decal, scale| decal.scale = scale,
+            )
+            .field(
+                "depth_m",
+                |decal| decal.depth_m,
+                |decal, depth| decal.depth_m = depth,
+            )
+            .field(
+                "opacity",
+                |decal| decal.opacity,
+                |decal, opacity| decal.opacity = opacity,
+            )
+            .field(
+                "albedo_weight",
+                |decal| decal.layers.albedo,
+                |decal, weight| decal.layers.albedo = weight,
+            )
+            .field(
+                "normal_weight",
+                |decal| decal.layers.normal,
+                |decal, weight| decal.layers.normal = weight,
+            )
+            .field(
+                "orm_weight",
+                |decal| decal.layers.orm,
+                |decal, weight| decal.layers.orm = weight,
+            )
+            .field(
+                "emission_nits",
+                |decal| decal.emission_nits,
+                |decal, nits| decal.emission_nits = nits,
+            )
+            .field(
+                "fade_in_secs",
+                |decal| decal.fade_in_secs,
+                |decal, secs| decal.fade_in_secs = secs,
+            )
+            .field_or_nil(
+                "lifetime_secs",
+                |decal| decal.lifetime_secs,
+                |decal, secs| decal.lifetime_secs = secs,
+            )
+            .field(
+                "fade_out_secs",
+                |decal| decal.fade_out_secs,
+                |decal, secs| decal.fade_out_secs = secs,
+            )
+            .constructed_by(|| SCRIPTED_DECAL);
     }
 }
 

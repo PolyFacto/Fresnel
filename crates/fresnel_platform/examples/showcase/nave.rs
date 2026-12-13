@@ -7,6 +7,7 @@
 use std::f32::consts::TAU;
 
 use fresnel_app::{FrameTime, Position};
+use fresnel_assets::{Handle, PackedSprite};
 use fresnel_core::info;
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
@@ -17,6 +18,7 @@ use fresnel_render::{
 use fresnel_volumes::{Volume, VolumeShape};
 
 use crate::props::{BRAZIER_LIGHT, BRAZIER_LIGHT_HEIGHT_M, Prop, Props, TILE_M, tile_center};
+use crate::scorch;
 
 /// Tiles across the nave (along X) and along it (along Y).
 const COLUMNS: i32 = 7;
@@ -216,6 +218,29 @@ pub fn switch_moon(actions: Res<Actions>, mut moons: Query<&mut DirectionalLight
             }
         );
     }
+}
+
+/// Scorch marks laid over the floor, for the decals' measurement: a grid of them, across the nave and along it,
+/// each a meter and three quarters from the next across and a meter along, overlapping.
+const SCORCH_COLUMNS: u32 = 8;
+const SCORCH_ROWS: u32 = 32;
+
+/// Covers the floor with scorch marks of `sprite`, as many as the default decal limit: what the decals' measurement
+/// lays (`--decals`).
+pub fn scorch(world: &mut World, sprite: Handle<PackedSprite>) {
+    let floor = Vec2::new(COLUMNS as f32, ROWS as f32) * TILE_M;
+    let step = floor / Vec2::new(SCORCH_COLUMNS as f32, SCORCH_ROWS as f32);
+    for column in 0..SCORCH_COLUMNS {
+        for row in 0..SCORCH_ROWS {
+            let at = CORNER + (Vec2::new(column as f32, row as f32) + 0.5) * step;
+            let index = column * SCORCH_ROWS + row;
+            world.spawn((Position::new(at.extend(0.0)), scorch::mark(sprite, index)));
+        }
+    }
+    info!(
+        "the nave's floor: {} scorch marks",
+        SCORCH_COLUMNS * SCORCH_ROWS
+    );
 }
 
 /// Where the walker enters: the middle of the nave's first row.

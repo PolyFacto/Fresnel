@@ -10,6 +10,7 @@ use ron::extensions::Extensions;
 use serde::Deserialize;
 
 use crate::error::Error;
+use crate::mipmap::Alpha;
 
 /// Name of the description file, at the root of a sprite's directory: rendered, or packed.
 pub(crate) const DESCRIPTION_FILE: &str = PackedSprite::DESCRIPTION_FILE;
@@ -49,6 +50,10 @@ pub(crate) struct RenderedSprite {
     /// object if left out, as before the setting existed (ADR 0073).
     #[serde(default)]
     pub(crate) shadow: ShadowCasting,
+    /// Whether it is a decal's texture (ADR 0081): one frame seen from straight above, its albedo's alpha graded.
+    /// A sprite if left out.
+    #[serde(default)]
+    pub(crate) decal: bool,
 }
 
 /// One animation of a rendered sprite.
@@ -142,6 +147,15 @@ impl RenderedSprite {
     /// a model casts through a mesh.
     pub(crate) fn is_static(&self) -> bool {
         matches!(self.animations.as_slice(), [animation] if animation.name == PackedSprite::STATIC_ANIMATION)
+    }
+
+    /// What its albedo's alpha holds once packed: graded for a decal, sharp for a sprite.
+    pub(crate) fn alpha(&self) -> Alpha {
+        if self.decal {
+            Alpha::Graded
+        } else {
+            Alpha::Sharp
+        }
     }
 
     /// Width and height of every frame once packed, in pixels.

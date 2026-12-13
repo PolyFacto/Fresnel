@@ -113,12 +113,27 @@ pub(crate) fn levels(page: &Image, layer: SpriteLayer, coverage: &Coverage) -> V
     levels
 }
 
+/// What the albedo's alpha of a reduced frame holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Alpha {
+    /// Whether the model covers the pixel, 0 or 1: a sprite's sharp silhouette.
+    Sharp,
+    /// How much of the pixel it covers, as averaged: a decal's graded edges (ADR 0081).
+    Graded,
+}
+
 /// `frame`, a frame of `layer` rendered larger than it is packed, reduced to its packed size: as many times by
-/// half as `coverage`, the frame's, has levels after the first, each layer filtered as mipmaps are. A pixel is
-/// covered where the model covers at least half of it, as the sprite shader decides: the others are left empty,
-/// and the albedo's alpha is 0 or 1 again, so that silhouettes stay sharp while edges inside the model are
-/// smoothed.
-pub(crate) fn reduce(frame: &Image, layer: SpriteLayer, coverage: &Coverage) -> Image {
+/// half as `coverage`, the frame's, has levels after the first, each layer filtered as mipmaps are. With a
+/// [sharp](Alpha::Sharp) alpha, a pixel is covered where the model covers at least half of it, as the sprite
+/// shader decides: the others are left empty, and the albedo's alpha is 0 or 1 again, so that silhouettes stay
+/// sharp while edges inside the model are smoothed. With a [graded](Alpha::Graded) one, every pixel the model
+/// covers at all keeps its share.
+pub(crate) fn reduce(
+    frame: &Image,
+    layer: SpriteLayer,
+    coverage: &Coverage,
+    alpha: Alpha,
+) -> Image {
     let mut level = Level::of(frame);
     for index in 1..coverage.levels() {
         level = downsample(&level, layer, coverage.level(index - 1));
@@ -128,10 +143,14 @@ pub(crate) fn reduce(frame: &Image, layer: SpriteLayer, coverage: &Coverage) -> 
     let mut values = Image::empty(format, level.width, level.height).values();
     let shares = coverage.level(coverage.levels() - 1);
     for (pixel, &share) in shares.iter().enumerate() {
-        if share >= COVERED_ALPHA {
+        let is_kept = match alpha {
+            Alpha::Sharp => share >= COVERED_ALPHA,
+            Alpha::Graded => share > 0.0,
+        };
+        if is_kept {
             let place = pixel * channels;
             values[place..place + channels].copy_from_slice(level.pixel(pixel));
-            if layer == SpriteLayer::Albedo {
+            if layer == SpriteLayer::Albedo && alpha == Alpha::Sharp {
                 values[place + ALBEDO_ALPHA_CHANNEL] = 1.0;
             }
         }
@@ -524,7 +543,12 @@ mod tests {
     fn supersampled_frames_are_averaged_into_sharp_silhouettes() {
         // Black on even columns, white on odd ones.
         let frame = albedo(supersampled, |x, _| if x % 2 == 0 { 0 } else { u8::MAX });
-        let packed = reduce(&frame, SpriteLayer::Albedo, &Coverage::of(&frame, LEVELS));
+        let packed = reduce(
+            &frame,
+            SpriteLayer::Albedo,
+            &Coverage::of(&frame, LEVELS),
+            Alpha::Sharp,
+        );
         assert_eq!(packed.size(), (2, 2));
         // Covered where the model covers at least half the pixel, wholly.
         assert_eq!(packed.alpha(), [u8::MAX, u8::MAX, 0, 0]);
@@ -534,6 +558,20 @@ mod tests {
         assert_stored(values[ALBEDO_CHANNELS], 0.0);
         // A pixel the model covers a quarter of is empty: transparent black.
         assert_eq!(values[2 * ALBEDO_CHANNELS..3 * ALBEDO_CHANNELS], [0.0; 4]);
+    }
+
+    #[test]
+    fn a_decals_supersampled_frame_keeps_its_graded_alpha() {
+        let frame = albedo(supersampled, |_, _| u8::MAX);
+        let packed = reduce(
+            &frame,
+            SpriteLayer::Albedo,
+            &Coverage::of(&frame, LEVELS),
+            Alpha::Graded,
+        );
+        // Every pixel keeps the share the model covers: all, half, a quarter, none.
+        let quarter = u8::MAX / 4 + 1;
+        assert_eq!(packed.alpha(), [u8::MAX, u8::MAX / 2 + 1, quarter, 0]);
     }
 
     #[test]
@@ -549,7 +587,7 @@ mod tests {
                 value.to_be_bytes().to_vec()
             },
         );
-        let values = reduce(&frame, SpriteLayer::Depth, &coverage).values();
+        let values = reduce(&frame, SpriteLayer::Depth, &coverage, Alpha::Sharp).values();
         // The empty pixels are the farthest depth.
         assert_eq!(values.len(), 4);
         for (found, expected) in values.into_iter().zip([0.2, 0.2, 1.0, 1.0]) {

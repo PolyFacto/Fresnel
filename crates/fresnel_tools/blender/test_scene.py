@@ -17,6 +17,9 @@ so that it renders as one animation of one frame (`static`).
 - `wall`: a straight wall of plain matte plaster, one color all over: how a light falls off reads on its face.
 - `orb`: a glowing ball of magic, the projectile of the showcase demo: emission alone, white at its heart, blue at its
   rim. Unlike the others it is centered on the origin, not standing on it: it flies.
+- `scorch`: a decal's texture (ADR 0081), a scorch mark: a square lying on the ground around the origin, charred
+  black at its heart with a few embers glowing, sooty and fading out towards a ragged edge, a little relief. Its pack
+  settings, `scorch.pack.ron`, written next to it, say it is a decal.
 """
 
 import functools
@@ -30,6 +33,7 @@ from mathutils import Euler, Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from primitives import (  # noqa: E402 (found once its directory is on the path)
+    NOISE_RANGE,
     ROUND_SEGMENTS,
     SHADE_ATTRIBUTE,
     STONE,
@@ -174,6 +178,24 @@ ORB_RADIUS_M = 0.12
 # Profile segments of the orb, from pole to pole.
 ORB_STEPS = 16
 
+# Scorch: a square this wide, lying at z = 0 around the origin; the mark fades out between two distances from its
+# center, its edge moved in and out by a noise, so that it never reaches the square's edge.
+SCORCH_SIZE_M = 2.4
+SCORCH_FADE_M = (0.55, 0.95)
+SCORCH_EDGE_PER_M = 2.5
+SCORCH_EDGE_OCTAVES = 4.0
+SCORCH_EDGE_REACH_M = 0.18
+# Embers glow within this distance of the center, where a noise passes its threshold band.
+SCORCH_EMBERS_REACH_M = 0.35
+SCORCH_EMBERS_PER_M = 14.0
+SCORCH_EMBERS_EDGE = (0.62, 0.7)
+# The soot's grain: its features per meter, and its relief.
+SCORCH_GRAIN_PER_M = 9.0
+SCORCH_GRAIN_OCTAVES = 3.0
+SCORCH_BUMP_M = 0.01
+# The pack settings written next to the scorch's file.
+SCORCH_PACK_SETTINGS = "// A decal's texture: rendered from straight above (ADR 0081).\nPackSettings(decal: true)\n"
+
 # Materials: colors are linear RGB.
 FLAGSTONE = {"light": (0.34, 0.34, 0.35), "dark": (0.18, 0.18, 0.19), "roughness": (0.75, 0.95)}
 IRON = (0.4, 0.38, 0.36)
@@ -200,6 +222,9 @@ EMBER_GLOW = (1.0, 0.18, 0.02)
 EMBER_GLOW_PER_M = 30.0
 EMBER_GLOW_OCTAVES = 1.0
 EMBER_GLOW_EDGE = (0.45, 0.65)
+# The scorch, from its heart (0) to where it fades out (1): char, then soot.
+SCORCH = ((0.0, (0.012, 0.011, 0.01)), (0.55, (0.03, 0.025, 0.02)), (1.0, (0.09, 0.07, 0.055)))
+SCORCH_ROUGHNESS = 0.95
 # The orb's glow, from its heart (seen face on, Layer Weight's facing at 0) to its rim (seen edge on, at 1).
 # Facing stays low over most of the disc: the white heart is its middle fifth, the rest goes blue.
 ORB_GLOW = ((0.0, (1.0, 1.0, 1.0)), (0.1, (0.55, 0.8, 1.0)), (0.4, (0.1, 0.35, 1.0)))
@@ -215,10 +240,13 @@ def main():
         ("barrel", build_barrel),
         ("orb", build_orb),
         ("wall", build_wall),
+        ("scorch", build_scorch),
     )
     # Each prop its own generator, seeded alike: changing one prop leaves the others as they were.
     builders = [(name, functools.partial(build, random.Random(SEED))) for name, build in props]
     write_models(directory, builders, "test scene")
+    with open(os.path.join(directory, "scorch.pack.ron"), "w", encoding="utf-8", newline="\n") as file:
+        file.write(SCORCH_PACK_SETTINGS)
 
 
 # Props.
@@ -420,6 +448,15 @@ def build_wall(_rng):
     add_object("wall", mesh, plaster_material(), smooth=False)
 
 
+def build_scorch(_rng):
+    """A square lying on the ground, the mark painted on it: what lies beyond the mark is transparent."""
+    mesh = bmesh.new()
+    half = SCORCH_SIZE_M / 2
+    corners = [mesh.verts.new((x * half, y * half, 0.0)) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    mesh.faces.new(corners)
+    add_object("scorch", mesh, scorch_material(), smooth=False)
+
+
 def build_barrel(rng):
     lid_height = BARREL_HEIGHT_M - LID_DEPTH_M
     staves = [Ring(0, 0), Ring(BARREL_END_RADIUS_M, 0, sharp=True, modulated=True)]
@@ -533,6 +570,31 @@ def ember_material():
     shader.set("Roughness", EMBER_ROUGHNESS)
     shader.set("Emission Color", (*EMBER_GLOW, 1.0))
     shader.set("Emission Strength", shader.map_range(cracks, EMBER_GLOW_EDGE, (0.0, 1.0)))
+    return shader.material
+
+
+def scorch_material():
+    """Soot over char: black at the heart, brown soot towards a ragged edge where it fades out, matte, with a
+    grain of relief and a few embers glowing at its heart."""
+    shader = Shader("scorch")
+    coordinates = shader.coordinates()
+    distance = shader.node("ShaderNodeVectorMath", operation="LENGTH")
+    shader.link(coordinates, distance.inputs[0])
+    edge = shader.noise(coordinates, SCORCH_EDGE_PER_M, SCORCH_EDGE_OCTAVES)
+    # The noise, from -1 to 1 over its usual range, moves the edge in and out.
+    wobble = shader.map_range(edge, NOISE_RANGE, (-SCORCH_EDGE_REACH_M, SCORCH_EDGE_REACH_M))
+    reach = shader.math("ADD", distance.outputs["Value"], wobble)
+    shader.set("Alpha", shader.map_range(reach, SCORCH_FADE_M, (1.0, 0.0)))
+    grain = shader.noise(coordinates, SCORCH_GRAIN_PER_M, SCORCH_GRAIN_OCTAVES)
+    burn = shader.map_range(reach, (0.0, SCORCH_FADE_M[1]), (0.0, 1.0))
+    shader.set("Base Color", shader.ramp(shader.math("ADD", burn, shader.math("MULTIPLY", grain, 0.3)), SCORCH))
+    shader.set("Roughness", SCORCH_ROUGHNESS)
+    shader.set("Metallic", 0.0)
+    shader.bump(grain, SCORCH_BUMP_M)
+    embers = shader.map_range(shader.noise(coordinates, SCORCH_EMBERS_PER_M, 1.0), SCORCH_EMBERS_EDGE, (0.0, 1.0))
+    heart = shader.map_range(distance.outputs["Value"], (0.0, SCORCH_EMBERS_REACH_M), (1.0, 0.0))
+    shader.set("Emission Color", (*EMBER_GLOW, 1.0))
+    shader.set("Emission Strength", shader.math("MULTIPLY", embers, heart))
     return shader.material
 
 

@@ -92,7 +92,7 @@ in front or behind, is drawn. The projection follows wgpu's clip space (depth fr
 Implemented ([issue #76](https://github.com/PolyFacto/Fresnel/issues/76),
 [ADR 0042](../decisions/0042-gbuffer-pass.md)). The world's sprites fill the G-buffer, opaque, each pixel at its
 own depth; the passes after it read it instead of drawing the world again (`gbuffer.rs`). It follows the window's
-size: 24 bytes per pixel, 50 MB at 1080p.
+size: 25 bytes per pixel, 52 MB at 1080p (the stencil's byte may take 4 where the driver pads it).
 
 | Target | Format | Content | Precision |
 |---|---|---|---|
@@ -100,10 +100,11 @@ size: 24 bytes per pixel, 50 MB at 1080p.
 | Normal and motion | `Rgba16Float` | World-space normal (Z up), octahedral mapping in red and green ([asset-pipeline.md](../asset-pipeline.md#gpu-compression)); in blue and alpha, how far the pixel moved on the screen since the previous frame, in fractions of the screen, y down, for the [temporal anti-aliasing](#temporal-anti-aliasing) | Normal: finer than 10 bits a value. Motion: 11 significant bits |
 | ORM | `Rgba8Unorm` | Ambient occlusion (1 = open), roughness, metallic; in alpha, how far what the pixel shows reaches behind it, for the [shadows](#shadows): the square root of its share of 8 m, 0 where it is unknown (plain sprites) | As packed (BC7). Thickness: under a millimeter near none, 2 cm at 1 m, 6 cm at 8 m |
 | Emission | `Rg11b10Ufloat` | Emitted light, linear, in candelas per square meter: the layer × the sprite's `emission_nits` | 2 to 3 % of the value |
-| Depth | `Depth32Float` | Depth along the view, 0 nearest, 1 where nothing was drawn | 0.12 mm or better |
+| Depth and stencil | `Depth32FloatStencil8` | Depth along the view, 0 nearest, 1 where nothing was drawn; in the stencil, what the pixel shows takes [decals](#decals) (1) or refuses them (2), 0 where nothing was drawn | 0.12 mm or better |
 
-Drawing into `Rg11b10Ufloat` needs the GPU feature `RG11B10UFLOAT_RENDERABLE`, which every hardware target has:
-the device requires it, like block-compressed textures ([GPU choice](#gpu-choice)).
+Drawing into `Rg11b10Ufloat` needs the GPU feature `RG11B10UFLOAT_RENDERABLE`, and the depth's stencil needs
+`DEPTH32FLOAT_STENCIL8`, which every hardware target has: the device requires both, like block-compressed textures
+([GPU choice](#gpu-choice)). The passes reading the depth read it through a view of the depth alone.
 
 - **Per-pixel depth.** A sprite's quad faces the camera at its anchor's depth. A packed sprite adds, at each
   pixel, the offset its depth layer holds: `mix(depth_range_m.0, depth_range_m.1, depth)` meters along the view.
@@ -708,7 +709,7 @@ over the pixel's area, as a still image rendered at many times the resolution wo
 ### Debug view
 
 With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
-picture, the light alone, the shadows, the volumes, the lights per tile, then each layer of the G-buffer in turn,
+picture, the light alone, the shadows, the volumes, the decals, the lights per tile, then each layer of the G-buffer in turn,
 the bloom alone, the motion, then the picture again; the editor's View menu picks one directly (`Renderer::set_debug_view`,
 from `DebugView::ALL`, each with its `name()`). The view shown is logged (`debug view: Normal`) and written in the
 [profiling overlay](#profiling-overlay) (`View: Normal`). Where nothing was drawn, the layers show black.
@@ -719,6 +720,7 @@ from `DebugView::ALL`, each with its `name()`). The view shown is logged (`debug
 | `LightAlone` | The light: the picture with white base colors and no emission |
 | `Shadows` | The picture in grey, each channel's shadows tinted with its color, a circle of that color around each point, spot or area light holding a channel ([Shadows](#shadows)) |
 | `Volumes` | The picture, with each placed volume drawn in cyan lines (a box's edges, a cylinder's rims and sides, a sphere's outline and equator) and its blend margin fainter around it, the shape grown by its margin (a box's corners a little beyond the margin's true, rounded outline); a global volume draws nothing ([volumes.md](volumes.md#debugging)). The presentation system `render.volume_lines` (`dev` only) draws them each frame |
+| `Decals` | The picture, with each [decal](#decals)'s box drawn in orange lines and its aim, from the center to the face it projects onto, in yellow; the pixels refusing decals (animated sprites, plain sprites, models packed with `decals: false`) tinted magenta |
 | `LightsPerTile` | The heat map of the light culling: the picture in grey under the color of how many lights each tile lists, from blue (one) through green and yellow to red (`max_lights_per_tile`), on a logarithmic scale (with 256: green about 6, yellow about 40); magenta where a tile is touched by more than it lists; the tiles' edges darker; nothing over tiles listing no light |
 | `Albedo` | The base color, unlit |
 | `Normal` | World-space normals: X, Y and Z as red, green and blue, 0.5 for 0 (a floor is lavender) |
@@ -896,7 +898,7 @@ panel's rectangle mirrored in the polished ball, of the same size and brightness
 ## Pipeline stages
 
 1. **G-buffer pass**: opaque sprites (alpha test) and static meshes.
-   **Deferred decals** follow it ([issue #102](https://github.com/PolyFacto/Fresnel/issues/102),
+   **Deferred decals** follow it, implemented ([Decals](#decals)) ([issue #102](https://github.com/PolyFacto/Fresnel/issues/102),
    [ADR 0081](../decisions/0081-deferred-decals.md)): a box in the world; each pixel inside it, from the depth,
    changes the G-buffer's layers (albedo, normal, roughness, metallic, emission), never its motion, depth nor
    thickness, so that a scorch mark wraps over the ground and the walls of pre-rendered sprites and is lit like
@@ -1237,6 +1239,79 @@ world.spawn((Position::new(tee), ball_sprite, ShowsThrough::new(Color::new(1.0, 
 
 Cost: [performance.md](../performance.md#showing-through-164-december-2026).
 
+### Decals
+
+Implemented ([issue #102](https://github.com/PolyFacto/Fresnel/issues/102),
+[ADR 0081](../decisions/0081-deferred-decals.md)). A mark laid on the world (a scorch, a crack, a puddle, a magic
+circle) is an entity with a `Position`, the center of a box, and a `Decal`: the box projects the decal's image along
+its aim onto the sprites under it, after they filled the G-buffer. The mark wraps over the floor's flags and up a
+wall, and the lighting, the shadows, the fog and the bloom see it as the surface.
+
+```rust
+// A scorch mark at the foot of a wall standing towards +Y: aimed at it, 45° down, it covers the floor and climbs
+// the wall; gone after 20 seconds, fading out over the last 2.
+let mark = Decal {
+    lifetime_secs: Some(20.0),
+    fade_out_secs: 2.0,
+    emission_nits: 60.0,
+    ..Decal::new(scorch).aimed(0.0, -45_f32.to_radians())
+};
+world.spawn((Position::new(Vec3::new(3.0, 1.5, 0.0)), mark));
+```
+
+- **The image** is a packed sprite rendered from straight above (pack setting `decal: true`,
+  [asset-pipeline.md](../asset-pipeline.md#decals)). It is drawn by `Decal` only: an `AnimatedSprite` showing it,
+  or a `Decal` showing a sprite that is not a decal's image, draws nothing, with a warning. The box is as wide and
+  long as the image in meters times `scale`, and `depth_m` deep along its aim (1 m by default), half before its
+  center, half beyond.
+- **The aim** (`aim_heading`, `aim_elevation`, radians; `_deg` in scene files, where durations end in `_s`) works as a spot light's: straight
+  down by default, the image's top towards the heading. Aimed level, the image stands upright. Aimed at 45° towards
+  a wall from its foot, a box covers both the floor and the wall, each stretched by √2 one way.
+- **What it changes** (`decal_pass.rs`, `decals.wgsl`): each pixel the box covers reads the G-buffer's depth there,
+  rebuilds the world position and brings it into the box's space; outside the box, nothing. Inside, it samples the
+  image's layers:
+  - the base color and the ORM are blended towards the decal's by its coverage, and the thickness in the ORM's
+    alpha is never written;
+  - the emission is added, the layer times `emission_nits`;
+  - the relief is laid over the surface's normal: `normalize(mix(surface, decal, coverage))`, the decal's normal
+    turned into the world by a frame on the surface. The surface's normal comes from a copy of the normal and
+    motion target (`Rgba16Float`, 8 bytes a pixel, 17 MB at 1080p), made in the frames drawing a decal and kept
+    from the first. The motion is never written: a decal moves with the surface under it.
+  
+  It writes neither depth nor thickness: a decal changes how a shape looks, never the shape.
+- **The coverage** is the image's alpha (graded, not cut at one half as sprites'), times `opacity`, the layer's
+  weight (`layers`: `albedo`, `normal`, `orm`, from 0 to 1), the decal's fade, and two fades of the pass. Surfaces
+  turning from 70° to 85° away from the aim fade out, and those facing away take nothing: no streaks on walls
+  parallel to a mark laid flat. The last fifth of the box's depth fades out on each side: no hard cut where the
+  floor steps out of the box.
+- **The stencil**: the G-buffer pass writes 1 under sprites taking decals, 2 under the others, and the decal pass
+  draws only where it reads 1. Which packed sprites take decals is their pack setting `decals`: left out, static
+  models take them and models rendered with animations (characters) refuse them. Plain sprites always refuse them.
+  Each page of a sprite sheet holds the value, and the pass sets the reference as batches change.
+- **The mip level** of each pixel comes from the box's size on the screen against its page's texels, offset by
+  `MipmapBias`: decals steady as sprites, with the same bias.
+- **Life and limit** (`render.age_decals`, simulation): a decal with a `lifetime_secs` lives that long, fades out
+  over `fade_out_secs`, then its entity is removed; it fades in over `fade_in_secs` once placed. The resource
+  `DecalLimit` (256 by default) caps the decals with a lifetime: beyond it, the oldest start fading out at once. A
+  decal without a lifetime (a magic circle laid in a scene) is neither counted nor removed. Everything counts in
+  ticks; the presentation interpolates the fades between them.
+- **Each frame** (`render.decals`, presentation, `decal_list.rs`): every decal whose image is loaded, oldest first,
+  goes into an instance buffer (80 bytes a decal: the box, the frame's place in its page, the layers' weights and
+  the emission); consecutive decals sharing a page draw in one call of instanced boxes. The GPU clips what lies
+  outside the view. The newest shows on top where two overlap; where both bring relief, the newest's wins.
+- **At Low** (`RenderQuality::decal_relief`: false), decals keep their color, roughness, metallic, ambient
+  occlusion and glow, without their relief, and no copy of the normals is made. The decals drawn stay the game's at
+  every preset.
+- **In scenes and scripts**: scene files write `Decal: (sprite: "sprites/scorch/sprite.ron", ...)`, their default
+  fields left out. Scripts reach `Decal[entity]`: `sprite` as the image's path (writing one loads it),
+  `aim_heading`, `aim_elevation`, `scale`, `depth_m`, `opacity`, `albedo_weight`, `normal_weight`, `orm_weight`,
+  `emission_nits`, `fade_in_secs`, `lifetime_secs` (`nil` for none) and `fade_out_secs`.
+- **Profiling**: the counter `render.decals`, the decals drawn; the GPU zone `render.decals`, the copy and the pass;
+  `render.decals.refusing` in the `Decals` debug view.
+
+The demo `decals` lays scorch marks under the cursor ([Verification](#verification)); cost:
+[performance.md](../performance.md#decals-102-december-2026).
+
 ### Profiling overlay
 
 With the `profiling` feature, the renderer draws the profiling overlay over the frame while it shows: F3 in the
@@ -1492,7 +1567,7 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
   off must change nothing on screen but the frame time; F3's overlay counts the lights and the overflowing tiles;
   F4 shows the heat map, red along the silhouettes, with magenta tiles and a warning from about 4,096 sparks.
 - `cargo run -p fresnel_platform --example showcase --release --features dev,profiling [-- <content directory>]
-  [--size=WxH] [--measure]`: the first stylish render and the [quality presets](#quality-presets). The test model
+  [--size=WxH] [--measure] [--decals]`: the first stylish render and the [quality presets](#quality-presets). The test model
   walks through a long, dark nave built from the test scene's props (two rows of pillars, four braziers whose fires
   and flames flicker together, barrels, polished metal balls on their pedestals, a faint moon), the camera following
   it, and fires glowing orbs (the test scene's `orb`, white at its heart and blue at its rim) that light what they
@@ -1504,7 +1579,18 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
   logs a Markdown table ([performance.md](../performance.md#quality-presets-81-december-2026)); M again stops it.
   Content as `test_scene`, plus the orb (commands at the top of `examples/showcase/main.rs`). The orbs must glow
   and light the floor, the pillars and the metal in cold blue against the fires' orange; every preset and option
-  must switch at once, without a pause or a black frame.
+  must switch at once, without a pause or a black frame. `--decals` covers the floor with 256 scorch marks, the
+  test scene's `scorch`, to measure the [decals](#decals)
+  ([performance.md](../performance.md#decals-102-december-2026)).
+- `cargo run -p fresnel_platform --example decals --release --features dev,profiling [-- <content directory>]`: the
+  [decals](#decals). The test scene's hall at night, its back walls standing, lit by the braziers; the test model
+  walks back and forth through a pillar. A click lays a scorch mark under the cursor (30 seconds, then a 2-second
+  fade); near a back wall, at its foot, aimed at it 45° down. X clears them, Q goes to the next preset, A, M and C
+  as in `test_scene`. A larger mark lies from the start and stays. The marks must follow the flags' joints and climb
+  the walls, lit by the fires as the stone around them, their embers glowing; never land on the walking model; hold
+  still as the camera drifts. At Low, they lose their relief only. F4's `Decals` view shows their boxes and tints
+  the model magenta. Content as `test_scene`, plus the wall and the scorch (commands at the top of
+  `examples/decals/main.rs`).
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
   one-meter cube under each preset angle in turn (8 s each), with a yellow cross on the point under the cursor,
   which is also logged. The cross must stay exactly under the cursor at every angle and window size.
@@ -1572,6 +1658,7 @@ world.insert_resource(quality);
 | `bloom` | `Some(Quarter)` | `Some(Half)` | `Some(Half)` | `Some(Half)` |
 | `light_culling`: lights / per tile | 1,024 / 64 | 2,048 / 128 | 4,096 / 256 | 8,192 / 512 |
 | `shadows`: resolution, steps, lights | half, 8, 2 | half, 12, 3 | half, 16, 4 | full, 24, 4 |
+| `decal_relief` | `false` | `true` | `true` | `true` |
 | GPU memory of these options at 1080p, 4K | 36 MB, 146 MB | 52 MB, 206 MB | 73 MB, 293 MB | 156 MB, 625 MB |
 | GPU frame of the showcase, reference GPU, 1080p and 4K | 0.68 ms, 2.29 ms | 0.82 ms, 2.58 ms | 0.88 ms, 2.92 ms | 1.49 ms, 5.44 ms |
 
@@ -1584,8 +1671,10 @@ world.insert_resource(quality);
   history empty, a frame's light alone.
 - **Saving**: `RenderQuality` and its options read and write as RON (serde), options a saved profile lacks taking
   their default. A game keeps the preset's name when `preset()` gives one, a custom profile whole.
-- **Memory**: what the options make besides what every preset pays (the G-buffer, 50 MB at 1080p, and the light
-  buffer, 8 MB): the anti-aliasing's images, the bloom's levels, the tiles' lists and the shadows' images.
+- **Memory**: what the options make besides what every preset pays (the G-buffer, 52 MB at 1080p, and the light
+  buffer, 8 MB): the anti-aliasing's images, the bloom's levels, the tiles' lists and the shadows' images. The
+  decals' relief adds its copy of the normals, 17 MB at 1080p and 66 MB at 4K, the first frame a decal is drawn:
+  not in the row above, which a scene without decals pays.
 - **Costs**: [performance.md](../performance.md#quality-presets-81-december-2026), shadows included
   [there](../performance.md#shadow-pass-83-december-2026). On the reference GPU, Low to High take 0.7 to 0.9 ms at
   1080p (a run whose clocks were low: a quarter less in others), Ultra 1.5 ms (its shadows at full resolution);

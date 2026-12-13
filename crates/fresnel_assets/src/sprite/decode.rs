@@ -305,6 +305,8 @@ mod tests {
             animations: vec![animation("walk")],
             shadow_mesh: false,
             model: None,
+            decals: None,
+            decal: false,
         }
     }
 
