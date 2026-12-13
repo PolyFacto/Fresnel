@@ -6,6 +6,7 @@ use egui::{MenuBar, Ui};
 use fresnel_assets::{VirtualFileSystem, VirtualPath};
 use fresnel_render::DebugView;
 
+use super::entity_menu::{self, EDIT_MENU, EntityTarget};
 use super::{Action, NameFor, Naming, PanelState, play_bar};
 use crate::document::scene_paths;
 use crate::new_files::NewFile;
@@ -131,38 +132,12 @@ fn edit_menu(
         actions.push(Action::Redo);
     }
     ui.separator();
-    let has_scene = state.document.scene().is_some();
-    if ui
-        .add_enabled(
-            is_editing && has_scene,
-            egui::Button::new("New entity").shortcut_text("Ctrl+Shift+N"),
-        )
-        .clicked()
-    {
-        actions.push(Action::NewEntity);
-    }
-    ui.separator();
-    let has_selection = is_editing && !selection.is_empty();
-    for (label, shortcut, action) in [
-        ("Copy", "Ctrl+C", Action::Copy),
-        ("Duplicate", "Ctrl+D", Action::Duplicate),
-        ("Delete", "Delete", Action::Delete),
-    ] {
-        let item = egui::Button::new(label).shortcut_text(shortcut);
-        if ui.add_enabled(has_selection, item).clicked() {
-            actions.push(action);
-        }
-    }
-    ui.separator();
-    if ui
-        .add_enabled(has_selection, egui::Button::new("Make prefab…"))
-        .clicked()
-    {
-        *naming = Some(Naming::new(NameFor::NewFile(
-            NewFile::Prefab,
-            folder.clone(),
-        )));
-    }
+    let target = EntityTarget {
+        selection,
+        folder,
+        naming,
+    };
+    entity_menu::show(ui, state, EDIT_MENU, target, actions);
 }
 
 fn view_menu(

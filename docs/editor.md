@@ -72,6 +72,12 @@ What the founder edits is selected in the scene view or in the entity list; both
   light, its trigger zone, its script, or its first other component) and its tags; the filter keeps the entities
   whose number, name, tags or components contain its text. A click selects (Ctrl, Shift as in the view), a double
   click frames the entity in the view; the list scrolls to what is selected in the view.
+- **A right click in the entity list** ([issue #170](https://github.com/PolyFacto/Fresnel/issues/170)): on an
+  entity (selected first unless the selection holds it, which then stays as it is), New entity, Copy, Paste,
+  Duplicate, Delete, Make prefab…; on the empty part of the list, New entity and Paste. They are the Edit menu's
+  entries, defined once: same command, same history step (Ctrl+Z undoes it), same shortcut shown. Those that cannot
+  apply are greyed out, all of them while playing. **Paste** needs entities in the system's clipboard: the editor
+  reads it at each right click, not every frame, which is why the Edit menu has no Paste (Ctrl+V pastes).
 - The selection is kept by the entities' numbers in the scene file: it survives the file's reloads and saves, and is
   cleared when another scene opens. A pick in the view answers a few frames later, which the eye does not notice.
 
@@ -165,7 +171,8 @@ The bottom panel is the game's content, every layer merged, organized as the dev
 ([issue #148](https://github.com/PolyFacto/Fresnel/issues/148), [ADR 0074](decisions/0074-content-browser.md)).
 Its layout follows Unreal's content browser.
 
-- **The tree of folders** on the left: a click opens one. A packed sprite (a folder holding `sprite.ron` and its
+- **The tree of folders** on the left: a click opens one, a right click lists what can be done with that folder
+  alone (a folder tile's menu, below; only the Add entries on the root), whatever tiles are selected. A packed sprite (a folder holding `sprite.ron` and its
   pages) is one item, never a folder: the tools write it.
 - **The bar**: **+ Add** (New folder…, New scene…, Make prefab… of the selected entities, each in the folder open),
   the open folder's path (a click on a folder opens it), the **search**, the **filters** by kind (Prefabs, Sprites,
@@ -177,8 +184,10 @@ Its layout follows Unreal's content browser.
 - **A click** selects an item, **Ctrl** toggles one, **Shift** adds one. **A double click** opens it: a folder in the
   browser, a scene in the editor (asking first about unsaved changes), a script, a prefab or another file in the
   system's application for it. A sprite does nothing.
-- **A right click**: Open, Show in the file manager, Rename… (**F2**), Duplicate…, Delete… (**Delete**); the keys
-  answer while the pointer is over the browser (elsewhere, Delete deletes entities).
+- **A right click** on an item: Open, Show in the file manager, Rename… (**F2**), Duplicate…, Delete… (**Delete**),
+  acting on the selection if it holds the item; on a folder, then, + Add's entries, adding into that folder. A right
+  click below the tiles gives + Add's entries, adding into the open folder. The keys answer while the pointer is
+  over the browser (elsewhere, Delete deletes entities).
 - **Dragging** items onto a folder (a tile, a folder of the tree, a folder of the path) moves them into it. Dragging a
   prefab or a sprite into the scene view places it ([Placement](#placement)).
 - **What a change did** shows above the tiles until closed, and in the log.
