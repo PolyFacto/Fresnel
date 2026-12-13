@@ -38,6 +38,8 @@ pub(crate) enum Script {
     TestScene,
     /// Builds the mini golf test kit (`blender/test_kit.py`).
     TestKit,
+    /// Renders the light test's captures (`blender/light_reference.py`).
+    LightReference,
 }
 
 impl Script {
@@ -47,6 +49,7 @@ impl Script {
             Self::TestModel => "test_model.py",
             Self::TestScene => "test_scene.py",
             Self::TestKit => "test_kit.py",
+            Self::LightReference => "light_reference.py",
         }
     }
 
@@ -56,6 +59,7 @@ impl Script {
             Self::TestModel => include_str!("../blender/test_model.py"),
             Self::TestScene => include_str!("../blender/test_scene.py"),
             Self::TestKit => include_str!("../blender/test_kit.py"),
+            Self::LightReference => include_str!("../blender/light_reference.py"),
         }
     }
 }
@@ -252,6 +256,7 @@ mod tests {
             Script::TestModel,
             Script::TestScene,
             Script::TestKit,
+            Script::LightReference,
         ];
         for script in scripts {
             assert!(script.source().contains("\nimport "), "{script:?}");

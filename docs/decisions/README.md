@@ -82,6 +82,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0075](0075-prefabs-edited-as-documents.md) | Prefabs edited as the editor's document, as scenes are: numbers kept as edited, no Play; shown under an ambient light of the editor's, neutral at the game's exposure or none (the dark); New prefab… in the content browser | Accepted |
 | [0076](0076-silhouettes-of-what-shows-through.md) | Silhouettes of what shows through: a `ShowsThrough` component the game puts on what must stay visible; a mask after the G-buffer (no jitter, depth compared where the G-buffer sampled, 5 mm margin), an outline of 2 pixels and a 35 % fill blended after the image around those sprites only; no fading of what hides them | Accepted |
 | [0077](0077-editor-grid-drawn-by-the-renderer.md) | The editor's grid drawn by the renderer (`render.grid`, `SceneSelection::grid`): lines between the cells out to the view's edges, brighter every 10 cells, each level fading as its lines close in, the world's axes X red and Y green; under the sprites, at 30 % where a surface stands more than 1 cm in front of the plane; shown by default | Accepted |
+| [0078](0078-light-test-against-blender.md) | The light test: each light checked against a Cycles render of the same scene (direct light only, same camera, exposure and AgX), measured by a difference image and its numbers; 683 lm/W between the engine's units and Blender's; frames captured by the renderer in development builds (`Renderer::capture_next_frame`) | Accepted |
 
 ## Template
 

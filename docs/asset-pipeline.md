@@ -131,6 +131,7 @@ fresnel_tools render <model.blend> --output <directory> [--project <project.ron>
 fresnel_tools test-model <model.blend> [--blender <executable>]
 fresnel_tools test-scene <directory> [--blender <executable>]
 fresnel_tools test-kit <directory> [--blender <executable>]
+fresnel_tools light-reference <captures directory> --models <directory> [--blender <executable>]
 ```
 
 - `render` reads the project settings (`project.ron` in the working directory unless `--project` names one) and the
@@ -147,6 +148,9 @@ fresnel_tools test-kit <directory> [--blender <executable>]
   on, one Blender file per prop in the directory.
 - `test-kit` builds the **mini golf test kit** ([below](#the-test-kit)): pieces of a course with their collision,
   one Blender file per piece in the directory.
+- `light-reference` renders in Blender, with Cycles, what the light test demo captured, and compares each render
+  with the demo's frame ([rendering.md](architecture/rendering.md#light-test)); `--models` names the directory of
+  the models' Blender files (`<model>.blend`, the test scene's).
 - **Blender** is the executable `--blender` names, else the one the `FRESNEL_BLENDER` environment variable names,
   else `blender` on the PATH. On Windows, Steam installs it in
   `C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe`.
@@ -216,6 +220,7 @@ as one model; each is static.
 | `brazier` | A worn metal bowl on a tripod, glowing embers and flames (emission) | 386 × 386 px |
 | `ball` | A ball of polished metal (roughness 0.1) on a stone pedestal | 336 × 336 px |
 | `barrel` | Wooden staves of varied shades, worn metal hoops with rust: roughness and metal varying over one surface | 260 × 260 px |
+| `wall` | A 4 × 2.5 m wall of matte grey plaster (roughness 0.9), 20 cm thick: a plain surface for the [light test](architecture/rendering.md#light-test) to show falloff and shadows on | 822 × 822 px |
 | `orb` | A 24 cm ball of light, the showcase's projectile: emission alone, white at its heart and blue at its rim; centered on the origin, not standing on it, since it flies | 112 × 112 px |
 
 The demos render them, and the test model, at 128 pixels per meter (`examples/test_content/project.ron`), twice
@@ -236,7 +241,7 @@ as the camera moved, [issue #91](https://github.com/PolyFacto/Fresnel/issues/91)
   the test model's: PSNR 39.6 dB for the barrel and 41.6 dB for the brazier (fine grain of roughness, thin parts),
   50 to 52 dB for the others; to be judged under lighting.
 - The commands that render and pack them are at the top of the demos using them (`examples/test_scene/main.rs`,
-  `examples/showcase/main.rs` for the orb).
+  `examples/showcase/main.rs` for the orb, `examples/light_test/main.rs` for the wall).
 
 ### Collision
 

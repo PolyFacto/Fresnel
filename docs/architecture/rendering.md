@@ -522,6 +522,100 @@ from `DebugView::ALL`, each with its `name()`). The view shown is logged (`debug
 | `Bloom` | The bloom alone: the average of its levels, tonemapped; black when it is off |
 | `Motion` | How far each pixel moved on the screen since the previous frame: right as red, down as green, grey for none, full color at 4 pixels a frame |
 
+### Light test
+
+Implemented ([issue #180](https://github.com/PolyFacto/Fresnel/issues/180),
+[ADR 0078](../decisions/0078-light-test-against-blender.md)). Every light of the engine is checked against Cycles'
+render of the same scene, light by light, measured. The scene is reused as lights are added (#182, #183, #190).
+
+- **The scene**: `examples/light_test/content/scenes/light_test.scene.ron`, which the editor opens: the test
+  scene's props ([asset-pipeline.md](../asset-pipeline.md#the-test-scene)) and its plaster wall on a 20 × 20 m
+  floor, the test model standing still; an ambient light (a blue sky, a brown ground, 20 lux), three suns (a low
+  sun, 1,000 lux 12° up; the noon sun, 100,000 lux 70° up; the moon, 0.3 lux 35° up), three point lights (800 lm
+  near the wall, casting shadows; 1,500 lm warm, high, casting shadows; 400 lm blue, of a 2.5 m range, near the
+  floor), and the brazier's and the test model's eyes' emission (400 and 100 cd/m²).
+- **The demo**, `cargo run -p fresnel_platform --example light_test --release --features dev,profiling`: Space goes
+  to the next shot (each light alone, the emission alone, then every light under each sun); 1 switches the ambient
+  light, 2 the sun, 3 the emission, 4 to 9 the point lights; S steps through the suns; the arrows change the
+  exposure by half a step; P the quality preset, T the tonemapper, B the bloom (off at first: Blender has none);
+  F4 the debug views. The exposure follows a light meter at the camera's target, so that each light alone shows in
+  the middle tones. "Off" for the ambient light is an ambient light of 0 lux: without any, the renderer lights
+  with its white default ([Lighting](#lighting)).
+- **Captures**: C, or `--capture-all` (every shot, numbered, then quits), saves the frame
+  ([Frame capture](#frame-capture)) and a description of it, `shot.json` (camera, exposure, tonemapper, every
+  light on and every sprite, in the world's units), into `target/light_test/<shot>/`.
+- **The reference**: `fresnel_tools light-reference target/light_test --models target/test_scene` builds each
+  capture's scene in Blender from its description (`blender/light_reference.py`, the models' own Blender files)
+  and renders it with Cycles, about 4 s each on the reference GPU, then writes beside it `blender.png` and
+  `comparison.png`: Fresnel | Blender | the difference, red where Fresnel is brighter, blue where it is darker,
+  sixteen times stronger; and in `target/light_test/comparison.txt` its numbers: the mean difference of brightness
+  (luma, in levels of 255, positive where Fresnel is brighter), the mean of its absolute value, the share of pixels
+  differing by 8 levels or more, the mean difference of red, green and blue.
+
+The reference renders what the engine computes, and nothing else: Cycles with **direct light only** (no bounce, no
+caustics), 128 samples and the denoiser, the same orthographic camera, AgX with no look, the same exposure. The
+models' `Collision` collections are hidden. Point lights have no size and no soft falloff; the sun keeps Blender's
+default angle, nearly sharp. The floor is seen by the camera only (`FLOOR_MODELS`): it shadows nothing and hides
+nothing, so that what stands on it sees the world's ground below the horizon, as the engine's ambient light's ground
+stands for what the floor sends back; and its tiles, which reach under their neighbors, do not shadow each other
+along every seam.
+
+**Units.** Cycles counts in watts, the engine in lumens and lux; 683 lm/W converts one into the other
+([ADR 0078](../decisions/0078-light-test-against-blender.md)):
+
+| Engine | Cycles |
+|---|---|
+| `PointLight` of *P* lm | Point of *P* / 683 W, radius 0, soft falloff off |
+| `DirectionalLight` of *E* lux | Sun of strength *E* / 683 |
+| `AmbientLight` of *E* lux | World of strength *E* / (π · 683), the sky's color above the horizon, the ground's below |
+| `emission_nits` *L* | The material's emission strength × *L* / 683 |
+| `Exposure` EV100 | Exposure log₂(683 / 1.2) − EV100 (9.15 − EV100) |
+
+Measured in Cycles 4.5: a white matte surface under a sun of strength 1 sends 1/π, under a world of strength 1 and
+color 1 it sends 1, at 1 m from a point of 1 W it sends 1/(4π²) within 1 %: the engine's formulas at 683 lm/W.
+
+**Results** (December 2026: Blender 4.5.17, captures at 1280 × 720, High preset, AgX, bloom off):
+
+| Shot | Mean | Mean absolute | ≥ 8 levels |
+|---|---|---|---|
+| Ambient | +2.5 | 7.5 | 27 % |
+| Low sun | +1.6 | 4.0 | 9 % |
+| Noon sun | +2.3 | 3.1 | 6 % |
+| Moon | +1.9 | 3.8 | 8 % |
+| Point light near the wall | −0.9 | 2.5 | 6 % |
+| Point light, high and bright | −0.6 | 3.9 | 9 % |
+| Point light of short range | −2.6 | 2.7 | 15 % |
+| Emission | −4.1 | 4.1 | 14 % |
+| Everything, low sun | +1.1 | 3.9 | 9 % |
+| Everything, noon sun | +2.3 | 3.1 | 6 % |
+| Everything, moon | −0.5 | 4.2 | 13 % |
+
+**What matches**: the units (lit surfaces within 1 to 3 %, the floor and the pedestal within 2 levels under every
+sun); the falloff of point lights (the same gradient over the wall); the lights' colors (within 2 levels per
+channel); the exposure and AgX; the shadows of static models, through their shadow meshes, in shape and place.
+
+**What differs, by design**:
+
+- **Point lights stop at their range**, fading before it (`(1 − (d/r)⁴)²`); Cycles' do not. The short-ranged light
+  leaves the wall black, where Cycles lights it faintly, and the test model, nearly 80 % of its range away, shows
+  less than half as bright as in Cycles. Give a light the range of what it must reach.
+- **Emission lights nothing**: in Cycles the brazier lights the wall and the test model's eyes light its face.
+  Give a fire a `PointLight`.
+- **Ambient occlusion is each sprite's own**: what stands near others is not darkened by them (the floor around a
+  barrel's foot, the wall beside the pillar, up to 20 levels brighter in the engine). The floor's joints, darkened
+  by the tile's own occlusion, are a little darker in the engine than in the reference, whose floor hides nothing.
+- **Shadows are softer**: shadow maps are filtered, the screen's shadows blurred; Cycles' lights here are points
+  and a nearly sharp sun.
+- **What casts in screen space** (animated models, `Decor`) casts only what the camera sees of it: the test model's
+  long shadow under a low light (the low sun, the high point light) is missing or short.
+- **Shadow meshes' shadows shift on surfaces lit at grazing angles**: the shadow map is read 3 cm off the surface
+  along its normal, against acne, which moves the shadow by 3 cm × the tangent of the light's incidence: 5 cm
+  (7 pixels) for the pillar's shadow on the wall under the low sun.
+- **A sprite's fine relief does not shadow itself**: the pillar's flutes under the low sun, and the shadow of its
+  capital on its shaft under the noon sun, are fainter (the pillar 10 to 30 % brighter).
+- **Matte surfaces are 2 to 3 % brighter**: the engine adds the specular reflection (4 % for non-metals) to the
+  whole diffuse light, where Blender's Principled BSDF takes it out of the diffuse.
+
 ## Pipeline stages
 
 1. **G-buffer pass**: opaque sprites (alpha test) and static meshes.
@@ -631,6 +725,15 @@ text's when there is any (`render.text`, [Screen text](#screen-text)), then, in 
 profiling overlay's pass (`render.overlay`, [Profiling overlay](#profiling-overlay)),
 submits, presents. The G-buffer, the light buffer, the bloom's levels and the anti-aliasing's images are made again when the window's size changes. Waiting `async` calls of wgpu (adapter, device) go through an in-house `block_on`
 that parks the thread ([ADR 0022](../decisions/0022-math-gpu-uploads-async-helper.md)).
+
+### Frame capture
+
+With the `dev` feature, `Renderer::capture_next_frame()` copies the next frame presented, as the window shows it,
+into a buffer read back without waiting, as the editor's picks are (`readback.rs`'s `ImageLayout`, the rows padded
+to the GPU's alignment); `Renderer::take_captured_frame()` gives it a few frames later, once, as an RGBA `Texture`
+(alpha opaque, BGRA surfaces turned around), and `Texture::encode_png` writes it. Development builds make the
+surface copyable when the backend allows it; otherwise the request is refused with a warning. The
+[light test](#light-test) captures with it.
 
 ### Profiling
 
@@ -1018,7 +1121,7 @@ the coarsest the same share of the screen at every resolution, a quarter resolut
 reaching as far, at least one level and at most what the size allows; the debug views numbered as the shader reads
 them), the lights and the emission's
 brightness in scene files, the depth buffer's units per meter along the view under every angle, textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
-transparency, images too large, invalid and truncated files), the growing buffer's limits, the editor's grid (its shader valid, its uniform's layout), the editor's picking (its shaders valid, the id layer's values, picks kept within the scene, rows read back without their padding, selected entities as bits), the editor's UI (its shader valid, its vertex layout as the shader reads it, clip rectangles to pixels, empty meshes left out, texture changes kept in order, partial updates fitting their texture), and the camera: the target exactly at the center under every
+transparency, images too large, invalid and truncated files), the growing buffer's limits, the editor's grid (its shader valid, its uniform's layout), frame captures (the surfaces' formats read, BGRA turned to RGBA, alpha opaque), PNG files written and read back the same, the editor's picking (its shaders valid, the id layer's values, picks kept within the scene, rows read back without their padding, selected entities as bits), the editor's UI (its shader valid, its vertex layout as the shader reads it, clip rectangles to pixels, empty meshes left out, texture changes kept in order, partial updates fitting their texture), and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
 isometric, axis directions in top-down and side views), the round trips screen →
 ground → screen and ground → screen → ground under every angle and window shape (16:9, 16:10, 21:9, 4:3, a
@@ -1086,6 +1189,10 @@ TAA (the default), the fine detail and the ball's highlight steady, nothing trai
 changing frames or the cursor's light ([Temporal anti-aliasing](#temporal-anti-aliasing)). M goes through the mipmap biases (0,
 0.25, 0.5, −0.5, −0.25, then the full size alone, as without mipmaps), to compare them with the camera drifting;
 only the highlights of polished metal still shimmer ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
+- `cargo run -p fresnel_platform --example light_test --release --features dev,profiling [-- <content directory>]
+  [--capture-all]`: the [light test](#light-test). Each light alone must read as in Blender's reference
+  (`fresnel_tools light-reference`), apart from the differences listed there. Build, render and pack the test
+  scene's props, the wall and the test model first (commands at the top of `examples/light_test/main.rs`).
 - `cargo run -p fresnel_platform --example light_stress --release --features profiling,dev [-- <content directory>]
   [--sparks=N] [--size=WxH] [--measure]`: the test scene's hall at night ([Light culling](#light-culling)), filled
   with colored sparks of 1 m range flying and bouncing between its walls (1,024 at first). Keys 1 to 5 set 256,

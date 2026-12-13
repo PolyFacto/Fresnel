@@ -1,6 +1,7 @@
 //! Textures as games describe them: images in memory, which the renderer copies to the GPU.
 
 mod decode;
+mod encode;
 
 use fresnel_assets::GpuImageFormat;
 

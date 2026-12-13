@@ -8,6 +8,7 @@
 //! fresnel_tools test-model <model.blend> [--blender <executable>]
 //! fresnel_tools test-scene <directory> [--blender <executable>]
 //! fresnel_tools test-kit <directory> [--blender <executable>]
+//! fresnel_tools light-reference <captures directory> --models <directory> [--blender <executable>]
 //! ```
 //!
 //! Blender does the rendering, in the background, through the Python scripts of `blender/`, embedded in the tool.
@@ -22,6 +23,7 @@ mod error;
 mod exported;
 mod game;
 mod image;
+mod light_reference;
 mod mipmap;
 mod pack;
 mod render;
@@ -74,6 +76,7 @@ fn run() -> Result<(), Error> {
             output,
             blender,
         } => Blender::locate(blender).run(script, None, &[OsString::from(&output)]),
+        Command::LightReference(request) => light_reference::run(&request),
         Command::Help => {
             fresnel_core::info!("{}", cli::USAGE);
             Ok(())

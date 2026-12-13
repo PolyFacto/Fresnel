@@ -5,7 +5,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use wgpu::{Buffer, BufferAddress, BufferDescriptor, BufferUsages, CommandEncoder, MapMode};
+use fresnel_core::math::UVec2;
+use wgpu::{
+    Buffer, BufferAddress, BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT,
+    CommandEncoder, Extent3d, MapMode, Origin3d, TexelCopyBufferInfo, TexelCopyBufferLayout,
+    TexelCopyTextureInfo, Texture, TextureAspect,
+};
 
 /// Frames whose results can be on their way back at once. The GPU runs up to two frames behind the CPU (frames
 /// in flight), and a buffer is mapped at the first poll after the GPU finishes its frame: four leave a margin.
@@ -70,6 +75,74 @@ impl Readback {
     }
 }
 
+/// How an area of an image lies in the buffer it is copied into: row after row, each padded to the GPU's
+/// alignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ImageLayout {
+    /// The area's top-left pixel in the image.
+    pub(crate) origin: UVec2,
+    /// Pixels across and down.
+    pub(crate) size: UVec2,
+    /// Bytes of a pixel.
+    pixel_bytes: u32,
+    /// Bytes from a row to the next.
+    row_bytes: u32,
+}
+
+impl ImageLayout {
+    /// The layout of the `size` pixels from `origin`, of `pixel_bytes` bytes each.
+    pub(crate) fn new(origin: UVec2, size: UVec2, pixel_bytes: u32) -> Self {
+        Self {
+            origin,
+            size,
+            pixel_bytes,
+            row_bytes: (size.x * pixel_bytes).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT),
+        }
+    }
+
+    /// Bytes of the buffer: every row padded, the last one too.
+    pub(crate) fn bytes(self) -> BufferAddress {
+        BufferAddress::from(self.row_bytes) * BufferAddress::from(self.size.y)
+    }
+
+    /// Records into `encoder` the copy of the area of `texture` into `buffer`, of [`bytes`](Self::bytes) at least.
+    pub(crate) fn copy(self, encoder: &mut CommandEncoder, texture: &Texture, buffer: &Buffer) {
+        encoder.copy_texture_to_buffer(
+            TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: Origin3d {
+                    x: self.origin.x,
+                    y: self.origin.y,
+                    z: 0,
+                },
+                aspect: TextureAspect::All,
+            },
+            TexelCopyBufferInfo {
+                buffer,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.row_bytes),
+                    rows_per_image: None,
+                },
+            },
+            Extent3d {
+                width: self.size.x,
+                height: self.size.y,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// The rows of the area in `bytes`, laid out as this says, from the top, without their padding.
+    pub(crate) fn rows(self, bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+        let row_len = (self.size.x * self.pixel_bytes) as usize;
+        bytes
+            .chunks(self.row_bytes as usize)
+            .map(move |row| &row[..row_len])
+    }
+}
+
 /// A buffer the GPU copies results into, then maps for the CPU to read them, and where its mapping stands.
 pub(crate) struct ReadbackBuffer {
     buffer: Buffer,
@@ -131,5 +204,31 @@ impl ReadbackBuffer {
         }
         self.state.store(FREE, Ordering::Release);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_padded_to_the_gpu_s_alignment() {
+        let layout = ImageLayout::new(UVec2::new(4, 4), UVec2::new(3, 2), 4);
+        assert_eq!(layout.row_bytes, COPY_BYTES_PER_ROW_ALIGNMENT);
+        assert_eq!(
+            layout.bytes(),
+            2 * BufferAddress::from(COPY_BYTES_PER_ROW_ALIGNMENT)
+        );
+    }
+
+    #[test]
+    fn rows_come_back_without_their_padding() {
+        let layout = ImageLayout::new(UVec2::ZERO, UVec2::new(2, 2), 1);
+        let mut bytes = vec![9; layout.bytes() as usize];
+        bytes[..2].copy_from_slice(&[1, 2]);
+        let second = layout.row_bytes as usize;
+        bytes[second..second + 2].copy_from_slice(&[3, 4]);
+        let rows: Vec<&[u8]> = layout.rows(&bytes).collect();
+        assert_eq!(rows, [&[1, 2], &[3, 4]]);
     }
 }

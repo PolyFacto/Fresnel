@@ -70,3 +70,8 @@ required-features = ["profiling"]
 [[example]]
 name = "shadows"
 required-features = ["profiling"]
+
+# Captures its frames for the comparison with Blender, which only development builds copy back.
+[[example]]
+name = "light_test"
+required-features = ["dev"]

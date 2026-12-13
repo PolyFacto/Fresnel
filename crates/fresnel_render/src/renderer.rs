@@ -29,6 +29,8 @@ use crate::clear_color::ClearColor;
 use crate::debug_lines::DebugLines;
 use crate::error::Error;
 use crate::exposure::Exposure;
+#[cfg(feature = "dev")]
+use crate::frame_capture::FrameCapture;
 use crate::gbuffer::GBuffer;
 use crate::gpu::Gpu;
 use crate::gpu_lights::{GpuLights, LightFrame};
@@ -114,6 +116,9 @@ pub struct Renderer {
     picking: Option<ScenePicking>,
     /// The grid of an editor's scene view, made when one is first drawn ([`render_ui`](Self::render_ui)).
     grid: Option<GridPass>,
+    /// The frame captured, asked for and on its way back.
+    #[cfg(feature = "dev")]
+    capture: FrameCapture,
 }
 
 impl Renderer {
@@ -173,6 +178,8 @@ impl Renderer {
             ui: None,
             picking: None,
             grid: None,
+            #[cfg(feature = "dev")]
+            capture: FrameCapture::default(),
             instance,
             gpu,
             surface,
@@ -226,6 +233,27 @@ impl Renderer {
         self.output.show(view);
         self.lights.show_light_alone(view == DebugView::LightAlone);
         info!("debug view: {}", view.name());
+    }
+
+    /// Asks for the next frame drawn into the window to be copied back, as the player sees it: the picture or the
+    /// debug view, with what is drawn over it (debug lines, screen text, the profiling overlay). It comes back a few
+    /// frames later, through [`take_captured_frame`](Self::take_captured_frame). Where the GPU cannot copy the
+    /// window's images, a warning says so and none comes back. With the `dev` feature: demos compare their frames
+    /// with references.
+    #[cfg(feature = "dev")]
+    pub fn capture_next_frame(&mut self) {
+        if self.surface.can_be_copied() {
+            self.capture.ask();
+        } else {
+            fresnel_core::warn!("frame capture: this GPU cannot copy the window's images");
+        }
+    }
+
+    /// The frame captured last ([`capture_next_frame`](Self::capture_next_frame)), once the GPU has sent it back:
+    /// once, 8-bit sRGB, opaque, the window's size. [`Texture::encode_png`] writes it.
+    #[cfg(feature = "dev")]
+    pub fn take_captured_frame(&mut self) -> Option<Texture> {
+        self.capture.take()
     }
 
     /// What the frames show: the picture, or a debug view.
@@ -366,6 +394,8 @@ impl Renderer {
             return Ok(());
         };
         self.gpu.poll();
+        #[cfg(feature = "dev")]
+        self.capture.receive();
         self.timer.read_back();
         self.culling.read_back(self.lights.max_lights_per_tile());
         {
@@ -378,6 +408,13 @@ impl Renderer {
                     label: Some("render.frame"),
                 });
             let draws = record(self, &mut encoder, &target);
+            #[cfg(feature = "dev")]
+            self.capture.send(
+                &self.gpu.device,
+                &mut encoder,
+                &frame.texture,
+                self.surface.format(),
+            );
             profile_set!("render.draw_calls", u64::from(draws));
             self.timer.resolve(&mut encoder);
             self.gpu.queue.submit([encoder.finish()]);

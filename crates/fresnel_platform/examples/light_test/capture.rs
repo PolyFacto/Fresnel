@@ -1,0 +1,310 @@
+//! Captures for the comparison with Blender (docs/architecture/rendering.md#light-test): C saves what the window
+//! shows, `--capture-all` saves every shot then quits. Each capture is a directory of the output, named after what
+//! is on: `fresnel.png`, the frame as the window showed it, and `shot.json`, what Blender needs to render the same
+//! view (`fresnel_tools light-reference`): the camera, the exposure, the lights that are on and the sprites.
+//!
+//! Before a capture, the text leaves the screen and the frames settle (the temporal anti-aliasing's and the shadows'
+//! histories), then the window's frame is copied back (`Renderer::capture_next_frame`).
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::PathBuf;
+
+use fresnel_app::{App, FrameTime, Position};
+use fresnel_assets::{Assets, PackedSprite, ProjectSettings};
+use fresnel_core::math::Vec3;
+use fresnel_core::{error, info};
+use fresnel_ecs::{Query, Res, ResMut, Resource};
+use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
+use fresnel_platform::{Host, HostFlow};
+use fresnel_render::{
+    AmbientLight, AnimatedSprite, Bloom, Camera, Color, DirectionalLight, Exposure, PointLight,
+    Renderer, Texture, Tonemapping,
+};
+use winit::event::WindowEvent;
+use winit::window::Window;
+
+use crate::switchboard::Switchboard;
+
+/// How long the frames settle before a capture: the temporal anti-aliasing blends a tenth of each frame and the
+/// shadows a twentieth, and shadows changing lights fade over a quarter of a second.
+const SETTLE_SECS: f32 = 1.5;
+/// The command line's option capturing every shot, then quitting.
+pub const CAPTURE_ALL_OPTION: &str = "--capture-all";
+/// The files of a capture.
+const FRAME_FILE: &str = "fresnel.png";
+const DESCRIPTION_FILE: &str = "shot.json";
+/// The directory of the packed sprites in the content, whose subdirectories name the models: `sprites/ball/...`.
+const SPRITES_DIRECTORY: &str = "sprites";
+
+const CAPTURE: ButtonAction = ButtonAction::new("demo.capture");
+
+/// Binds C to a capture.
+pub fn bind(bindings: &mut Bindings) {
+    bindings.bind_button(CAPTURE, ButtonInput::Key(KeyCode::KeyC));
+}
+
+/// Where a capture stands.
+#[derive(Debug, Default)]
+enum Step {
+    /// No capture on its way.
+    #[default]
+    Idle,
+    /// The text is gone; the frames settle for this long before the capture.
+    Settling { name: String, left_secs: f32 },
+    /// Described: the host asks the renderer for the next frame.
+    Ready { name: String, description: String },
+    /// The frame is on its way back.
+    Sent,
+}
+
+/// The captures: the one on its way, and, with `--capture-all`, the shots left.
+#[derive(Debug, Default)]
+pub struct Captures {
+    step: Step,
+    /// With `--capture-all`: the index of the next shot to capture.
+    next_shot: Option<usize>,
+    is_finished: bool,
+}
+
+impl Resource for Captures {}
+
+impl Captures {
+    /// Captures every shot, one after the other, then finishes.
+    pub fn all() -> Self {
+        Self {
+            next_shot: Some(0),
+            ..Self::default()
+        }
+    }
+
+    /// Whether a capture is on its way: the screen shows no text.
+    pub fn is_busy(&self) -> bool {
+        !matches!(self.step, Step::Idle)
+    }
+
+    fn start(&mut self, name: String) {
+        info!("capturing `{name}`: the frames settle");
+        self.step = Step::Settling {
+            name,
+            left_secs: SETTLE_SECS,
+        };
+    }
+}
+
+/// Starts a capture when C is pressed, or the next shot's with `--capture-all` (presentation).
+pub fn request(
+    actions: Res<Actions>,
+    mut captures: ResMut<Captures>,
+    mut board: ResMut<Switchboard>,
+) {
+    if captures.is_busy() || !board.is_ready() {
+        return;
+    }
+    if let Some(next) = captures.next_shot {
+        if next == board.shots().len() {
+            captures.next_shot = None;
+            captures.is_finished = true;
+            return;
+        }
+        board.select(next);
+        captures.next_shot = Some(next + 1);
+        let name = format!("{:02}_{}", next + 1, board.switches().slug());
+        captures.start(name);
+    } else if actions.just_pressed(CAPTURE) {
+        captures.start(board.switches().slug());
+    }
+}
+
+/// Counts the settling time down, then describes the view for Blender (presentation).
+pub fn describe(
+    time: Res<FrameTime>,
+    mut captures: ResMut<Captures>,
+    view: (Res<Camera>, Res<Exposure>, Res<Tonemapping>, Res<Bloom>),
+    project: Res<ProjectSettings>,
+    packed: Res<Assets<PackedSprite>>,
+    lights: (
+        Query<&AmbientLight>,
+        Query<&DirectionalLight>,
+        Query<(&PointLight, &Position)>,
+    ),
+    sprites: Query<(&AnimatedSprite, &Position)>,
+) {
+    let Step::Settling { name, left_secs } = &mut captures.step else {
+        return;
+    };
+    *left_secs -= time.frame_secs();
+    if *left_secs > 0.0 {
+        return;
+    }
+    let (camera, exposure, tonemapping, bloom) = view;
+    let (ambients, suns, points) = lights;
+    let mut json = String::from("{\n");
+    let _ = writeln!(
+        json,
+        "  \"camera\": {{\"target\": {}, \"elevation_rad\": {}, \"yaw_rad\": {}, \"view_height_m\": {}}},",
+        vector(camera.target),
+        camera.angle.elevation,
+        camera.angle.yaw,
+        camera.view_height
+    );
+    let _ = writeln!(json, "  \"exposure_ev100\": {},", exposure.ev100);
+    let _ = writeln!(json, "  \"tonemapping\": \"{:?}\",", *tonemapping);
+    let _ = writeln!(json, "  \"bloom_intensity\": {},", bloom.intensity);
+    let _ = writeln!(
+        json,
+        "  \"sprite_directions\": {},",
+        project.sprite_directions
+    );
+    let ambient = ambients.iter().next().map_or_else(
+        || "null".to_owned(),
+        |ambient| {
+            format!(
+                "{{\"sky\": {}, \"ground\": {}, \"illuminance_lux\": {}}}",
+                color(ambient.sky),
+                color(ambient.ground),
+                ambient.illuminance_lux
+            )
+        },
+    );
+    let _ = writeln!(json, "  \"ambient\": {ambient},");
+    let sun = suns.iter().next().map_or_else(
+        || "null".to_owned(),
+        |sun| {
+            format!(
+                "{{\"color\": {}, \"illuminance_lux\": {}, \"direction\": {}}}",
+                color(sun.color),
+                sun.illuminance_lux,
+                vector(sun.direction())
+            )
+        },
+    );
+    let _ = writeln!(json, "  \"sun\": {sun},");
+    let points: Vec<String> = points
+        .iter()
+        .map(|(point, position)| {
+            format!(
+                "    {{\"color\": {}, \"intensity_lm\": {}, \"range_m\": {}, \"position\": {}}}",
+                color(point.color),
+                point.intensity_lm,
+                point.range_m,
+                vector(position.current)
+            )
+        })
+        .collect();
+    let _ = writeln!(json, "  \"points\": [\n{}\n  ],", points.join(",\n"));
+    let sprites: Vec<String> = sprites
+        .iter()
+        .filter_map(|(sprite, position)| {
+            let model = packed.path(sprite.sprite)?.parent();
+            let model = model.as_str().strip_prefix(SPRITES_DIRECTORY)?.trim_start_matches('/');
+            Some(format!(
+                "    {{\"model\": \"{model}\", \"animation\": \"{}\", \"position\": {}, \"heading_rad\": {}, \
+                 \"emission_nits\": {}}}",
+                sprite.animation,
+                vector(position.current),
+                sprite.heading,
+                sprite.emission_nits
+            ))
+        })
+        .collect();
+    let _ = writeln!(json, "  \"sprites\": [\n{}\n  ]", sprites.join(",\n"));
+    json.push('}');
+    let name = std::mem::take(name);
+    captures.step = Step::Ready {
+        name,
+        description: json,
+    };
+}
+
+/// A vector as JSON: `[x, y, z]`.
+fn vector(vector: Vec3) -> String {
+    format!("[{}, {}, {}]", vector.x, vector.y, vector.z)
+}
+
+/// A linear color as JSON: `[red, green, blue]`.
+fn color(color: Color) -> String {
+    format!("[{}, {}, {}]", color.red, color.green, color.blue)
+}
+
+/// The window's host: draws the game as the runner would, asks the renderer for the frame a capture is ready for,
+/// and writes it with its description when it comes back. Closes the window once every shot is captured.
+pub struct CaptureHost {
+    output: PathBuf,
+    /// The capture whose frame is on its way back: its name and description.
+    sent: Option<(String, String)>,
+}
+
+impl CaptureHost {
+    /// Writes the captures into `output`.
+    pub fn new(output: PathBuf) -> Self {
+        Self { output, sent: None }
+    }
+
+    /// Writes the capture `name`: its `frame` and its `description`.
+    fn write(&self, name: &str, description: &str, frame: &Texture) {
+        let directory = self.output.join(name);
+        let written = fs::create_dir_all(&directory)
+            .map_err(|error| error.to_string())
+            .and_then(|()| frame.encode_png().map_err(|error| error.to_string()))
+            .and_then(|png| fs::write(directory.join(FRAME_FILE), png).map_err(|e| e.to_string()))
+            .and_then(|()| {
+                let description = format!(
+                    "{{\n  \"size_px\": [{}, {}],{}",
+                    frame.width(),
+                    frame.height(),
+                    &description[1..]
+                );
+                fs::write(directory.join(DESCRIPTION_FILE), description).map_err(|e| e.to_string())
+            });
+        match written {
+            Ok(()) => info!("captured `{}`", directory.display()),
+            Err(problem) => error!(
+                "cannot write the capture `{}`: {problem}",
+                directory.display()
+            ),
+        }
+    }
+}
+
+impl Host for CaptureHost {
+    fn open(&mut self, _: &Window, _: &Renderer) {}
+
+    fn window_event(&mut self, _: &Window, _: &WindowEvent) -> bool {
+        false
+    }
+
+    fn render(
+        &mut self,
+        _: &Window,
+        app: &mut App,
+        renderer: &mut Renderer,
+    ) -> Result<HostFlow, fresnel_render::Error> {
+        let world = app.world_mut();
+        if let Some(captures) = world.resource_mut::<Captures>()
+            && matches!(captures.step, Step::Ready { .. })
+            && let Step::Ready { name, description } =
+                std::mem::replace(&mut captures.step, Step::Sent)
+        {
+            renderer.capture_next_frame();
+            self.sent = Some((name, description));
+        }
+        renderer.render(world)?;
+        let Some(captures) = world.resource_mut::<Captures>() else {
+            return Ok(HostFlow::Continue);
+        };
+        if let Some(frame) = renderer.take_captured_frame() {
+            if let Some((name, description)) = self.sent.take() {
+                self.write(&name, &description, &frame);
+            }
+            captures.step = Step::Idle;
+        }
+        let flow = if captures.is_finished {
+            info!("every shot captured into `{}`", self.output.display());
+            HostFlow::Exit
+        } else {
+            HostFlow::Continue
+        };
+        Ok(flow)
+    }
+}

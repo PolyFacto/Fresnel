@@ -44,6 +44,17 @@ pub(crate) fn create_surface(
         })
 }
 
+/// What the surface's images are used for: drawn into; with the `dev` feature, copied from too, to capture frames,
+/// where the GPU allows it.
+fn surface_usage(supported: TextureUsages) -> TextureUsages {
+    let copied = if cfg!(feature = "dev") {
+        supported & TextureUsages::COPY_SRC
+    } else {
+        TextureUsages::empty()
+    };
+    TextureUsages::RENDER_ATTACHMENT | copied
+}
+
 /// The window's surface and how it is configured.
 ///
 /// A surface of zero size cannot be configured: while the window is minimized, the surface stays as it was and
@@ -79,7 +90,7 @@ impl WindowSurface {
         let present_mode = present_mode(is_vsync_enabled, &capabilities.present_modes);
         info!("surface: {format:?}, {present_mode:?}");
         let config = SurfaceConfiguration {
-            usage: TextureUsages::RENDER_ATTACHMENT,
+            usage: surface_usage(capabilities.usages),
             format,
             color_space: SurfaceColorSpace::Auto,
             width,
@@ -105,6 +116,12 @@ impl WindowSurface {
     /// The format of the surface's images: what pipelines drawing into them render to.
     pub(crate) fn format(&self) -> TextureFormat {
         self.config.format
+    }
+
+    /// Whether the surface's images can be copied from: frames captured ([`FrameCapture`](crate::frame_capture)).
+    #[cfg(feature = "dev")]
+    pub(crate) fn can_be_copied(&self) -> bool {
+        self.config.usage.contains(TextureUsages::COPY_SRC)
     }
 
     /// Width and height of the surface's images, in physical pixels.

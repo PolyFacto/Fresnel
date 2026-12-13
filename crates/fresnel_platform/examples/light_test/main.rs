@@ -1,0 +1,162 @@
+//! Light test demo (issue #180): the test scene's models on a floor, before a plain wall, lit by every light the
+//! engine has, to compare, light by light, with Blender's render of the same scene with the same lights
+//! (docs/architecture/rendering.md#light-test).
+//!
+//! The scene is `examples/light_test/content/scenes/light_test.scene.ron`: an ambient light, three directional
+//! lights (a low sun, the noon sun, the moon; one at a time is on), three point lights (near the wall, far from it,
+//! and one of short range near the floor), the plaster wall, the stone pillar, the polished ball on its pedestal,
+//! a barrel, a glowing brazier, and the test model standing still. The editor opens it too.
+//!
+//! **Keys.** Space goes to the next shot: each light alone, the emission alone, then every light under each
+//! directional light; the exposure follows a light meter held at the camera's target. 1 switches the ambient light,
+//! 2 the directional light, 3 the emission, 4 to 9 the point lights; S goes to the next directional light. The up
+//! and down arrows brighten or darken the picture by half an exposure value; P goes to the next quality preset, T to
+//! the other tonemapper; B turns the bloom on (off at first, Blender having none). With the `dev` feature, F4 shows
+//! the debug views (the light alone, the shadows, ...). The text in the corner says what is on.
+//!
+//! **Captures**, for Blender: C saves what the window shows, and a description of it, into
+//! `target/light_test/<what is on>/`; `--capture-all` saves every shot, numbered, then quits. Then
+//! `cargo run -p fresnel_tools --release -- light-reference target/light_test --models target/test_scene` renders
+//! each capture in Blender and writes, beside it, Blender's picture and the comparison of both.
+//!
+//! The models are not in the repository: build, render and pack them first, from the workspace's root, with
+//! Blender 4.5, as `examples/test_scene/main.rs` explains, the wall too (`wall`), and the test model's Blender file
+//! into the same directory as the props':
+//!
+//! ```text
+//! cargo run -p fresnel_tools -- test-scene target/test_scene
+//! cargo run -p fresnel_tools -- render target/test_scene/wall.blend --output target/test_scene/wall --project crates/fresnel_platform/examples/test_content/project.ron
+//! cargo run -p fresnel_tools -- pack target/test_scene/wall --output target/test_scene/content/sprites/wall --project crates/fresnel_platform/examples/test_content/project.ron
+//! cargo run -p fresnel_tools -- test-model target/test_scene/test_model.blend
+//! ```
+//!
+//! (and `render` then `pack` of the ground, pillar, brazier, ball, barrel and test model, as for the test scene).
+//! Then run `cargo run -p fresnel_platform --example light_test --release --features dev,profiling
+//! [-- <content directory>]`: the packed models are read from `target/test_scene/content` unless another directory
+//! is given.
+
+mod capture;
+#[path = "../test_content/content.rs"]
+mod content;
+mod legend;
+mod switchboard;
+
+use std::error::Error;
+use std::path::PathBuf;
+
+use fresnel_app::{App, AppSettings};
+use fresnel_assets::{Assets, PackedSprite, ProjectSettings, Scene, SceneSpawner, VirtualPath};
+use fresnel_core::info;
+use fresnel_core::log::{Filter, LevelFilter, LogConfig};
+use fresnel_core::math::Vec3;
+use fresnel_ecs::Query;
+use fresnel_input::Bindings;
+use fresnel_jobs::JobSystem;
+use fresnel_platform::WindowSettings;
+use fresnel_render::{
+    AnimatedSprite, Bloom, Camera, ClearColor, Color, Exposure, RenderQuality, ScreenText,
+    Tonemapping,
+};
+
+use crate::capture::{CAPTURE_ALL_OPTION, CaptureHost, Captures};
+use crate::switchboard::Switchboard;
+
+/// Seed of the app; nothing in the demo is random.
+const SEED: u64 = 0;
+/// The packed models, when the command line names no content directory.
+const DEFAULT_CONTENT_DIR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../target/test_scene/content"
+);
+/// The demo's own content, over the packed models: its scene.
+const DEMO_CONTENT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/light_test/content");
+/// The scene, in the content.
+const SCENE: &str = "scenes/light_test.scene.ron";
+/// Where the captures are written.
+const CAPTURE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/light_test");
+
+/// What the camera looks at: the floor before the wall, a meter from it, 0.8 m up: the whole wall in view.
+const CAMERA_TARGET: Vec3 = Vec3::new(0.7, 0.7, 0.8);
+/// Meters of the world the window's height shows: at the default window's 720 pixels, the 128 pixels a meter the
+/// models were rendered at, drawn as they are.
+const VIEW_HEIGHT_M: f32 = 5.625;
+/// Where nothing is drawn: black. The floor reaches past the window's edges.
+const BACKGROUND: Color = Color::new(0.0, 0.0, 0.0);
+
+/// Holds every animated sprite on its animation's first frame: Blender renders that frame (presentation).
+fn hold_still(mut sprites: Query<&mut AnimatedSprite>) {
+    for sprite in sprites.iter_mut() {
+        sprite.time_secs = 0.0;
+    }
+}
+
+fn add_systems(app: &mut App) {
+    let (schedule, world) = app.presentation_mut();
+    let stage = schedule.add_stage("demo.presentation");
+    schedule.add_system(world, stage, "demo.take_stock", switchboard::take_stock);
+    schedule.add_system(world, stage, "demo.request_capture", capture::request);
+    schedule.add_system(world, stage, "demo.control", switchboard::control);
+    schedule.add_system(world, stage, "demo.apply", switchboard::apply);
+    schedule.add_system(world, stage, "demo.hold_still", hold_still);
+    schedule.add_system(world, stage, "demo.describe", capture::describe);
+    schedule.add_system(world, stage, "demo.legend", legend::write);
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    fresnel_core::log::init(LogConfig {
+        filter: Filter::from_env_or(Filter::new(LevelFilter::Info))?,
+        is_console_enabled: true,
+        file: None,
+    })?;
+    let settings = ProjectSettings::load(content::PROJECT_FILE)?;
+    let mut content = content::mount(DEFAULT_CONTENT_DIR, "examples/light_test/main.rs")?;
+    content.mount_directory("light_test", DEMO_CONTENT_DIR)?;
+    let camera = Camera {
+        target: CAMERA_TARGET,
+        view_height: VIEW_HEIGHT_M,
+        ..Camera::for_project(&settings)
+    };
+    let mut scenes = Assets::<Scene>::new();
+    let mut spawner = SceneSpawner::new();
+    spawner.spawn(scenes.load(&content, &VirtualPath::new(SCENE)?));
+    let is_capturing_all = std::env::args().any(|arg| arg == CAPTURE_ALL_OPTION);
+
+    let jobs = JobSystem::new()?;
+    let mut app = App::new(AppSettings::new(SEED));
+    let mut bindings = Bindings::new();
+    switchboard::bind(&mut bindings);
+    capture::bind(&mut bindings);
+    fresnel_input::add_actions(&mut app, bindings);
+    add_systems(&mut app);
+    let world = app.world_mut();
+    world.insert_resource(content);
+    world.insert_resource(scenes);
+    world.insert_resource(spawner);
+    world.insert_resource(Assets::<PackedSprite>::new());
+    world.insert_resource(settings);
+    world.insert_resource(camera);
+    world.insert_resource(ClearColor(BACKGROUND));
+    world.insert_resource(Exposure::default());
+    world.insert_resource(Tonemapping::default());
+    world.insert_resource(RenderQuality::default());
+    world.insert_resource(Bloom {
+        intensity: 0.0,
+        ..Bloom::default()
+    });
+    world.insert_resource(ScreenText::new());
+    world.insert_resource(Switchboard::default());
+    world.insert_resource(if is_capturing_all {
+        Captures::all()
+    } else {
+        Captures::default()
+    });
+
+    info!("the light test: Space for the next shot, C to capture it for Blender");
+    fresnel_platform::run_hosted(
+        &mut app,
+        &jobs,
+        WindowSettings::new("Fresnel light test demo"),
+        &mut CaptureHost::new(PathBuf::from(CAPTURE_DIR)),
+    )?;
+    Ok(())
+}
