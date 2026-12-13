@@ -26,6 +26,7 @@ fresnel_render = { path = "crates/fresnel_render" }
 fresnel_assets = { path = "crates/fresnel_assets" }
 fresnel_script = { path = "crates/fresnel_script" }
 fresnel_audio = { path = "crates/fresnel_audio" }
+fresnel_volumes = { path = "crates/fresnel_volumes" }
 fresnel_platform = { path = "crates/fresnel_platform" }
 
 # Math (ADR 0022), re-exported as `fresnel_core::math`: nothing else names it. `bytemuck` lets its types be uploaded

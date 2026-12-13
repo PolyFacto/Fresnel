@@ -1,60 +1,13 @@
 //! The mixer never allocates nor frees memory (ADR 0062): measured by counting what the mixing thread asks of
 //! the allocator while it mixes every kind of voice and command.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-
 use fresnel_assets::Asset;
 use fresnel_audio::{Audio, Channels, Place, PlaySettings, Sound, SoundData, StreamedSound};
+use fresnel_core::allocation_count::{CountingAllocator, allocator_calls};
 use fresnel_core::math::Vec3;
-
-/// Counts the allocations and frees of the thread that turned counting on.
-struct CountingAllocator;
-
-thread_local! {
-    static IS_COUNTING: Cell<bool> = const { Cell::new(false) };
-    static CALLS: Cell<usize> = const { Cell::new(0) };
-}
-
-fn count_call() {
-    if IS_COUNTING.with(Cell::get) {
-        CALLS.with(|calls| calls.set(calls.get() + 1));
-    }
-}
-
-// SAFETY: every call is forwarded to the system allocator as it came; counting touches only thread-local cells
-// of `const` initializers, which never allocate.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_call();
-        // SAFETY: the caller's guarantees for `layout` are those of `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        count_call();
-        // SAFETY: `ptr` was allocated by `System` with `layout`, as the caller guarantees.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        count_call();
-        // SAFETY: as for `dealloc`, and `new_size` is valid as the caller guarantees.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
-
-/// How many allocator calls `f` made on this thread.
-fn allocator_calls(f: impl FnOnce()) -> usize {
-    CALLS.with(|calls| calls.set(0));
-    IS_COUNTING.with(|counting| counting.set(true));
-    f();
-    IS_COUNTING.with(|counting| counting.set(false));
-    CALLS.with(Cell::get)
-}
 
 #[test]
 fn mixing_never_allocates_nor_frees() {

@@ -45,6 +45,8 @@ fresnel_audio.workspace = true
 fresnel_physics.workspace = true
 # The mini golf kit demo runs scripts (ADR 0060).
 fresnel_script.workspace = true
+# The volumes demo places volumes and shows their weights (ADR 0080).
+fresnel_volumes.workspace = true
 
 # Reports the renderer's counters, which only the profiled build measures.
 [[example]]
@@ -74,4 +76,9 @@ required-features = ["profiling"]
 # Captures its frames for the comparison with Blender, which only development builds copy back.
 [[example]]
 name = "light_test"
+required-features = ["dev"]
+
+# Draws the volumes through the volumes' debug view, which only development builds have.
+[[example]]
+name = "volumes"
 required-features = ["dev"]

@@ -2,12 +2,12 @@
 //! changed while they play and stopped (ADR 0063). The simulation's scripts have no audio: what they make happen
 //! reaches the presentation's as events, which play the sounds.
 
+use fresnel_app::drawn_position;
 use fresnel_assets::{Assets, VirtualPath, load_asset};
 use fresnel_ecs::World;
 use fresnel_script::{Arguments, Library, LibraryFunction, ScriptValue};
 
 use crate::spatial::{Attenuation, Place};
-use crate::system::drawn_position;
 use crate::{Audio, DEFAULT_PRIORITY, PlaySettings, Sound, Voice};
 
 /// The `audio` library, which `add_audio` gives the presentation's scripts.

@@ -568,8 +568,8 @@ over the pixel's area, as a still image rendered at many times the resolution wo
 ### Debug view
 
 With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
-picture, the light alone, the shadows, the lights per tile, then each layer of the G-buffer in turn, the bloom
-alone, the motion, then the picture again; the editor's View menu picks one directly (`Renderer::set_debug_view`,
+picture, the light alone, the shadows, the volumes, the lights per tile, then each layer of the G-buffer in turn,
+the bloom alone, the motion, then the picture again; the editor's View menu picks one directly (`Renderer::set_debug_view`,
 from `DebugView::ALL`, each with its `name()`). The view shown is logged (`debug view: Normal`) and written in the
 [profiling overlay](#profiling-overlay) (`View: Normal`). Where nothing was drawn, the layers show black.
 
@@ -578,6 +578,7 @@ from `DebugView::ALL`, each with its `name()`). The view shown is logged (`debug
 | `Picture` | The lit picture |
 | `LightAlone` | The light: the picture with white base colors and no emission |
 | `Shadows` | The picture in grey, each channel's shadows tinted with its color, a circle of that color around each point, spot or area light holding a channel ([Shadows](#shadows)) |
+| `Volumes` | The picture, with each placed volume drawn in cyan lines (a box's edges, a cylinder's rims and sides, a sphere's outline and equator) and its blend margin fainter around it, the shape grown by its margin (a box's corners a little beyond the margin's true, rounded outline); a global volume draws nothing ([volumes.md](volumes.md#debugging)). The presentation system `render.volume_lines` (`dev` only) draws them each frame |
 | `LightsPerTile` | The heat map of the light culling: the picture in grey under the color of how many lights each tile lists, from blue (one) through green and yellow to red (`max_lights_per_tile`), on a logarithmic scale (with 256: green about 6, yellow about 40); magenta where a tile is touched by more than it lists; the tiles' edges darker; nothing over tiles listing no light |
 | `Albedo` | The base color, unlit |
 | `Normal` | World-space normals: X, Y and Z as red, green and blue, 0.5 for 0 (a floor is lavender) |
@@ -1071,6 +1072,9 @@ windowed runner ([profiling.md](profiling.md#overlay), [ADR 0031](../decisions/0
 - **Rendering settings**: under the graph, the quality in use, its preset or `Custom` then each effect
   (`Quality: High (TAA, bloom 1/2, lights 4096/256)`, [Quality presets](#quality-presets)), to compare them in a
   demo; then the view shown (`View: Picture`, or the [debug view](#debug-view) F4 chose).
+- **Volumes**: below the settings, the reference point the volumes were weighed at, then each volume weighing
+  something there, in the order they apply (eight at most, then how many more): its first tag (or its entity), its
+  shape and its weight ([volumes.md](volumes.md#debugging)).
 
 ### Screen text
 

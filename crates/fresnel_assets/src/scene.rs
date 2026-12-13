@@ -38,7 +38,9 @@ mod value;
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
-pub use component::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
+pub use component::{
+    SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext, saved_degrees,
+};
 pub use edit::{ComponentProblem, remove_component, set_component};
 pub use entity_values::EntityValues;
 pub use registry::SceneRegistry;

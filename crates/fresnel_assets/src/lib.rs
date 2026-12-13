@@ -129,7 +129,7 @@ pub use scene::{
     BlankForm, ComponentProblem, EntityValues, Number, SaveProblem, Scene, SceneComponent,
     SceneLoadContext, SceneProblem, SceneRegistry, SceneSaveContext, SceneSpawner, SceneValue,
     Shape, ValueStep, despawn_scene, despawn_scene_entity, remove_component, save_scene,
-    set_component, spawn_scene_entity, spawn_scenes,
+    saved_degrees, set_component, spawn_scene_entity, spawn_scenes,
 };
 pub use settings_file::{FileSetting, SettingsFile, SettingsProblem, simplified_path};
 pub use shadow_casting::ShadowCasting;

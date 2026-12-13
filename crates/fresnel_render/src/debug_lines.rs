@@ -1,10 +1,15 @@
 //! Lines through the world, drawn over the frame: grids, axes, gizmos, collision shapes.
 
+use std::f32::consts::TAU;
+
 use bytemuck::{Pod, Zeroable};
 use fresnel_core::math::Vec3;
 use fresnel_ecs::Resource;
 
 use crate::color::Color;
+
+/// Segments of a circle ([`DebugLines::push_circle`]): round at any size it is drawn at.
+const CIRCLE_SEGMENTS: u32 = 32;
 
 /// Segments drawn in the world over everything else each frame, a resource the presentation fills: grids,
 /// axes, markers, collision shapes, editor gizmos.
@@ -41,6 +46,18 @@ impl DebugLines {
         ]);
     }
 
+    /// Adds a circle around `center` of `radius_m` meters, in the plane of `axes` (two perpendicular directions of
+    /// unit length), colored `color`.
+    pub fn push_circle(&mut self, center: Vec3, axes: [Vec3; 2], radius_m: f32, color: Color) {
+        let around = |segment: u32| {
+            let angle = TAU * segment as f32 / CIRCLE_SEGMENTS as f32;
+            center + (axes[0] * angle.cos() + axes[1] * angle.sin()) * radius_m
+        };
+        for segment in 0..CIRCLE_SEGMENTS {
+            self.push(around(segment), around(segment + 1), color);
+        }
+    }
+
     /// Removes every segment, keeping the memory they used for the next ones.
     pub fn clear(&mut self) {
         self.vertices.clear();
@@ -62,7 +79,7 @@ impl DebugLines {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct LineVertex {
     /// In the world, meters.
-    position: Vec3,
+    pub(crate) position: Vec3,
     color: Color,
 }
 
@@ -78,5 +95,21 @@ mod tests {
         assert_eq!(lines.vertices().len(), 4);
         lines.clear();
         assert!(lines.vertices().is_empty());
+    }
+
+    #[test]
+    fn a_circle_s_segments_lie_on_it_and_close_it() {
+        let mut lines = DebugLines::new();
+        let center = Vec3::new(1.0, 2.0, 3.0);
+        lines.push_circle(center, [Vec3::X, Vec3::Z], 2.0, Color::WHITE);
+        let vertices = lines.vertices();
+        assert_eq!(vertices.len(), 2 * CIRCLE_SEGMENTS as usize);
+        for vertex in vertices {
+            assert!(((vertex.position - center).length() - 2.0).abs() < 1e-5);
+            assert!((vertex.position.y - center.y).abs() < 1e-6, "in the plane");
+        }
+        let first = vertices[0].position;
+        let last = vertices[vertices.len() - 1].position;
+        assert!(first.abs_diff_eq(last, 1e-5), "closed");
     }
 }

@@ -2,6 +2,7 @@
 //! nothing.
 
 use fresnel_core::math::UVec2;
+use fresnel_ecs::World;
 use wgpu::{CommandEncoder, Device, Queue, TextureFormat, TextureView};
 
 use crate::gpu_textures::GpuTextures;
@@ -30,6 +31,7 @@ impl ProfilingOverlay {
         _viewport: UVec2,
         _quality: &RenderQuality,
         _view: DebugView,
+        _world: &World,
     ) {
     }
 

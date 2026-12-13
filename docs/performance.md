@@ -975,3 +975,26 @@ What it means for the games:
   costs what it did.
 - **Gathering an area light costs twice a point light on the CPU** (its sides and bounding sphere each frame), as a
   spot does.
+
+## Volumes
+
+The volumes' weights at the reference point, each frame ([volumes.md](architecture/volumes.md#the-weights-each-frame)):
+every volume's distance to the point, its weight, and the sort of those weighing something by priority. The GPU is
+not involved.
+
+| Command | Gives |
+|---|---|
+| `cargo bench -p fresnel_volumes --bench weights` | Time of weighing 100 volumes (turned boxes, cylinders, spheres, a few global volumes, margins of 6 m) spread over a 100 m square, against one point |
+
+### First measure ([#187](https://github.com/PolyFacto/Fresnel/issues/187), December 2026)
+
+Same machine as M1 (Intel Core i9-9900K), Windows 11, rustc 1.100.1, release profile, 2026-12-13.
+
+| Volumes | Weighing |
+|---|---|
+| 100 | 1.35 µs |
+
+- **Volumes cost nothing worth counting**: 100, several times what a level holds, take less than a ten-thousandth of a
+  60 Hz frame. No spatial index is needed, as ADR 0080 expected.
+- The exclusive stage around it (reading the reference, swapping the weights into the resource) adds a few
+  microseconds of the schedule's own cost; the profiling overlay shows it as `volumes.weigh`.

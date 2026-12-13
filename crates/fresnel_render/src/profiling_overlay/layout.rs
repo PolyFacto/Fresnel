@@ -6,7 +6,10 @@
 
 use std::fmt::{self, Write};
 
-use fresnel_core::math::Vec2;
+use fresnel_core::math::{Vec2, Vec3};
+use fresnel_ecs::World;
+use fresnel_script::Tags;
+use fresnel_volumes::{Volume, VolumeWeights};
 
 use super::history::{FrameHistory, HISTORY_LEN, Stats};
 use super::summary::{Entry, Report};
@@ -28,6 +31,11 @@ const NAME_CHARS: usize = 23;
 const COLUMN_GAP_CHARS: usize = 2;
 /// Counters listed at most; the others are counted on a last line.
 const MAX_COUNTERS: usize = 18;
+
+/// Volumes listed at most; the others are counted on a last line.
+const MAX_VOLUMES: usize = 8;
+/// Characters of a volume's shape, after its name.
+const SHAPE_CHARS: usize = 11;
 
 /// Averages of counters below this show a decimal.
 const SMALL_COUNT: f64 = 100.0;
@@ -58,17 +66,30 @@ const TABLE_LINES: usize = 4;
 /// Lines of the rendering's settings: the quality, the shadows' and the view shown.
 const SETTINGS_LINES: usize = 3;
 
-/// Draws the overlay into `hud`: the `report`'s text, the `history`'s graph, the frame's `quality` and the `view`
-/// it shows (the picture or a debug view).
+/// What the overlay shows of a frame: the frame's `quality`, the `view` it shows (the picture or a debug view), and
+/// its `world`, whose volumes' weights it lists.
+#[derive(Clone, Copy)]
+pub(crate) struct Shown<'a> {
+    pub(crate) quality: &'a RenderQuality,
+    pub(crate) view: DebugView,
+    pub(crate) world: &'a World,
+}
+
+/// Draws the overlay into `hud`: the `report`'s text, the `history`'s graph, and what it is `shown` of the frame.
 /// `text` is a buffer to format lines in, kept from frame to frame.
 pub(crate) fn draw_overlay(
     hud: &mut Hud,
     report: &Report,
     history: &FrameHistory,
-    quality: &RenderQuality,
-    view: DebugView,
+    shown: Shown<'_>,
     text: &mut String,
 ) {
+    let Shown {
+        quality,
+        view,
+        world,
+    } = shown;
+    let weights = world.resource::<VolumeWeights>();
     let column_width = COLUMN_CHARS as f32 * CHAR_ADVANCE;
     let width = 2.0 * column_width + COLUMN_GAP_CHARS as f32 * CHAR_ADVANCE;
     let list_lines = left_column_lines(report).max(right_column_lines(report));
@@ -77,6 +98,8 @@ pub(crate) fn draw_overlay(
         + GRAPH_HEIGHT
         + GAP
         + SETTINGS_LINES as f32 * LINE_HEIGHT
+        + GAP
+        + volume_lines(weights) as f32 * LINE_HEIGHT
         + GAP
         + list_lines as f32 * LINE_HEIGHT;
     let panel = Vec2::splat(MARGIN);
@@ -101,6 +124,8 @@ pub(crate) fn draw_overlay(
         format_args!("View: {}", view.name()),
     );
     at.y += SETTINGS_LINES as f32 * LINE_HEIGHT + GAP;
+    draw_volumes(hud, text, at, (weights, world));
+    at.y += volume_lines(weights) as f32 * LINE_HEIGHT + GAP;
     draw_left_column(hud, report, text, at);
     let right = Vec2::new(
         at.x + column_width + COLUMN_GAP_CHARS as f32 * CHAR_ADVANCE,
@@ -247,6 +272,60 @@ fn draw_graph(hud: &mut Hud, history: &FrameHistory, text: &mut String, at: Vec2
     }
 }
 
+/// Lines of the volumes' list: its heading, the volumes listed, and the line counting the others.
+fn volume_lines(weights: Option<&VolumeWeights>) -> usize {
+    let count = weights.map_or(0, |weights| weights.as_slice().len());
+    1 + count.min(MAX_VOLUMES) + usize::from(count > MAX_VOLUMES)
+}
+
+/// The volumes weighing something at the reference point, in the order they apply, up to [`MAX_VOLUMES`]: each
+/// volume's first tag (or its entity), its shape and its weight; then how many are not listed.
+fn draw_volumes(
+    hud: &mut Hud,
+    text: &mut String,
+    mut at: Vec2,
+    (weights, world): (Option<&VolumeWeights>, &World),
+) {
+    let Some(weights) = weights else {
+        hud.text(at, "Volumes: none", HEADING);
+        return;
+    };
+    let Vec3 { x, y, z } = weights.point();
+    write_line(
+        hud,
+        text,
+        at,
+        HEADING,
+        format_args!("Volumes at ({x:.1}, {y:.1}, {z:.1}), weight"),
+    );
+    let listed = &weights.as_slice()[..weights.as_slice().len().min(MAX_VOLUMES)];
+    for weighed in listed {
+        at.y += LINE_HEIGHT;
+        match world
+            .get::<Tags>(weighed.entity)
+            .and_then(|tags| tags.0.first())
+        {
+            Some(tag) => write_line(hud, text, at, TEXT, format_args!("{tag:.NAME_CHARS$}")),
+            None => write_line(hud, text, at, TEXT, format_args!("{}", weighed.entity)),
+        };
+        let shape = world
+            .get::<Volume>(weighed.entity)
+            .map_or("", |volume| volume.shape.name());
+        write_line(
+            hud,
+            text,
+            at + Vec2::new(NAME_CHARS as f32 * CHAR_ADVANCE, 0.0),
+            TEXT,
+            format_args!("{shape:<SHAPE_CHARS$}{:>6.2}", weighed.weight),
+        );
+    }
+    let hidden = weights.as_slice().len() - listed.len();
+    if hidden > 0 {
+        at.y += LINE_HEIGHT;
+        write_line(hud, text, at, HEADING, format_args!("and {hidden} more"));
+    }
+}
+
 /// Lines of the left column: the CPU zones, the GPU passes, the overlay's cost, with their headings and a line
 /// between them.
 fn left_column_lines(report: &Report) -> usize {
@@ -370,6 +449,8 @@ fn draw_counters(hud: &mut Hud, report: &Report, text: &mut String, at: Vec2) {
 
 #[cfg(test)]
 mod tests {
+    use fresnel_volumes::VolumeShape;
+
     use super::*;
     use crate::profiling_overlay::history::FrameSample;
 
@@ -419,6 +500,7 @@ mod tests {
         };
         // The heading, the counters listed, and the line counting the others.
         assert_eq!(right_column_lines(&report), MAX_COUNTERS + 2);
+        assert_eq!(volume_lines(None), 1, "the heading alone");
         assert!(right_column_lines(&report) > left_column_lines(&report));
     }
 
@@ -433,12 +515,21 @@ mod tests {
         };
         let (mut hud, mut text) = (Hud::default(), String::new());
         hud.begin(2);
+        let mut world = World::new();
+        let volume = Volume::new(VolumeShape::Everywhere);
+        let global = world.spawn((volume, Tags(vec!["look".to_owned()])));
+        let mut weights = VolumeWeights::new();
+        weights.weigh(Vec3::ZERO, [(global, &volume, None)]);
+        world.insert_resource(weights);
         draw_overlay(
             &mut hud,
             &report,
             &history_of(&[2_000_000; 10]),
-            &RenderQuality::default(),
-            DebugView::default(),
+            Shown {
+                quality: &RenderQuality::default(),
+                view: DebugView::default(),
+                world: &world,
+            },
             &mut text,
         );
         let panel = hud.instances()[0];

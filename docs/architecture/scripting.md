@@ -146,9 +146,10 @@ local levels = PointLight.get_many(torches, "intensity_lm") -- batched, one fiel
 | `Sprite` | `fresnel_render` | `tint` (vector), `emission_nits` |
 | `AnimatedSprite` | `fresnel_render` | `heading` (radians), `tint`, `emission_nits` |
 | `ShowsThrough` | `fresnel_render` | `color` (vector); spawned white (`ShowsThrough[ball] = {}`), removed with `nil` |
+| `Volume` | `fresnel_volumes` | `shape` (`"Box"`, `"Cylinder"`, `"Sphere"` or `"Everywhere"`), its sizes, nil where the shape lacks them (`size_m` and `heading`, radians, for a box; `radius_m` for a cylinder or a sphere; `height_m` for a cylinder), `margin_m`, `priority`; spawned global (`Volume = { shape = "Sphere", radius_m = 3 }` places a sphere); a new `shape` starts at its default size (a 1 m cube, a cylinder of 1 m radius and 2 m high, a sphere of 1 m radius) ([volumes.md](volumes.md#from-luau)) |
 
-Rendering components are registered by `add_render_systems`: a headless server does not know them. Write them from
-presentation scripts.
+Rendering components and `Volume` are registered by `add_render_systems`: a headless server does not know them.
+Write them from presentation scripts.
 
 A game exposes its own components by implementing `ScriptComponent` and calling `register_component::<C>(world)`
 before its scripts run:
@@ -169,8 +170,13 @@ impl ScriptComponent for Probe {
 
 A component is a single value (`value(get, set, new)`, like `Position`) or has fields; a component without
 constructor cannot be added by scripts. `read_only_in_world(name, get)` gives a field computed from the component
-and the world (`Ball.ground`: the surface's name, from the static world), nil when `get` gives `None`. Field types are those implementing `ScriptType`: `f32`, `bool`, `String`,
-`Vec3` (`vector`), `Entity`, `VirtualPath`, `Vec<String>`, `fresnel_render::Color`.
+and the world (`Ball.ground`: the surface's name, from the static world), nil when `get` gives `None`.
+`optional_field(name, get, set)` gives a field only some of the component's values have (a volume's `radius_m`,
+which a box lacks): nil where `get` gives `None`, and the error `set` returns where it cannot be written, which
+stops the script at its line. Fields given together in a table (`Volume = { radius_m = 3, shape = "Sphere" }`) are
+set in the order the component describes them, whatever the table's: a shape before its sizes. Field types are those
+implementing `ScriptType`: `f32`, `i32` (whole numbers only), `bool`, `String`, `Vec3` (`vector`), `Entity`,
+`VirtualPath`, `Vec<String>`, `fresnel_render::Color`.
 
 ### Events
 
@@ -217,6 +223,7 @@ definitions file with the side that has it ([ADR 0063](../decisions/0063-sounds-
 | Library | Crate | Side | Does |
 |---|---|---|---|
 | `audio` | `fresnel_audio` | Presentation | Plays sounds, placed in the world ([audio.md](audio.md#from-luau)) |
+| `volumes` | `fresnel_volumes` | Presentation | `volumes.weight(volume)`: the volume's weight at the reference point, as of the last frame drawn ([volumes.md](volumes.md#from-luau)); never the simulation's, which must not depend on the camera |
 
 A crate registers a `Library` (a name, a description, its types, its `LibraryFunction`s) with
 `register_library::<Presentation>(world, &LIBRARY)` (or `Simulation`). Each function receives the world and its

@@ -73,6 +73,66 @@ impl ScriptComponent for Probe {
     }
 }
 
+/// A mark of one of two shapes, a component with a field only one shape has: a dot, or a ring with its radius.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mark {
+    Dot,
+    Ring { radius: f32 },
+}
+
+impl Component for Mark {}
+
+impl ScriptComponent for Mark {
+    const NAME: &'static str = "Mark";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        description
+            .field(
+                "shape",
+                |mark| match mark {
+                    Mark::Dot => "dot".to_owned(),
+                    Mark::Ring { .. } => "ring".to_owned(),
+                },
+                |mark, shape: String| {
+                    *mark = if shape == "ring" {
+                        Mark::Ring { radius: 1.0 }
+                    } else {
+                        Mark::Dot
+                    };
+                },
+            )
+            .optional_field(
+                "radius",
+                |mark| match *mark {
+                    Mark::Dot => None,
+                    Mark::Ring { radius } => Some(radius),
+                },
+                |mark, new_radius| match mark {
+                    Mark::Dot => Err("a dot has no radius".to_owned()),
+                    Mark::Ring { radius } => {
+                        *radius = new_radius;
+                        Ok(())
+                    }
+                },
+            )
+            .constructed_by(|| Mark::Dot);
+    }
+}
+
+/// A layer, a whole number: a value component.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Layer(pub i32);
+
+impl Component for Layer {}
+
+impl ScriptComponent for Layer {
+    const NAME: &'static str = "Layer";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        description.value(|layer| layer.0, |layer, value| layer.0 = value, Layer);
+    }
+}
+
 /// An app running scripts from test content, ticked by the tests.
 pub struct Game {
     pub app: App,
@@ -103,6 +163,8 @@ impl Game {
         world.insert_resource(content);
         register_component::<Counter>(world);
         register_component::<Probe>(world);
+        register_component::<Mark>(world);
+        register_component::<Layer>(world);
         game
     }
 

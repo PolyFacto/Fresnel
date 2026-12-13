@@ -65,6 +65,8 @@ use crate::tonemapping::Tonemapping;
 use crate::ui::{ScenePanel, UiFrame};
 use crate::ui_pass::UiPass;
 use crate::view_uniform::{GpuView, ViewUniform};
+#[cfg(feature = "dev")]
+use crate::volume_lines::VolumeLines;
 
 /// The render pass filling the G-buffer with the world's sprites. Also its name in the GPU timings.
 const GBUFFER_PASS: &str = "render.gbuffer";
@@ -223,8 +225,8 @@ impl Renderer {
         self.surface.set_vsync(&self.gpu.device, is_vsync_enabled);
     }
 
-    /// Shows the next view of the frame: its picture, the light alone (white base colors, no emission), the lights
-    /// each tile of the screen pays for, then each layer of the G-buffer in turn (albedo, normals, depth, thickness,
+    /// Shows the next view of the frame: its picture, the light alone (white base colors, no emission), the shadows,
+    /// the volumes, the lights each tile of the screen pays for, then each layer of the G-buffer in turn (albedo, normals, depth, thickness,
     /// roughness, metallic, ambient occlusion, emission), the bloom alone, the motion of each pixel, then the picture again;
     /// logs it. With the `dev` feature: the windowed runner calls it when the developer presses its key.
     #[cfg(feature = "dev")]
@@ -578,13 +580,13 @@ impl Renderer {
     }
 
     /// Copies what is drawn flat over the frame, of `viewport` pixels, to the GPU: the screen text of `world`, and
-    /// the profiling overlay, showing `quality`, if it shows.
+    /// the profiling overlay, showing `quality` and the volumes' weights, if it shows.
     fn prepare_hud(&mut self, world: &World, quality: &RenderQuality, viewport: UVec2) {
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         self.text
             .prepare(device, queue, viewport, world.resource::<ScreenText>());
         self.overlay
-            .prepare(device, queue, viewport, quality, self.output.shown());
+            .prepare(device, queue, viewport, quality, self.output.shown(), world);
     }
 
     /// Copies the settings of the shadows of `world`, of `quality`, seen through `camera`, to the GPU, for the lights
@@ -611,15 +613,24 @@ impl Renderer {
     }
 
     /// Copies the debug lines of `world` to the GPU, with, while the shadows' debug view shows, a circle around each
-    /// light casting shadows, facing the camera of `axes`.
+    /// light casting shadows, facing the camera of `axes`, and while the volumes' shows, the volumes' outlines.
     fn prepare_lines(&mut self, world: &World, axes: CameraAxes) {
         let world_lines = world.resource::<DebugLines>();
-        let vertices = if self.output.shown() == DebugView::Shadows {
+        let shown = self.output.shown();
+        let vertices = if matches!(shown, DebugView::Shadows | DebugView::Volumes) {
             self.marked_lines.clear();
             if let Some(lines) = world_lines {
                 self.marked_lines.extend_from(lines);
             }
-            mark_shadow_casters(&mut self.marked_lines, self.lights.casters(), axes);
+            if shown == DebugView::Shadows {
+                mark_shadow_casters(&mut self.marked_lines, self.lights.casters(), axes);
+            }
+            #[cfg(feature = "dev")]
+            if shown == DebugView::Volumes
+                && let Some(volumes) = world.resource::<VolumeLines>()
+            {
+                self.marked_lines.extend_from(&volumes.0);
+            }
             self.marked_lines.vertices()
         } else {
             world_lines.map_or(&[][..], DebugLines::vertices)

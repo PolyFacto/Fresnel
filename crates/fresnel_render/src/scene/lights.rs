@@ -1,9 +1,11 @@
 //! The lights in scene files: units in their names, angles in degrees, white left out.
 
-use fresnel_assets::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
+use fresnel_assets::{
+    SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext, saved_degrees,
+};
 use serde::{Deserialize, Serialize};
 
-use super::{saved_degrees, white};
+use super::white;
 use crate::color::Color;
 use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotLight};
 

@@ -1062,6 +1062,7 @@ dependencies = [
  "fresnel_physics",
  "fresnel_render",
  "fresnel_script",
+ "fresnel_volumes",
  "gilrs",
  "winit",
 ]
@@ -1078,6 +1079,7 @@ dependencies = [
  "fresnel_ecs",
  "fresnel_jobs",
  "fresnel_script",
+ "fresnel_volumes",
  "png",
  "ron",
  "serde",
@@ -1106,6 +1108,20 @@ dependencies = [
  "fresnel_jobs",
  "intel_tex_2",
  "png",
+ "ron",
+ "serde",
+]
+
+[[package]]
+name = "fresnel_volumes"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "fresnel_app",
+ "fresnel_assets",
+ "fresnel_core",
+ "fresnel_ecs",
+ "fresnel_script",
  "ron",
  "serde",
 ]

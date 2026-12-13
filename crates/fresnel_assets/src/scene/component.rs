@@ -9,6 +9,17 @@ use serde::de::DeserializeOwned;
 use crate::report::short_type_name;
 use crate::{Asset, Assets, Handle, VirtualFileSystem, VirtualPath};
 
+/// Steps per degree that angles are rounded to when written: thousandths of a degree. An angle read from a file
+/// goes through radians, which would otherwise come back as `90.00001`; the file stays as written.
+const ANGLE_STEPS_PER_DEG: f32 = 1_000.0;
+
+/// `radians` in degrees, as scene files write angles: rounded to thousandths of a degree, so that an angle read
+/// from a file is written back as it was.
+#[must_use]
+pub fn saved_degrees(radians: f32) -> f32 {
+    (radians.to_degrees() * ANGLE_STEPS_PER_DEG).round() / ANGLE_STEPS_PER_DEG
+}
+
 /// A component that scene files can hold: its name in them, and the form it takes there.
 ///
 /// The form, [`Saved`](Self::Saved), is what the file holds: assets named by their virtual path rather than by

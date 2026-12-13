@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use fresnel_app::{Position, Turn};
 use fresnel_assets::{
     SaveProblem, SceneComponent, SceneLoadContext, SceneRegistry, SceneSaveContext, VirtualPath,
+    saved_degrees,
 };
 use fresnel_core::math::Vec2;
 use serde::{Deserialize, Serialize};
@@ -18,10 +19,6 @@ use crate::color::Color;
 use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotLight};
 use crate::shows_through::ShowsThrough;
 use crate::sprite::{Sprite, TextureRegion};
-
-/// Steps per degree that angles are rounded to when written: thousandths of a degree. An angle read from a file
-/// goes through radians, which would otherwise come back as `90.00001`; the file stays as written.
-const ANGLE_STEPS_PER_DEG: f32 = 1_000.0;
 
 /// Animation names read from scene files, each kept once for the whole run: [`AnimatedSprite`] names its
 /// animation with a `&'static str`. As many as the content has distinct names.
@@ -148,11 +145,6 @@ impl SceneComponent for ShowsThrough {
     fn to_saved(&self, _context: &SceneSaveContext<'_>) -> Result<SavedShowsThrough, SaveProblem> {
         Ok(SavedShowsThrough { color: self.color })
     }
-}
-
-/// `radians` in degrees, as files write angles: rounded to [`ANGLE_STEPS_PER_DEG`].
-fn saved_degrees(radians: f32) -> f32 {
-    (radians.to_degrees() * ANGLE_STEPS_PER_DEG).round() / ANGLE_STEPS_PER_DEG
 }
 
 /// `name`, kept for the whole run, once whatever the number of sprites playing it.
@@ -348,6 +340,32 @@ mod tests {
                 height_m: 0.5,
                 aim_heading_deg: 0.0,
                 aim_elevation_deg: -90.0,
+            ),
+        ),
+        12: (
+            Position: (15.0, 6.0, 1.5),
+            Volume: (
+                shape: Box(
+                    size_m: (6.0, 4.0, 3.0),
+                    heading_deg: 30.0,
+                ),
+                margin_m: 1.0,
+                priority: 1,
+            ),
+        ),
+        13: (
+            Volume: (
+                shape: Everywhere,
+            ),
+        ),
+        14: (
+            Position: (0.0, 0.0, 0.0),
+            Volume: (
+                shape: Cylinder(
+                    radius_m: 2.0,
+                    height_m: 3.0,
+                ),
+                priority: -1,
             ),
         ),
     },

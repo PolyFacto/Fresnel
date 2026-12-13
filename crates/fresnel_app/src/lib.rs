@@ -87,7 +87,7 @@ pub use action_snapshot::{ActionSnapshot, ButtonSnapshot};
 pub use app::{App, AppSettings};
 pub use input::InputCommands;
 pub use phase::{Phase, PhaseHook};
-pub use position::Position;
+pub use position::{Position, drawn_position};
 pub use rng_stream::{RngStream, RngStreamName};
 pub use tick_events::TickEvents;
 pub use time::{FrameTime, SimulationTime};

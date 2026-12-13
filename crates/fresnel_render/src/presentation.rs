@@ -7,6 +7,7 @@ use fresnel_assets::{
 };
 #[cfg(feature = "dev")]
 use fresnel_assets::{ContentWatcher, watch_content};
+use fresnel_volumes::add_volumes;
 
 use crate::animated_sprite::animate_sprites;
 use crate::camera::Camera;
@@ -17,6 +18,8 @@ use crate::scripting::register_script_components;
 use crate::sprite_list::{SpriteList, prepare_sprites};
 use crate::sprite_sheet::{SpriteSheets, build_sprite_sheets};
 use crate::texture::Texture;
+#[cfg(feature = "dev")]
+use crate::volume_lines::{VolumeLines, draw_volumes};
 
 /// Name of the stage of the renderer's presentation systems.
 const PREPARE_STAGE: &str = "render.prepare";
@@ -47,6 +50,12 @@ const PREPARE_STAGE: &str = "render.prepare";
 /// - `render.lights` gathers the lights of the world: the [`PointLight`](crate::PointLight)s and
 ///   [`SpotLight`](crate::SpotLight)s at their interpolated position, the [`DirectionalLight`](crate::DirectionalLight) and the
 ///   [`AmbientLight`](crate::AmbientLight).
+/// - With the `dev` feature, `render.volume_lines` draws the volumes' shapes and margins, which the volumes' debug
+///   view shows.
+///
+/// Before that stage, the volumes' (`volumes.weigh`, `fresnel_volumes::add_volumes`) weighs the volumes at the
+/// camera's target, or at the game's `VolumeReference`, into the `VolumeWeights` resource; scene files and
+/// scripts know `Volume`, and the presentation's scripts read the weights (`volumes.weight`).
 ///
 /// Without a [`Camera`], it adds the default one; without the [`ProjectSettings`] resource, the default
 /// settings; without an [`Assets<Texture>`], [`Assets<PackedSprite>`], [`Assets<ShadowMesh>`],
@@ -98,7 +107,15 @@ pub fn add_render_systems(app: &mut App) {
         world.insert_resource(VirtualFileSystem::new());
     }
     #[cfg(feature = "dev")]
-    world.insert_resource(ContentWatcher::new());
+    {
+        world.insert_resource(ContentWatcher::new());
+        world.insert_resource(VolumeLines::default());
+    }
+    add_volumes(app, |world| {
+        world
+            .resource::<Camera>()
+            .map_or_else(|| Camera::default().target, |camera| camera.target)
+    });
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage(PREPARE_STAGE);
     // Systems that conflict run in the order they are added: assets reload in the frame their file changed, a
@@ -126,4 +143,6 @@ pub fn add_render_systems(app: &mut App) {
     schedule.add_system(world, stage, "render.sprites", prepare_sprites);
     schedule.add_system(world, stage, "render.mesh_casters", prepare_mesh_casters);
     schedule.add_system(world, stage, "render.lights", prepare_lights);
+    #[cfg(feature = "dev")]
+    schedule.add_system(world, stage, "render.volume_lines", draw_volumes);
 }
