@@ -28,8 +28,9 @@ A prefab is already a file in the scene's form, its positions relative to the po
 - **Its numbers stay as edited**: a prefab is saved as a scene is, numbers kept, `next_entity` written when its last
   entities were removed. Placing gives its entities new numbers anyway; renumbering on save would make the history and
   the selection, kept by number, name other entities after the save's reload.
-- **Its origin is marked** in the scene view (an arm along each axis, in the gizmos' colors, around a dot), and framing
-  the whole prefab includes it: an empty prefab shows where it will be placed from.
+- **Its origin is the world's**, and framing the whole prefab includes it: an empty prefab shows where it will be
+  placed from. A mark of its own was tried and dropped, read as a gizmo: the scene view's grid is to show the world's
+  axes instead ([issue #177](https://github.com/PolyFacto/Fresnel/issues/177)).
 - **It does not play**: a prefab is not a level. Play is greyed out, saying so.
 - **The editor lights it** with an ambient light of its own, an entity of the edited world in no scene (never saved,
   listed or selected), chosen in View › Prefab lighting: **Neutral**, white, as bright as shows the sprites as drawn

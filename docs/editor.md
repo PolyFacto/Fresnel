@@ -264,10 +264,10 @@ right-click menu) opens it in the editor, asking first about the open document's
 - **Everything that edits a scene edits it**: selection, inspector, undo, gizmos, placement (a prefab dragged into
   another one is copied into it), copy and paste, New entity. Ctrl+S (File › Save prefab) writes it back; the window's
   title and the status bar name it.
-- **Its origin**, the point it is placed at, is the world's: marked in the scene view by a short arm along each axis
-  (X red, Y green, Z blue) around a white dot, over everything. Its entities' positions are relative to it: a torch's
-  light 0.575 m above the post standing on it. Framing the whole prefab (F) shows the origin too: an empty prefab
-  opens on it.
+- **Its origin**, the point it is placed at, is the world's (0, 0, 0): its entities' positions are relative to it,
+  a torch's light 0.575 m above the post standing on it. Framing the whole prefab (F) shows the origin too: an empty
+  prefab opens on it. The origin is not marked yet: the scene view's grid will show the world's axes
+  ([issue #177](https://github.com/PolyFacto/Fresnel/issues/177)).
 - **Its light**: a prefab holds no ambient light (the hole's night is an entity of the hole), so the editor lights it,
   as View › Prefab lighting chooses: **Neutral**, the sprites as drawn at the game's exposure, to see what is built;
   **In the dark**, only the prefab's own lights and glows, as a dark scene shows them, to tune a torch or the ball's

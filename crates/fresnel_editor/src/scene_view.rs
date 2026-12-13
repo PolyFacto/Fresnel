@@ -3,12 +3,11 @@
 //! the developer selects what to edit (`scene_view/selecting.rs`), places prefabs and sprites dragged out of the
 //! content browser, and copies, on the grid (`scene_view/placing.rs`, `scene_view/grid.rs`), and moves, turns and sizes the selection with gizmos
 //! (`scene_view/gizmos.rs`). Overlays show what the scene holds beyond its picture: its collision, its trigger
-//! zones, its lights' reaches (`scene_view/overlays.rs`); a prefab open, its origin (`scene_view/origin.rs`). While playing, it shows the game through the game's
+//! zones, its lights' reaches (`scene_view/overlays.rs`). While playing, it shows the game through the game's
 //! camera, framed in the accent color, with the overlays, and the game hears the pointer over it (ADR 0068).
 
 mod gizmos;
 mod grid;
-mod origin;
 mod overlays;
 mod placing;
 mod selecting;
@@ -257,9 +256,6 @@ impl SceneView {
         let sight = Sight::new(place, &self.grid, camera.target);
         self.overlays.lay_out(scene, selection, &sight, !is_placing);
         self.overlays.paint(&ui.painter_at(rect));
-        if state.document.is_prefab() {
-            origin::paint(&ui.painter_at(rect), &sight);
-        }
         if let Some(placement) = &mut self.placement
             && !placing::show(ui, &response, placement, (&self.grid, place), actions)
         {

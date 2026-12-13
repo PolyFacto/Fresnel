@@ -46,11 +46,11 @@ const CHANGED: [&str; 6] = [
     DirectionalLight::NAME,
 ];
 /// The world's axes, X, Y and Z.
-pub(in crate::scene_view) const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
+const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 /// The axes' names, as labels write them.
 const AXIS_NAMES: [&str; 3] = ["x", "y", "z"];
 /// The axes' colors, as Blender draws them: X red, Y green, Z blue.
-pub(in crate::scene_view) const AXIS_COLORS: [Color32; 3] = [
+const AXIS_COLORS: [Color32; 3] = [
     Color32::from_rgb(255, 51, 82),
     Color32::from_rgb(139, 220, 0),
     Color32::from_rgb(40, 144, 255),
