@@ -33,7 +33,7 @@ pub struct FieldHint {
 }
 
 /// Fields whose values cannot be negative: intensities, sizes, distances.
-const NOT_NEGATIVE: [(&str, &str); 14] = [
+const NOT_NEGATIVE: [(&str, &str); 19] = [
     ("Sprite", "size"),
     ("Sprite", "emission_nits"),
     ("AnimatedSprite", "emission_nits"),
@@ -48,11 +48,17 @@ const NOT_NEGATIVE: [(&str, &str); 14] = [
     ("DirectionalLight", "illuminance_lux"),
     ("AmbientLight", "illuminance_lux"),
     ("Trigger", "size_m"),
+    ("Decal", "scale"),
+    ("Decal", "depth_m"),
+    ("Decal", "emission_nits"),
+    ("Decal", "fade_in_s"),
+    ("Decal", "fade_out_s"),
 ];
 /// Fields naming an asset, and how its file's name ends.
-const ASSETS: [(&str, &str, &str); 5] = [
+const ASSETS: [(&str, &str, &str); 6] = [
     ("Sprite", "texture", ".png"),
     ("AnimatedSprite", "sprite", "sprite.ron"),
+    ("Decal", "sprite", "sprite.ron"),
     ("StaticCollider", "", ".fcol"),
     ("Script", "", ".luau"),
     ("PresentationScript", "", ".luau"),
@@ -97,15 +103,19 @@ impl Default for InspectorHints {
                 .range(*range.start(), *range.end())
                 .slider();
         }
-        for component in ["SpotLight", "AreaLight"] {
+        for component in ["SpotLight", "AreaLight", "Decal"] {
             hints
                 .field(component, "aim_elevation_deg")
                 .range(*AIM_ELEVATION_DEG.start(), *AIM_ELEVATION_DEG.end());
         }
-        for component in ["Sprite", "AnimatedSprite"] {
+        for component in ["Sprite", "AnimatedSprite", "Decal"] {
             hints
                 .field(component, "emission_nits")
                 .drag_speed(NITS_PER_POINT);
+        }
+        // How much of a decal shows, and of each of its layers: from none to all.
+        for field in ["opacity", "layers.albedo", "layers.normal", "layers.orm"] {
+            hints.field("Decal", field).range(0.0, 1.0).slider();
         }
         // A sprite's size is in meters, which its name does not say.
         hints.field("Sprite", "size").unit("m");

@@ -90,6 +90,14 @@ pub struct PackedSprite {
     /// relative to the root); the engine never reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Whether decals land on it (ADR 0081), as its pack settings said when packed: `None` in descriptions packed
+    /// before the setting, which [`takes_decals`](Self::takes_decals) reads from its animations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decals: Option<bool>,
+    /// Whether it is a decal's texture (ADR 0081): one frame seen from straight above, its albedo's alpha graded,
+    /// drawn by decals and never as a sprite. Left out of the description when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub decal: bool,
 }
 
 impl PackedSprite {
@@ -101,6 +109,19 @@ impl PackedSprite {
     pub const DESCRIPTION_FILE: &'static str = "sprite.ron";
     /// Name of the file of its [`ShadowMesh`](crate::ShadowMesh), next to its description, rendered or packed.
     pub const SHADOW_MESH_FILE: &'static str = "shadow.fshm";
+
+    /// Whether its model has no animation: one frame, [`STATIC_ANIMATION`](Self::STATIC_ANIMATION).
+    #[must_use]
+    pub fn is_static(&self) -> bool {
+        matches!(self.animations.as_slice(), [only] if only.name == Self::STATIC_ANIMATION)
+    }
+
+    /// Whether decals land on it (ADR 0081): as its pack settings said, else if its model is
+    /// [static](Self::is_static), so that characters stay clean. A decal's texture takes none.
+    #[must_use]
+    pub fn takes_decals(&self) -> bool {
+        !self.decal && self.decals.unwrap_or_else(|| self.is_static())
+    }
 }
 
 /// Whether `value` is `false`: what is left out of a description.
@@ -165,9 +186,43 @@ mod tests {
             }],
             shadow_mesh: true,
             model: Some("art/hero.blend".to_owned()),
+            decals: Some(true),
+            decal: false,
         };
         let text = ron::to_string(&sprite).expect("a packed sprite can be written");
         let read: PackedSprite = ron::from_str(&text).expect("a packed sprite can be read");
         assert_eq!(read, sprite);
+    }
+
+    /// A sprite of one animation called `animation`, taking decals as `decals` says, a decal's texture if
+    /// `decal`.
+    fn sprite(animation: &str, decals: Option<bool>, decal: bool) -> PackedSprite {
+        PackedSprite {
+            page_sizes_px: vec![(4, 4)],
+            depth_range_m: (0.0, 1.0),
+            directions: 1,
+            animations: vec![PackedAnimation {
+                name: animation.to_owned(),
+                frames_per_second: 1.0,
+                frames: vec![Vec::new()],
+            }],
+            shadow_mesh: false,
+            model: None,
+            decals,
+            decal,
+        }
+    }
+
+    #[test]
+    fn static_sprites_take_decals_and_animated_ones_do_not_unless_their_settings_say() {
+        assert!(sprite(PackedSprite::STATIC_ANIMATION, None, false).takes_decals());
+        assert!(!sprite("walk", None, false).takes_decals());
+        assert!(sprite("walk", Some(true), false).takes_decals());
+        assert!(!sprite(PackedSprite::STATIC_ANIMATION, Some(false), false).takes_decals());
+    }
+
+    #[test]
+    fn a_decals_texture_takes_no_decal() {
+        assert!(!sprite(PackedSprite::STATIC_ANIMATION, None, true).takes_decals());
     }
 }

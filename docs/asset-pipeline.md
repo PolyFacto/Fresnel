@@ -68,11 +68,15 @@ PackSettings(
 | `mipmaps` | Smaller levels of each page, each half the previous one ([Mipmaps](#mipmaps)) | 0 to 2 | 2 (the half and the quarter) |
 | `uncompressed` | Layers stored uncompressed, which compression changes too much ([GPU compression](#gpu-compression)) | `albedo`, `orm`, `emission` | None |
 | `shadow` | What casts the shadows of a static model ([Shadow mesh](#shadow-mesh)) | `object`, `collision`, `screen_space` | `object` |
+| `decals` | Whether [decals](architecture/rendering.md#decals) land on the sprite | `true`, `false` | `true` for a static model, `false` for one rendered with animations (characters) |
+| `decal` | Whether the model is a decal's image ([Decals](#decals)) | `true`, `false` | `false` |
 
 - **When to use them**: fewer directions for a prop that never turns, or only by quarter turns (4); fewer mipmap
   levels for a sprite always seen up close (none at all saves a third of its memory, and narrows its gutters); a
   layer uncompressed when the pack's log shows it losing too much (fine text, sharp detail), at four times its
-  memory; `shadow: collision` for decor whose shadow a simple stand-in should cast, exactly and out of view.
+  memory; `shadow: collision` for decor whose shadow a simple stand-in should cast, exactly and out of view;
+  `decals: false` for a prop that must stay clean (a sign to read), `decals: true` for an animated one that should
+  keep its marks (a door).
 - **Mistakes are reported**, as the project settings' are: an unknown field or layer stops the tools with the file,
   line and column; a value out of range names its setting: `` `mipmaps` is 3, expected between 0 and 2 ``. A layer
   listed twice is kept once.
@@ -210,6 +214,25 @@ direction: games play it as `PackedSprite::STATIC_ANIMATION`. Cameras and lights
 - **Deterministic**: the images carry no metadata (date, render time, the model's path), so a model rendered again
   gives the same bytes, and only what changed looks changed.
 
+### Decals
+
+Implemented ([issue #102](https://github.com/PolyFacto/Fresnel/issues/102),
+[ADR 0081](decisions/0081-deferred-decals.md)). A decal's image (a scorch mark, a crack, a puddle) is a model of its
+own whose pack settings say `decal: true`: `PackSettings(decal: true)`, in `<model>.pack.ron`.
+
+- **In Blender**: a plane (or several) lying at z = 0 around the origin, its extent the decal's size in meters, its
+  image's top towards +Y. Its material is a Principled BSDF as any model's: base color, roughness, metallic, a normal
+  map or a bump for the relief, emission, and **Alpha** for the coverage, graded (a scorch fading at its edges).
+- **`render`** renders it from straight above, one direction whatever the settings say, at the project's pixels per
+  meter, supersampled. The albedo's alpha is the coverage times the material's Alpha, read from a pass of its own,
+  while the surface renders opaque. Every layer is rendered (the normals in the decal's space, Z up out of the
+  plane; the depth and back depth flat). Nothing of it collides nor casts a shadow. A decal's model with animations
+  is refused.
+- **`pack`** packs it as a sprite, its albedo's alpha **graded**, averaged over each pixel, not cut at one half. The
+  description records `decal: true`.
+- **The engine** draws it with the `Decal` component only ([rendering.md](architecture/rendering.md#decals)): an
+  `AnimatedSprite` showing it draws nothing, with a warning, and the reverse.
+
 ### The test scene
 
 Built by `fresnel_tools test-scene <directory>` ([issue #75](https://github.com/PolyFacto/Fresnel/issues/75)),
@@ -226,6 +249,7 @@ as one model; each is static.
 | `barrel` | Wooden staves of varied shades, worn metal hoops with rust: roughness and metal varying over one surface | 260 × 260 px |
 | `wall` | A 4 × 2.5 m wall of matte grey plaster (roughness 0.9), 20 cm thick: a plain surface for the [light test](architecture/rendering.md#light-test) to show falloff and shadows on | 822 × 822 px |
 | `orb` | A 24 cm ball of light, the showcase's projectile: emission alone, white at its heart and blue at its rim; centered on the origin, not standing on it, since it flies | 112 × 112 px |
+| `scorch` | A [decal](#decals)'s image, a scorch mark 2.4 m wide: charred black at its heart, soot towards a ragged edge fading out, matte, a few embers glowing; its pack settings, `scorch.pack.ron`, written next to it, say `decal: true` | 438 × 438 px, from above |
 
 The demos render them, and the test model, at 128 pixels per meter (`examples/test_content/project.ron`), twice
 the default: the test scene's camera shows about 100 pixels per meter at 1080p, so that sprites are drawn a little
@@ -245,7 +269,8 @@ as the camera moved, [issue #91](https://github.com/PolyFacto/Fresnel/issues/91)
   the test model's: PSNR 39.6 dB for the barrel and 41.6 dB for the brazier (fine grain of roughness, thin parts),
   50 to 52 dB for the others; to be judged under lighting.
 - The commands that render and pack them are at the top of the demos using them (`examples/test_scene/main.rs`,
-  `examples/showcase/main.rs` for the orb, `examples/light_test/main.rs` for the wall).
+  `examples/showcase/main.rs` for the orb, `examples/light_test/main.rs` for the wall, `examples/decals/main.rs` for
+  the scorch).
 
 ### Collision
 
@@ -425,7 +450,7 @@ Directions and frames are numbered from 0, padded to 2 and 3 digits. Direction `
 
 | Layer | PNG | Content |
 |---|---|---|
-| `albedo` | RGBA, 8 bits | Base color, sRGB. Alpha is the coverage: 0 or 255, nothing between |
+| `albedo` | RGBA, 8 bits | Base color, sRGB. Alpha is the coverage: 0 or 255, nothing between; graded for a [decal](#decals)'s image |
 | `normal` | RGB, 16 bits | World-space normal (Z up), each component mapped from [−1, 1] to [0, 1] |
 | `depth` | Gray, 16 bits | Depth along the camera's view, from the anchor's, mapped from `depth_range_m` to [0, 1]: 0 nearest the camera. Empty pixels are 1 |
 | `back_depth` | Gray, 16 bits | The farthest surface of the model along the view at the pixel, mapped as `depth`: how far the model reaches behind what the camera sees, for the shadows ([rendering.md](architecture/rendering.md#shadows)). Never nearer than `depth`; equal to it where the front casts through the [shadow mesh](#shadow-mesh). Empty pixels are 1 |
@@ -448,6 +473,7 @@ RenderedSprite(
     depth_range_m: (-1.82, 1.82),   // meters along the view from the anchor's depth, for the depth layer's 0 and 1
     directions: 8,
     shadow: object,                 // what its pack settings said casts its shadows: `object` if left out
+    decal: false,                   // whether it is a decal's image, rendered from above: `false` if left out
     model: "art/hero.blend",        // the model, from the game's root: left out if unknown
     animations: [
         (name: "idle", frames: 24, frames_per_second: 24.0),
@@ -553,6 +579,9 @@ PackedSprite(
 - `model`, after the animations: the model's path from the game's root, as the rendered description gives it
   (`model: Some("art/hero.blend")`), left out when unknown. The engine never reads it; the editor finds the
   sprite's [pack settings](#pack-settings) through it.
+- `decals`, after it: whether [decals](architecture/rendering.md#decals) land on the sprite (`decals: Some(false)`),
+  as its pack settings said or its model's default; left out by sprites packed before it, which then take decals if
+  their one animation is `static`. `decal: true` marks a [decal](#decals)'s image, which records no `decals`.
 - The type is `PackedSprite` (`fresnel_assets`), refusing unknown fields. The engine loads it as an asset, checking
   it ([assets.md](architecture/assets.md#packed-sprites)), and draws it with the `AnimatedSprite` component
   ([rendering.md](architecture/rendering.md#animated-sprites), [issue #60](https://github.com/PolyFacto/Fresnel/issues/60)):

@@ -206,6 +206,8 @@ mod tests {
             }],
             shadow_mesh: false,
             model: None,
+            decals: None,
+            decal: false,
         }
     }
 

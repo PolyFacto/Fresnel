@@ -16,7 +16,9 @@ use wgpu::{
 
 use crate::drawn_sprite::SpriteMaterial;
 use crate::frame_buffer::{BufferContents, FrameBuffer};
-use crate::gbuffer::{color_target_states, depth_stencil_state};
+use crate::gbuffer::{
+    REFUSES_DECALS, TAKES_DECALS, color_target_states, gbuffer_depth_stencil_state,
+};
 use crate::gpu_pages::{GpuPages, PageBinding};
 use crate::gpu_textures::{GpuTextures, TextureBinding};
 use crate::sprite_list::{SpriteBatch, SpriteInstance, SpriteList};
@@ -169,7 +171,7 @@ impl SpritePass {
                 },
                 groups: &[],
                 targets: &color_target_states(),
-                depth_stencil: Some(depth_stencil_state()),
+                depth_stencil: Some(gbuffer_depth_stencil_state()),
             },
         );
         Self {
@@ -226,6 +228,7 @@ impl FrameSprites<'_> {
         pass.set_bind_group(0, view.bind_group(), &[]);
         pass.set_vertex_buffer(0, self.sprites.instances.slice());
         let mut bound: Option<&RenderPipeline> = None;
+        let mut stencil = None;
         let mut draw_calls = 0;
         for batch in &self.sprites.batches {
             let Some((pipeline, bind_group)) = self.binding(pipelines, batch.material) else {
@@ -235,11 +238,26 @@ impl FrameSprites<'_> {
                 pass.set_pipeline(pipeline);
                 bound = Some(pipeline);
             }
+            let batch_stencil = self.stencil(batch.material);
+            if stencil != Some(batch_stencil) {
+                pass.set_stencil_reference(batch_stencil);
+                stencil = Some(batch_stencil);
+            }
             pass.set_bind_group(1, bind_group, &[]);
             pass.draw(0..QUAD_CORNERS, batch.instances.clone());
             draw_calls += 1;
         }
         draw_calls
+    }
+
+    /// The stencil sprites of `material` leave in the G-buffer: [`TAKES_DECALS`] if decals land on them, which only
+    /// packed sprites' pages may say (ADR 0081), else [`REFUSES_DECALS`]. Passes drawing into a depth buffer without
+    /// stencil ignore it.
+    fn stencil(&self, material: SpriteMaterial) -> u32 {
+        match material {
+            SpriteMaterial::Packed(page) if self.pages.takes_decals(page) => TAKES_DECALS,
+            SpriteMaterial::Plain(_) | SpriteMaterial::Packed(_) => REFUSES_DECALS,
+        }
     }
 
     /// The pipeline of `pipelines` and the textures sprites of `material` are drawn with; `None` while they load,

@@ -45,23 +45,24 @@ var bloom_sampler: sampler;
 const SHADOW_MASK_GROUP: u32 = 2u;
 const FILM_GRAIN_GROUP: u32 = 3u;
 
-// `DebugView` in `output_pass.rs`: the picture, the light alone, the shadows, the volumes (the picture, under the
-// renderer's lines) and the lights per tile come from the light buffer and its bloom; 12, the emission, is the
-// layer shown when no other is.
+// `DebugView` in `output_pass.rs`: the picture, the light alone, the shadows, the volumes and the decals (the
+// picture, under the renderer's lines) and the lights per tile come from the light buffer and its bloom; 13, the
+// emission, is the layer shown when no other is.
 const SHOW_PICTURE: u32 = 0u;
 const SHOW_LIGHT_ALONE: u32 = 1u;
 const SHOW_SHADOWS: u32 = 2u;
 const SHOW_VOLUMES: u32 = 3u;
-const SHOW_LIGHTS_PER_TILE: u32 = 4u;
-const SHOW_ALBEDO: u32 = 5u;
-const SHOW_NORMAL: u32 = 6u;
-const SHOW_DEPTH: u32 = 7u;
-const SHOW_THICKNESS: u32 = 8u;
-const SHOW_ROUGHNESS: u32 = 9u;
-const SHOW_METALLIC: u32 = 10u;
-const SHOW_AMBIENT_OCCLUSION: u32 = 11u;
-const SHOW_BLOOM: u32 = 13u;
-const SHOW_MOTION: u32 = 14u;
+const SHOW_DECALS: u32 = 4u;
+const SHOW_LIGHTS_PER_TILE: u32 = 5u;
+const SHOW_ALBEDO: u32 = 6u;
+const SHOW_NORMAL: u32 = 7u;
+const SHOW_DEPTH: u32 = 8u;
+const SHOW_THICKNESS: u32 = 9u;
+const SHOW_ROUGHNESS: u32 = 10u;
+const SHOW_METALLIC: u32 = 11u;
+const SHOW_AMBIENT_OCCLUSION: u32 = 12u;
+const SHOW_BLOOM: u32 = 14u;
+const SHOW_MOTION: u32 = 15u;
 
 // The color each channel of the shadow mask shows its light's shadows in (`SHADOW_CHANNEL_COLORS` in
 // `output_pass.rs`): red, green, blue, yellow.
@@ -241,7 +242,8 @@ fn layer(pixel: vec2<i32>) -> vec3<f32> {
 
 // What the frame shows at `pixel`, linear from 0 to 1: the picture, or the debug view.
 fn shown(pixel: vec2<i32>) -> vec3<f32> {
-    if settings.shown == SHOW_PICTURE || settings.shown == SHOW_LIGHT_ALONE || settings.shown == SHOW_VOLUMES {
+    if settings.shown == SHOW_PICTURE || settings.shown == SHOW_LIGHT_ALONE || settings.shown == SHOW_VOLUMES
+        || settings.shown == SHOW_DECALS {
         return saturate(tonemapped(pixel));
     } else if settings.shown == SHOW_SHADOWS {
         return saturate(shadows_shown(pixel));

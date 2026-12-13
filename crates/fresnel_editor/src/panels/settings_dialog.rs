@@ -174,7 +174,8 @@ impl SettingsForm<ProjectFile> for ProjectForm {
 }
 
 /// A sprite's pack settings' panel: its directions, the project's unless given; its mipmap levels; the layers kept
-/// uncompressed, a box each.
+/// uncompressed, a box each; what casts its shadows; whether decals land on it, its model's default unless given;
+/// whether it is a decal.
 impl SettingsForm<PackSettings> for PackedSpriteFiles {
     fn title(&self) -> String {
         format!("Pack settings of {}", self.description)
@@ -186,6 +187,8 @@ impl SettingsForm<PackSettings> for PackedSpriteFiles {
             PackSetting::Mipmaps => "Mipmap levels",
             PackSetting::Uncompressed => "Uncompressed",
             PackSetting::Shadow => "Shadows cast by",
+            PackSetting::Decals => "Takes decals",
+            PackSetting::Decal => "Decal",
         }
     }
 
@@ -227,6 +230,24 @@ impl SettingsForm<PackSettings> for PackedSpriteFiles {
             PackSetting::Shadow => row(ui, ShadowCasting::ALL, |ui, casting| {
                 ui.radio_value(&mut settings.shadow, casting, casting.name())
             }),
+            PackSetting::Decals => {
+                ui.horizontal(|ui| {
+                    let mut is_own = settings.decals.is_some();
+                    let response = ui.checkbox(&mut is_own, "Own");
+                    if response.changed() {
+                        settings.decals = is_own.then_some(true);
+                    }
+                    match &mut settings.decals {
+                        Some(decals) => response.union(ui.checkbox(decals, "")),
+                        None => {
+                            ui.weak("static models only");
+                            response
+                        }
+                    }
+                })
+                .inner
+            }
+            PackSetting::Decal => ui.checkbox(&mut settings.decal, "rendered from above"),
         }
     }
 

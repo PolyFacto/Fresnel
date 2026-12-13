@@ -7,12 +7,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fresnel_app::{App, AppSettings};
-use fresnel_assets::{VirtualFileSystem, VirtualPath};
+use fresnel_assets::{Handle, VirtualFileSystem, VirtualPath};
 use fresnel_ecs::{Component, Entity, QueryState, World};
 use fresnel_jobs::JobSystem;
 use fresnel_script::{
-    ComponentDescription, Presentation, ScriptComponent, ScriptStatus, Scripts, Side, Simulation,
-    Tags, register_component,
+    ComponentDescription, Presentation, ScriptComponent, ScriptFile, ScriptStatus, Scripts, Side,
+    Simulation, Tags, register_component,
 };
 
 /// Seed of the tests' apps.
@@ -139,6 +139,22 @@ impl ScriptComponent for Layer {
     }
 }
 
+/// A component naming an asset by its path: a script file, the one asset the scripts' crate has.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Badge(pub Handle<ScriptFile>);
+
+impl Component for Badge {}
+
+impl ScriptComponent for Badge {
+    const NAME: &'static str = "Badge";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        description
+            .asset_field("script", |badge| badge.0, |badge, script| badge.0 = script)
+            .constructed_by(|| Badge(Handle::from_index(u32::MAX)));
+    }
+}
+
 /// An app running scripts from test content, ticked by the tests.
 pub struct Game {
     pub app: App,
@@ -171,6 +187,7 @@ impl Game {
         register_component::<Probe>(world);
         register_component::<Mark>(world);
         register_component::<Layer>(world);
+        register_component::<Badge>(world);
         game
     }
 

@@ -13,6 +13,8 @@ const NANOS_PER_MILLI: f64 = 1e6;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pass {
     GBuffer,
+    /// The decals laid on the G-buffer, the copy of its normals before them aside.
+    Decals,
     LightCulling,
     Shadows,
     Lighting,
@@ -24,8 +26,9 @@ pub enum Pass {
 }
 
 impl Pass {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::GBuffer,
+        Self::Decals,
         Self::LightCulling,
         Self::Shadows,
         Self::Lighting,
@@ -38,6 +41,7 @@ impl Pass {
     fn zones(self) -> &'static [&'static str] {
         match self {
             Self::GBuffer => &["render.gbuffer"],
+            Self::Decals => &["render.decals"],
             Self::LightCulling => &["render.light_culling"],
             Self::Shadows => &["render.shadows"],
             Self::Lighting => &["render.lighting"],
@@ -51,6 +55,7 @@ impl Pass {
     pub fn heading(self) -> &'static str {
         match self {
             Self::GBuffer => "`render.gbuffer` (ms)",
+            Self::Decals => "`render.decals` (ms)",
             Self::LightCulling => "`render.light_culling` (ms)",
             Self::Shadows => "`render.shadows` (ms)",
             Self::Lighting => "`render.lighting` (ms)",

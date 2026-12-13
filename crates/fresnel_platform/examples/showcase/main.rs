@@ -12,8 +12,10 @@
 //! ```
 //!
 //! Then run `cargo run -p fresnel_platform --example showcase --release --features dev,profiling [-- <content
-//! directory>] [--size=<width>x<height>] [--measure]`: the content is read from `target/test_scene/content` unless
-//! another directory is given; `--measure` measures every preset at once.
+//! directory>] [--size=<width>x<height>] [--measure] [--decals]`: the content is read from `target/test_scene/content`
+//! unless another directory is given; `--measure` measures every preset at once; `--decals` lays 256 scorch marks
+//! over the nave's floor (the test scene's `scorch`, packed as `examples/decals/main.rs` explains), to measure the
+//! decals' cost (docs/performance.md).
 //!
 //! | Key | Does |
 //! |---|---|
@@ -52,6 +54,8 @@ mod orbs;
 mod player;
 #[path = "../test_content/props.rs"]
 mod props;
+#[path = "../test_content/scorch.rs"]
+mod scorch;
 #[path = "../test_content/series.rs"]
 mod series;
 mod settings;
@@ -87,12 +91,15 @@ const VIEW_HEIGHT_M: f32 = 9.0;
 /// The command line's flags.
 const SIZE_FLAG: &str = "--size=";
 const MEASURE_FLAG: &str = "--measure";
+const DECALS_FLAG: &str = "--decals";
 
 /// What the command line asks for.
 struct Options {
     /// The window's size, logical pixels.
     size: (u32, u32),
     is_measuring: bool,
+    /// Whether the nave's floor is covered with scorch marks.
+    has_decals: bool,
 }
 
 impl Options {
@@ -103,6 +110,7 @@ impl Options {
                 WindowSettings::DEFAULT_HEIGHT,
             ),
             is_measuring: false,
+            has_decals: false,
         };
         for arg in std::env::args().skip(1) {
             if let Some(size) = arg.strip_prefix(SIZE_FLAG) {
@@ -110,6 +118,8 @@ impl Options {
                 options.size = (width.parse()?, height.parse()?);
             } else if arg == MEASURE_FLAG {
                 options.is_measuring = true;
+            } else if arg == DECALS_FLAG {
+                options.has_decals = true;
             }
         }
         Ok(options)
@@ -164,6 +174,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let world = app.world_mut();
     nave::spawn(world, &props);
+    if options.has_decals {
+        nave::scorch(world, scorch::load(&mut sprites, &content)?);
+    }
     player::spawn(world, model, false);
     world.insert_resource(OrbSprite::new(props.still(Prop::Orb, 0.0)));
     world.insert_resource(Camera {

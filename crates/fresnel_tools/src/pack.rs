@@ -64,6 +64,7 @@ impl<'a> Frame<'a> {
             &albedo,
             SpriteLayer::Albedo,
             &coverage(region, &alpha, sprite),
+            sprite.alpha(),
         )
         .coverage_bounds()
         .map(|bounds| Rect {
@@ -96,7 +97,10 @@ impl<'a> Frame<'a> {
             y: bounds.y - region.y / sprite.supersampling,
             ..bounds
         };
-        Ok(Some((mipmap::reduce(&rendered, layer, &coverage), within)))
+        Ok(Some((
+            mipmap::reduce(&rendered, layer, &coverage, sprite.alpha()),
+            within,
+        )))
     }
 }
 
@@ -190,7 +194,12 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
             None => removed += usize::from(output.remove(name)?),
         }
     }
-    let packed = description::describe(&rendered, &frames, &layout, has_shadow_mesh);
+    let packed = description::describe(
+        &rendered,
+        (&frames, &layout),
+        has_shadow_mesh,
+        settings.decals,
+    );
     output.write(DESCRIPTION_FILE, description::to_text(&packed).as_bytes())?;
 
     let (width, height) = rendered.packed_size_px();
@@ -293,6 +302,16 @@ fn pack_settings(
                 expected,
             },
             settings: asking,
+        });
+    }
+    if rendered.decal != settings.decal {
+        return Err(Error::RenderedOtherwise {
+            rendered: directory.to_owned(),
+            change: RenderChange::Decal {
+                found: rendered.decal,
+                expected: settings.decal,
+            },
+            settings: file.unwrap_or_else(|| game.project_file().to_owned()),
         });
     }
     // An animated model casts in screen space whatever its settings say: only a static one depends on them.

@@ -6,8 +6,8 @@ use fresnel_assets::{Assets, PackedSprite, SceneRegistry, VirtualPath};
 use fresnel_ecs::{Entity, World};
 use fresnel_physics::Trigger;
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, AreaLight, DirectionalLight, PointLight, SpotLight, Sprite,
-    Texture,
+    AmbientLight, AnimatedSprite, AreaLight, Decal, DirectionalLight, PointLight, SpotLight,
+    Sprite, Texture,
 };
 use fresnel_script::{PresentationScript, Script, Tags};
 
@@ -59,19 +59,24 @@ impl EntitySummary {
     }
 }
 
-/// What `entity` of `world`, holding the scene components `components`, is: the sprite it shows, the light it
+/// What `entity` of `world`, holding the scene components `components`, is: the sprite or decal it shows, the light it
 /// gives, the zone it watches or the script it runs, in that order; or the first other scene component it holds;
 /// or a point when it only stands somewhere.
 fn main_name(world: &World, entity: Entity, components: &[&'static str]) -> String {
     let asset_name = |path: Option<&VirtualPath>, kind: &str| {
         path.map_or_else(|| kind.to_owned(), |path| asset_name(path).to_owned())
     };
-    if let Some(sprite) = world.get::<AnimatedSprite>(entity) {
+    let packed = world
+        .get::<AnimatedSprite>(entity)
+        .map(|sprite| (sprite.sprite, "Sprite"))
+        .or_else(|| {
+            world
+                .get::<Decal>(entity)
+                .map(|decal| (decal.sprite, "Decal"))
+        });
+    if let Some((sprite, kind)) = packed {
         let sprites = world.resource::<Assets<PackedSprite>>();
-        return asset_name(
-            sprites.and_then(|sprites| sprites.path(sprite.sprite)),
-            "Sprite",
-        );
+        return asset_name(sprites.and_then(|sprites| sprites.path(sprite)), kind);
     }
     if let Some(sprite) = world.get::<Sprite>(entity) {
         let textures = world.resource::<Assets<Texture>>();
@@ -168,8 +173,13 @@ mod tests {
         let texture = fresnel_assets::Handle::from_index(0);
         let torch = world.spawn((Position::new(Vec3::ZERO), Trigger::new(Vec3::ONE), LIGHT));
         let sprite = world.spawn((Sprite::new(texture, Vec2::ONE), LIGHT));
+        let scorch = world.spawn((
+            Position::new(Vec3::ZERO),
+            Decal::new(fresnel_assets::Handle::from_index(0)),
+        ));
         assert_eq!(summary(&world, torch).name, "Point light");
         assert_eq!(summary(&world, sprite).name, "Sprite", "no texture known");
+        assert_eq!(summary(&world, scorch).name, "Decal", "no sprite known");
     }
 
     #[test]

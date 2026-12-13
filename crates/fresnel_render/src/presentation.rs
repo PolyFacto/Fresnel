@@ -11,6 +11,8 @@ use fresnel_volumes::add_volumes;
 
 use crate::animated_sprite::animate_sprites;
 use crate::camera::Camera;
+use crate::decal::{DecalLimit, DecalOrder, age_decals};
+use crate::decal_list::{DecalList, prepare_decals};
 use crate::fog::{FogVolumes, prepare_fog};
 use crate::light_list::{LightList, prepare_lights};
 use crate::mesh_casters::{MeshCasters, prepare_mesh_casters};
@@ -27,6 +29,8 @@ use crate::volume_lines::{VolumeLines, draw_volumes};
 const PREPARE_STAGE: &str = "render.prepare";
 /// Name of the stage blending the post-processing, and of its only system.
 const POST_PROCESS: &str = "render.post_process";
+/// Name of the simulation's stage aging the decals, and of its only system.
+const AGE_DECALS: &str = "render.age_decals";
 
 /// Adds the renderer's presentation systems to `app`, in a stage after those of the game (`render.prepare`),
 /// with the resources they need; does nothing if `app` has them already.
@@ -49,6 +53,8 @@ const POST_PROCESS: &str = "render.post_process";
 /// - `render.sprites` gathers the [`Sprite`](crate::Sprite)s and animated sprites of the world, in parallel, at
 ///   their interpolated position, with the color they show through what hides them in
 ///   ([`ShowsThrough`](crate::ShowsThrough)), and sorts them for the renderer.
+/// - `render.decals` gathers the [`Decal`](crate::Decal)s of the world, at their interpolated position and fade,
+///   oldest first.
 /// - `render.mesh_casters` places the shadow meshes of the animated sprites whose model has one, as each sprite
 ///   shows its model, and bakes them into the triangles the shadow maps draw, whenever one of them changed.
 /// - `render.lights` gathers the lights of the world: the [`PointLight`](crate::PointLight)s and
@@ -58,6 +64,10 @@ const POST_PROCESS: &str = "render.post_process";
 ///   they apply: the renderer blends them at each fogged point.
 /// - With the `dev` feature, `render.volume_lines` draws the volumes' shapes and margins, which the volumes' debug
 ///   view shows.
+///
+/// The simulation gains a stage, `render.age_decals`, aging the decals at each tick: those with a lifetime fade out at
+/// its end, the oldest of them beyond the [`DecalLimit`] resource (added if the game gave none) fade out at once,
+/// then each is removed with its entity.
 ///
 /// Before that stage, the volumes' (`volumes.weigh`, `fresnel_volumes::add_volumes`) weighs the volumes at the
 /// camera's target, or at the game's `VolumeReference`, into the `VolumeWeights` resource; scene files and
@@ -84,6 +94,11 @@ pub fn add_render_systems(app: &mut App) {
     }
     let world = app.world_mut();
     world.insert_resource(SpriteList::default());
+    world.insert_resource(DecalList::default());
+    world.insert_resource(DecalOrder::default());
+    if world.resource::<DecalLimit>().is_none() {
+        world.insert_resource(DecalLimit::default());
+    }
     world.insert_resource(LightList::default());
     world.insert_resource(MeshCasters::default());
     world.insert_resource(FramePostProcess::default());
@@ -127,6 +142,9 @@ pub fn add_render_systems(app: &mut App) {
             .resource::<Camera>()
             .map_or_else(|| Camera::default().target, |camera| camera.target)
     });
+    let (schedule, world) = app.simulation_mut();
+    let stage = schedule.add_stage(AGE_DECALS);
+    schedule.add_system(world, stage, AGE_DECALS, age_decals);
     let (schedule, world) = app.presentation_mut();
     let stage = schedule.add_stage(POST_PROCESS);
     schedule.add_exclusive_system(stage, POST_PROCESS, |world, _| blend_post_process(world));
@@ -154,6 +172,7 @@ pub fn add_render_systems(app: &mut App) {
     );
     schedule.add_system(world, stage, "render.animate", animate_sprites);
     schedule.add_system(world, stage, "render.sprites", prepare_sprites);
+    schedule.add_system(world, stage, "render.decals", prepare_decals);
     schedule.add_system(world, stage, "render.mesh_casters", prepare_mesh_casters);
     schedule.add_system(world, stage, "render.lights", prepare_lights);
     schedule.add_system(world, stage, "render.fog", prepare_fog);

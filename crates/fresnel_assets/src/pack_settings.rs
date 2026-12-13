@@ -8,7 +8,14 @@
 //!     mipmaps: 1,             // 0 to 2; 2 when left out
 //!     uncompressed: [albedo], // none when left out
 //!     shadow: collision,      // object, collision or screen_space; object when left out
+//!     decals: false,          // whether decals land on it: static models only when left out
 //! )
+//! ```
+//!
+//! A decal's texture (ADR 0081) is a model with `decal: true`: rendered from straight above, from one direction.
+//!
+//! ```ron
+//! PackSettings(decal: true)
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -45,6 +52,12 @@ pub struct PackSettings {
     /// What casts the shadows of the model, if static: the render exports its shadow mesh and marks what that
     /// stands for.
     pub shadow: ShadowCasting,
+    /// Whether decals land on the sprite (ADR 0081): `None` for its model's default, static models taking them and
+    /// animated ones (characters) not ([`PackedSprite::takes_decals`](crate::PackedSprite::takes_decals)).
+    pub decals: Option<bool>,
+    /// Whether the model is a decal's texture (ADR 0081): rendered from straight above, from one direction, its
+    /// albedo's alpha graded; drawn by decals, never as a sprite.
+    pub decal: bool,
 }
 
 impl Default for PackSettings {
@@ -56,6 +69,8 @@ impl Default for PackSettings {
             mipmaps: DEFAULT_MIPMAPS,
             uncompressed: Vec::new(),
             shadow: ShadowCasting::default(),
+            decals: None,
+            decal: false,
         }
     }
 }
@@ -103,9 +118,13 @@ impl PackSettings {
         }
     }
 
-    /// The directions the sprite is rendered from, in a project rendering sprites from `project_directions`.
+    /// The directions the sprite is rendered from, in a project rendering sprites from `project_directions`: one
+    /// for a [decal](Self::decal), seen from straight above whatever its directions say.
     #[must_use]
     pub fn directions_or(&self, project_directions: u32) -> u32 {
+        if self.decal {
+            return 1;
+        }
         self.directions.unwrap_or(project_directions)
     }
 
@@ -149,6 +168,8 @@ impl PackSettings {
                 Some(format!("[{}]", names.join(", ")))
             }
             PackSetting::Shadow => Some(self.shadow.name().to_owned()),
+            PackSetting::Decals => self.decals.map(|decals| decals.to_string()),
+            PackSetting::Decal => self.decal.then(|| self.decal.to_string()),
         }
     }
 }
@@ -186,8 +207,8 @@ impl SettingsFile for PackSettings {
                 .uncompressed
                 .iter()
                 .all(|layer| Self::COMPRESSED_COLOR_LAYERS.contains(layer)),
-            // Every way to cast is valid: the file names only those it can read.
-            PackSetting::Shadow => true,
+            // Every way to cast is valid: the file names only those it can read; so is either truth.
+            PackSetting::Shadow | PackSetting::Decals | PackSetting::Decal => true,
         };
         (!is_valid).then(|| SettingsProblem::OutOfRange {
             setting,
@@ -226,15 +247,21 @@ pub enum PackSetting {
     Uncompressed,
     /// What casts the model's shadows.
     Shadow,
+    /// Whether decals land on the sprite.
+    Decals,
+    /// Whether the model is a decal's texture.
+    Decal,
 }
 
 impl PackSetting {
     /// Every setting, in the order the file writes them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Directions,
         Self::Mipmaps,
         Self::Uncompressed,
         Self::Shadow,
+        Self::Decals,
+        Self::Decal,
     ];
 }
 
@@ -245,6 +272,8 @@ impl FileSetting for PackSetting {
             Self::Mipmaps => "mipmaps",
             Self::Uncompressed => "uncompressed",
             Self::Shadow => "shadow",
+            Self::Decals => "decals",
+            Self::Decal => "decal",
         }
     }
 
@@ -266,6 +295,14 @@ impl FileSetting for PackSetting {
                  screen space), collision (its collision, for all of it) or screen_space (its sprite, as far as \
                  the camera sees)."
             }
+            Self::Decals => {
+                "Whether decals land on the sprite: static models take them and animated ones (characters) do \
+                 not when left out."
+            }
+            Self::Decal => {
+                "Whether the model is a decal's texture: rendered from straight above, from one direction, its \
+                 alpha graded."
+            }
         }
     }
 
@@ -275,6 +312,7 @@ impl FileSetting for PackSetting {
             Self::Mipmaps => "between 0 and 2",
             Self::Uncompressed => "among albedo, orm and emission",
             Self::Shadow => "object, collision or screen_space",
+            Self::Decals | Self::Decal => "true or false",
         }
     }
 }
@@ -292,6 +330,10 @@ struct WrittenSettings {
     uncompressed: Vec<WrittenLayer>,
     #[serde(default)]
     shadow: ShadowCasting,
+    #[serde(default)]
+    decals: Option<bool>,
+    #[serde(default)]
+    decal: bool,
 }
 
 fn default_mipmaps() -> u32 {
@@ -335,6 +377,8 @@ fn parse(text: &str) -> Result<PackSettings, SettingsProblem<PackSetting>> {
         mipmaps: written.mipmaps,
         uncompressed: Vec::new(),
         shadow: written.shadow,
+        decals: written.decals,
+        decal: written.decal,
     };
     for layer in written.uncompressed {
         settings.set_uncompressed(layer.into(), true);
@@ -362,6 +406,9 @@ times the memory.
     // What casts the shadows of a static model: object (what it renders and collides, its Decor in screen \
 space), collision (its collision, for all of it) or screen_space (its sprite, as far as the camera sees).
     shadow: collision,
+    // Whether decals land on the sprite: static models take them and animated ones (characters) do not when left \
+out.
+    decals: false,
 )
 ";
 
@@ -390,6 +437,8 @@ space), collision (its collision, for all of it) or screen_space (its sprite, as
                 mipmaps: 1,
                 uncompressed: vec![SpriteLayer::Albedo, SpriteLayer::Emission],
                 shadow: ShadowCasting::Collision,
+                decals: Some(false),
+                decal: false,
             }
         );
         assert_eq!(settings.first_problem(), None);
@@ -463,6 +512,16 @@ space), collision (its collision, for all of it) or screen_space (its sprite, as
         let settings = parse_ok(HAND_WRITTEN);
         let heading = settings_file::heading(HAND_WRITTEN);
         assert_eq!(format!("{heading}{}", settings.body()), HAND_WRITTEN);
+    }
+
+    #[test]
+    fn a_decal_is_seen_from_one_direction_and_written_only_when_one() {
+        let decal = parse_ok("(directions: 8, decal: true)");
+        assert!(decal.decal);
+        assert_eq!(decal.directions_or(16), 1);
+        assert!(decal.body().contains("decal: true"), "{}", decal.body());
+        let sprite = PackSettings::default();
+        assert!(!sprite.body().contains("decal"), "{}", sprite.body());
     }
 
     #[test]
