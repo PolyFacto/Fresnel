@@ -18,9 +18,10 @@ Progress is tracked on the [GitHub Project board](https://github.com/users/PolyF
 | M6 | **First playable prototype** | Luau integration and script API, collisions v1 (a rolling ball against the course's meshes, exported from Blender), aiming with mouse and stick, audio v1 | One mini golf hole played in the dark, lit by the ball |
 | M7 | **Editor v1** | egui shell, scene view, selection, inspector and undo, placement of prefabs, asset explorer, gizmos, overlays, Play mode, project settings | The founder builds a mini golf hole and plays it, without touching a text file |
 | M8 | **Light test** | Every light checked against Blender's render of the same scene, spot and area lights with their shadows, volumes and post-processing by place, deferred decals, all of them in the editor | Each light reads as in Blender; a hole with lamps' cones, glowing panels, places with their own mood and scorch marks |
-| M9 | **VFX v1** | How effects are made (ADR), GPU particles, particle editor | Fire, smoke and sparks in a lit scene, tuned in the editor |
-| M10 | **Editor UI/UX design** | The editor's UI components (widgets, theme) and features brought in from Layzi, the founder's 3D modeling software made with egui; the layout stays the editor's own | The founder edits a hole with widgets as comfortable as Layzi's |
-| Later | — | Greybox primitives and live camera angles in the editor, game UI + text + localization, reflections, radiance cascades, Steam integration, networking, modding | Order set by the first game |
+| M9 | **Reflections v1** | How reflections are made (ADR), screen-space reflections, environment maps per place carried by M8's volumes, water when a hole has some | The ball and the torches reflected in wet stone and polished metal, as in Blender |
+| M10 | **VFX v1** | How effects are made (ADR), GPU particles, particle editor | Fire, smoke and sparks in a lit scene, tuned in the editor |
+| M11 | **Editor UI/UX design** | The editor's UI components (widgets, theme) and features brought in from Layzi, the founder's 3D modeling software made with egui; the layout stays the editor's own | The founder edits a hole with widgets as comfortable as Layzi's |
+| Later | — | Greybox primitives and live camera angles in the editor, game UI + text + localization, radiance cascades, Steam integration, networking, modding | Order set by the first game |
 
 ## Rule
 
@@ -39,7 +40,7 @@ game that needs to choose its angle.
 M7 gives the editor its features with egui's default look, enough to build a hole. The founder made Layzi, a 3D
 modeling software, with egui: its components and features are tried already, and the editor takes them over in one
 pass rather than designing widgets twice. The editor's layout (panels around the scene view) stays its own. The pass
-waits until the editor's features (M7) and the particle editor (M9) exist, so that it covers every panel at once.
+waits until the editor's features (M7) and the particle editor (M10) exist, so that it covers every panel at once.
 
 ## Why effects have their own milestone
 
@@ -65,3 +66,10 @@ scene in Blender, the founder's reference, and compares them light by light: wha
 down as differing by design. Spot and area lights join it then, compared the same way. Volumes and post-processing
 (from "Later") and decals (from the effects' milestone) come with them: all three change how a lit place looks, the
 founder wants them for the mini golf's holes now, and the editor's handles for them are drawn at the same time.
+
+## Why reflections come right after
+
+Reflections used to sit in "Later". They follow M8 because they need what it builds: the light test scene to be
+compared with Blender, and the volumes that carry each place's environment. The mini golf's dark holes gain the
+most from them (the glowing ball in wet stone), and screen-space reflections suit pre-rendered sprites: the faces a
+floor reflects in isometric are those the camera sees.
