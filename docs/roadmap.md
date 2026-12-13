@@ -17,9 +17,11 @@ Progress is tracked on the [GitHub Project board](https://github.com/users/PolyF
 | M5 | **Shadows v1** | Screen-space shadows chosen by prototype ([ADR 0052](decisions/0052-screen-space-shadows.md)), each sprite's thickness exported by Blender; made stable, smooth and cheap enough for the Low tier, with the presets' options | Pillars and characters cast shadows under torches and the sun |
 | M6 | **First playable prototype** | Luau integration and script API, collisions v1 (a rolling ball against the course's meshes, exported from Blender), aiming with mouse and stick, audio v1 | One mini golf hole played in the dark, lit by the ball |
 | M7 | **Editor v1** | egui shell, scene view, selection, inspector and undo, placement of prefabs, asset explorer, gizmos, overlays, Play mode, project settings | The founder builds a mini golf hole and plays it, without touching a text file |
-| M8 | **VFX v1** | How effects are made (ADR), GPU particles, deferred decals, particle editor | Fire, smoke, sparks and scorch marks in a lit scene, tuned in the editor |
-| M9 | **Editor UI/UX design** | The editor's UI components (widgets, theme) and features brought in from Layzi, the founder's 3D modeling software made with egui; the layout stays the editor's own | The founder edits a hole with widgets as comfortable as Layzi's |
-| Later | — | Volumes + post-processing, greybox primitives and live camera angles in the editor, game UI + text + localization, reflections, radiance cascades, Steam integration, networking, modding | Order set by the first game |
+| M8 | **Light test** | Every light checked against Blender's render of the same scene, spot and area lights with their shadows, volumes and post-processing by place, height fog and volumetric lighting, deferred decals, all of them in the editor | Each light reads as in Blender; a hole with lamps' cones, glowing panels, torches glowing in the mist, places with their own mood and scorch marks |
+| M9 | **Reflections v1** | How reflections are made (ADR), screen-space reflections, environment maps per place carried by M8's volumes, water when a hole has some | The ball and the torches reflected in wet stone and polished metal, as in Blender |
+| M10 | **VFX v1** | How effects are made (ADR), GPU particles, particle editor | Fire, smoke and sparks in a lit scene, tuned in the editor |
+| M11 | **Editor UI/UX design** | The editor's UI components (widgets, theme) and features brought in from Layzi, the founder's 3D modeling software made with egui; the layout stays the editor's own | The founder edits a hole with widgets as comfortable as Layzi's |
+| Later | — | Greybox primitives and live camera angles in the editor, game UI + text + localization, radiance cascades, Steam integration, networking, modding | Order set by the first game |
 
 ## Rule
 
@@ -38,14 +40,15 @@ game that needs to choose its angle.
 M7 gives the editor its features with egui's default look, enough to build a hole. The founder made Layzi, a 3D
 modeling software, with egui: its components and features are tried already, and the editor takes them over in one
 pass rather than designing widgets twice. The editor's layout (panels around the scene view) stays its own. The pass
-waits until the editor's features (M7) and the particle editor (M8) exist, so that it covers every panel at once.
+waits until the editor's features (M7) and the particle editor (M10) exist, so that it covers every panel at once.
 
 ## Why effects have their own milestone
 
 Effects (particles and decals) used to sit in "Later". The founder wants them in every game, with an editor to make
 them without code, so they get a milestone, broken down into issues early so that the needs are recorded. It comes
-after M7 because the particle editor lives in the editor. The particles and decals themselves need only M4: if the
-first game needs them sooner, they can move ahead of M6 or M7, the particle editor staying after M7.
+after M7 because the particle editor lives in the editor. The particles themselves need only M4: if the first game
+needs them sooner, they can move ahead, the particle editor staying after M7. Decals moved to M8, with the lighting
+they change (see below).
 
 ## Why shadows have their own milestone
 
@@ -55,3 +58,18 @@ because pre-rendered sprites exist only as seen from the camera: the technique (
 must be chosen by prototypes first, and that research must not hold back M4's visible result
 ([rendering.md](architecture/rendering.md#pipeline-stages)). The prototype chose screen space alone, which adds no step to making
 an asset ([ADR 0052](decisions/0052-screen-space-shadows.md)).
+
+## Why lighting is tested again before effects
+
+M4 and M5 checked the lighting by eye, in the engine alone. Before adding lights, M8 builds a test scene and the same
+scene in Blender, the founder's reference, and compares them light by light: what differs is either fixed or written
+down as differing by design. Spot and area lights join it then, compared the same way. Fog, volumes and post-processing
+(from "Later") and decals (from the effects' milestone) come with them: all three change how a lit place looks, the
+founder wants them for the mini golf's holes now, and the editor's handles for them are drawn at the same time.
+
+## Why reflections come right after
+
+Reflections used to sit in "Later". They follow M8 because they need what it builds: the light test scene to be
+compared with Blender, and the volumes that carry each place's environment. The mini golf's dark holes gain the
+most from them (the glowing ball in wet stone), and screen-space reflections suit pre-rendered sprites: the faces a
+floor reflects in isometric are those the camera sees.

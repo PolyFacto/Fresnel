@@ -408,7 +408,7 @@ to prototype a level before final assets exist. Not in M7 ([roadmap](roadmap.md#
 
 ## Particle editor
 
-The founder makes effects without code ([issue #103](https://github.com/PolyFacto/Fresnel/issues/103), M8 VFX v1):
+The founder makes effects without code ([issue #103](https://github.com/PolyFacto/Fresnel/issues/103), M10 VFX v1):
 - a panel editing an effect asset: emitters, spawn rate and bursts, lifetime, speed, gravity, size, color and
   emission over life (curves and gradients), texture or flipbook, light emitted;
 - **live preview in the scene view**, in the real renderer: the effect replays as values change (play, pause,

@@ -1209,6 +1209,7 @@ world.insert_resource(quality);
 2. G-buffer + direct PBR lighting + light culling
 3. Bloom + tonemapping + basic post-processing
 4. Shadows
-5. Effects: GPU particles and deferred decals (M8 VFX v1)
-6. Reflections
-7. Radiance cascades
+5. Spot and area lights, volumes and post-processing, deferred decals (M8 Light test)
+6. Reflections (M9 Reflections v1)
+7. Effects: GPU particles (M10 VFX v1)
+8. Radiance cascades
