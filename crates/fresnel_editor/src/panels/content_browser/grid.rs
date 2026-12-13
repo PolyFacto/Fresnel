@@ -1,6 +1,6 @@
 //! The content browser's tiles: an item each, its thumbnail (a sprite's, a prefab's first sprite's) or its kind's
 //! glyph, a strip of its kind's color, its name. A tile is selected, opened, dragged, given items when a folder, and
-//! lists what can be done with it on a right click.
+//! lists what can be done with it on a right click; a right click below the tiles, what can be added to the folder.
 
 use std::ops::RangeInclusive;
 
@@ -10,10 +10,10 @@ use egui::{Align2, FontId, Id, Image, Rect, Response, ScrollArea, Sense, TextFor
 use fresnel_assets::VirtualPath;
 
 use super::items::{FOLDER_COLOR, Item, ItemKind};
+use super::menus::{MenuTarget, acted_on, add_entries, item_menu};
 use super::{ContentBrowser, ContentDrag, drop_into, open};
 use crate::paint::texture_id;
-use crate::panels::name_dialog::NameFor;
-use crate::panels::{Action, Naming};
+use crate::panels::Action;
 use crate::selection::SelectMode;
 use crate::thumbnails::{SPRITE_FILE, Thumbnail, Thumbnails};
 
@@ -32,12 +32,12 @@ const GLYPH_SCALE: f32 = 0.6;
 /// Lines of a tile's name, at most: longer names end with an ellipsis.
 const NAME_ROWS: usize = 2;
 
-/// What the tiles read besides the browser: the scene open (marked), the thumbnails asked for, the entry being
-/// named.
-pub(super) struct GridContext<'a> {
+/// What the tiles read besides the browser: the scene open (marked), the thumbnails asked for, what their menus
+/// change.
+pub(super) struct GridContext<'a, 'target> {
     pub(super) open_scene: Option<&'a VirtualPath>,
     pub(super) thumbnails: &'a mut Thumbnails,
-    pub(super) naming: &'a mut Option<Naming>,
+    pub(super) target: &'a mut MenuTarget<'target>,
 }
 
 /// The tiles' size, as the developer last set it.
@@ -55,7 +55,7 @@ pub(super) fn show(
     ui: &mut Ui,
     items: &[Item],
     browser: &mut ContentBrowser,
-    mut context: GridContext<'_>,
+    mut context: GridContext<'_, '_>,
     actions: &mut Vec<Action>,
 ) {
     let side = tile_side(ui);
@@ -66,14 +66,17 @@ pub(super) fn show(
             } else {
                 "Empty folder"
             });
-            return;
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                for item in items {
+                    let response = tile(ui, item, side, browser, &mut context);
+                    follow(ui, &response, item, browser, &mut context, actions);
+                }
+            });
         }
-        ui.horizontal_wrapped(|ui| {
-            for item in items {
-                let response = tile(ui, item, side, browser, &mut context);
-                follow(ui, &response, item, browser, &mut context, actions);
-            }
-        });
+        // The rest of the panel, below the tiles.
+        let rest = ui.allocate_response(ui.available_size(), Sense::click());
+        rest.context_menu(|ui| add_entries(ui, &browser.folder, context.target));
     });
 }
 
@@ -83,7 +86,7 @@ fn tile(
     item: &Item,
     side: f32,
     browser: &ContentBrowser,
-    context: &mut GridContext<'_>,
+    context: &mut GridContext<'_, '_>,
 ) -> Response {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let name_height = ui.fonts_mut(|fonts| fonts.row_height(&font)) * NAME_ROWS as f32;
@@ -184,7 +187,7 @@ fn follow(
     response: &Response,
     item: &Item,
     browser: &mut ContentBrowser,
-    context: &mut GridContext<'_>,
+    context: &mut GridContext<'_, '_>,
     actions: &mut Vec<Action>,
 ) {
     if item.kind == ItemKind::Folder {
@@ -211,7 +214,10 @@ fn follow(
     }
     let hover = format!("{} ({})", item.path, kind_name(item.kind));
     let response = response.clone().on_hover_text(hover);
-    response.context_menu(|ui| menu(ui, item, browser, context, actions));
+    response.context_menu(|ui| {
+        let paths = acted_on(&browser.selected, &item.path);
+        item_menu(ui, item, &paths, browser, context.target, actions);
+    });
 }
 
 /// Selects `item` in `browser`, as `mode` says.
@@ -234,49 +240,5 @@ fn kind_name(kind: ItemKind) -> &'static str {
         ItemKind::Scene => "scene",
         ItemKind::Script => "script",
         ItemKind::Other => "file",
-    }
-}
-
-/// The menu of `item`, opened by a right click: open it, show it on disk, rename, duplicate, delete.
-fn menu(
-    ui: &mut Ui,
-    item: &Item,
-    browser: &mut ContentBrowser,
-    context: &mut GridContext<'_>,
-    actions: &mut Vec<Action>,
-) {
-    let opening = match item.kind {
-        ItemKind::Folder | ItemKind::Scene => Some("Open"),
-        ItemKind::Sprite => None,
-        ItemKind::Prefab | ItemKind::Script | ItemKind::Other => Some("Open in its application"),
-    };
-    if let Some(label) = opening
-        && ui.button(label).clicked()
-    {
-        open(item, browser, actions);
-    }
-    if ui.button("Show in the file manager").clicked() {
-        actions.push(Action::ShowInSystem(item.path.clone()));
-    }
-    ui.separator();
-    let is_alone = browser.selected.len() <= 1;
-    let rename = egui::Button::new("Rename…").shortcut_text("F2");
-    if ui.add_enabled(is_alone, rename).clicked() {
-        *context.naming = Some(Naming::new(NameFor::Rename(item.path.clone())));
-    }
-    if ui
-        .add_enabled(is_alone, egui::Button::new("Duplicate…"))
-        .clicked()
-    {
-        *context.naming = Some(Naming::new(NameFor::Duplicate(item.path.clone())));
-    }
-    let delete = egui::Button::new("Delete…").shortcut_text("Delete");
-    if ui.add(delete).clicked() {
-        let paths = if browser.selected.is_empty() {
-            vec![item.path.clone()]
-        } else {
-            browser.selected.iter().cloned().collect()
-        };
-        actions.push(Action::AskDelete(paths));
     }
 }

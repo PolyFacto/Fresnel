@@ -58,6 +58,14 @@ impl Selection {
         self.to_reveal = picked.iter().copied().find(|number| self.contains(*number));
     }
 
+    /// Selects the entity numbered `number` alone, unless it is selected already: a right click on it opens a menu
+    /// acting on the selection holding it.
+    pub(crate) fn select_for_menu(&mut self, number: u32) {
+        if !self.contains(number) {
+            self.apply(SelectMode::Replace, [number]);
+        }
+    }
+
     /// Selects nothing.
     pub(crate) fn clear(&mut self) {
         self.numbers.clear();
@@ -113,6 +121,16 @@ mod tests {
         assert_eq!(selected(&selection), [5, 7, 9]);
         selection.apply(SelectMode::Replace, []);
         assert!(selection.is_empty());
+    }
+
+    #[test]
+    fn a_menu_acts_on_the_selection_holding_its_entity_or_on_the_entity_alone() {
+        let mut selection = Selection::default();
+        selection.apply(SelectMode::Replace, [2, 4]);
+        selection.select_for_menu(4);
+        assert_eq!(selected(&selection), [2, 4]);
+        selection.select_for_menu(6);
+        assert_eq!(selected(&selection), [6]);
     }
 
     #[test]

@@ -1,12 +1,14 @@
 //! The entity list: the open scene's entities, by number, each with what it is and its tags, filtered by text. A
 //! click selects (Ctrl toggles, Shift adds), a double click frames the entity in the scene view; the selection is
-//! the scene view's.
+//! the scene view's. A right click lists the Edit menu's entries that apply there: on an entity, selected first
+//! unless the selection holds it, what edits the selection; on the empty part of the list, a new entity or a paste.
 
 use egui::text::LayoutJob;
-use egui::{Align, Id, TextEdit, TextFormat, Ui};
-use fresnel_assets::SceneRegistry;
+use egui::{Align, Id, Sense, TextEdit, TextFormat, Ui};
+use fresnel_assets::{SceneRegistry, VirtualPath};
 
-use super::PanelState;
+use super::entity_menu::{self, EMPTY_LIST_MENU, ENTITY_MENU, EntityEntry, EntityTarget};
+use super::{Action, Naming, PanelState};
 use crate::entity_summary::EntitySummary;
 use crate::scene_view::{FrameRequest, SceneView};
 use crate::selection::{SelectMode, Selection};
@@ -14,12 +16,21 @@ use crate::selection::{SelectMode, Selection};
 /// Where egui keeps the filter's text between frames.
 const FILTER_ID: &str = "editor.entities.filter";
 
-/// Shows the entity list in `ui`; changes `selection` and frames entities in `scene_view` as the developer asks.
+/// What the entity list changes besides the world: the selection, the scene view it frames entities in, the prefab
+/// being named, and the content browser's folder, which prefabs go into.
+pub(super) type ListChanges<'a> = (
+    &'a mut Selection,
+    &'a mut SceneView,
+    &'a mut Option<Naming>,
+    &'a VirtualPath,
+);
+
+/// Shows the entity list in `ui`, and applies what the developer does to `changes` and `actions`.
 pub(super) fn show(
     ui: &mut Ui,
     state: &PanelState<'_>,
-    selection: &mut Selection,
-    scene_view: &mut SceneView,
+    (selection, scene_view, naming, folder): ListChanges<'_>,
+    actions: &mut Vec<Action>,
 ) {
     ui.heading("Entities");
     if state.document.scene().is_none() {
@@ -49,7 +60,38 @@ pub(super) fn show(
         } else if row.clicked() {
             selection.apply(SelectMode::of(ui.input(|input| input.modifiers)), [number]);
         }
+        if row.secondary_clicked() {
+            selection.select_for_menu(number);
+        }
+        row.context_menu(|ui| menu(ui, state, ENTITY_MENU, (selection, naming, folder), actions));
     }
+    // The rest of the list, down to its bottom.
+    let rest = ui.allocate_response(ui.available_size(), Sense::click());
+    rest.context_menu(|ui| {
+        menu(
+            ui,
+            state,
+            EMPTY_LIST_MENU,
+            (selection, naming, folder),
+            actions,
+        )
+    });
+}
+
+/// Shows the right-click menu of `groups` of entries in `ui`.
+fn menu(
+    ui: &mut Ui,
+    state: &PanelState<'_>,
+    groups: &[&[EntityEntry]],
+    (selection, naming, folder): (&Selection, &mut Option<Naming>, &VirtualPath),
+    actions: &mut Vec<Action>,
+) {
+    let target = EntityTarget {
+        selection,
+        folder,
+        naming,
+    };
+    entity_menu::show(ui, state, groups, target, actions);
 }
 
 /// The text of `summary`'s row: its number, faint, what it is, then its tags, faint.

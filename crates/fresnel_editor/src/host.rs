@@ -11,7 +11,7 @@ mod content;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use egui::{Context, FullOutput, Id, RawInput, ViewportId, pos2};
+use egui::{Context, Event, FullOutput, Id, PointerButton, RawInput, ViewportId, pos2};
 use egui_winit::State;
 use fresnel_app::App;
 use fresnel_app::{Position, Turn};
@@ -103,6 +103,9 @@ pub(crate) struct EditorHost {
     project: Option<ProjectEdit>,
     /// A sprite's pack settings being edited, if they are.
     pack: Option<PackEdit>,
+    /// The system clipboard's text, read at the last right click, if it holds entities: what the right-click
+    /// menus' Paste places. Read on a right click only, which may open such a menu: not every frame.
+    pasteable: Option<String>,
 }
 
 impl EditorHost {
@@ -145,6 +148,7 @@ impl EditorHost {
             project_file,
             project: None,
             pack: None,
+            pasteable: None,
         }
     }
 
@@ -234,6 +238,7 @@ impl EditorHost {
             waiting: self.waiting.as_ref(),
             play,
             has_project_file: self.project_file.is_some(),
+            pasteable: self.pasteable.as_deref(),
         };
         let (selection, scene_view, controls, actions) = (
             &mut self.selection,
@@ -611,15 +616,9 @@ impl EditorHost {
 
     /// Starts placing the entities of `text`, pasted, if it holds a prefab's; otherwise says so.
     fn paste(&mut self, world: &mut World, text: &str) {
-        let read = world
-            .resource::<SceneRegistry>()
-            .map(|registry| registry.read_entities(text.as_bytes()));
-        match read {
-            Some(Ok(entities)) => {
-                let group = Group::from_values(entities);
-                self.place_group(world, group, "the entities pasted".to_owned());
-            }
-            Some(Err(_)) | None => info!("the clipboard holds no entities to paste"),
+        match pasted_group(world, text) {
+            Some(group) => self.place_group(world, group, "the entities pasted".to_owned()),
+            None => info!("the clipboard holds no entities to paste"),
         }
     }
 
@@ -843,6 +842,11 @@ impl Host for EditorHost {
                 .receive_pick(&picked, &self.entities, &mut self.selection);
         }
         let egui_input = input.take_egui_input(window);
+        if !is_playing && is_right_click(&egui_input) {
+            self.pasteable = input
+                .clipboard_text()
+                .filter(|text| pasted_group(app.world(), text).is_some());
+        }
         let mut output = self.lay_out(app.world(), renderer.debug_view(), egui_input);
         if let Some(input) = &mut self.input {
             input.handle_platform_output(window, output.platform_output);
@@ -909,6 +913,29 @@ fn read_prefab(world: &World, path: &VirtualPath) -> Result<Group, String> {
         })
 }
 
+/// The entities of `text`, pasted, if it holds a prefab's form with entities the game's components make.
+fn pasted_group(world: &World, text: &str) -> Option<Group> {
+    let entities = world
+        .resource::<SceneRegistry>()?
+        .read_entities(text.as_bytes())
+        .ok()?;
+    (!entities.is_empty()).then(|| Group::from_values(entities))
+}
+
+/// Whether `input` holds a right click: a press of the secondary button, which may open a menu.
+fn is_right_click(input: &RawInput) -> bool {
+    input.events.iter().any(|event| {
+        matches!(
+            event,
+            Event::PointerButton {
+                button: PointerButton::Secondary,
+                pressed: true,
+                ..
+            }
+        )
+    })
+}
+
 /// Sets `outlined` to the entities of `selection` among `entities`, which the renderer outlines; returns them.
 fn outlined<'a>(
     outlined: &'a mut Vec<Entity>,
@@ -922,4 +949,39 @@ fn outlined<'a>(
             .filter_map(|number| entities.entity(number)),
     );
     outlined
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::scene_world;
+
+    #[test]
+    fn only_entities_the_game_reads_are_pasted() {
+        let (world, _) = scene_world("(entities: {})", |_| {});
+        let group = pasted_group(&world, "(entities: { 1: (Height: 2) })");
+        assert_eq!(group.map(|group| group.len()), Some(1));
+        assert!(
+            pasted_group(&world, "(entities: {})").is_none(),
+            "nothing to paste"
+        );
+        assert!(pasted_group(&world, "some text").is_none());
+        assert!(pasted_group(&world, "(entities: { 1: (Unknown: 2) })").is_none());
+    }
+
+    #[test]
+    fn a_right_click_is_a_press_of_the_secondary_button() {
+        let press = |button, pressed| RawInput {
+            events: vec![Event::PointerButton {
+                pos: pos2(0.0, 0.0),
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..RawInput::default()
+        };
+        assert!(is_right_click(&press(PointerButton::Secondary, true)));
+        assert!(!is_right_click(&press(PointerButton::Secondary, false)));
+        assert!(!is_right_click(&press(PointerButton::Primary, true)));
+    }
 }

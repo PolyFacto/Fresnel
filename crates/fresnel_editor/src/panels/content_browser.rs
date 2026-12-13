@@ -5,12 +5,14 @@
 //!
 //! A click selects an item (Ctrl toggles, Shift adds), a double click opens it: a folder, a scene in the editor, a
 //! script or another file in the system's application. Dragging items onto a folder (a tile, the tree, the path)
-//! moves them; dragging a prefab or a sprite into the scene view places it there. A right click lists what can be
-//! done; F2 renames, Delete deletes, with the pointer over the browser. What a change did shows above the tiles.
+//! moves them; dragging a prefab or a sprite into the scene view places it there. A right click on an item (a tile,
+//! a folder of the tree) lists what can be done with it, on a folder or an empty area what can be added there; F2
+//! renames, Delete deletes, with the pointer over the browser. What a change did shows above the tiles.
 
 mod bar;
 mod grid;
 mod items;
+mod menus;
 mod tree;
 
 use std::collections::BTreeSet;
@@ -25,6 +27,7 @@ use crate::references::Move;
 use crate::thumbnails::Thumbnails;
 pub(crate) use items::copy_name;
 use items::{Item, ItemKind, Query};
+use menus::MenuTarget;
 
 /// Width of the folders' tree at first, in points.
 const TREE_WIDTH: f32 = 180.0;
@@ -152,7 +155,11 @@ pub(super) fn show(
         return;
     };
     browser.forget_missing(files);
-    bar::show(ui, browser, naming, has_entities_selected, actions);
+    let mut target = MenuTarget {
+        naming,
+        has_entities_selected,
+    };
+    bar::show(ui, browser, &mut target, actions);
     if let Some(report) = &browser.report
         && report_banner(ui, report)
     {
@@ -161,17 +168,19 @@ pub(super) fn show(
     Panel::left("editor.content.tree")
         .resizable(true)
         .default_size(TREE_WIDTH)
-        .show(ui, |ui| tree::show(ui, files, browser, actions));
+        .show(ui, |ui| {
+            tree::show(ui, files, browser, &mut target, actions)
+        });
     let shown = items::items(files, browser.query());
     let open_scene = state.document.scene().map(|(_, path)| path);
     let context = grid::GridContext {
         open_scene,
         thumbnails,
-        naming,
+        target: &mut target,
     };
     grid::show(ui, &shown, browser, context, actions);
     if browser.is_hovered && !state.is_playing() {
-        keys(ui, browser, naming, actions);
+        keys(ui, browser, target.naming, actions);
     }
     drag_label(ui);
 }
@@ -295,6 +304,14 @@ mod tests {
 
     fn path(text: &str) -> VirtualPath {
         VirtualPath::new(text).expect("a valid test path")
+    }
+
+    #[test]
+    fn a_menu_acts_on_the_selection_holding_its_item_or_on_the_item_alone() {
+        let selected = BTreeSet::from([path("a.scene.ron"), path("b")]);
+        let acted_on = |item| menus::acted_on(&selected, &path(item));
+        assert_eq!(acted_on("b"), [path("a.scene.ron"), path("b")]);
+        assert_eq!(acted_on("c"), [path("c")]);
     }
 
     #[test]

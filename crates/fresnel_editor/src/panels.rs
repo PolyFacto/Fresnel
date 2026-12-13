@@ -11,6 +11,7 @@
 mod content_browser;
 mod delete_dialog;
 mod entity_list;
+mod entity_menu;
 mod inspector;
 mod menu_bar;
 mod name_dialog;
@@ -163,6 +164,9 @@ pub(crate) struct PanelState<'a> {
     /// Whether the game's editor binary gives its project settings file, which the editor can then edit, and
     /// which the paths of the sprites' models start from.
     pub(crate) has_project_file: bool,
+    /// The system clipboard's text, read at the last right click, if it holds entities: what the menus' Paste
+    /// places.
+    pub(crate) pasteable: Option<&'a str>,
 }
 
 /// Where Play stands.
@@ -251,11 +255,20 @@ fn side_panels(
     actions: &mut Vec<Action>,
 ) {
     let is_editing = !state.is_playing();
+    let (browser, thumbnails, naming) = browsing;
     Panel::left("editor.entities")
         .resizable(true)
         .default_size(SIDE_PANEL_WIDTH)
         .show(ui, |ui| {
-            filled(ui, |ui| entity_list::show(ui, state, selection, scene_view));
+            filled(ui, |ui| {
+                let listing = (
+                    &mut *selection,
+                    &mut *scene_view,
+                    &mut *naming,
+                    browser.folder(),
+                );
+                entity_list::show(ui, state, listing, actions);
+            });
         });
     Panel::right("editor.inspector")
         .resizable(true)
@@ -274,6 +287,7 @@ fn side_panels(
         .default_size(CONTENT_BROWSER_HEIGHT)
         .show(ui, |ui| {
             ui.add_enabled_ui(is_editing, |ui| {
+                let browsing = (&mut *browser, &mut *thumbnails, &mut *naming);
                 content_browser::show(ui, state, browsing, has_entities_selected, actions);
             });
         });
@@ -365,6 +379,7 @@ mod tests {
             waiting: None,
             play: PlayState::Stopped,
             has_project_file: false,
+            pasteable: None,
         };
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),
