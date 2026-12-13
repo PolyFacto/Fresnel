@@ -1,6 +1,7 @@
 //! The entity list: the open scene's entities, by number, each with what it is and its tags, filtered by text. A
 //! click selects (Ctrl toggles, Shift selects the rows from the one clicked last, Ctrl+Shift adds them), a double
-//! click frames the entity in the scene view; the selection is the scene view's. A right click lists the Edit menu's entries that apply there: on an entity, selected first
+//! click frames the entity in the scene view, a click below the rows selects nothing; the selection is the scene
+//! view's. A right click lists the Edit menu's entries that apply there: on an entity, selected first
 //! unless the selection holds it, what edits the selection; on the empty part of the list, a new entity or a paste.
 
 use egui::text::LayoutJob;
@@ -70,6 +71,9 @@ pub(super) fn show(
     }
     // The rest of the list, down to its bottom.
     let rest = ui.allocate_response(ui.available_size(), Sense::click());
+    if rest.clicked() {
+        selection.click_nothing(ui.input(|input| input.modifiers));
+    }
     rest.context_menu(|ui| {
         menu(
             ui,

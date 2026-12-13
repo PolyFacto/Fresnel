@@ -1,7 +1,7 @@
 //! The content browser's tiles: an item each, its thumbnail (a sprite's, a prefab's first sprite's) or its kind's
 //! glyph, a strip of its kind's color, its name. A tile is selected (a range of them with Shift, in the order shown),
-//! opened, dragged, given items when a folder, and lists what can be done with it on a right click; a right click
-//! below the tiles, what can be added to the folder.
+//! opened, dragged, given items when a folder, and lists what can be done with it on a right click. A click beside
+//! the tiles selects nothing; a right click there lists what can be added to the folder.
 
 use std::ops::RangeInclusive;
 
@@ -62,6 +62,20 @@ pub(super) fn show(
 ) {
     let side = tile_side(ui);
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        // What shows of the panel, the gaps between the tiles included: given first, the tiles take the clicks on
+        // them.
+        let shown = ui.clip_rect().intersect(ui.max_rect());
+        let background = ui.interact(
+            shown,
+            ui.make_persistent_id("editor.content.background"),
+            Sense::click(),
+        );
+        if background.clicked() {
+            browser
+                .selected
+                .click_nothing(ui.input(|input| input.modifiers));
+        }
+        background.context_menu(|ui| add_entries(ui, &browser.folder, context.target));
         if items.is_empty() {
             ui.weak(if browser.query().is_searching() {
                 "Nothing found"
@@ -77,9 +91,6 @@ pub(super) fn show(
                 }
             });
         }
-        // The rest of the panel, below the tiles.
-        let rest = ui.allocate_response(ui.available_size(), Sense::click());
-        rest.context_menu(|ui| add_entries(ui, &browser.folder, context.target));
     });
 }
 

@@ -98,6 +98,14 @@ impl<T: Ord + Clone> SelectedSet<T> {
         }
     }
 
+    /// Changes the selection after a click on none of a list's rows, with the keys `modifiers` held: nothing is
+    /// selected then, unless Ctrl or Shift is held, as in a file manager.
+    pub(crate) fn click_nothing(&mut self, modifiers: Modifiers) {
+        if !modifiers.command && !modifiers.shift {
+            self.clear();
+        }
+    }
+
     /// Selects `item` alone, unless it is selected already: a right click on it opens a menu acting on the
     /// selection holding it.
     pub(crate) fn select_for_menu(&mut self, item: &T) {
@@ -189,6 +197,11 @@ impl Selection {
         modifiers: Modifiers,
     ) {
         self.numbers.click(rows, number_of, &clicked, modifiers);
+    }
+
+    /// Changes the selection after a click on none of a list's rows, as [`SelectedSet::click_nothing`] does.
+    pub(crate) fn click_nothing(&mut self, modifiers: Modifiers) {
+        self.numbers.click_nothing(modifiers);
     }
 
     /// Selects the entity numbered `number` alone, unless it is selected already: a right click on it opens a menu
@@ -311,6 +324,19 @@ mod tests {
         set.retain(|item| *item != 'A');
         click(&mut set, "ABC", 'B', Modifiers::SHIFT);
         assert_eq!(items(&set), "B", "the anchor went with A");
+    }
+
+    #[test]
+    fn a_click_on_no_row_selects_nothing_unless_ctrl_or_shift_is_held() {
+        let mut set = SelectedSet::default();
+        click(&mut set, "abc", 'b', Modifiers::NONE);
+        set.click_nothing(Modifiers::SHIFT);
+        set.click_nothing(Modifiers::COMMAND);
+        assert_eq!(items(&set), "b");
+        set.click_nothing(Modifiers::NONE);
+        assert!(set.is_empty());
+        click(&mut set, "abc", 'c', Modifiers::SHIFT);
+        assert_eq!(items(&set), "c", "the anchor went too");
     }
 
     #[test]
