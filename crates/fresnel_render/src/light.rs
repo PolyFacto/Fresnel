@@ -141,16 +141,25 @@ pub struct AmbientLight {
 
 impl Component for AmbientLight {}
 
-impl Default for AmbientLight {
-    /// White all around, as bright as exposes the base color of matte surfaces as it is at the default
-    /// [`Exposure`]: a world without lights looks as the sprites were drawn, through the
-    /// [`Tonemapping`](crate::Tonemapping) (middle tones as they are, light ones a little darker).
-    fn default() -> Self {
+impl AmbientLight {
+    /// White all around, as bright as exposes the base color of matte surfaces as it is at `exposure`: a world lit by
+    /// it alone looks as the sprites were drawn, through the [`Tonemapping`](crate::Tonemapping) (middle tones as
+    /// they are, light ones a little darker).
+    #[must_use]
+    pub fn neutral(exposure: Exposure) -> Self {
         Self {
             sky: Color::WHITE,
             ground: Color::WHITE,
-            illuminance_lux: PI / Exposure::default().scale(),
+            illuminance_lux: PI / exposure.scale(),
         }
+    }
+}
+
+impl Default for AmbientLight {
+    /// The [neutral](Self::neutral) light at the default [`Exposure`]: a world without lights looks as the sprites
+    /// were drawn.
+    fn default() -> Self {
+        Self::neutral(Exposure::default())
     }
 }
 
@@ -196,9 +205,15 @@ mod tests {
     }
 
     #[test]
-    fn the_default_ambient_light_shows_base_colors_as_they_are() {
+    fn the_neutral_ambient_light_shows_base_colors_as_they_are_at_any_exposure() {
         // A matte white surface facing up reflects E / π candelas per square meter.
-        let luminance = AmbientLight::default().illuminance_lux / PI;
-        assert!((luminance * Exposure::default().scale() - 1.0).abs() < TOLERANCE);
+        for exposure in [Exposure::default(), Exposure { ev100: 10.0 }] {
+            let luminance = AmbientLight::neutral(exposure).illuminance_lux / PI;
+            assert!((luminance * exposure.scale() - 1.0).abs() < TOLERANCE);
+        }
+        assert_eq!(
+            AmbientLight::default(),
+            AmbientLight::neutral(Exposure::default())
+        );
     }
 }

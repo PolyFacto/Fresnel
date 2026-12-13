@@ -161,7 +161,8 @@ world.insert_resource(Exposure { ev100: 1.5 });
   warning (every 5 s) if there are several. Without a directional light, there is none (a night inside). Without
   an ambient light, `AmbientLight::default()`: white all around, as bright as shows matte base colors as they are
   at the default exposure. A world without lights therefore looks as the sprites were drawn, through the
-  tonemapper: middle tones as they are, light ones a little darker.
+  tonemapper: middle tones as they are, light ones a little darker. `AmbientLight::neutral(exposure)` is the same
+  light for another exposure: the editor shows a prefab under it ([editor.md](../editor.md#editing-a-prefab)).
 - **Point lights**: thousands; each pixel pays only for those whose range reaches what its tile of the screen shows
   ([Light culling](#light-culling)). Beyond the limits of the quality's `LightCulling`, the **brightest** are kept (the most
   lumens, then the entity of the smallest index), with a warning every 5 s. Lights out of view cost nothing and

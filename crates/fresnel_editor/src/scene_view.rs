@@ -3,11 +3,12 @@
 //! the developer selects what to edit (`scene_view/selecting.rs`), places prefabs and sprites dragged out of the
 //! content browser, and copies, on the grid (`scene_view/placing.rs`, `scene_view/grid.rs`), and moves, turns and sizes the selection with gizmos
 //! (`scene_view/gizmos.rs`). Overlays show what the scene holds beyond its picture: its collision, its trigger
-//! zones, its lights' reaches (`scene_view/overlays.rs`). While playing, it shows the game through the game's
+//! zones, its lights' reaches (`scene_view/overlays.rs`); a prefab open, its origin (`scene_view/origin.rs`). While playing, it shows the game through the game's
 //! camera, framed in the accent color, with the overlays, and the game hears the pointer over it (ADR 0068).
 
 mod gizmos;
 mod grid;
+mod origin;
 mod overlays;
 mod placing;
 mod selecting;
@@ -26,6 +27,7 @@ use fresnel_render::{Camera, CameraView, PickArea, ScenePanel};
 use crate::editor_camera::EditorCamera;
 use crate::paint::SCENE_TEXTURE;
 use crate::panels::{Action, ContentDrag, PanelState};
+use crate::prefab_light::PrefabLighting;
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
 use gizmos::{Gizmos, Sight};
@@ -76,6 +78,8 @@ pub(crate) struct SceneView {
     is_drag_placed: bool,
     gizmos: Gizmos,
     overlays: Overlays,
+    /// The light a prefab opened alone is shown under.
+    prefab_lighting: PrefabLighting,
 }
 
 impl SceneView {
@@ -93,6 +97,7 @@ impl SceneView {
             is_drag_placed: false,
             gizmos: Gizmos::default(),
             overlays: Overlays::default(),
+            prefab_lighting: PrefabLighting::default(),
         }
     }
 
@@ -104,6 +109,16 @@ impl SceneView {
     /// The overlays, as the developer turns them on.
     pub(crate) fn overlays_mut(&mut self) -> &mut Overlays {
         &mut self.overlays
+    }
+
+    /// The light a prefab opened alone is shown under.
+    pub(crate) fn prefab_lighting(&self) -> PrefabLighting {
+        self.prefab_lighting
+    }
+
+    /// The light a prefab opened alone is shown under, as the developer chooses it.
+    pub(crate) fn prefab_lighting_mut(&mut self) -> &mut PrefabLighting {
+        &mut self.prefab_lighting
     }
 
     /// Starts placing `placement`, in place of what was placed.
@@ -242,6 +257,9 @@ impl SceneView {
         let sight = Sight::new(place, &self.grid, camera.target);
         self.overlays.lay_out(scene, selection, &sight, !is_placing);
         self.overlays.paint(&ui.painter_at(rect));
+        if state.document.is_prefab() {
+            origin::paint(&ui.painter_at(rect), &sight);
+        }
         if let Some(placement) = &mut self.placement
             && !placing::show(ui, &response, placement, (&self.grid, place), actions)
         {
@@ -328,8 +346,8 @@ impl SceneView {
     }
 
     /// Frames what `request` says of the open scene of `state`, a viewport of `size` pixels, each entity with the
-    /// tiles around it, once the scene is spawned. A request for a scene, or a selection, none of whose entities has
-    /// a position is dropped: the view stays where it is.
+    /// tiles around it, once the scene is spawned; a prefab's whole is framed with its origin. A request for a scene,
+    /// or a selection, none of whose entities has a position is dropped: the view stays where it is.
     fn frame(
         &mut self,
         request: FrameRequest,
@@ -358,8 +376,12 @@ impl SceneView {
                 .collect(),
         };
         let reach = Vec3::splat(ENTITY_FRAME_REACH_M);
+        // A prefab is framed with its origin, where it is placed from: an empty one shows it.
+        let origin =
+            (request == FrameRequest::Scene && state.document.is_prefab()).then_some(Vec3::ZERO);
         let points: Vec<Vec3> = positions(state.world, entities.into_iter())
             .into_iter()
+            .chain(origin)
             .flat_map(|position| [position - reach, position + reach])
             .collect();
         self.camera.frame(size, points);

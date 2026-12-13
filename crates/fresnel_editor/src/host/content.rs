@@ -13,17 +13,18 @@ use crate::content_ops::{self, ContentOp, ContentReport};
 use crate::references::rewrite_value;
 
 impl EditorHost {
-    /// Makes `op` in the content of `world`, then shows and logs what it did. The open scene, or a folder holding
-    /// it, is never deleted: another scene must be opened first.
+    /// Makes `op` in the content of `world`, then shows and logs what it did. The open document, or a folder
+    /// holding it, is never deleted: another one must be opened first.
     pub(super) fn change_content(&mut self, world: &mut World, op: &ContentOp) {
         self.stop_placing(world);
         let open = self.document.scene().map(|(_, path)| path.clone());
-        let report = match (op, &open) {
-            (ContentOp::Delete(paths), Some(open))
+        let report = match (op, &open, self.document.kind()) {
+            (ContentOp::Delete(paths), Some(open), Some(kind))
                 if paths.iter().any(|path| open.is_within(path)) =>
             {
+                let kind = kind.label();
                 ContentReport::failed(format!(
-                    "`{open}` is the scene open: open another scene before deleting it"
+                    "`{open}` is the {kind} open: open another scene or prefab before deleting it"
                 ))
             }
             _ => match world.resource_mut::<VirtualFileSystem>() {

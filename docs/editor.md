@@ -41,13 +41,15 @@ The engine's own editor opens the test kit's hole: build, render and pack the ki
   when nothing is selected (View › Frame scene, Frame selection). The editor camera is not the game's: saving a scene
   never saves where the editor looked.
 - **Menu bar**: File › New scene… (see [New files](#new-files)), Open scene (the content's `.scene.ron` files), Save
-  scene (Ctrl+S, see [Saving](#saving)), Project settings… (see [Project settings](#project-settings)), Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), New entity, Copy,
-  Duplicate, Delete, Make prefab… ([Placement](#placement)); View › Frame scene, and the debug view shown
+  scene, or Save prefab (Ctrl+S, see [Saving](#saving)), Project settings… (see [Project settings](#project-settings)),
+  Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), New entity, Copy, Duplicate, Delete, Make prefab…
+  ([Placement](#placement)); View › Frame scene, the overlays, the light a prefab is shown under
+  ([Editing a prefab](#editing-a-prefab)), and the debug view shown
   ([rendering.md](architecture/rendering.md#debug-view)); then the play bar ([Play mode](#play-mode)).
 - **Tool bar**, under the menus while editing: the grid and what is being placed ([Placement](#placement)).
 - **Entities** (left: see [Selection](#selection)), **Inspector** (right), **Content** (bottom: see
   [Content browser](#content-browser)), **status bar** (the scene open, marked `•` while it has unsaved changes, and the
-  frame time). Panels are resized by their edges; their sizes are kept between sessions in the settings' layout
+  frame time). A [prefab](#editing-a-prefab) opens in the editor as a scene does. Panels are resized by their edges; their sizes are kept between sessions in the settings' layout
   file.
 - **Edit mode runs no game**: no game system ticks, no rules script runs; the scene shows what its file says, and
   saving the file elsewhere (by hand, from another tool) reloads it in the view. Scripts take effect with
@@ -148,7 +150,7 @@ The scene as edited, unsaved changes included, plays in the scene view as the ga
 scripts, its camera, its input, its sounds ([ADR 0068](decisions/0068-play-mode-in-an-app-of-its-own.md)).
 
 - **Play** (Ctrl+P, the play bar after the menus) makes the game as its binary does (`EditorSettings::game`) and
-  spawns the edited scene in it; the edited scene is set aside, untouched. **Stop** (Ctrl+P again) drops the game:
+  spawns the edited scene in it (a prefab open does not play: it is not a level); the edited scene is set aside, untouched. **Stop** (Ctrl+P again) drops the game:
   the scene is back exactly as it was, its selection and its history with it. A piece moved before playing again
   changes the next game.
 - **Pause** (Ctrl+Shift+P) stands the game's time still and mutes its sounds; **Step** (Ctrl+Alt+P) runs one tick,
@@ -178,7 +180,7 @@ Its layout follows Unreal's content browser.
   alone (a folder tile's menu, below; only the Add entries on the root), whatever tiles are selected. A packed sprite (a folder holding `sprite.ron` and its
   pages) is one item, never a folder: the tools write it.
 - **The bar**: **←** and **→** (back and forward through the folders opened, greyed out when there is nowhere to
-  go), **+ Add** (New folder…, New scene…, Make prefab… of the selected entities, each in the folder open),
+  go), **+ Add** (New folder…, New scene…, New prefab…, Make prefab… of the selected entities, each in the folder open),
   the open folder's path (a click on a folder opens it), the **search**, the **filters** by kind (Prefabs, Sprites,
   Scenes, Scripts, Other), the **size** of the tiles (kept between sessions). A search or a filter shows the items of
   the open folder's whole tree.
@@ -188,9 +190,9 @@ Its layout follows Unreal's content browser.
 - **A click** selects an item, **Ctrl** toggles one; **Shift** selects every tile from the one clicked last
   (without Shift) to the one clicked, either way, in the order shown, a search or a filter included; **Ctrl+Shift**
   adds them, as in a file manager; a click beside the tiles selects nothing. **A double click** opens it: a folder
-  in the browser, a scene in the editor (asking first about unsaved changes), a script, a prefab or another file in
+  in the browser, a scene or a prefab in the editor (asking first about unsaved changes), a script or another file in
   the system's application for it. A sprite does nothing.
-- **A right click** on an item: Open, Show in the file manager, Rename… (**F2**), Duplicate…, Delete… (**Delete**),
+- **A right click** on an item: Open (in the editor for a scene or a prefab), Show in the file manager, Rename… (**F2**), Duplicate…, Delete… (**Delete**),
   acting on the selection if it holds the item; on a folder, then, + Add's entries, adding into that folder. A right
   click beside the tiles gives + Add's entries, adding into the open folder. The keys answer while the pointer is
   over the browser (elsewhere, Delete deletes entities).
@@ -219,7 +221,7 @@ Every change goes through the file system, as another tool's would: hot reload s
   now>`), or packing writes it at its old place again. Its pack settings, next to its model, need nothing
   ([ADR 0072](decisions/0072-per-asset-pack-settings.md)).
 - **Deleting** asks first, listing what is deleted and what still names it; it is for good (git brings back what was
-  committed). The open scene, or a folder holding it, is not deleted: open another scene first.
+  committed). The open scene or prefab, or a folder holding it, is not deleted: open another one first.
 - No undo for changes to files; nothing changes while playing.
 
 ## Placement
@@ -228,7 +230,7 @@ Levels are built from **prefabs**: files in the scene's form, `prefabs/<name>.pr
 around the point they are placed at ([ADR 0069](decisions/0069-prefabs-copied-and-numbers-never-reused.md)). A
 lantern is two entities (its post, its torch's light above it), the cup three (the piece, its trigger zone, the
 flag's light). A placed prefab is a **copy**: the scene holds its entities, which can be changed one by one, and
-changing the prefab's file later does not change them. The test kit's prefabs are in
+changing the prefab's file later ([Editing a prefab](#editing-a-prefab)) does not change them. The test kit's prefabs are in
 `crates/fresnel_platform/examples/minigolf_hole/content/prefabs`.
 
 In isometric, one screen point maps to a whole line in depth: what is placed lands **on a horizontal plane**, and the
@@ -253,11 +255,35 @@ gizmos' vertical arrow moves it up and down ([Gizmos](#gizmos)).
 - Placed pieces move, turn and resize with the [gizmos](#gizmos). A drag starting on a sprite draws a selection
   box: it does not move the sprite.
 
+## Editing a prefab
+
+A prefab is built and tuned as a scene is ([issue #171](https://github.com/PolyFacto/Fresnel/issues/171),
+[ADR 0075](decisions/0075-prefabs-edited-as-documents.md)): a double click on it in the content browser (or Open in its
+right-click menu) opens it in the editor, asking first about the open document's unsaved changes.
+
+- **Everything that edits a scene edits it**: selection, inspector, undo, gizmos, placement (a prefab dragged into
+  another one is copied into it), copy and paste, New entity. Ctrl+S (File › Save prefab) writes it back; the window's
+  title and the status bar name it.
+- **Its origin**, the point it is placed at, is the world's: marked in the scene view by a short arm along each axis
+  (X red, Y green, Z blue) around a white dot, over everything. Its entities' positions are relative to it: a torch's
+  light 0.575 m above the post standing on it. Framing the whole prefab (F) shows the origin too: an empty prefab
+  opens on it.
+- **Its light**: a prefab holds no ambient light (the hole's night is an entity of the hole), so the editor lights it,
+  as View › Prefab lighting chooses: **Neutral**, the sprites as drawn at the game's exposure, to see what is built;
+  **In the dark**, only the prefab's own lights and glows, as a dark scene shows them, to tune a torch or the ball's
+  glow. That light is the editor's: never saved, never in the entity list. A prefab holding its own ambient light is
+  shown under it.
+- **It does not play**: Play is greyed out while a prefab is open (a prefab is not a level).
+- **Saving changes what is placed from then on**: the copies already in the holes stay as they were
+  ([Placement](#placement)). Its content browser thumbnail follows.
+- Its entities keep their numbers as edited, gaps included: placing gives them new ones anyway.
+
 ## New files
 
-File › New scene… and Edit › Make prefab… (or the content browser's + Add) ask for a name, then write
-`<name>.scene.ron` (an empty scene, then opened) or `<name>.prefab.ron` (the selected entities, around the first
-one's position) into the folder the [content browser](#content-browser) shows, never replacing a file. Prefabs are
+File › New scene…, the content browser's + Add › New prefab… and Edit › Make prefab… ask for a name, then write
+`<name>.scene.ron` (an empty scene, then opened), `<name>.prefab.ron` empty (then opened, to be set up from nothing,
+[Editing a prefab](#editing-a-prefab)), or `<name>.prefab.ron` of the selected entities (around the first one's
+position) into the folder the [content browser](#content-browser) shows, never replacing a file. Prefabs are
 found wherever they lie. The hole's demo plays another scene with `--scene=`:
 `cargo run -p fresnel_platform --example minigolf_hole --release --features dev -- --scene=scenes/<name>.scene.ron`.
 

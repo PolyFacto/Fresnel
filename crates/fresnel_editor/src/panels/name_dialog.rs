@@ -163,7 +163,7 @@ mod tests {
             Action::NewFile(NewFile::Scene, path("levels/hole_2.scene.ron"))
         );
         let prefab = named(
-            NameFor::NewFile(NewFile::Prefab, VirtualPath::ROOT),
+            NameFor::NewFile(NewFile::PrefabOfSelection, VirtualPath::ROOT),
             "lantern",
         );
         assert_eq!(prefab.target(None), Ok(path("lantern.prefab.ron")));
