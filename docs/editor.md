@@ -70,8 +70,11 @@ What the founder edits is selected in the scene view or in the entity list; both
   it), an orange ring around selected icons, the selected rows of the list.
 - **Entity list**: every entity of the scene by its number in the file, what it is (the name of its sprite, its
   light, its trigger zone, its script, or its first other component) and its tags; the filter keeps the entities
-  whose number, name, tags or components contain its text. A click selects (Ctrl, Shift as in the view), a double
-  click frames the entity in the view; the list scrolls to what is selected in the view.
+  whose number, name, tags or components contain its text. A click selects, **Ctrl** toggles; **Shift** selects
+  every row from the one clicked last (without Shift, here or in the view) to the one clicked, in the order shown,
+  filtered or not, and **Ctrl+Shift** adds them ([issue #174](https://github.com/PolyFacto/Fresnel/issues/174)); a click
+  below the rows selects nothing. A double click frames the entity in the view; the list scrolls to what is selected
+  in the view.
 - **A right click in the entity list** ([issue #170](https://github.com/PolyFacto/Fresnel/issues/170)): on an
   entity (selected first unless the selection holds it, which then stays as it is), New entity, Copy, Paste,
   Duplicate, Delete, Make prefab…; on the empty part of the list, New entity and Paste. They are the Edit menu's
@@ -174,22 +177,29 @@ Its layout follows Unreal's content browser.
 - **The tree of folders** on the left: a click opens one, a right click lists what can be done with that folder
   alone (a folder tile's menu, below; only the Add entries on the root), whatever tiles are selected. A packed sprite (a folder holding `sprite.ron` and its
   pages) is one item, never a folder: the tools write it.
-- **The bar**: **+ Add** (New folder…, New scene…, Make prefab… of the selected entities, each in the folder open),
+- **The bar**: **←** and **→** (back and forward through the folders opened, greyed out when there is nowhere to
+  go), **+ Add** (New folder…, New scene…, Make prefab… of the selected entities, each in the folder open),
   the open folder's path (a click on a folder opens it), the **search**, the **filters** by kind (Prefabs, Sprites,
   Scenes, Scripts, Other), the **size** of the tiles (kept between sessions). A search or a filter shows the items of
   the open folder's whole tree.
 - **The tiles**: folders first, then the items, each with its thumbnail (a sprite's first frame facing the camera,
   a prefab's first sprite's) or a glyph, a strip of its kind's color under it (prefabs blue, sprites green, scenes
   orange, scripts purple, other files grey), its name; the open scene's name brighter. Hovering one shows its path.
-- **A click** selects an item, **Ctrl** toggles one, **Shift** adds one. **A double click** opens it: a folder in the
-  browser, a scene in the editor (asking first about unsaved changes), a script, a prefab or another file in the
-  system's application for it. A sprite does nothing.
+- **A click** selects an item, **Ctrl** toggles one; **Shift** selects every tile from the one clicked last
+  (without Shift) to the one clicked, either way, in the order shown, a search or a filter included; **Ctrl+Shift**
+  adds them, as in a file manager; a click beside the tiles selects nothing. **A double click** opens it: a folder
+  in the browser, a scene in the editor (asking first about unsaved changes), a script, a prefab or another file in
+  the system's application for it. A sprite does nothing.
 - **A right click** on an item: Open, Show in the file manager, Rename… (**F2**), Duplicate…, Delete… (**Delete**),
   acting on the selection if it holds the item; on a folder, then, + Add's entries, adding into that folder. A right
-  click below the tiles gives + Add's entries, adding into the open folder. The keys answer while the pointer is
+  click beside the tiles gives + Add's entries, adding into the open folder. The keys answer while the pointer is
   over the browser (elsewhere, Delete deletes entities).
 - **Dragging** items onto a folder (a tile, a folder of the tree, a folder of the path) moves them into it. Dragging a
   prefab or a sprite into the scene view places it ([Placement](#placement)).
+- **Back and forward** ([issue #174](https://github.com/PolyFacto/Fresnel/issues/174)): every folder opened (a tile, the tree,
+  the path, a menu) is kept; the mouse's side buttons with the pointer over the browser, **Alt+←** and **Alt+→**, or
+  the bar's arrows go back and forward through them, as in a web browser: opening a folder after going back drops what lay forward. A folder
+  deleted since is skipped; moves made from the browser carry the folders visited along.
 - **What a change did** shows above the tiles until closed, and in the log.
 
 Every change goes through the file system, as another tool's would: hot reload sees it.

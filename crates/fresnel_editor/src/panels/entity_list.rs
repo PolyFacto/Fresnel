@@ -1,6 +1,7 @@
 //! The entity list: the open scene's entities, by number, each with what it is and its tags, filtered by text. A
-//! click selects (Ctrl toggles, Shift adds), a double click frames the entity in the scene view; the selection is
-//! the scene view's. A right click lists the Edit menu's entries that apply there: on an entity, selected first
+//! click selects (Ctrl toggles, Shift selects the rows from the one clicked last, Ctrl+Shift adds them), a double
+//! click frames the entity in the scene view, a click below the rows selects nothing; the selection is the scene
+//! view's. A right click lists the Edit menu's entries that apply there: on an entity, selected first
 //! unless the selection holds it, what edits the selection; on the empty part of the list, a new entity or a paste.
 
 use egui::text::LayoutJob;
@@ -44,13 +45,15 @@ pub(super) fn show(
     let filter = filter.to_lowercase();
     let registry = state.world.resource::<SceneRegistry>();
     let to_reveal = selection.take_to_reveal();
-    for numbered in state.entities.iter() {
-        let summary = EntitySummary::of(state.world, registry, numbered);
-        if !summary.matches(&filter) {
-            continue;
-        }
+    let rows: Vec<EntitySummary> = state
+        .entities
+        .iter()
+        .map(|numbered| EntitySummary::of(state.world, registry, numbered))
+        .filter(|summary| summary.matches(&filter))
+        .collect();
+    for summary in &rows {
         let number = summary.number;
-        let row = ui.selectable_label(selection.contains(number), row_text(ui, &summary));
+        let row = ui.selectable_label(selection.contains(number), row_text(ui, summary));
         if to_reveal == Some(number) {
             row.scroll_to_me(Some(Align::Center));
         }
@@ -58,7 +61,8 @@ pub(super) fn show(
             selection.apply(SelectMode::Replace, [number]);
             scene_view.request_frame(FrameRequest::Selection);
         } else if row.clicked() {
-            selection.apply(SelectMode::of(ui.input(|input| input.modifiers)), [number]);
+            let modifiers = ui.input(|input| input.modifiers);
+            selection.click(&rows, |row| &row.number, number, modifiers);
         }
         if row.secondary_clicked() {
             selection.select_for_menu(number);
@@ -67,6 +71,9 @@ pub(super) fn show(
     }
     // The rest of the list, down to its bottom.
     let rest = ui.allocate_response(ui.available_size(), Sense::click());
+    if rest.clicked() {
+        selection.click_nothing(ui.input(|input| input.modifiers));
+    }
     rest.context_menu(|ui| {
         menu(
             ui,

@@ -1,4 +1,4 @@
-//! The content browser's bar: Add (a folder, a scene, a prefab of the selected entities, into the folder shown), the
+//! The content browser's bar: back and forward through the folders visited, Add (a folder, a scene, a prefab of the selected entities, into the folder shown), the
 //! folder's path, each of its folders opening it and taking dropped items, the search, the filters by kind, and the
 //! tiles' size.
 
@@ -8,6 +8,7 @@ use fresnel_assets::VirtualPath;
 use super::grid::{TILE_SIDES, set_tile_side, tile_side};
 use super::items::ItemKind;
 use super::menus::{MenuTarget, add_entries};
+use super::visits::Step;
 use super::{ContentBrowser, drop_into};
 use crate::panels::Action;
 
@@ -24,6 +25,17 @@ pub(super) fn show(
     actions: &mut Vec<Action>,
 ) {
     ui.horizontal(|ui| {
+        for step in Step::ALL {
+            let button = egui::Button::new(step.glyph());
+            let is_possible = browser.visits.can_step(step);
+            if ui
+                .add_enabled(is_possible, button)
+                .on_hover_text(step.hint())
+                .clicked()
+            {
+                browser.step(step);
+            }
+        }
         ui.menu_button("+ Add", |ui| add_entries(ui, &browser.folder, target));
         ui.separator();
         path_buttons(ui, browser, actions);

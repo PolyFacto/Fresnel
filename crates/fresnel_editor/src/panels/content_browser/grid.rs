@@ -1,12 +1,15 @@
 //! The content browser's tiles: an item each, its thumbnail (a sprite's, a prefab's first sprite's) or its kind's
-//! glyph, a strip of its kind's color, its name. A tile is selected, opened, dragged, given items when a folder, and
-//! lists what can be done with it on a right click; a right click below the tiles, what can be added to the folder.
+//! glyph, a strip of its kind's color, its name. A tile is selected (a range of them with Shift, in the order shown),
+//! opened, dragged, given items when a folder, and lists what can be done with it on a right click. A click beside
+//! the tiles selects nothing; a right click there lists what can be added to the folder.
 
 use std::ops::RangeInclusive;
 
 use egui::load::SizedTexture;
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{Align2, FontId, Id, Image, Rect, Response, ScrollArea, Sense, TextFormat, Ui, vec2};
+use egui::{
+    Align2, FontId, Id, Image, Modifiers, Rect, Response, ScrollArea, Sense, TextFormat, Ui, vec2,
+};
 use fresnel_assets::VirtualPath;
 
 use super::items::{FOLDER_COLOR, Item, ItemKind};
@@ -14,7 +17,6 @@ use super::menus::{MenuTarget, acted_on, add_entries, item_menu};
 use super::{ContentBrowser, ContentDrag, drop_into, open};
 use crate::paint::texture_id;
 use crate::panels::Action;
-use crate::selection::SelectMode;
 use crate::thumbnails::{SPRITE_FILE, Thumbnail, Thumbnails};
 
 /// The sizes a tile's picture may take, in points.
@@ -60,6 +62,20 @@ pub(super) fn show(
 ) {
     let side = tile_side(ui);
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        // What shows of the panel, the gaps between the tiles included: given first, the tiles take the clicks on
+        // them.
+        let shown = ui.clip_rect().intersect(ui.max_rect());
+        let background = ui.interact(
+            shown,
+            ui.make_persistent_id("editor.content.background"),
+            Sense::click(),
+        );
+        if background.clicked() {
+            browser
+                .selected
+                .click_nothing(ui.input(|input| input.modifiers));
+        }
+        background.context_menu(|ui| add_entries(ui, &browser.folder, context.target));
         if items.is_empty() {
             ui.weak(if browser.query().is_searching() {
                 "Nothing found"
@@ -70,13 +86,11 @@ pub(super) fn show(
             ui.horizontal_wrapped(|ui| {
                 for item in items {
                     let response = tile(ui, item, side, browser, &mut context);
-                    follow(ui, &response, item, browser, &mut context, actions);
+                    let tile = Tile { item, response };
+                    follow(ui, &tile, items, browser, &mut context, actions);
                 }
             });
         }
-        // The rest of the panel, below the tiles.
-        let rest = ui.allocate_response(ui.available_size(), Sense::click());
-        rest.context_menu(|ui| add_entries(ui, &browser.folder, context.target));
     });
 }
 
@@ -181,20 +195,32 @@ fn thumbnail(item: &Item, thumbnails: &mut Thumbnails) -> Option<Thumbnail> {
     }
 }
 
-/// Does what the developer does with the tile of `item`, its `response`.
+/// A tile shown: its item, and what the developer did with it.
+struct Tile<'a> {
+    item: &'a Item,
+    response: Response,
+}
+
+/// Does what the developer does with `tile`, one of the tiles of `items`.
 fn follow(
     ui: &Ui,
-    response: &Response,
-    item: &Item,
+    tile: &Tile<'_>,
+    items: &[Item],
     browser: &mut ContentBrowser,
     context: &mut GridContext<'_, '_>,
     actions: &mut Vec<Action>,
 ) {
+    let Tile { item, response } = tile;
+    let select = |browser: &mut ContentBrowser, modifiers| {
+        browser
+            .selected
+            .click(items, |shown| &shown.path, &item.path, modifiers);
+    };
     if item.kind == ItemKind::Folder {
         drop_into(ui, response, &item.path, actions);
     }
     if response.drag_started() && !browser.selected.contains(&item.path) {
-        select(browser, item, SelectMode::Replace);
+        select(browser, Modifiers::NONE);
     }
     response.dnd_set_drag_payload(ContentDrag {
         items: browser.selected.iter().cloned().collect(),
@@ -203,14 +229,10 @@ fn follow(
     if response.double_clicked() {
         open(item, browser, actions);
     } else if response.clicked() {
-        select(
-            browser,
-            item,
-            SelectMode::of(ui.input(|input| input.modifiers)),
-        );
+        select(browser, ui.input(|input| input.modifiers));
     }
-    if response.secondary_clicked() && !browser.selected.contains(&item.path) {
-        select(browser, item, SelectMode::Replace);
+    if response.secondary_clicked() {
+        browser.selected.select_for_menu(&item.path);
     }
     let hover = format!("{} ({})", item.path, kind_name(item.kind));
     let response = response.clone().on_hover_text(hover);
@@ -218,17 +240,6 @@ fn follow(
         let paths = acted_on(&browser.selected, &item.path);
         item_menu(ui, item, &paths, browser, context.target, actions);
     });
-}
-
-/// Selects `item` in `browser`, as `mode` says.
-fn select(browser: &mut ContentBrowser, item: &Item, mode: SelectMode) {
-    if mode == SelectMode::Replace {
-        browser.selected.clear();
-    }
-    let is_selected = mode != SelectMode::Toggle || !browser.selected.remove(&item.path);
-    if is_selected {
-        browser.selected.insert(item.path.clone());
-    }
 }
 
 /// What an item of `kind` is called, alone.
