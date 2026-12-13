@@ -1,6 +1,6 @@
 # 0066 — Editor selection: picking at the pixel from an id layer, outlined from a mask, kept by scene number
 
-- **Status**: Accepted
+- **Status**: Accepted; in the entity list, Shift selects a range instead of adding an entity ([issue #174](https://github.com/PolyFacto/Fresnel/issues/174))
 - **Date**: 2026-12-12
 
 ## Context
@@ -38,10 +38,16 @@ zones, a point where the ball is put) must be selectable too. The selected entit
 - **The selection is kept by scene number**, the entity's number in its scene file, not by `Entity`: it survives
   the scene's reloads and saves. It is the editor's state, not the world's; the scene view and the entity list
   share it.
-- **Interaction**: a click replaces the selection, Ctrl toggles, Shift adds; a drag with the left button picks what
-  shows within a box; Escape selects nothing; F frames the selection, or the scene when nothing is selected. The
-  entity list shows each entity's number, what it is (its sprite's name, its light, its zone, its script) and its
-  tags, filtered by text over those and its components' names (`SceneRegistry::names_of`); a double click frames it.
+- **Interaction**: in the scene view, a click replaces the selection, Ctrl toggles, Shift adds; a drag with the left
+  button picks what shows within a box; Escape selects nothing; F frames the selection, or the scene when nothing is
+  selected. The entity list shows each entity's number, what it is (its sprite's name, its light, its zone, its
+  script) and its tags, filtered by text over those and its components' names (`SceneRegistry::names_of`); a double
+  click frames it.
+- **A list selects ranges** ([issue #174](https://github.com/PolyFacto/Fresnel/issues/174), amending the first rule, where Shift added in the list too): a click or a
+  Ctrl+click in the entity list sets an anchor; Shift+click selects every row from the anchor to the one clicked, in
+  the order shown (filtered or not), Ctrl+Shift+click adds them. The content browser's tiles follow the same rule:
+  in a list, the rows' order makes a range meaningful, as in a file manager, Unreal's outliner or Blender's; the
+  scene view has no such order and keeps Shift adding. An entity selected from the view becomes the anchor.
 
 ## Consequences
 - What is picked is exactly what shows: transparency, per-pixel depth, the nearest sprite. A box picks what shows

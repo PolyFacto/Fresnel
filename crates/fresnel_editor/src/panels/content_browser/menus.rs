@@ -1,8 +1,6 @@
 //! The content browser's right-click menus: an item's (a tile's, a folder's of the tree), and an empty area's. The
 //! entries adding to a folder are the bar's Add ones; on a folder, they add into it.
 
-use std::collections::BTreeSet;
-
 use egui::Ui;
 use fresnel_assets::VirtualPath;
 
@@ -11,6 +9,7 @@ use super::{ContentBrowser, open};
 use crate::new_files::NewFile;
 use crate::panels::name_dialog::NameFor;
 use crate::panels::{Action, Naming};
+use crate::selection::SelectedSet;
 
 /// What the menus change besides the browser: the entry being named; and whether the open scene's selected entities
 /// can make a prefab.
@@ -46,7 +45,10 @@ pub(super) fn add_entries(ui: &mut Ui, folder: &VirtualPath, target: &mut MenuTa
 
 /// The items a menu opened on the item at `path` acts on: the selection, if it holds the item; the item alone
 /// otherwise.
-pub(super) fn acted_on(selected: &BTreeSet<VirtualPath>, path: &VirtualPath) -> Vec<VirtualPath> {
+pub(super) fn acted_on(
+    selected: &SelectedSet<VirtualPath>,
+    path: &VirtualPath,
+) -> Vec<VirtualPath> {
     if selected.contains(path) {
         selected.iter().cloned().collect()
     } else {

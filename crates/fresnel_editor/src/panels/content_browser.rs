@@ -3,8 +3,10 @@
 //! the tiles' size; the open folder's items as tiles, a thumbnail for sprites and prefabs, a glyph and a colored
 //! strip for the others. A search or a filter shows the items of the folder's whole tree.
 //!
-//! A click selects an item (Ctrl toggles, Shift adds), a double click opens it: a folder, a scene in the editor, a
-//! script or another file in the system's application. Dragging items onto a folder (a tile, the tree, the path)
+//! A click selects an item (Ctrl toggles, Shift selects the tiles from the one clicked last, Ctrl+Shift adds them), a
+//! double click opens it: a folder, a scene in the editor, a script or another file in the system's application. The
+//! folders opened are kept, to go back and forward through: the bar's arrows, the mouse's side buttons, Alt+← and
+//! Alt+→. Dragging items onto a folder (a tile, the tree, the path)
 //! moves them; dragging a prefab or a sprite into the scene view places it there. A right click on an item (a tile,
 //! a folder of the tree) lists what can be done with it, on a folder or an empty area what can be added there; F2
 //! renames, Delete deletes, with the pointer over the browser. What a change did shows above the tiles.
@@ -14,20 +16,21 @@ mod grid;
 mod items;
 mod menus;
 mod tree;
+mod visits;
 
-use std::collections::BTreeSet;
-
-use egui::{Area, Id, Key, Order, Panel, Ui, vec2};
+use egui::{Area, Id, Key, Modifiers, Order, Panel, PointerButton, Ui, vec2};
 use fresnel_assets::{VirtualFileSystem, VirtualPath};
 
 use super::name_dialog::NameFor;
 use super::{Action, Naming, PanelState};
 use crate::content_ops::{ContentOp, ContentReport};
 use crate::references::Move;
+use crate::selection::SelectedSet;
 use crate::thumbnails::Thumbnails;
 pub(crate) use items::copy_name;
 use items::{Item, ItemKind, Query};
 use menus::MenuTarget;
+use visits::{Step, Visits};
 
 /// Width of the folders' tree at first, in points.
 const TREE_WIDTH: f32 = 180.0;
@@ -56,7 +59,9 @@ pub(crate) struct DeleteQuestion {
 pub(crate) struct ContentBrowser {
     /// The folder shown.
     folder: VirtualPath,
-    selected: BTreeSet<VirtualPath>,
+    /// The folders shown before, and after once gone back.
+    visits: Visits,
+    selected: SelectedSet<VirtualPath>,
     /// Text the items' names must hold to show.
     search: String,
     /// The kinds of items shown while any is chosen.
@@ -97,30 +102,46 @@ impl ContentBrowser {
         &mut self.deleting
     }
 
-    /// Follows `moves` of entries of the content, made in order: the folder shown and the items selected keep
-    /// showing and selected where they went.
+    /// Follows `moves` of entries of the content, made in order: the folder shown, the folders visited and the items
+    /// selected keep showing, leading and selected where they went.
     pub(crate) fn follow_moves(&mut self, moves: &[Move]) {
         self.folder = followed(&self.folder, moves);
-        self.selected = self
-            .selected
-            .iter()
-            .map(|path| followed(path, moves))
-            .collect();
+        let follow = |path: &VirtualPath| followed(path, moves);
+        self.visits.follow(follow);
+        self.selected.follow(follow);
     }
 
-    /// Opens `folder`, its section of the tree opened down to it.
+    /// Opens `folder`, its section of the tree opened down to it; Back returns to the folder shown before.
     fn open_folder(&mut self, folder: VirtualPath) {
-        self.folder = folder;
+        if folder != self.folder {
+            let left = std::mem::replace(&mut self.folder, folder);
+            self.visits.leave(left);
+        }
+        self.show_folder();
+    }
+
+    /// Opens the folder a `step` back or forward leads to, if any.
+    fn step(&mut self, step: Step) {
+        if let Some(folder) = self.visits.step(step, &self.folder) {
+            self.folder = folder;
+            self.show_folder();
+        }
+    }
+
+    /// Shows the folder just opened: nothing selected, the tree opened down to it.
+    fn show_folder(&mut self) {
         self.selected.clear();
         self.is_revealing = true;
     }
 
-    /// Forgets what the content `files` no longer holds: the folder shown, the items selected.
+    /// Forgets what the content `files` no longer holds: the folder shown, the folders visited, the items selected.
     fn forget_missing(&mut self, files: &VirtualFileSystem) {
         if !files.exists(&self.folder) {
             self.folder = VirtualPath::ROOT;
         }
-        self.selected.retain(|path| files.exists(path));
+        let exists = |path: &VirtualPath| files.exists(path);
+        self.visits.tidy(exists, &self.folder);
+        self.selected.retain(exists);
     }
 
     /// The query of the items shown.
@@ -179,8 +200,11 @@ pub(super) fn show(
         target: &mut target,
     };
     grid::show(ui, &shown, browser, context, actions);
-    if browser.is_hovered && !state.is_playing() {
-        keys(ui, browser, target.naming, actions);
+    if browser.is_hovered {
+        steps(ui, browser);
+        if !state.is_playing() {
+            keys(ui, browser, target.naming, actions);
+        }
     }
     drag_label(ui);
 }
@@ -211,6 +235,24 @@ fn report_banner(ui: &mut Ui, report: &ContentReport) -> bool {
         });
     });
     is_closed
+}
+
+/// Goes back or forward through the folders visited, as the mouse's side buttons, Alt+← and Alt+→ ask.
+fn steps(ui: &Ui, browser: &mut ContentBrowser) {
+    let is_typing = ui.ctx().egui_wants_keyboard_input();
+    for step in Step::ALL {
+        let (button, key) = match step {
+            Step::Back => (PointerButton::Extra1, Key::ArrowLeft),
+            Step::Forward => (PointerButton::Extra2, Key::ArrowRight),
+        };
+        let is_asked = ui.input_mut(|input| {
+            input.pointer.button_pressed(button)
+                || (!is_typing && input.consume_key(Modifiers::ALT, key))
+        });
+        if is_asked {
+            browser.step(step);
+        }
+    }
 }
 
 /// Answers the browser's keys: F2 renames the item selected, Delete deletes those selected.
@@ -301,6 +343,7 @@ fn open(item: &Item, browser: &mut ContentBrowser, actions: &mut Vec<Action>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::selection::SelectMode;
 
     fn path(text: &str) -> VirtualPath {
         VirtualPath::new(text).expect("a valid test path")
@@ -308,7 +351,8 @@ mod tests {
 
     #[test]
     fn a_menu_acts_on_the_selection_holding_its_item_or_on_the_item_alone() {
-        let selected = BTreeSet::from([path("a.scene.ron"), path("b")]);
+        let mut selected = SelectedSet::default();
+        selected.apply(SelectMode::Replace, [path("a.scene.ron"), path("b")]);
         let acted_on = |item| menus::acted_on(&selected, &path(item));
         assert_eq!(acted_on("b"), [path("a.scene.ron"), path("b")]);
         assert_eq!(acted_on("c"), [path("c")]);
@@ -335,13 +379,36 @@ mod tests {
     fn the_browser_follows_its_items_moves() {
         let mut browser = ContentBrowser::default();
         browser.open_folder(path("sprites/cup"));
-        browser.selected.insert(path("sprites/cup/sprite.ron"));
+        browser.open_folder(path("sprites/cup/frames"));
+        browser
+            .selected
+            .apply(SelectMode::Replace, [path("sprites/cup/frames/a.png")]);
         browser.follow_moves(&[(path("sprites"), path("art/sprites"))]);
-        assert_eq!(browser.folder(), &path("art/sprites/cup"));
+        assert_eq!(browser.folder(), &path("art/sprites/cup/frames"));
         assert!(
             browser
                 .selected
-                .contains(&path("art/sprites/cup/sprite.ron"))
+                .contains(&path("art/sprites/cup/frames/a.png"))
+        );
+        browser.step(Step::Back);
+        assert_eq!(browser.folder(), &path("art/sprites/cup"));
+    }
+
+    #[test]
+    fn back_and_forward_open_the_folders_visited() {
+        let mut browser = ContentBrowser::default();
+        browser.open_folder(path("sprites"));
+        browser.open_folder(path("prefabs"));
+        browser.step(Step::Back);
+        assert_eq!(browser.folder(), &path("sprites"));
+        browser.step(Step::Forward);
+        assert_eq!(browser.folder(), &path("prefabs"));
+        browser.open_folder(path("prefabs"));
+        browser.step(Step::Back);
+        assert_eq!(
+            browser.folder(),
+            &path("sprites"),
+            "opening it again is no visit"
         );
     }
 }

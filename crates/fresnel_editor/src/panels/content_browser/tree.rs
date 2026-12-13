@@ -78,8 +78,7 @@ impl Tree<'_, '_> {
         let response = ui.selectable_label(self.browser.folder == *path, row_text(ui, name));
         drop_into(ui, &response, path, self.actions);
         if response.clicked() {
-            self.browser.folder = path.clone();
-            self.browser.selected.clear();
+            self.browser.open_folder(path.clone());
         }
         response.context_menu(|ui| {
             if path.is_root() {
