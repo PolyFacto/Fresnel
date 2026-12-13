@@ -147,6 +147,7 @@ local levels = PointLight.get_many(torches, "intensity_lm") -- batched, one fiel
 | `AnimatedSprite` | `fresnel_render` | `heading` (radians), `tint`, `emission_nits` |
 | `ShowsThrough` | `fresnel_render` | `color` (vector); spawned white (`ShowsThrough[ball] = {}`), removed with `nil` |
 | `Volume` | `fresnel_volumes` | `shape` (`"Box"`, `"Cylinder"`, `"Sphere"` or `"Everywhere"`), its sizes, nil where the shape lacks them (`size_m` and `heading`, radians, for a box; `radius_m` for a cylinder or a sphere; `height_m` for a cylinder), `margin_m`, `priority`; spawned global (`Volume = { shape = "Sphere", radius_m = 3 }` places a sphere); a new `shape` starts at its default size (a 1 m cube, a cylinder of 1 m radius and 2 m high, a sphere of 1 m radius) ([volumes.md](volumes.md#from-luau)) |
+| `PostProcess` | `fresnel_render` | A volume's look ([rendering.md](rendering.md#post-processing)): `exposure_ev100`, `bloom_intensity`, `temperature_k`, `tint`, `lift_base`, `lift_color`, `gamma_base`, `gamma_color`, `gain_base`, `gain_color` (colors as vectors), `saturation`, `vignette`, `film_grain`; each nil while unset, unset by writing nil; spawned with none set. A red flash on a missed shot, from a presentation script: `world.spawn({ Volume = { priority = 100 }, PostProcess = { gain_color = vector.create(4, 0.2, 0.2) } })`, a global volume over every other, its `gain_color` brought back to white over a few frames, then despawned |
 
 Rendering components and `Volume` are registered by `add_render_systems`: a headless server does not know them.
 Write them from presentation scripts.
@@ -171,7 +172,8 @@ impl ScriptComponent for Probe {
 A component is a single value (`value(get, set, new)`, like `Position`) or has fields; a component without
 constructor cannot be added by scripts. `read_only_in_world(name, get)` gives a field computed from the component
 and the world (`Ball.ground`: the surface's name, from the static world), nil when `get` gives `None`.
-`optional_field(name, get, set)` gives a field only some of the component's values have (a volume's `radius_m`,
+`field_or_nil(name, get, set)` gives a field the component may leave unset (`PostProcess`'s, an `Option`): nil
+while `None`, set to `None` by writing nil. `optional_field(name, get, set)` gives a field only some of the component's values have (a volume's `radius_m`,
 which a box lacks): nil where `get` gives `None`, and the error `set` returns where it cannot be written, which
 stops the script at its line. Fields given together in a table (`Volume = { radius_m = 3, shape = "Sphere" }`) are
 set in the order the component describes them, whatever the table's: a shape before its sizes. Field types are those

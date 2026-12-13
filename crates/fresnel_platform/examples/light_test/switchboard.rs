@@ -1,5 +1,6 @@
-//! The lights of the light test, switched on and off by the keys or by the shots, and the exposure, metered from the
-//! lights that are on (docs/architecture/rendering.md#light-test).
+//! The lights of the light test, switched on and off by the keys or by the shots, the exposure, metered from the
+//! lights that are on, and the camera, panned across the scene's grading volumes
+//! (docs/architecture/rendering.md#light-test).
 //!
 //! The scene's lights are taken stock of once its entities are spawned: its ambient light, its directional lights (one
 //! at a time is on: the renderer uses a single one), its point lights, its spot lights, its area lights, and what glows
@@ -10,13 +11,15 @@ use std::f32::consts::PI;
 
 use fresnel_app::Position;
 use fresnel_core::info;
-use fresnel_core::math::Vec3;
-use fresnel_ecs::{Commands, Entity, Query, Res, ResMut, Resource};
+use fresnel_core::math::{Vec2, Vec3};
+use fresnel_ecs::{Commands, Component, Entity, Query, Res, ResMut, Resource, With};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, AreaLight, Bloom, Camera, Color, DirectionalLight, Exposure,
-    PointLight, QualityPreset, RenderQuality, SpotLight, Tonemapping,
+    AmbientLight, AnimatedSprite, AreaLight, Bloom, Camera, Color, DirectionalLight, PointLight,
+    PostProcess, QualityPreset, RenderQuality, SpotLight, Tonemapping,
 };
+
+use crate::CAMERA_TARGET;
 
 /// Steps of the exposure keys, in exposure values.
 const EXPOSURE_STEP_EV: f32 = 0.5;
@@ -28,7 +31,14 @@ const METER_LUX_PER_UNIT: f32 = 1.2 * PI;
 const LUMINANCE_WEIGHTS: Vec3 = Vec3::new(0.2126, 0.7152, 0.0722);
 /// The bloom's intensity when the bloom key turns it on: the engine's default. Off at first, for the comparison
 /// with Blender, which has none.
-const BLOOM_ON: f32 = 0.08;
+const BLOOM_ON: f32 = Bloom::DEFAULT_INTENSITY;
+/// Meters of each step of the pan keys, along the screen's horizontal, and the most steps each way: the scene's
+/// grading volumes stand 3 m from the camera's target on each side, their blend margins starting halfway.
+const PAN_STEP_M: f32 = 0.5;
+const PAN_STEPS: i32 = 6;
+/// The pans, in steps, of the views captured after the shots: every light under the first directional light, deep
+/// in the cold volume, at its margin's middle, then the same in the warm one.
+const CAPTURED_PANS: [i32; 4] = [-PAN_STEPS, -PAN_STEPS / 2, PAN_STEPS / 2, PAN_STEPS];
 
 const NEXT_SHOT: ButtonAction = ButtonAction::new("demo.next_shot");
 const SWITCH_AMBIENT: ButtonAction = ButtonAction::new("demo.switch_ambient");
@@ -40,6 +50,8 @@ const DARKER: ButtonAction = ButtonAction::new("demo.darker");
 const NEXT_PRESET: ButtonAction = ButtonAction::new("demo.next_preset");
 const NEXT_TONEMAPPING: ButtonAction = ButtonAction::new("demo.next_tonemapping");
 const SWITCH_BLOOM: ButtonAction = ButtonAction::new("demo.switch_bloom");
+const PAN_LEFT: ButtonAction = ButtonAction::new("demo.pan_left");
+const PAN_RIGHT: ButtonAction = ButtonAction::new("demo.pan_right");
 /// The switches of the lights at a place, the point lights, then the spot lights, then the area lights, each in the
 /// scene's order: as many as keys 4 to 9.
 const SWITCH_LIGHTS: [ButtonAction; 6] = [
@@ -64,7 +76,7 @@ const LIGHT_KEYS: [KeyCode; 6] = [
 pub const FIRST_LIGHT_KEY: usize = 4;
 
 /// Binds the keys, by their place on the keyboard (the digits' row, and letters at the same place on QWERTY and
-/// AZERTY keyboards): Space, 1 to 9, S, P, T, B and the up and down arrows.
+/// AZERTY keyboards): Space, 1 to 9, S, P, T, B and the arrows.
 pub fn bind(bindings: &mut Bindings) {
     for (action, key) in [
         (NEXT_SHOT, KeyCode::Space),
@@ -77,6 +89,8 @@ pub fn bind(bindings: &mut Bindings) {
         (NEXT_PRESET, KeyCode::KeyP),
         (NEXT_TONEMAPPING, KeyCode::KeyT),
         (SWITCH_BLOOM, KeyCode::KeyB),
+        (PAN_LEFT, KeyCode::ArrowLeft),
+        (PAN_RIGHT, KeyCode::ArrowRight),
     ] {
         bindings.bind_button(action, ButtonInput::Key(key));
     }
@@ -159,7 +173,12 @@ impl Switches {
     }
 }
 
-/// The demo's lights: what the scene holds, what is on, the shot shown.
+/// The look everywhere, below the scene's grading volumes: the meter sets its exposure, the bloom key its bloom.
+pub struct MeteredLook;
+
+impl Component for MeteredLook {}
+
+/// The demo's lights: what the scene holds, what is on, the shot shown, and where the camera is panned.
 #[derive(Default)]
 pub struct Switchboard {
     inventory: Option<Inventory>,
@@ -169,6 +188,8 @@ pub struct Switchboard {
     shot: usize,
     /// Whether the switches changed since they were last applied to the world.
     is_changed: bool,
+    /// Steps of the pan keys from [`CAMERA_TARGET`], to the right when positive.
+    pan_steps: i32,
 }
 
 impl Resource for Switchboard {}
@@ -191,6 +212,46 @@ impl Switchboard {
     /// The index of the shot the switches were last set to.
     pub fn shot(&self) -> usize {
         self.shot
+    }
+
+    /// Meters the camera is panned from [`CAMERA_TARGET`], to the right when positive.
+    pub fn pan_m(&self) -> f32 {
+        self.pan_steps as f32 * PAN_STEP_M
+    }
+
+    /// How many views `--capture-all` captures: every shot, then every light panned across the grading volumes.
+    pub fn views(&self) -> usize {
+        self.shots.len() + CAPTURED_PANS.len()
+    }
+
+    /// Sets the switches and the pan to the view of index `index`, as [`views`](Self::views) counts them.
+    pub fn select_view(&mut self, index: usize) {
+        let shots = self.shots.len();
+        let every_light = self
+            .shots
+            .iter()
+            .position(|shot| matches!(shot, Shot::All(_)));
+        match (index.checked_sub(shots), every_light) {
+            (Some(pan), Some(every_light)) => {
+                self.select(every_light);
+                self.pan_steps = CAPTURED_PANS[pan];
+            }
+            _ => {
+                self.select(index);
+                self.pan_steps = 0;
+            }
+        }
+    }
+
+    /// What the view shows, as a name for a file: what is on ([`Switches::slug`]), then the pan, if any:
+    /// `ambient+sun1+emission_pan-1.5m`.
+    pub fn view_slug(&self) -> String {
+        let lights = self.switches.slug();
+        if self.pan_steps == 0 {
+            lights
+        } else {
+            format!("{lights}_pan{:+}m", self.pan_m())
+        }
     }
 
     /// Sets the switches to the shot of index `index` (modulo the shots' count), the exposure to the meter's.
@@ -349,7 +410,8 @@ pub fn control(
     mut board: ResMut<Switchboard>,
     mut quality: ResMut<RenderQuality>,
     mut tonemapping: ResMut<Tonemapping>,
-    mut bloom: ResMut<Bloom>,
+    mut camera: ResMut<Camera>,
+    mut looks: Query<&mut PostProcess, With<MeteredLook>>,
 ) {
     if !board.is_ready() {
         return;
@@ -401,17 +463,30 @@ pub fn control(
         info!("tonemapping: {:?}", *tonemapping);
     }
     if actions.just_pressed(SWITCH_BLOOM) {
-        bloom.intensity = if bloom.intensity > 0.0 { 0.0 } else { BLOOM_ON };
-        info!("bloom intensity: {}", bloom.intensity);
+        for look in looks.iter_mut() {
+            let is_on = look
+                .bloom_intensity
+                .is_some_and(|intensity| intensity > 0.0);
+            let intensity = if is_on { 0.0 } else { BLOOM_ON };
+            look.bloom_intensity = Some(intensity);
+            info!("bloom intensity: {intensity}");
+        }
     }
+    let pan =
+        i32::from(actions.just_pressed(PAN_RIGHT)) - i32::from(actions.just_pressed(PAN_LEFT));
+    if pan != 0 {
+        board.pan_steps = (board.pan_steps + pan).clamp(-PAN_STEPS, PAN_STEPS);
+        info!("camera panned {:+} m", board.pan_m());
+    }
+    let right = camera.angle.ground_direction(Vec2::X).extend(0.0);
+    camera.target = CAMERA_TARGET + right * board.pan_m();
 }
 
 /// Gives the lights that are on their component, takes it from the others, sets the sprites' emission and the
-/// exposure, when the switches changed (presentation).
+/// exposure, metered at [`CAMERA_TARGET`] wherever the camera is panned, when the switches changed (presentation).
 pub fn apply(
     mut board: ResMut<Switchboard>,
-    camera: Res<Camera>,
-    mut exposure: ResMut<Exposure>,
+    mut looks: Query<&mut PostProcess, With<MeteredLook>>,
     positions: Query<(Entity, &Position)>,
     mut sprites: Query<(Entity, &mut AnimatedSprite)>,
     mut commands: Commands,
@@ -459,7 +534,7 @@ pub fn apply(
             .find(|(e, _)| *e == entity)
             .map_or(Vec3::ZERO, |(_, p)| p.current)
     };
-    let metered = metered_lux(inventory, switches, camera.target, position);
+    let metered = metered_lux(inventory, switches, CAMERA_TARGET, position);
     let lux = if metered > 0.0 {
         metered
     } else {
@@ -472,10 +547,12 @@ pub fn apply(
             areas: vec![true; inventory.areas.len()],
             ..switches.clone()
         };
-        metered_lux(inventory, &all, camera.target, position)
+        metered_lux(inventory, &all, CAMERA_TARGET, position)
     };
-    exposure.ev100 =
-        (lux.max(f32::MIN_POSITIVE) / METER_LUX_PER_UNIT).log2() + switches.compensation_ev;
+    let ev100 = (lux.max(f32::MIN_POSITIVE) / METER_LUX_PER_UNIT).log2() + switches.compensation_ev;
+    for look in looks.iter_mut() {
+        look.exposure_ev100 = Some(ev100);
+    }
 }
 
 /// Gives `entity` its `light` when `on`, takes it away otherwise.

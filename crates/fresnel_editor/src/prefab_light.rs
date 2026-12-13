@@ -1,18 +1,18 @@
 //! The light a prefab opened alone is shown under (ADR 0075). A scene brings its own ambient light (the hole's
 //! night); a prefab has none, and would show under whatever the renderer falls back to. The editor gives it one of
-//! its own, as the View menu chooses: neutral, the sprites as they were drawn at the game's exposure; or none, the
+//! its own, as the View menu chooses: neutral, the sprites as they were drawn at the frame's exposure; or none, the
 //! dark, where only the prefab's lights and glows show, as in a dark game. The light is an entity of the edited world
 //! in no scene: never saved, never listed, never selected. A prefab holding its own ambient light is shown under it.
 
 use fresnel_ecs::{Entity, World};
-use fresnel_render::{AmbientLight, Exposure};
+use fresnel_render::{AmbientLight, Exposure, FramePostProcess};
 
 use crate::scene_entities::SceneEntities;
 
 /// The light a prefab opened alone is shown under.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PrefabLighting {
-    /// A white light all around, the sprites as they were drawn at the game's exposure.
+    /// A white light all around, the sprites as they were drawn at the frame's exposure.
     #[default]
     Neutral,
     /// No light but the prefab's own: its lights and glows as a dark scene shows them.
@@ -52,7 +52,7 @@ pub(crate) struct PrefabLight {
 }
 
 impl PrefabLight {
-    /// Lights `world` as `lighting` says, at the world's exposure, unless one of the open document's `entities`
+    /// Lights `world` as `lighting` says, at the frame's exposure, unless one of the open document's `entities`
     /// holds an ambient light of its own; takes the light away when `lighting` is `None`: no prefab open.
     pub(crate) fn follow(
         &mut self,
@@ -64,7 +64,11 @@ impl PrefabLight {
             .iter()
             .any(|(_, entity)| world.get::<AmbientLight>(entity).is_some());
         let wanted = lighting.filter(|_| !has_own).map(|lighting| {
-            lighting.ambient(world.resource::<Exposure>().copied().unwrap_or_default())
+            lighting.ambient(
+                world
+                    .resource::<FramePostProcess>()
+                    .map_or_else(Exposure::default, FramePostProcess::exposure),
+            )
         });
         match (wanted, self.shown) {
             (None, None) => {}
@@ -108,8 +112,12 @@ mod tests {
     #[test]
     fn a_prefab_shows_under_the_lighting_chosen_until_it_closes() {
         let mut world = World::new();
-        let exposure = Exposure { ev100: 4.0 };
-        world.insert_resource(exposure);
+        let frame = FramePostProcess {
+            exposure_ev100: 4.0,
+            ..FramePostProcess::DEFAULT
+        };
+        world.insert_resource(frame);
+        let exposure = frame.exposure();
         let mut light = PrefabLight::default();
         let none = SceneEntities::default();
         light.follow(&mut world, Some(PrefabLighting::Neutral), &none);

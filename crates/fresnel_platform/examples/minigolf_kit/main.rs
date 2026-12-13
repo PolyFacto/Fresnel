@@ -103,7 +103,7 @@ use fresnel_core::math::Vec3;
 use fresnel_input::Bindings;
 use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
-use fresnel_render::{Camera, ClearColor, Color, Exposure, Texture};
+use fresnel_render::{Camera, ClearColor, Color, Texture};
 
 use crate::aim::Aim;
 use crate::ball::Shot;
@@ -129,8 +129,7 @@ const SURFACES: &str = "physics/surfaces.ron";
 /// The middle of the hole, which the camera looks at, and the height of the view, in meters: the whole hole.
 const HOLE_CENTER: Vec3 = Vec3::new(1.0, 2.0, 0.0);
 const VIEW_HEIGHT_M: f32 = 5.0;
-/// Exposure of the hole's dusk light (its scene's sun and sky).
-const EV100: f32 = 2.5;
+/// What shows where nothing is drawn; the exposure of the hole's dusk light is its scene's.
 const BACKGROUND: Color = Color::new(0.01, 0.012, 0.02);
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -169,7 +168,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..Camera::for_project(&settings)
     });
     world.insert_resource(settings);
-    world.insert_resource(Exposure { ev100: EV100 });
     world.insert_resource(ClearColor(BACKGROUND));
     collision_view::insert(world);
     path_view::insert(world);

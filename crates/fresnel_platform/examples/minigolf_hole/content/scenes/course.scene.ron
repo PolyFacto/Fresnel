@@ -277,5 +277,14 @@
             StaticCollider: "sprites/tree/collision.fcol",
             Turn: 0,
         ),
+        26: (
+            PostProcess: (
+                exposure_ev100: 0.0,
+                bloom_intensity: 0.08,
+            ),
+            Volume: (
+                shape: Everywhere,
+            ),
+        ),
     },
 )

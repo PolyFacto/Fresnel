@@ -9,6 +9,7 @@ use fresnel_ecs::{Entity, Resource, World};
 use ron::error::SpannedError;
 
 use super::component::{SaveProblem, SceneComponent, SceneLoadContext, SceneSaveContext};
+use super::component_ron_options;
 use super::defaults::{self, Normalize};
 use super::value::{self, BlankForm, SceneValue};
 use crate::VirtualFileSystem;
@@ -184,7 +185,7 @@ impl fmt::Debug for Registration {
 }
 
 fn read<C: SceneComponent>(ron: &str) -> Result<SavedValue, SpannedError> {
-    Ok(Box::new(ron::from_str::<C::Saved>(ron)?))
+    Ok(Box::new(component_ron_options().from_str::<C::Saved>(ron)?))
 }
 
 fn insert<C: SceneComponent>(
@@ -229,7 +230,7 @@ fn value_of<C: SceneComponent>(
 }
 
 fn read_value<C: SceneComponent>(ron: &str) -> Result<SceneValue, SpannedError> {
-    let saved = ron::from_str::<C::Saved>(ron)?;
+    let saved = component_ron_options().from_str::<C::Saved>(ron)?;
     // A form that reads always writes, but for a `Serialize` of its own refusing what its `Deserialize` took.
     value::capture(&saved).map_err(|error| SpannedError {
         code: ron::Error::Message(error.to_string()),

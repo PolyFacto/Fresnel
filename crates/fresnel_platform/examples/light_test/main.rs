@@ -58,12 +58,13 @@ use fresnel_input::Bindings;
 use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
 use fresnel_render::{
-    AnimatedSprite, Bloom, Camera, ClearColor, Color, Exposure, RenderQuality, ScreenText,
-    Tonemapping,
+    AnimatedSprite, Bloom, Camera, ClearColor, Color, Exposure, PostProcess, RenderQuality,
+    ScreenText, Tonemapping,
 };
+use fresnel_volumes::{Volume, VolumeShape};
 
 use crate::capture::{CAPTURE_ALL_OPTION, CaptureHost, Captures};
-use crate::switchboard::Switchboard;
+use crate::switchboard::{MeteredLook, Switchboard};
 
 /// Seed of the app; nothing in the demo is random.
 const SEED: u64 = 0;
@@ -79,8 +80,9 @@ const SCENE: &str = "scenes/light_test.scene.ron";
 /// Where the captures are written.
 const CAPTURE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/light_test");
 
-/// What the camera looks at: the floor before the wall, a meter from it, 0.8 m up: the whole wall in view.
-const CAMERA_TARGET: Vec3 = Vec3::new(0.7, 0.7, 0.8);
+/// What the camera looks at: the floor before the wall, a meter from it, 0.8 m up: the whole wall in view. The arrows
+/// pan the camera from there across the scene's grading volumes; the exposure meter stays there.
+pub const CAMERA_TARGET: Vec3 = Vec3::new(0.7, 0.7, 0.8);
 /// Meters of the world the window's height shows: at the default window's 720 pixels, the 128 pixels a meter the
 /// models were rendered at, drawn as they are.
 const VIEW_HEIGHT_M: f32 = 5.625;
@@ -140,13 +142,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(settings);
     world.insert_resource(camera);
     world.insert_resource(ClearColor(BACKGROUND));
-    world.insert_resource(Exposure::default());
+    // The look everywhere, below the scene's grading volumes: the metered exposure, the bloom off at first, for the
+    // comparison with Blender, which has none.
+    world.spawn((
+        MeteredLook,
+        Volume::new(VolumeShape::Everywhere),
+        PostProcess {
+            bloom_intensity: Some(0.0),
+            ..PostProcess::with_exposure(Exposure::DEFAULT.ev100)
+        },
+    ));
     world.insert_resource(Tonemapping::default());
     world.insert_resource(RenderQuality::default());
-    world.insert_resource(Bloom {
-        intensity: 0.0,
-        ..Bloom::default()
-    });
+    world.insert_resource(Bloom::default());
     world.insert_resource(ScreenText::new());
     world.insert_resource(Switchboard::default());
     world.insert_resource(if is_capturing_all {

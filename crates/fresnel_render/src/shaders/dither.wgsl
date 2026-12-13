@@ -59,8 +59,3 @@ fn dither_encoded(encoded: vec3<f32>, pixel: vec2<i32>) -> vec3<f32> {
     let room = min(encoded, 1.0 - encoded) * SURFACE_STEPS;
     return srgb_decode(saturate(encoded + noise * min(room, vec3<f32>(1.0))));
 }
-
-// `color`, linear from 0 to 1, dithered at `pixel` as `dither_encoded` does.
-fn dither(color: vec3<f32>, pixel: vec2<i32>) -> vec3<f32> {
-    return dither_encoded(srgb_encode(color), pixel);
-}

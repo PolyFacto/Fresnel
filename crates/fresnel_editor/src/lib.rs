@@ -176,8 +176,9 @@ impl EditorSettings {
 ///
 /// `app` holds what the game gives it: its content ([`VirtualFileSystem`](fresnel_assets::VirtualFileSystem)), its
 /// [`ProjectSettings`] (the scene view looks from its camera angle), its components in the
-/// [`SceneRegistry`](fresnel_assets::SceneRegistry), and the look of its scenes ([`Exposure`](fresnel_render::Exposure),
-/// [`ClearColor`](fresnel_render::ClearColor)...). Call it from the main thread, once per process.
+/// [`SceneRegistry`](fresnel_assets::SceneRegistry), and what its scenes leave to code
+/// ([`ClearColor`](fresnel_render::ClearColor), [`Tonemapping`](fresnel_render::Tonemapping)...): the exposure and
+/// the grading are the scenes' own, global volumes. Call it from the main thread, once per process.
 ///
 /// # Errors
 ///

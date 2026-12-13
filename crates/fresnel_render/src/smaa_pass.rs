@@ -8,7 +8,8 @@ use wgpu::{
     TextureFormat, TextureView,
 };
 
-use crate::anti_aliasing_pass::{ANTI_ALIASING_PASS, IMAGE_BINDING};
+use crate::anti_aliasing_pass::{ANTI_ALIASING_PASS, FILM_GRAIN_GROUP, IMAGE_BINDING};
+use crate::film_grain::FilmGrain;
 use crate::gpu_timer::GpuTimer;
 use crate::lookup_texture::LookupTexture;
 use crate::render_target::RenderTarget;
@@ -21,6 +22,7 @@ const SHADER: &str = concat!(
     include_str!("shaders/screen_triangle.wgsl"),
     include_str!("shaders/filters.wgsl"),
     include_str!("shaders/dither.wgsl"),
+    include_str!("shaders/film_grain.wgsl"),
     include_str!("shaders/smaa.wgsl")
 );
 
@@ -73,19 +75,22 @@ struct Step {
 }
 
 impl Step {
-    /// The pass of `fragment`, reading textures at `texture_bindings`, drawing into `format`.
+    /// The pass of `fragment`, reading textures at `texture_bindings`, and the film grain if it has its layout,
+    /// drawing into `format`.
     fn new(
         device: &Device,
         fragment: &str,
-        texture_bindings: &[u32],
+        (texture_bindings, film_grain): (&[u32], Option<&BindGroupLayout>),
         format: TextureFormat,
     ) -> Self {
         let layout = sampled_layout(device, ANTI_ALIASING_PASS, texture_bindings);
+        let bind_groups: Vec<&BindGroupLayout> =
+            std::iter::once(&layout).chain(film_grain).collect();
         let pipeline = ScreenPipeline {
             label: ANTI_ALIASING_PASS,
             shader: SHADER,
             fragment,
-            bind_groups: &[&layout],
+            bind_groups: &bind_groups,
             formats: &[format],
             blend: None,
         }
@@ -93,12 +98,13 @@ impl Step {
         Self { pipeline, layout }
     }
 
-    /// Records the pass drawing into `target` with `bound`, the `index`th of SMAA's passes; returns it.
+    /// Records the pass drawing into `target` with `bound`, and the film grain's group if it reads it, the
+    /// `index`th of SMAA's passes; returns it.
     fn record<'encoder>(
         &self,
         encoder: &'encoder mut CommandEncoder,
         timer: &mut GpuTimer,
-        target: &TextureView,
+        (target, film_grain): (&TextureView, Option<&FilmGrain>),
         bound: &BindGroup,
         index: usize,
     ) -> RenderPass<'encoder> {
@@ -110,6 +116,9 @@ impl Step {
         );
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, bound, &[]);
+        if let Some(film_grain) = film_grain {
+            pass.set_bind_group(FILM_GRAIN_GROUP, film_grain.bind_group(), &[]);
+        }
         draw_screen_triangle(&mut pass);
         pass
     }
@@ -134,20 +143,31 @@ pub(crate) struct SmaaPass {
 }
 
 impl SmaaPass {
-    /// The passes drawing into the surface, of `format`; copies the lookup textures to the GPU.
-    pub(crate) fn new(device: &Device, queue: &Queue, format: TextureFormat) -> Self {
+    /// The passes drawing into the surface, of `format`, the last with the `film_grain`; copies the lookup
+    /// textures to the GPU.
+    pub(crate) fn new(
+        device: &Device,
+        queue: &Queue,
+        format: TextureFormat,
+        film_grain: &FilmGrain,
+    ) -> Self {
         Self {
-            detect_edges: Step::new(device, "detect_edges", &[IMAGE_BINDING], EDGES.format),
+            detect_edges: Step::new(
+                device,
+                "detect_edges",
+                (&[IMAGE_BINDING], None),
+                EDGES.format,
+            ),
             blending_weights: Step::new(
                 device,
                 "blending_weights",
-                &[EDGES_BINDING, AREA_BINDING, SEARCH_BINDING],
+                (&[EDGES_BINDING, AREA_BINDING, SEARCH_BINDING], None),
                 WEIGHTS.format,
             ),
             blend_neighborhood: Step::new(
                 device,
                 "blend_neighborhood",
-                &[IMAGE_BINDING, WEIGHTS_BINDING],
+                (&[IMAGE_BINDING, WEIGHTS_BINDING], Some(film_grain.layout())),
                 format,
             ),
             area: AREA_TEXTURE.upload(device, queue),
@@ -187,29 +207,37 @@ impl SmaaPass {
         }
     }
 
-    /// Records into `encoder` the passes smoothing the image of `targets` into `target`, timed together by
-    /// `timer`; returns the last, for what is drawn over the image.
+    /// Records into `encoder` the passes smoothing the image of `targets` into `target`, the last adding the
+    /// `film_grain`, timed together by `timer`; returns the last, for what is drawn over the image.
     pub(crate) fn record<'encoder>(
         &self,
         encoder: &'encoder mut CommandEncoder,
         timer: &mut GpuTimer,
-        target: &TextureView,
+        (target, film_grain): (&TextureView, &FilmGrain),
         targets: &SmaaTargets,
     ) -> RenderPass<'encoder> {
         // Pixels on no edge are left as cleared: no edge, no weight.
-        drop(
-            self.detect_edges
-                .record(encoder, timer, &targets.edges, &targets.detect_edges, 0),
-        );
+        drop(self.detect_edges.record(
+            encoder,
+            timer,
+            (&targets.edges, None),
+            &targets.detect_edges,
+            0,
+        ));
         drop(self.blending_weights.record(
             encoder,
             timer,
-            &targets.weights,
+            (&targets.weights, None),
             &targets.blending_weights,
             1,
         ));
-        self.blend_neighborhood
-            .record(encoder, timer, target, &targets.blend_neighborhood, 2)
+        self.blend_neighborhood.record(
+            encoder,
+            timer,
+            (target, Some(film_grain)),
+            &targets.blend_neighborhood,
+            2,
+        )
     }
 }
 
@@ -221,6 +249,13 @@ mod tests {
     #[test]
     fn shader_compiles() {
         assert_shader_is_valid(SHADER);
+    }
+
+    #[test]
+    fn the_grain_is_bound_where_the_shader_reads_it() {
+        assert!(include_str!("shaders/smaa.wgsl").contains(&format!(
+            "const FILM_GRAIN_GROUP: u32 = {FILM_GRAIN_GROUP}u;"
+        )));
     }
 
     #[test]

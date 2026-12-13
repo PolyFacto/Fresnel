@@ -50,8 +50,16 @@ pub use spawner::{
 };
 pub use value::{BlankForm, Number, SceneValue, Shape, ValueStep};
 
+use ron::extensions::Extensions;
+
 use crate::Asset;
 use crate::ron_syntax::TextPosition;
+
+/// How scene files read and write their components' RON: an optional field holding a value is written as the value
+/// alone, `exposure_ev100: 2.0` rather than `exposure_ev100: Some(2.0)`, and read either way.
+fn component_ron_options() -> ron::Options {
+    ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME)
+}
 
 /// A scene, loaded from its file (`*.scene.ron`): its entities, each with the components it holds, as the file
 /// describes them.

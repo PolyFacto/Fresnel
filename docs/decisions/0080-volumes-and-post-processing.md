@@ -42,7 +42,7 @@ A prototype settled whether the sliders can match Blender (not kept): known colo
 |---|---|---|
 | Color Balance, *Lift/Gamma/Gain* | `pow(linear(max(((srgb(x) − 1) (2 − lift) + 1) gain, 0)), 1 / gamma)`, `srgb` the sRGB encoding extended above 1; lift = base + color, gamma and gain = base × color, per channel | 0.05 % (Blender's own identity: 0.02 %) |
 | Color Balance, *Offset/Power/Slope* | `pow(max(x slope + offset, 0), power)` on linear values | 10⁻⁷ |
-| Color Balance, *White Point* | A 3 × 3 matrix: Bradford's adaptation from the input white to 6,500 K and tint 10, each white from Krystek's Planckian locus in CIE 1960 *uv*, the tint moving it across the locus by tint / 3,000 | 0.6 % (0.25 % typically), to close in #188 |
+| Color Balance, *White Point* | A 3 × 3 matrix: Bradford's adaptation from the input white to 6,500 K and tint 10, each white from Krystek's Planckian locus in CIE 1960 *uv*, the tint moving it across the locus by tint / 3,000 | 0.6 % (0.25 % typically), closed in #188: Blender 4.5 finds the white from Robertson's isotemperature lines (Wyszecki and Stiles' table, interpolated by mired), not Krystek's locus, and its RGB to XYZ matrix is IEC 61966-2-1's; the tint moves it along the interpolated isotherm. With those: 0.001 % |
 | RGB to BW, then Mix (factor unclamped) | Saturation: `mix(luminance, x, saturation)`, luminance with Rec. 709's weights (0.2126, 0.7152, 0.0722) | Exact |
 
 ## Decision
@@ -203,8 +203,9 @@ the global ones the base, blended as above at each point.
 - What the volumetric fog leaves out, written in #198: shafts from screen-space casters (characters, `Decor`),
   shadows of lights without a channel.
 - Volumes' shapes exist twice, in Rust (weights, editor) and in WGSL (fog), tested against each other.
-- White balance's matrix is 0.6 % from Blender's at worst until #188 finds the rest (likely the locus' derivative or
-  Blender's XYZ matrices).
+- White balance's matrix was 0.6 % from Blender's at worst in the prototype; #188 found the rest (Robertson's
+  isotemperature lines and IEC 61966-2-1's matrix, above): 0.001 %, checked by a test against Blender's own matrices
+  (`post_process/blender_white_balance.py`).
 - Audio's reverb and M9's environment maps follow the same pattern: a component next to `Volume`, blended by the
   weights.
 

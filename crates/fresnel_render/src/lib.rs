@@ -3,8 +3,10 @@
 //!
 //! A [`Renderer`] chooses the GPU (a discrete one first, Vulkan before DX12: ADR 0024), opens it, and draws each
 //! frame into the window's surface: the [`Sprite`]s of the world fill a G-buffer (ADR 0042), which the world's
-//! lights light (ADR 0043), under the [`Exposure`] resource, with the [`ClearColor`] resource where nothing was
-//! drawn, bloomed as the [`Bloom`] resource says (ADR 0046), shown through the [`Tonemapping`] resource (ADR 0045),
+//! lights light (ADR 0043), with the [`ClearColor`] resource where nothing was drawn, bloomed as the [`Bloom`]
+//! resource says (ADR 0046), under the exposure and with the grading of the place the camera looks at (the
+//! [`PostProcess`] of the volumes there, blended into the [`FramePostProcess`] resource: ADR 0080), shown through
+//! the [`Tonemapping`] resource (ADR 0045),
 //! smoothed by the anti-aliasing (by default the temporal anti-aliasing, which also steadies the detail inside
 //! sprites, ADR 0050; or SMAA or FXAA on its edges, ADR 0047); then it draws the [`DebugLines`] resource over it,
 //! through the [`Camera`] resource, then the [`ScreenText`] resource, in the window's pixels (ADR 0064). What each effect may cost is the player's choice, the [`RenderQuality`]
@@ -95,6 +97,7 @@ mod debug_lines;
 mod drawn_sprite;
 mod error;
 mod exposure;
+mod film_grain;
 mod frame_buffer;
 #[cfg(feature = "dev")]
 mod frame_capture;
@@ -125,6 +128,7 @@ mod mipmap_bias;
 mod output_pass;
 mod picking;
 mod pipeline;
+mod post_process;
 mod present;
 mod presentation;
 mod readback;
@@ -162,6 +166,7 @@ mod texture;
 mod tonemapping;
 mod ui;
 mod ui_pass;
+mod uniform;
 mod view_uniform;
 #[cfg(feature = "dev")]
 mod volume_lines;
@@ -181,6 +186,7 @@ pub use light_culling::LightCulling;
 pub use mipmap_bias::MipmapBias;
 pub use output_pass::DebugView;
 pub use picking::{PickArea, SceneSelection};
+pub use post_process::{FramePostProcess, PostProcess};
 pub use presentation::add_render_systems;
 pub use quality::{QualityPreset, RenderQuality};
 pub use renderer::Renderer;

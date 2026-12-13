@@ -91,8 +91,12 @@ Scene files end with **`.scene.ron`**: the type reads in the name, and every too
 | `StaticCollider` | The path of a model's collision: `StaticCollider: "sprites/straight/collision.fcol"` | |
 | `Trigger` | A trigger zone's box around the entity's position, in meters: `Trigger: (size_m: (0.5, 0.5, 0.4))` | |
 | `Volume` | `shape`: `Box(size_m: (x, y, z), heading_deg)` (compass), `Cylinder(radius_m, height_m)`, `Sphere(radius_m)` or `Everywhere`; `margin_m` (the blend margin outside the shape), `priority`: `Volume: (shape: Sphere(radius_m: 3.0), margin_m: 1.0, priority: 1)` ([volumes.md](volumes.md)) | Heading 0, margin 0, priority 0 |
+| `PostProcess` | A volume's look, every field optional, left out to keep what the volumes below it give: `exposure_ev100`, `bloom_intensity`, `temperature_k`, `tint`, `lift_base`, `lift_color`, `gamma_base`, `gamma_color`, `gain_base`, `gain_color`, `saturation`, `vignette`, `film_grain`: `PostProcess: (exposure_ev100: 2.5, gain_color: (red: 1.0, green: 0.9, blue: 0.8), saturation: 0.8)` ([rendering.md](rendering.md#post-processing)) | Nothing named |
 | `Tags` | Names scripts find the entity by: `Tags: ["torch"]` | |
 | `Script`, `PresentationScript` | The path of the script the entity runs, in the simulation or the presentation: `PresentationScript: "scripts/cup_zone.luau"` | |
+
+Optional fields are written bare, as `exposure_ev100: 2.5`: the files are read and written with RON's implicit
+`Some`, and `Some(2.5)` reads as well; a field left out is `None`.
 
 `Turn` (`fresnel_app`) turns a piece of the static world as it was modeled, by quarter turns
 ([ADR 0057](../decisions/0057-collision-file-and-turned-pieces.md)): its animated sprite shows it from the direction

@@ -1,4 +1,5 @@
-//! The text over the light test: the shot, which lights are on and their keys, the exposure and the look. Gone while
+//! The text over the light test: the shot, which lights are on and their keys, the exposure, the pan and the look,
+//! as the volumes blend it at the camera's target. Gone while
 //! a capture settles, so that the captured frame shows the scene alone.
 
 use std::fmt::Write as _;
@@ -6,7 +7,7 @@ use std::fmt::Write as _;
 use fresnel_core::math::Vec2;
 use fresnel_ecs::{Res, ResMut};
 use fresnel_render::{
-    Bloom, Color, Exposure, RenderQuality, ScreenText, TextPlacement, Tonemapping,
+    Color, FramePostProcess, RenderQuality, ScreenText, TextPlacement, Tonemapping,
 };
 
 use crate::capture::Captures;
@@ -25,19 +26,14 @@ const TEXT_COLOR: Color = Color::new(0.85, 0.85, 0.85);
 pub fn write(
     board: Res<Switchboard>,
     captures: Res<Captures>,
-    look: (
-        Res<Exposure>,
-        Res<Tonemapping>,
-        Res<Bloom>,
-        Res<RenderQuality>,
-    ),
+    look: (Res<FramePostProcess>, Res<Tonemapping>, Res<RenderQuality>),
     mut text: ResMut<ScreenText>,
 ) {
     text.clear();
     if captures.is_busy() || !board.is_ready() {
         return;
     }
-    let (exposure, tonemapping, bloom, quality) = look;
+    let (frame, tonemapping, quality) = look;
     let switches = board.switches();
     let on = |is_on: bool| if is_on { "ON " } else { "off" };
     let mut legend = format!(
@@ -110,14 +106,27 @@ pub fn write(
     let preset = quality
         .preset()
         .map_or_else(|| "custom".to_owned(), |preset| format!("{preset:?}"));
-    let _ = write!(
+    let _ = writeln!(
         legend,
         "EV100 {:.1} (meter {:+.1}, up/down)  T {tonemapping:?}  P {preset}  B bloom {}  F4 debug views  \
          C capture",
-        exposure.ev100,
+        frame.exposure_ev100,
         switches.compensation_ev,
-        if bloom.intensity > 0.0 { "on" } else { "off" },
+        if frame.bloom_intensity > 0.0 {
+            "on"
+        } else {
+            "off"
+        },
         tonemapping = *tonemapping
+    );
+    let _ = write!(
+        legend,
+        "Pan {:+.1} m (left/right): white point {:.0} K, tint {:.0}, gain {:.2}, saturation {:.2}",
+        board.pan_m(),
+        frame.temperature_k,
+        frame.tint,
+        frame.gain_base,
+        frame.saturation
     );
     text.write(legend, PLACEMENT, TEXT_COLOR);
 }

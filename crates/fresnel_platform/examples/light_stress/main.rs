@@ -43,7 +43,8 @@ use fresnel_core::info;
 use fresnel_core::log::{Filter, LevelFilter, LogConfig};
 use fresnel_jobs::JobSystem;
 use fresnel_platform::{FramePacing, WindowSettings};
-use fresnel_render::{AmbientLight, Bloom, Camera, ClearColor, Color, Exposure, RenderQuality};
+use fresnel_render::{AmbientLight, Bloom, Camera, ClearColor, Color, PostProcess, RenderQuality};
+use fresnel_volumes::{Volume, VolumeShape};
 
 use controls::SparkOrder;
 use measure::Series;
@@ -145,7 +146,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let world = app.world_mut();
     world.insert_resource(options.lights);
     world.spawn((NIGHT,));
-    world.insert_resource(Exposure { ev100: NIGHT_EV100 });
+    world.spawn((
+        Volume::new(VolumeShape::Everywhere),
+        PostProcess::with_exposure(NIGHT_EV100),
+    ));
     world.insert_resource(Camera {
         view_height: hall::VIEW_HEIGHT_M,
         ..Camera::for_project(&settings)

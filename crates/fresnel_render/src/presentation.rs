@@ -13,6 +13,7 @@ use crate::animated_sprite::animate_sprites;
 use crate::camera::Camera;
 use crate::light_list::{LightList, prepare_lights};
 use crate::mesh_casters::{MeshCasters, prepare_mesh_casters};
+use crate::post_process::{FramePostProcess, blend_post_process};
 use crate::scene::register_scene_components;
 use crate::scripting::register_script_components;
 use crate::sprite_list::{SpriteList, prepare_sprites};
@@ -23,6 +24,8 @@ use crate::volume_lines::{VolumeLines, draw_volumes};
 
 /// Name of the stage of the renderer's presentation systems.
 const PREPARE_STAGE: &str = "render.prepare";
+/// Name of the stage blending the post-processing, and of its only system.
+const POST_PROCESS: &str = "render.post_process";
 
 /// Adds the renderer's presentation systems to `app`, in a stage after those of the game (`render.prepare`),
 /// with the resources they need; does nothing if `app` has them already.
@@ -55,17 +58,20 @@ const PREPARE_STAGE: &str = "render.prepare";
 ///
 /// Before that stage, the volumes' (`volumes.weigh`, `fresnel_volumes::add_volumes`) weighs the volumes at the
 /// camera's target, or at the game's `VolumeReference`, into the `VolumeWeights` resource; scene files and
-/// scripts know `Volume`, and the presentation's scripts read the weights (`volumes.weight`).
+/// scripts know `Volume`, and the presentation's scripts read the weights (`volumes.weight`). Then
+/// `render.post_process`, a stage of its own, blends the [`PostProcess`](crate::PostProcess) of the volumes as their
+/// weights say into the [`FramePostProcess`] resource the renderer reads.
 ///
 /// Without a [`Camera`], it adds the default one; without the [`ProjectSettings`] resource, the default
 /// settings; without an [`Assets<Texture>`], [`Assets<PackedSprite>`], [`Assets<ShadowMesh>`],
 /// [`Assets<Scene>`] or [`SceneSpawner`] resource, an empty one; and without a [`VirtualFileSystem`] resource, the game's content, an empty one too.
 /// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, `Turn`, [`Sprite`](crate::Sprite),
-/// [`AnimatedSprite`](crate::AnimatedSprite), [`ShowsThrough`](crate::ShowsThrough) and the lights), adding the
-/// registry if the game gave none: a game registers its own components in it. Scripts see the lights and sprites
-/// ([`PointLight`](crate::PointLight), [`SpotLight`](crate::SpotLight), [`Sprite`](crate::Sprite), [`AnimatedSprite`](crate::AnimatedSprite),
-/// [`ShowsThrough`](crate::ShowsThrough)), on both sides: write them from the presentation's scripts, which a server
-/// does not run (ADR 0060).
+/// [`AnimatedSprite`](crate::AnimatedSprite), [`ShowsThrough`](crate::ShowsThrough), the lights and
+/// [`PostProcess`](crate::PostProcess)), adding the registry if the game gave none: a game registers its own
+/// components in it. Scripts see the lights, sprites and post-processing ([`PointLight`](crate::PointLight),
+/// [`SpotLight`](crate::SpotLight), [`Sprite`](crate::Sprite), [`AnimatedSprite`](crate::AnimatedSprite),
+/// [`ShowsThrough`](crate::ShowsThrough), [`PostProcess`](crate::PostProcess)), on both sides: write them from the
+/// presentation's scripts, which a server does not run (ADR 0060).
 ///
 /// The windowed runner of `fresnel_platform` calls it before the first frame, once the game has added its own
 /// systems: games need not call it.
@@ -77,6 +83,7 @@ pub fn add_render_systems(app: &mut App) {
     world.insert_resource(SpriteList::default());
     world.insert_resource(LightList::default());
     world.insert_resource(MeshCasters::default());
+    world.insert_resource(FramePostProcess::default());
     if world.resource::<Camera>().is_none() {
         world.insert_resource(Camera::default());
     }
@@ -117,6 +124,8 @@ pub fn add_render_systems(app: &mut App) {
             .map_or_else(|| Camera::default().target, |camera| camera.target)
     });
     let (schedule, world) = app.presentation_mut();
+    let stage = schedule.add_stage(POST_PROCESS);
+    schedule.add_exclusive_system(stage, POST_PROCESS, |world, _| blend_post_process(world));
     let stage = schedule.add_stage(PREPARE_STAGE);
     // Systems that conflict run in the order they are added: assets reload in the frame their file changed, a
     // scene spawns in the frame it became ready, a packed sprite's pages start loading in the frame it became

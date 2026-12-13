@@ -1,7 +1,10 @@
 // FXAA (`smoothing_pass.rs`): each pixel on an edge of the image blended with its neighbor across the edge, by how far it
 // lies from the edge's ends (Lottes, "FXAA", NVIDIA, 2009; its quality algorithm). Reads the frame's image,
-// sRGB-encoded (`anti_aliasing_pass.rs`): contrasts as the eye sees them; dithers the result into the surface.
-// Follows `screen_triangle.wgsl`, `filters.wgsl` and `dither.wgsl`.
+// sRGB-encoded (`anti_aliasing_pass.rs`): contrasts as the eye sees them; adds the film grain to the result and
+// dithers it into the surface. Follows `screen_triangle.wgsl`, `filters.wgsl`, `dither.wgsl` and `film_grain.wgsl`.
+
+// Where the film grain is bound (`film_grain.wgsl`), after the image.
+const FILM_GRAIN_GROUP: u32 = 1u;
 
 @group(0) @binding(0)
 var image_sampler: sampler;
@@ -148,5 +151,6 @@ fn smoothed(position: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    return vec4<f32>(dither_encoded(smoothed(position.xy), vec2<i32>(position.xy)), 1.0);
+    let pixel = vec2<i32>(position.xy);
+    return vec4<f32>(dither_encoded(grained(smoothed(position.xy), pixel), pixel), 1.0);
 }
