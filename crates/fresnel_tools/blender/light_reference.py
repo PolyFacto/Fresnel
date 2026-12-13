@@ -1,6 +1,6 @@
 """Renders, in Blender, what a light test capture shows in Fresnel: the same models at the same places, through the
 same isometric camera, under the same lights converted to Blender's units, with Cycles and direct light only, at the
-same exposure, through AgX (docs/architecture/rendering.md#light-test).
+same exposure, graded as the volumes graded it, through AgX (docs/architecture/rendering.md#light-test).
 
 Run by `fresnel_tools light-reference` (docs/asset-pipeline.md), which starts Blender as:
 
@@ -20,6 +20,12 @@ strength of `lux / 683` W/m²; the ambient light's sky (and ground) a radiance o
 the radiance of a uniform hemisphere lighting a surface facing it with `lux`; emission of `nits` cd/m² a strength of
 `nits / 683` times what the model's materials set. A pixel's value in Blender, times 683, is then Fresnel's luminance
 in cd/m², and Fresnel's exposure `1 / (1.2 × 2^EV100)` is Blender's `log2(683 / 1.2) - EV100`.
+
+The grading is the compositor's, before the view transform, in Fresnel's order (ADR 0080): an *Exposure* node (the
+exposure above, the view's own left at 0, so that the grading sees what Fresnel's sees), a *Color Balance* node in
+*White Point* mode (Fresnel's `temperature_k` and `tint`), one in *Lift/Gamma/Gain* mode (its six inputs, Fresnel's
+fields of the same names), then the saturation, an *RGB to BW* node mixed with the image by Fresnel's `saturation`.
+Fresnel's vignette and film grain have no node: Blender renders without them.
 
 As in Fresnel: point and spot lights are points (no radius, no soft falloff), no light bounces (Fresnel has no global
 illumination), the model's own `Collision` collection is not rendered, and the floor hides neither the world's ground
@@ -132,14 +138,55 @@ def setup_render(scene, shot):
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "None"
     scene.view_settings.gamma = 1.0
-    scene.view_settings.exposure = math.log2(LUMENS_PER_WATT / EXPOSURE_CALIBRATION) - shot["exposure_ev100"]
+    scene.view_settings.exposure = 0.0
+    grade(scene, math.log2(LUMENS_PER_WATT / EXPOSURE_CALIBRATION) - shot["exposure_ev100"], shot["grading"])
     if shot["tonemapping"] != "AgX":
         report("warn", f"Fresnel used {shot['tonemapping']}: Blender renders through AgX, which it has")
     if shot["bloom_intensity"] > 0:
         report("warn", "Fresnel's bloom was on: Blender renders without it")
+    for effect in ("vignette", "film_grain"):
+        if shot["grading"][effect] > 0:
+            report("warn", f"Fresnel's {effect.replace('_', ' ')} was on: Blender renders without it")
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA"
     scene.render.image_settings.color_depth = "8"
+
+
+def grade(scene, exposure, grading):
+    """The compositor's chain: the render, exposed by `exposure` stops, graded as `grading` says, Fresnel's order."""
+    scene.use_nodes = True
+    tree = scene.node_tree
+    tree.nodes.clear()
+    image = tree.nodes.new("CompositorNodeRLayers").outputs["Image"]
+
+    def node(kind, inputs, **settings):
+        new = tree.nodes.new(kind)
+        for name, value in settings.items():
+            setattr(new, name, value)
+        for name, value in inputs.items():
+            new.inputs[name].default_value = value
+        return new
+
+    exposed = node("CompositorNodeExposure", {"Exposure": exposure})
+    tree.links.new(image, exposed.inputs["Image"])
+    white_point = node("CompositorNodeColorBalance",
+                       {"Input Temperature": grading["temperature_k"], "Input Tint": grading["tint"]},
+                       correction_method="WHITEPOINT")
+    tree.links.new(exposed.outputs["Image"], white_point.inputs["Image"])
+    balance = node("CompositorNodeColorBalance", {
+        "Base Lift": grading["lift_base"], "Color Lift": (*grading["lift_color"], 1.0),
+        "Base Gamma": grading["gamma_base"], "Color Gamma": (*grading["gamma_color"], 1.0),
+        "Base Gain": grading["gain_base"], "Color Gain": (*grading["gain_color"], 1.0),
+    }, correction_method="LIFT_GAMMA_GAIN")
+    tree.links.new(white_point.outputs["Image"], balance.inputs["Image"])
+    grey = tree.nodes.new("CompositorNodeRGBToBW")
+    tree.links.new(balance.outputs["Image"], grey.inputs["Image"])
+    # Mixed from the grey towards the image: past 1, beyond it, the colors richer.
+    saturated = node("CompositorNodeMixRGB", {"Fac": grading["saturation"]}, blend_type="MIX", use_clamp=False)
+    tree.links.new(grey.outputs["Val"], saturated.inputs[1])
+    tree.links.new(balance.outputs["Image"], saturated.inputs[2])
+    composite = tree.nodes.new("CompositorNodeComposite")
+    tree.links.new(saturated.outputs["Image"], composite.inputs["Image"])
 
 
 def use_gpu(scene):

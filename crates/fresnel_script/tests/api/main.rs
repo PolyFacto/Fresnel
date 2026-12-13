@@ -133,6 +133,39 @@ return {
 }
 
 #[test]
+fn fields_left_unset_read_nil_and_are_unset_by_nil() {
+    let mut game = Game::new(
+        "unset_fields",
+        &[(
+            RULES,
+            r#"
+return {
+    start = function(state)
+        state.limited = world.spawn({ Probe = { limit = 2 }, Tags = { "limited" } })
+        state.free = world.spawn({ Probe = {}, Tags = { "free" } })
+    end,
+    tick = function(state)
+        if Probe[state.free].limit == nil and Probe[state.limited].limit == 2 then
+            Probe[state.limited].limit = nil
+            Probe[state.free].limit = 5
+        end
+    end,
+}
+"#,
+        )],
+    );
+    game.add_script(RULES);
+    game.tick_until(RULES, ScriptStatus::Running);
+    game.tick();
+    let mut limit = |tag| {
+        let probe = game.tagged(tag)[0];
+        game.world().get::<Probe>(probe).expect("a probe").limit
+    };
+    assert_eq!(limit("limited"), None, "unset by nil");
+    assert_eq!(limit("free"), Some(5.0));
+}
+
+#[test]
 fn mistakes_stop_the_script_at_their_line() {
     for (test, source) in [
         ("unknown_field", "Probe[state.probe].valeu = 1"),

@@ -11,9 +11,10 @@ use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::WindowState;
 use fresnel_render::{
-    AmbientLight, Bloom, BloomResolution, Camera, Color, DirectionalLight, Exposure, PointLight,
+    AmbientLight, Bloom, BloomResolution, Camera, Color, DirectionalLight, PointLight, PostProcess,
     RenderQuality, Tonemapping,
 };
+use fresnel_volumes::{Volume, VolumeShape};
 
 /// Seconds the sun takes to go once around the hall.
 const SUN_TURN_SECS: f32 = 40.0;
@@ -142,9 +143,14 @@ pub fn spawn(world: &mut World) {
         Position::new(Vec3::Z * CURSOR_LIGHT_HEIGHT_M),
         CURSOR_LIGHT,
     ));
-    world.insert_resource(Exposure {
-        ev100: lights.ev100,
-    });
+    // The exposure and the bloom's intensity: a global volume the keys change.
+    world.spawn((
+        Volume::new(VolumeShape::Everywhere),
+        PostProcess {
+            bloom_intensity: Some(Bloom::DEFAULT_INTENSITY),
+            ..PostProcess::with_exposure(lights.ev100)
+        },
+    ));
     world.insert_resource(Tonemapping::default());
     world.insert_resource(Bloom::default());
     world.insert_resource(Lighting { mood });
@@ -154,7 +160,7 @@ pub fn spawn(world: &mut World) {
          exposure, T for the other tonemapper, B for the next bloom intensity, R for the other bloom resolution",
         lights.ev100,
         Tonemapping::default(),
-        describe_bloom(&Bloom::default(), &quality)
+        describe_bloom(Bloom::DEFAULT_INTENSITY, &quality)
     );
 }
 
@@ -162,9 +168,13 @@ pub fn spawn(world: &mut World) {
 pub fn control(
     actions: Res<Actions>,
     mut lighting: ResMut<Lighting>,
-    mut exposure: ResMut<Exposure>,
     mut skies: Query<(&Sky, &mut DirectionalLight, &mut AmbientLight)>,
+    mut looks: Query<&mut PostProcess>,
 ) {
+    let Some(look) = looks.iter_mut().next() else {
+        return;
+    };
+    let ev100 = look.exposure_ev100.get_or_insert_default();
     if actions.just_pressed(NEXT_MOOD) {
         lighting.mood = lighting.mood.next();
         let lights = lighting.mood.lights();
@@ -175,16 +185,16 @@ pub fn control(
             };
             *ambient = lights.ambient;
         }
-        exposure.ev100 = lights.ev100;
-        info!("lighting: {:?} at {} EV", lighting.mood, exposure.ev100);
+        *ev100 = lights.ev100;
+        info!("lighting: {:?} at {} EV", lighting.mood, *ev100);
     }
     let step = match (actions.just_pressed(BRIGHTER), actions.just_pressed(DARKER)) {
         (true, false) => -EXPOSURE_STEP_EV,
         (false, true) => EXPOSURE_STEP_EV,
         _ => return,
     };
-    exposure.ev100 += step;
-    info!("exposure: {} EV", exposure.ev100);
+    *ev100 += step;
+    info!("exposure: {} EV", *ev100);
 }
 
 /// Switches to the other tonemapper when T is pressed (presentation).
@@ -203,16 +213,20 @@ pub fn switch_tonemapping(actions: Res<Actions>, mut tonemapping: ResMut<Tonemap
 /// other bloom resolution when R is (presentation).
 pub fn switch_bloom(
     actions: Res<Actions>,
-    mut bloom: ResMut<Bloom>,
+    mut looks: Query<&mut PostProcess>,
     mut quality: ResMut<RenderQuality>,
 ) {
+    let Some(look) = looks.iter_mut().next() else {
+        return;
+    };
+    let bloom = look.bloom_intensity.get_or_insert(Bloom::DEFAULT_INTENSITY);
     if actions.just_pressed(NEXT_BLOOM) {
         let stronger = BLOOM_INTENSITIES
             .into_iter()
-            .find(|intensity| quality.bloom.is_none() || *intensity > bloom.intensity);
+            .find(|intensity| quality.bloom.is_none() || *intensity > *bloom);
         match stronger {
             Some(intensity) => {
-                bloom.intensity = intensity;
+                *bloom = intensity;
                 quality.bloom = Some(quality.bloom.unwrap_or_default());
             }
             None => quality.bloom = None,
@@ -225,13 +239,13 @@ pub fn switch_bloom(
     } else {
         return;
     }
-    info!("bloom: {}", describe_bloom(&bloom, &quality));
+    info!("bloom: {}", describe_bloom(*bloom, &quality));
 }
 
-/// How `bloom` at `quality` shows in the log.
-fn describe_bloom(bloom: &Bloom, quality: &RenderQuality) -> String {
+/// How a bloom of `intensity` at `quality` shows in the log.
+fn describe_bloom(intensity: f32, quality: &RenderQuality) -> String {
     match quality.bloom {
-        Some(resolution) => format!("{} at {resolution:?} resolution", bloom.intensity),
+        Some(resolution) => format!("{intensity} at {resolution:?} resolution"),
         None => "off".to_owned(),
     }
 }

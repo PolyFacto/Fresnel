@@ -310,7 +310,8 @@ pub(crate) struct BloomPass {
     /// Blends the four nearest texels, stretches the edges: the steps' and the output's.
     sampler: Sampler,
     chain: Chain,
-    bloom: Bloom,
+    /// The share of the light the frame's bloom spreads.
+    intensity: f32,
     /// The resolution of the frame's bloom, `None` when the player turned it off.
     resolution: Option<BloomResolution>,
 }
@@ -339,25 +340,25 @@ impl BloomPass {
             layout,
             sampler,
             chain,
-            bloom,
+            intensity: Bloom::DEFAULT_INTENSITY,
             resolution: Some(resolution),
         }
     }
 
-    /// Takes the frame's `bloom` from `resolution` (`None`: off) over `light_buffer`, `size` pixels, which
-    /// `is_light_buffer_remade` says was made again; makes the levels again when their shape changes or the light
-    /// buffer was. Returns whether it did: the output must read the new finest level. Off, the levels are kept as
-    /// they were, for when the bloom comes back.
+    /// Takes the frame's `bloom`, of `intensity`, from `resolution` (`None`: off) over `light_buffer`, `size`
+    /// pixels, which `is_light_buffer_remade` says was made again; makes the levels again when their shape changes
+    /// or the light buffer was. Returns whether it did: the output must read the new finest level. Off, the levels
+    /// are kept as they were, for when the bloom comes back.
     pub(crate) fn prepare(
         &mut self,
         device: &Device,
         queue: &Queue,
         light_buffer: &TextureView,
         size: UVec2,
-        (bloom, resolution): (Bloom, Option<BloomResolution>),
+        (bloom, intensity, resolution): (Bloom, f32, Option<BloomResolution>),
         is_light_buffer_remade: bool,
     ) -> bool {
-        self.bloom = bloom;
+        self.intensity = intensity;
         self.resolution = resolution;
         let resolution = resolution.unwrap_or(self.chain.shape.resolution);
         let shape = ChainShape::new(size, &bloom, resolution);
@@ -388,7 +389,7 @@ impl BloomPass {
     pub(crate) fn blend(&self) -> BloomBlend {
         BloomBlend {
             intensity: if self.is_active() {
-                self.bloom.intensity.clamp(0.0, 1.0)
+                self.intensity.clamp(0.0, 1.0)
             } else {
                 0.0
             },
@@ -432,7 +433,7 @@ impl BloomPass {
 
     /// Whether the frame blooms: not turned off, with some intensity.
     fn is_active(&self) -> bool {
-        self.resolution.is_some() && self.bloom.intensity > 0.0
+        self.resolution.is_some() && self.intensity > 0.0
     }
 }
 
@@ -546,17 +547,8 @@ mod tests {
 
     #[test]
     fn levels_are_at_least_one_and_at_most_what_the_size_allows() {
-        let shape = |levels, size| {
-            ChainShape::new(
-                size,
-                &Bloom {
-                    levels,
-                    ..Bloom::default()
-                },
-                BloomResolution::Half,
-            )
-            .count
-        };
+        let shape =
+            |levels, size| ChainShape::new(size, &Bloom { levels }, BloomResolution::Half).count;
         assert_eq!(shape(0, UVec2::new(1920, 1080)), 1);
         // 960 texels halve down to one in 9 steps: 10 levels.
         assert_eq!(shape(32, UVec2::new(1920, 1080)), 10);

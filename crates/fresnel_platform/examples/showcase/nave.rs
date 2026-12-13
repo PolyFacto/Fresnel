@@ -11,7 +11,10 @@ use fresnel_core::info;
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
-use fresnel_render::{AmbientLight, AnimatedSprite, Color, DirectionalLight, Exposure, PointLight};
+use fresnel_render::{
+    AmbientLight, AnimatedSprite, Color, DirectionalLight, PointLight, PostProcess,
+};
+use fresnel_volumes::{Volume, VolumeShape};
 
 use crate::props::{BRAZIER_LIGHT, BRAZIER_LIGHT_HEIGHT_M, Prop, Props, TILE_M, tile_center};
 
@@ -171,7 +174,10 @@ pub fn spawn(world: &mut World, props: &Props) {
         world.spawn((Position::new(foot.extend(0.0)), sprite));
     }
     world.spawn((MOON, NIGHT));
-    world.insert_resource(Exposure { ev100: EV100 });
+    world.spawn((
+        Volume::new(VolumeShape::Everywhere),
+        PostProcess::with_exposure(EV100),
+    ));
     let margin = Vec2::splat(WALL_MARGIN_M);
     let far = CORNER + Vec2::new(COLUMNS as f32, ROWS as f32) * TILE_M;
     world.insert_resource(Nave {

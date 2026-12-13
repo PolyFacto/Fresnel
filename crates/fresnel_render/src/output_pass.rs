@@ -1,7 +1,8 @@
-//! Makes the frame's image: the light buffer blended with its bloom (ADR 0046), through the [`Tonemapping`]
-//! (ADR 0045); or, as the debug view shows, the shadows of each light casting them, the lights per tile of the
-//! light culling or a layer of the G-buffer. Dithered, against bands in the 8-bit
-//! surface's gradients; or sRGB-encoded into the image the edge anti-aliasing smooths, which dithers it.
+//! Makes the frame's image: the light buffer blended with its bloom (ADR 0046), graded as the frame's
+//! [`FramePostProcess`] says (ADR 0080), through the [`Tonemapping`] (ADR 0045); or, as the debug view shows, the
+//! shadows of each light casting them, the lights per tile of the light culling or a layer of the G-buffer. With
+//! the film grain and dithered, against bands in the 8-bit surface's gradients; or sRGB-encoded into the image the
+//! edge anti-aliasing smooths, which adds the grain and dithers it.
 
 use std::mem::size_of;
 use std::num::NonZeroU64;
@@ -19,9 +20,10 @@ use crate::anti_aliasing_pass::ENCODED_IMAGE;
 use crate::bloom_pass::{BloomBlend, BloomPass};
 use crate::camera::CameraView;
 use crate::color::Color;
-use crate::exposure::Exposure;
+use crate::film_grain::FilmGrain;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_lights::{GpuLights, LightBuffer, lights_entries, lights_layout_entries};
+use crate::post_process::{FramePostProcess, GpuGrading};
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::shadow_casters::SHADOW_CHANNELS;
 use crate::tonemapping::Tonemapping;
@@ -36,6 +38,8 @@ const SHADER: &str = concat!(
     include_str!("shaders/tonemapping.wgsl"),
     include_str!("shaders/filters.wgsl"),
     include_str!("shaders/dither.wgsl"),
+    include_str!("shaders/grading.wgsl"),
+    include_str!("shaders/film_grain.wgsl"),
     include_str!("shaders/thickness.wgsl"),
     include_str!("shaders/shadow_settings.wgsl"),
     include_str!("shaders/shadow_edges.wgsl"),
@@ -56,8 +60,10 @@ const LIGHT_BUFFERS: [LightBuffer; 2] = [
     LightBuffer::Lighting,
     LightBuffer::Tiles { is_written: false },
 ];
-/// Where the output binds the shadows (`SHADOW_MASK_GROUP` in `shaders/output.wgsl`), after the G-buffer.
+/// Where the output binds the shadows (`SHADOW_MASK_GROUP` in `shaders/output.wgsl`), after the G-buffer, then the
+/// film grain (`FILM_GRAIN_GROUP`).
 const SHADOW_MASK_GROUP: u32 = GBUFFER_GROUP + 1;
+const FILM_GRAIN_GROUP: u32 = SHADOW_MASK_GROUP + 1;
 
 /// The color each channel of the shadow mask shows its light's shadows in, in the [`DebugView::Shadows`] view
 /// (`CHANNEL_COLORS` in `shaders/output.wgsl`), and the color of the markers around the point and
@@ -160,6 +166,12 @@ impl DebugView {
         }
     }
 
+    /// Whether the view shows the picture, as the player sees it or with something drawn over it: the picture,
+    /// the light alone and the volumes, which grain as the picture does.
+    pub(crate) fn shows_picture(self) -> bool {
+        matches!(self, Self::Picture | Self::LightAlone | Self::Volumes)
+    }
+
     /// The view's number, as the shader reads it.
     fn code(self) -> u32 {
         Self::ALL
@@ -188,7 +200,7 @@ struct OutputSettings {
     depth_per_meter: f32,
     /// An [`DebugView::code`].
     shown: u32,
-    /// [`Exposure::scale`]: what the emission view multiplies emission by.
+    /// [`Exposure::scale`](crate::Exposure::scale): what the emission view multiplies emission by.
     exposure: f32,
     /// A [`Tonemapping::code`].
     tonemapping: u32,
@@ -196,6 +208,10 @@ struct OutputSettings {
     bloom_intensity: f32,
     /// [`BloomBlend::level_scale`]: what turns the bloom's finest level into the average of its levels.
     bloom_level_scale: f32,
+    /// Where WGSL aligns the grading: on 16 bytes.
+    padding: u32,
+    /// The frame's grading.
+    grading: GpuGrading,
 }
 
 /// Bytes of the settings in their buffer.
@@ -219,13 +235,13 @@ pub(crate) struct OutputPass {
 impl OutputPass {
     /// The pass drawing into the surface, of `format`, or into the edge anti-aliasing's image, from `reads`,
     /// `gbuffer` and the shadows read through `shadow_mask` (a
-    /// [`ShadowPass::mask_layout`](crate::shadow_pass::ShadowPass::mask_layout)).
+    /// [`ShadowPass::mask_layout`](crate::shadow_pass::ShadowPass::mask_layout)), with the `film_grain`.
     pub(crate) fn new(
         device: &Device,
         format: TextureFormat,
         reads: &OutputReads<'_>,
-        gbuffer: &GBuffer,
-        shadow_mask: &BindGroupLayout,
+        (gbuffer, shadow_mask): (&GBuffer, &BindGroupLayout),
+        film_grain: &FilmGrain,
     ) -> Self {
         let layout = create_layout(device);
         let settings = device.create_buffer(&BufferDescriptor {
@@ -240,7 +256,7 @@ impl OutputPass {
                 label: "render.output",
                 shader: SHADER,
                 fragment,
-                bind_groups: &[&layout, gbuffer.layout(), shadow_mask],
+                bind_groups: &[&layout, gbuffer.layout(), shadow_mask, film_grain.layout()],
                 formats: &[format],
                 blend: None,
             }
@@ -272,14 +288,13 @@ impl OutputPass {
         self.shown = view;
     }
 
-    /// Sets the frame's settings: the depth seen through `camera`, looking at `target`, the `exposure`, the
-    /// `tonemapping` and how the `bloom` blends.
+    /// Sets the frame's settings: the depth seen through `camera`, looking at `target`, the exposure and grading
+    /// of `post_process`, the `tonemapping` and how the `bloom` blends.
     pub(crate) fn prepare(
         &self,
         queue: &Queue,
-        camera: &CameraView,
-        target: Vec3,
-        exposure: Exposure,
+        (camera, target): (&CameraView, Vec3),
+        post_process: &FramePostProcess,
         tonemapping: Tonemapping,
         bloom: BloomBlend,
     ) {
@@ -287,22 +302,24 @@ impl OutputPass {
             target_depth: camera.clip_depth(target),
             depth_per_meter: camera.clip_depth_per_meter(),
             shown: self.shown.code(),
-            exposure: exposure.scale(),
+            exposure: post_process.exposure().scale(),
             tonemapping: tonemapping.code(),
             bloom_intensity: bloom.intensity,
             bloom_level_scale: bloom.level_scale,
+            padding: 0,
+            grading: GpuGrading::new(post_process),
         };
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
     }
 
     /// Draws the frame's image into `pass`, which draws into `target`, from the light buffer, `gbuffer` or the
-    /// shadows of `shadow_mask` (a [`ShadowPass::mask_group`](crate::shadow_pass::ShadowPass::mask_group)): one
-    /// draw call.
+    /// shadows of `shadow_mask` (a [`ShadowPass::mask_group`](crate::shadow_pass::ShadowPass::mask_group)), with
+    /// the `film_grain`: one draw call.
     pub(crate) fn draw(
         &self,
         pass: &mut RenderPass<'_>,
-        gbuffer: &GBuffer,
-        shadow_mask: &BindGroup,
+        (gbuffer, shadow_mask): (&GBuffer, &BindGroup),
+        film_grain: &FilmGrain,
         target: OutputTarget,
     ) {
         pass.set_pipeline(match target {
@@ -312,6 +329,7 @@ impl OutputPass {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_bind_group(GBUFFER_GROUP, gbuffer.bind_group(), &[]);
         pass.set_bind_group(SHADOW_MASK_GROUP, shadow_mask, &[]);
+        pass.set_bind_group(FILM_GRAIN_GROUP, film_grain.bind_group(), &[]);
         draw_screen_triangle(pass);
     }
 }
@@ -418,8 +436,9 @@ mod tests {
 
     #[test]
     fn settings_layout_matches_the_shader() {
-        // Two `f32`, a `u32`, an `f32`, a `u32` and two `f32`, packed.
-        assert_eq!(SETTINGS_SIZE, 28);
+        // Two `f32`, a `u32`, an `f32`, a `u32` and two `f32`, packed, then the grading on 16 bytes: a `mat3x3`
+        // and three `vec3` each followed by a scalar.
+        assert_eq!(SETTINGS_SIZE, 32 + 48 + 3 * 16);
     }
 
     #[test]
@@ -440,9 +459,13 @@ mod tests {
     }
 
     #[test]
-    fn the_shadows_are_bound_where_the_shader_reads_them() {
-        assert!(include_str!("shaders/output.wgsl").contains(&format!(
+    fn the_shadows_and_the_grain_are_bound_where_the_shader_reads_them() {
+        let shader = include_str!("shaders/output.wgsl");
+        assert!(shader.contains(&format!(
             "const SHADOW_MASK_GROUP: u32 = {SHADOW_MASK_GROUP}u;"
+        )));
+        assert!(shader.contains(&format!(
+            "const FILM_GRAIN_GROUP: u32 = {FILM_GRAIN_GROUP}u;"
         )));
     }
 

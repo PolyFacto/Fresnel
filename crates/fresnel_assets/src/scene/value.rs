@@ -404,6 +404,7 @@ mod tests {
     use serde::Deserialize;
 
     use super::*;
+    use crate::scene::component_ron_options;
     use crate::scene::save::component_ron;
 
     #[derive(Serialize, Deserialize)]
@@ -496,11 +497,28 @@ mod tests {
         *value
             .at_mut(&[ValueStep::Field("meters"), ValueStep::Inner])
             .expect("a newtype's value") = SceneValue::Number(Number::F32(9.0));
-        let Ok(Everything { meters, .. }) = ron::from_str(&component_ron(&value).expect("written"))
+        let Ok(Everything { meters, .. }) =
+            component_ron_options().from_str(&component_ron(&value).expect("written"))
         else {
             panic!("the changed value reads back");
         };
         assert!((meters.0 - 9.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn an_optional_value_is_written_alone_and_read_with_or_without_some() {
+        let text = component_ron(&everything()).expect("written");
+        assert!(text.contains("maybe: -4,"), "{text}");
+        for written in [text.clone(), text.replace("maybe: -4,", "maybe: Some(-4),")] {
+            let read: Everything = component_ron_options()
+                .from_str(&written)
+                .expect("reads back");
+            assert_eq!(read.maybe, Some(-4));
+        }
+        let read: Everything = component_ron_options()
+            .from_str(&text.replace("maybe: -4,", "maybe: None,"))
+            .expect("reads back");
+        assert_eq!(read.maybe, None);
     }
 
     #[test]

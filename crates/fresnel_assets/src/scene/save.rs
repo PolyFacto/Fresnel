@@ -9,6 +9,7 @@ use ron::ser::PrettyConfig;
 use serde::Serialize;
 
 use super::component::SaveProblem;
+use super::component_ron_options;
 use super::defaults::without_defaults;
 use super::registry::{Registration, SceneRegistry};
 use super::value::SceneValue;
@@ -178,7 +179,9 @@ pub(crate) fn component_ron(saved: &impl Serialize) -> Result<String, SaveProble
     let config = PrettyConfig::new()
         .indentor(INDENT.to_owned())
         .new_line("\n".to_owned());
-    ron::ser::to_string_pretty(saved, config).map_err(|error| SaveProblem::Serialize {
-        message: error.to_string(),
-    })
+    component_ron_options()
+        .to_string_pretty(saved, config)
+        .map_err(|error| SaveProblem::Serialize {
+            message: error.to_string(),
+        })
 }

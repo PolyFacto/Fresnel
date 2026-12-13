@@ -65,7 +65,7 @@ Other components on the volume's entity; `fresnel_volumes` knows shapes and weig
 
 | Component | Blended | Fields | Issue |
 |---|---|---|---|
-| `PostProcess` | At the reference point | Exposure (EV100), bloom intensity, white balance (temperature, tint), color balance (lift, gamma, gain, as Blender's), saturation, vignette, film grain | #188 |
+| `PostProcess` | At the reference point | Exposure (EV100), bloom intensity, white balance (temperature, tint), color balance (lift, gamma, gain, as Blender's), saturation, vignette, film grain | Implemented, #188 ([rendering.md](rendering.md#post-processing)) |
 | `Fog` | At each fogged point, on the GPU | `density` at `height_m`, `falloff_m` (exponential, denser below), `color` | #197, #198 |
 | Reverb, filtering (muffled sounds), see [audio.md](audio.md) | At the listener | | Later |
 | Environment map (reflections) | | | M9 |
@@ -76,7 +76,7 @@ global volume in its scene, edited in the editor. Exposure blends in EV, colors 
 
 In code, a user implements `VolumeEffect` for its component: `type Blended` (every field resolved, its `Default`
 the engine's defaults) and `blend_into(&self, blended, weight)`, which calls `mix_field(&mut blended.field,
-self.field, weight)` for each optional field (a value implementing `Mix`: `f32` now, colors with #188). Then
+self.field, weight)` for each optional field (a value implementing `Mix`: `f32`, and `fresnel_render`'s `Color`, per channel). Then
 `weights.blend::<PostProcess>(world)` gives the blended values at the reference point: each volume weighing
 something and carrying the component, in the order they apply. Tested: priorities, equal priorities, nested volumes,
 a field named by one volume only, two global volumes.

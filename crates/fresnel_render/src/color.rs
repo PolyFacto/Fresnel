@@ -2,6 +2,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use fresnel_core::math::{Vec3, Vec4};
+use fresnel_volumes::Mix;
 use serde::{Deserialize, Serialize};
 
 /// An opaque color, linear (not sRGB-encoded): the surface encodes it for the display.
@@ -66,6 +67,17 @@ impl Color {
     /// The color as shaders read it: red, green, blue, and an opaque alpha.
     pub(crate) fn to_vec4(self) -> Vec4 {
         Vec4::new(self.red, self.green, self.blue, 1.0)
+    }
+}
+
+/// Volumes blend colors channel by channel, linear.
+impl Mix for Color {
+    fn mix(self, towards: Self, weight: f32) -> Self {
+        Self::new(
+            self.red.mix(towards.red, weight),
+            self.green.mix(towards.green, weight),
+            self.blue.mix(towards.blue, weight),
+        )
     }
 }
 

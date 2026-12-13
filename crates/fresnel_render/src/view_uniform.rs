@@ -1,21 +1,15 @@
 //! The camera as the GPU reads it: one uniform buffer, bound by every pass that draws the world or reads it back. The
 //! screen text and the profiling overlay bind others, which draw in the window's pixels.
 
-use std::mem::size_of;
-use std::num::NonZeroU64;
-
 use bytemuck::{Pod, Zeroable};
 use fresnel_core::math::UVec2;
 use fresnel_core::math::camera::rh::proj::directx::orthographic;
 use fresnel_core::math::{Mat4, Vec2, Vec4};
-use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages,
-    Device, Queue, ShaderStages,
-};
+use wgpu::{Device, ShaderStages};
 
 use crate::camera::CameraView;
 use crate::mipmap_bias::MipmapBias;
+use crate::uniform::Uniform;
 
 /// The source of a shader that reads the view, from files given by paths relative to `src/`: the declaration of
 /// the view (`shaders/view.wgsl`: `View`, group 0, binding 0), followed by the files, in order (shared functions
@@ -105,65 +99,16 @@ impl GpuView {
     }
 }
 
-/// Bytes of the view in the buffer.
-const VIEW_SIZE: u64 = size_of::<GpuView>() as u64;
-
 /// The frame's view in a GPU buffer, and how shaders bind it: group 0, binding 0.
-pub(crate) struct ViewUniform {
-    buffer: Buffer,
-    layout: BindGroupLayout,
-    bind_group: BindGroup,
-}
+pub(crate) type ViewUniform = Uniform<GpuView>;
 
-impl ViewUniform {
-    pub(crate) fn new(device: &Device) -> Self {
-        let buffer = device.create_buffer(&BufferDescriptor {
-            label: Some("render.view"),
-            size: VIEW_SIZE,
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("render.view"),
-            entries: &[BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::VERTEX_FRAGMENT | ShaderStages::COMPUTE,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: NonZeroU64::new(VIEW_SIZE),
-                },
-                count: None,
-            }],
-        });
-        let bind_group = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("render.view"),
-            layout: &layout,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            }],
-        });
-        Self {
-            buffer,
-            layout,
-            bind_group,
-        }
-    }
-
-    /// Sets the frame's view, for the passes submitted after this call.
-    pub(crate) fn write(&self, queue: &Queue, view: &GpuView) {
-        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(view));
-    }
-
-    /// How pipelines declare the view: their group 0.
-    pub(crate) fn layout(&self) -> &BindGroupLayout {
-        &self.layout
-    }
-
-    pub(crate) fn bind_group(&self) -> &BindGroup {
-        &self.bind_group
-    }
+/// The view's buffer, which the vertex, fragment and compute shaders of the passes read.
+pub(crate) fn view_uniform(device: &Device) -> ViewUniform {
+    Uniform::new(
+        device,
+        "render.view",
+        ShaderStages::VERTEX_FRAGMENT | ShaderStages::COMPUTE,
+    )
 }
 
 /// Checks that `source` is valid WGSL, as naga sees it: a broken shader fails CI, which has no GPU.
@@ -191,7 +136,7 @@ mod tests {
     #[test]
     fn view_layout_matches_the_shader() {
         // Three 4×4 matrices, then five `vec4<f32>`, tightly packed.
-        assert_eq!(VIEW_SIZE, 272);
+        assert_eq!(size_of::<GpuView>(), 272);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::sprite_list::SpriteInstance;
 use crate::sprite_pass::{
     QUAD_CORNERS, SPRITE_SHADER, SpriteOutput, VERTEX_MAIN, create_sprite_pipeline,
 };
-use crate::view_uniform::{GpuView, ViewUniform};
+use crate::view_uniform::{GpuView, ViewUniform, view_uniform};
 
 /// Quads a pass holds room for at first: a few thousand at most (characters, and the overlay graph's bars).
 const INITIAL_QUADS: usize = 4096;
@@ -42,7 +42,7 @@ impl HudPass {
         format: TextureFormat,
         textures: &GpuTextures,
     ) -> Self {
-        let view = ViewUniform::new(device);
+        let view = view_uniform(device);
         let pipeline = create_sprite_pipeline(
             device,
             view.layout(),

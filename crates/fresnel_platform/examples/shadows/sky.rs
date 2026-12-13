@@ -6,7 +6,8 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use fresnel_core::info;
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
-use fresnel_render::{AmbientLight, Color, DirectionalLight, Exposure};
+use fresnel_render::{AmbientLight, Color, DirectionalLight, PostProcess};
+use fresnel_volumes::{Volume, VolumeShape};
 
 /// Degrees the left and right arrows turn the sun by.
 const HEADING_STEP_DEG: f32 = 15.0;
@@ -104,7 +105,12 @@ pub fn spawn(world: &mut World, mood: Mood, place: SunPlace) {
         elevation: place.elevation_deg.to_radians(),
     };
     world.spawn((Heavens, sun, ambient));
-    world.insert_resource(Exposure { ev100 });
+    // The exposure follows the time of day: the heavens bring it, a global volume.
+    world.spawn((
+        Heavens,
+        Volume::new(VolumeShape::Everywhere),
+        PostProcess::with_exposure(ev100),
+    ));
     world.insert_resource(Sky { mood });
     info!(
         "sky: {mood:?}, {}; L for the other time of day, the arrows to move the sun",
@@ -116,8 +122,8 @@ pub fn spawn(world: &mut World, mood: Mood, place: SunPlace) {
 pub fn control(
     actions: Res<Actions>,
     mut sky: ResMut<Sky>,
-    mut exposure: ResMut<Exposure>,
     mut heavens: Query<(&Heavens, &mut DirectionalLight, &mut AmbientLight)>,
+    mut looks: Query<(&Heavens, &mut PostProcess)>,
 ) {
     let is_mood_changed = actions.just_pressed(NEXT_MOOD);
     if is_mood_changed {
@@ -141,7 +147,9 @@ pub fn control(
         *ambient_light = ambient;
         info!("sky: {:?}, {}", sky.mood, describe(sun));
     }
-    exposure.ev100 = ev100;
+    for (_, look) in looks.iter_mut() {
+        look.exposure_ev100 = Some(ev100);
+    }
 }
 
 /// 1 when `more` was just pressed, −1 when `less` was, 0 otherwise.

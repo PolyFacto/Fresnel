@@ -1,4 +1,5 @@
-//! What scripts see of the rendering (ADR 0060): colors, lights and the look of sprites.
+//! What scripts see of the rendering (ADR 0060): colors, lights, the look of sprites and the post-processing
+//! volumes carry.
 
 use fresnel_core::math::Vec3;
 use fresnel_ecs::World;
@@ -6,7 +7,9 @@ use fresnel_script::{
     ComponentDescription, ScriptComponent, ScriptType, ScriptValue, register_component,
 };
 
-use crate::{AnimatedSprite, AreaLight, Color, PointLight, ShowsThrough, SpotLight, Sprite};
+use crate::{
+    AnimatedSprite, AreaLight, Color, PointLight, PostProcess, ShowsThrough, SpotLight, Sprite,
+};
 
 /// A light a script spawns before giving it its fields: white, and dark until given its intensity.
 const SCRIPTED_LIGHT: PointLight = PointLight::new(Color::WHITE, 0.0, SCRIPTED_LIGHT_RANGE_M);
@@ -28,7 +31,7 @@ const SCRIPTED_AREA_SIDE_M: f32 = 1.0;
 const SCRIPTED_LIGHT_RANGE_M: f32 = 5.0;
 
 /// Makes the rendering's components known to scripts: [`PointLight`], [`SpotLight`], [`AreaLight`], [`Sprite`],
-/// [`AnimatedSprite`] and [`ShowsThrough`].
+/// [`AnimatedSprite`], [`ShowsThrough`] and [`PostProcess`].
 pub(crate) fn register_script_components(world: &mut World) {
     register_component::<PointLight>(world);
     register_component::<SpotLight>(world);
@@ -36,6 +39,7 @@ pub(crate) fn register_script_components(world: &mut World) {
     register_component::<Sprite>(world);
     register_component::<AnimatedSprite>(world);
     register_component::<ShowsThrough>(world);
+    register_component::<PostProcess>(world);
 }
 
 /// A color is a `vector` to scripts: red, green and blue, linear.
@@ -241,6 +245,45 @@ impl ScriptComponent for ShowsThrough {
                 |shows, color| shows.color = color,
             )
             .constructed_by(Self::default);
+    }
+}
+
+/// Describes each field of [`PostProcess`] named, as scripts see it: `nil` where the volume does not name it, and
+/// unnamed by writing `nil`.
+macro_rules! fields_or_nil {
+    ($description:expr, $($field:ident),+ $(,)?) => {
+        $description$(.field_or_nil(
+            stringify!($field),
+            |post_process| post_process.$field,
+            |post_process, value| post_process.$field = value,
+        ))+
+    };
+}
+
+/// `PostProcess[crypt].saturation = 0.5`; `PostProcess[crypt].saturation = nil` leaves it to the volumes under
+/// it; `world.spawn({ Volume = { priority = 100 }, PostProcess = { gain_color = vector.create(4, 0.2, 0.2) } })`
+/// flashes the whole screen red, a global volume over every other.
+impl ScriptComponent for PostProcess {
+    const NAME: &'static str = "PostProcess";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        fields_or_nil!(
+            description,
+            exposure_ev100,
+            bloom_intensity,
+            temperature_k,
+            tint,
+            lift_base,
+            lift_color,
+            gamma_base,
+            gamma_color,
+            gain_base,
+            gain_color,
+            saturation,
+            vignette,
+            film_grain,
+        )
+        .constructed_by(Self::default);
     }
 }
 

@@ -1,7 +1,8 @@
 //! Captures for the comparison with Blender (docs/architecture/rendering.md#light-test): C saves what the window
-//! shows, `--capture-all` saves every shot then quits. Each capture is a directory of the output, named after what
+//! shows, `--capture-all` saves every shot, then every light panned across the grading volumes, then quits. Each capture is a directory of the output, named after what
 //! is on: `fresnel.png`, the frame as the window showed it, and `shot.json`, what Blender needs to render the same
-//! view (`fresnel_tools light-reference`): the camera, the exposure, the lights that are on and the sprites.
+//! view (`fresnel_tools light-reference`): the camera, the exposure and the grading the volumes blend there, the
+//! lights that are on and the sprites.
 //!
 //! Before a capture, the text leaves the screen and the frames settle (the temporal anti-aliasing's and the shadows'
 //! histories), then the window's frame is copied back (`Renderer::capture_next_frame`).
@@ -18,7 +19,7 @@ use fresnel_ecs::{Query, Res, ResMut, Resource};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::{Host, HostFlow};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, AreaLight, Bloom, Camera, Color, DirectionalLight, Exposure,
+    AmbientLight, AnimatedSprite, AreaLight, Camera, Color, DirectionalLight, FramePostProcess,
     PointLight, Renderer, SpotLight, Texture, Tonemapping,
 };
 use winit::event::WindowEvent;
@@ -58,22 +59,22 @@ enum Step {
     Sent,
 }
 
-/// The captures: the one on its way, and, with `--capture-all`, the shots left.
+/// The captures: the one on its way, and, with `--capture-all`, the views left.
 #[derive(Debug, Default)]
 pub struct Captures {
     step: Step,
-    /// With `--capture-all`: the index of the next shot to capture.
-    next_shot: Option<usize>,
+    /// With `--capture-all`: the index of the next view to capture (`Switchboard::views`).
+    next_view: Option<usize>,
     is_finished: bool,
 }
 
 impl Resource for Captures {}
 
 impl Captures {
-    /// Captures every shot, one after the other, then finishes.
+    /// Captures every view, one after the other, then finishes.
     pub fn all() -> Self {
         Self {
-            next_shot: Some(0),
+            next_view: Some(0),
             ..Self::default()
         }
     }
@@ -92,7 +93,7 @@ impl Captures {
     }
 }
 
-/// Starts a capture when C is pressed, or the next shot's with `--capture-all` (presentation).
+/// Starts a capture when C is pressed, or the next view's with `--capture-all` (presentation).
 pub fn request(
     actions: Res<Actions>,
     mut captures: ResMut<Captures>,
@@ -101,18 +102,18 @@ pub fn request(
     if captures.is_busy() || !board.is_ready() {
         return;
     }
-    if let Some(next) = captures.next_shot {
-        if next == board.shots().len() {
-            captures.next_shot = None;
+    if let Some(next) = captures.next_view {
+        if next == board.views() {
+            captures.next_view = None;
             captures.is_finished = true;
             return;
         }
-        board.select(next);
-        captures.next_shot = Some(next + 1);
-        let name = format!("{:02}_{}", next + 1, board.switches().slug());
+        board.select_view(next);
+        captures.next_view = Some(next + 1);
+        let name = format!("{:02}_{}", next + 1, board.view_slug());
         captures.start(name);
     } else if actions.just_pressed(CAPTURE) {
-        captures.start(board.switches().slug());
+        captures.start(board.view_slug());
     }
 }
 
@@ -120,7 +121,7 @@ pub fn request(
 pub fn describe(
     time: Res<FrameTime>,
     mut captures: ResMut<Captures>,
-    view: (Res<Camera>, Res<Exposure>, Res<Tonemapping>, Res<Bloom>),
+    view: (Res<Camera>, Res<FramePostProcess>, Res<Tonemapping>),
     models: (Res<ProjectSettings>, Res<Assets<PackedSprite>>),
     sky: (Query<&AmbientLight>, Query<&DirectionalLight>),
     bulbs: Query<Bulb>,
@@ -133,7 +134,7 @@ pub fn describe(
     if *left_secs > 0.0 {
         return;
     }
-    let (camera, exposure, tonemapping, bloom) = view;
+    let (camera, frame, tonemapping) = view;
     let (project, packed) = models;
     let mut json = String::from("{\n");
     let _ = writeln!(
@@ -144,9 +145,10 @@ pub fn describe(
         camera.angle.yaw,
         camera.view_height
     );
-    let _ = writeln!(json, "  \"exposure_ev100\": {},", exposure.ev100);
+    let _ = writeln!(json, "  \"exposure_ev100\": {},", frame.exposure_ev100);
     let _ = writeln!(json, "  \"tonemapping\": \"{:?}\",", *tonemapping);
-    let _ = writeln!(json, "  \"bloom_intensity\": {},", bloom.intensity);
+    let _ = writeln!(json, "  \"bloom_intensity\": {},", frame.bloom_intensity);
+    describe_grading(&mut json, &frame);
     let _ = writeln!(
         json,
         "  \"sprite_directions\": {},",
@@ -175,6 +177,28 @@ pub fn describe(
         name,
         description: json,
     };
+}
+
+/// Writes the grading of `frame` into `json`, as Blender's compositor nodes name it: the Color Balance's white point
+/// and lift, gamma and gain, the saturation, the vignette and the film grain.
+fn describe_grading(json: &mut String, frame: &FramePostProcess) {
+    let _ = writeln!(
+        json,
+        "  \"grading\": {{\"temperature_k\": {}, \"tint\": {}, \"lift_base\": {}, \"lift_color\": {}, \
+         \"gamma_base\": {}, \"gamma_color\": {}, \"gain_base\": {}, \"gain_color\": {}, \"saturation\": {}, \
+         \"vignette\": {}, \"film_grain\": {}}},",
+        frame.temperature_k,
+        frame.tint,
+        frame.lift_base,
+        color(frame.lift_color),
+        frame.gamma_base,
+        color(frame.gamma_color),
+        frame.gain_base,
+        color(frame.gain_color),
+        frame.saturation,
+        frame.vignette,
+        frame.film_grain
+    );
 }
 
 /// The lights at a place: an entity's point, spot and area light, if it has them, and its position.

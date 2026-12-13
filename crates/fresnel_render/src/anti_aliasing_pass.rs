@@ -10,6 +10,7 @@ use wgpu::{
 };
 
 use crate::anti_aliasing::AntiAliasing;
+use crate::film_grain::FilmGrain;
 use crate::fxaa_pass::FxaaPass;
 use crate::gpu_textures::create_sampler;
 use crate::gpu_timer::GpuTimer;
@@ -29,6 +30,9 @@ pub(crate) const ENCODED_IMAGE: RenderTarget = RenderTarget {
 
 /// Where the shaders of FXAA and SMAA bind the image (`shaders/fxaa.wgsl`, `shaders/smaa.wgsl`), after the sampler.
 pub(crate) const IMAGE_BINDING: u32 = 1;
+/// Where the pass drawing into the surface, FXAA's or SMAA's last, binds the film grain (`FILM_GRAIN_GROUP` in
+/// their shaders), after the image's group.
+pub(crate) const FILM_GRAIN_GROUP: u32 = 1;
 
 /// The pipelines of each method, the sampler they read through, and the textures of the method in use.
 pub(crate) struct AntiAliasingPass {
@@ -55,12 +59,17 @@ enum MethodTargets {
 }
 
 impl AntiAliasingPass {
-    /// The passes drawing into the surface, of `format`; nothing is smoothed until [`prepare`](Self::prepare)
-    /// says to.
-    pub(crate) fn new(device: &Device, queue: &Queue, format: TextureFormat) -> Self {
+    /// The passes drawing into the surface, of `format`, with the `film_grain`; nothing is smoothed until
+    /// [`prepare`](Self::prepare) says to.
+    pub(crate) fn new(
+        device: &Device,
+        queue: &Queue,
+        format: TextureFormat,
+        film_grain: &FilmGrain,
+    ) -> Self {
         Self {
-            fxaa: FxaaPass::new(device, format),
-            smaa: SmaaPass::new(device, queue, format),
+            fxaa: FxaaPass::new(device, format, film_grain),
+            smaa: SmaaPass::new(device, queue, format, film_grain),
             sampler: create_sampler(device, FilterMode::Linear),
             targets: None,
         }
@@ -101,18 +110,19 @@ impl AntiAliasingPass {
         self.targets.as_ref().map(|targets| &targets.image)
     }
 
-    /// Records into `encoder` the passes smoothing the image into `target`, timed together by `timer`; returns the
-    /// last, for what is drawn over the image, and the draw calls made. `None` when the edges are not smoothed.
+    /// Records into `encoder` the passes smoothing the image into `target`, the last adding the `film_grain`,
+    /// timed together by `timer`; returns the last, for what is drawn over the image, and the draw calls made.
+    /// `None` when the edges are not smoothed.
     pub(crate) fn record<'encoder>(
         &self,
         encoder: &'encoder mut CommandEncoder,
         timer: &mut GpuTimer,
-        target: &TextureView,
+        surface: (&TextureView, &FilmGrain),
     ) -> Option<(RenderPass<'encoder>, u32)> {
         Some(match &self.targets.as_ref()?.method {
-            MethodTargets::Fxaa(bound) => (self.fxaa.record(encoder, timer, target, bound), 1),
+            MethodTargets::Fxaa(bound) => (self.fxaa.record(encoder, timer, surface, bound), 1),
             MethodTargets::Smaa(targets) => (
-                self.smaa.record(encoder, timer, target, targets),
+                self.smaa.record(encoder, timer, surface, targets),
                 SMAA_PASS_COUNT,
             ),
         })

@@ -1,5 +1,5 @@
 //! The engine's components in scene files (ADR 0040): what describes each, assets named by their path, angles in
-//! degrees, fields at their default value left out.
+//! degrees, fields at their default value left out, optional fields only when named.
 
 mod lights;
 
@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::animated_sprite::AnimatedSprite;
 use crate::color::Color;
 use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotLight};
+use crate::post_process::PostProcess;
 use crate::shows_through::ShowsThrough;
 use crate::sprite::{Sprite, TextureRegion};
 
@@ -25,7 +26,7 @@ use crate::sprite::{Sprite, TextureRegion};
 static ANIMATION_NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
 /// Makes the engine's components known to scene files: `Position`, `Turn`, `Sprite`, `AnimatedSprite`,
-/// `ShowsThrough`, `PointLight`, `SpotLight`, `AreaLight`, `DirectionalLight` and `AmbientLight`.
+/// `ShowsThrough`, `PointLight`, `SpotLight`, `AreaLight`, `DirectionalLight`, `AmbientLight` and `PostProcess`.
 pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
     registry
         .register::<Position>()
@@ -37,7 +38,8 @@ pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
         .register::<SpotLight>()
         .register::<AreaLight>()
         .register::<DirectionalLight>()
-        .register::<AmbientLight>();
+        .register::<AmbientLight>()
+        .register::<PostProcess>();
 }
 
 /// A [`Sprite`] as scene files write it: `Sprite: (texture: "sprites/pillar.png", size: (1.0, 3.0))`, with
@@ -144,6 +146,21 @@ impl SceneComponent for ShowsThrough {
 
     fn to_saved(&self, _context: &SceneSaveContext<'_>) -> Result<SavedShowsThrough, SaveProblem> {
         Ok(SavedShowsThrough { color: self.color })
+    }
+}
+
+/// A [`PostProcess`] as scene files write it, the fields it names only: `PostProcess: (exposure_ev100: -0.5,
+/// temperature_k: 4500.0)`.
+impl SceneComponent for PostProcess {
+    const NAME: &'static str = "PostProcess";
+    type Saved = Self;
+
+    fn from_saved(saved: Self, _context: &mut SceneLoadContext<'_>) -> Self {
+        saved
+    }
+
+    fn to_saved(&self, _context: &SceneSaveContext<'_>) -> Result<Self, SaveProblem> {
+        Ok(*self)
     }
 }
 
@@ -354,6 +371,16 @@ mod tests {
             ),
         ),
         13: (
+            PostProcess: (
+                exposure_ev100: 2.5,
+                temperature_k: 4500.0,
+                gain_color: (
+                    red: 1.0,
+                    green: 0.9,
+                    blue: 0.8,
+                ),
+                saturation: 0.8,
+            ),
             Volume: (
                 shape: Everywhere,
             ),

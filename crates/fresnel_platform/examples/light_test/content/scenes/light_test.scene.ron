@@ -1,7 +1,8 @@
 // The light test (issue #180): the test scene's models on a floor, before a plain wall, lit by every light of the
 // engine. The demo `light_test` keeps one directional light at a time and switches each light on and off; Blender
 // renders the same scene from what the demo captures (docs/architecture/rendering.md#light-test).
-// Entities 1 to 9 are the lights, in the order of the demo's keys; then the wall and the props; then the floor.
+// Entities 1 to 9 are the lights, in the order of the demo's keys; then the wall and the props; then the floor; then
+// two grading volumes the demo's arrows pan the camera across (docs/architecture/rendering.md#light-test).
 (
     entities: {
         // The ambient light: a dusk sky, the ground's bounce warmer and dimmer.
@@ -510,6 +511,31 @@
         116: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
             Position: (9.0, 9.0, 0.0),
+        ),
+        // Three meters left of the camera's target, along the screen: a cold, dark place, as if lit by a 4,200 K
+        // light taken for white, the gain down, the colors faded, the shadows a little blue.
+        117: (
+            Volume: (shape: Sphere(radius_m: 1.0), margin_m: 1.5, priority: 1),
+            PostProcess: (
+                temperature_k: 4200.0,
+                gamma_color: (red: 0.95, green: 1.0, blue: 1.08),
+                gain_base: 0.55,
+                saturation: 0.75,
+            ),
+            Position: (-1.4, 2.8, 0.8),
+        ),
+        // Three meters right of it: a warm place, as if lit by a 9,000 K light a little green taken for white, the
+        // shadows lifted towards orange, the colors richer.
+        118: (
+            Volume: (shape: Sphere(radius_m: 1.0), margin_m: 1.5, priority: 1),
+            PostProcess: (
+                temperature_k: 9000.0,
+                tint: 20.0,
+                lift_color: (red: 1.03, green: 1.0, blue: 0.96),
+                gain_color: (red: 1.05, green: 1.0, blue: 0.92),
+                saturation: 1.15,
+            ),
+            Position: (2.8, -1.4, 0.8),
         ),
     },
 )

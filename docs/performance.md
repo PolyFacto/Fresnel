@@ -976,6 +976,40 @@ What it means for the games:
 - **Gathering an area light costs twice a point light on the CPU** (its sides and bounding sphere each frame), as a
   spot does.
 
+### Post-processing ([#188](https://github.com/PolyFacto/Fresnel/issues/188), December 2026)
+
+Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round, VSync
+off), Windows 11, 2026-12-13, at 1920×1080 and 3840×2160: `main` just before (6ea6320); this branch with its global
+volume naming only the exposure (the grading runs, neutral: the shader has no branch for it, only the grain is skipped
+at 0); and this branch with every effect on (5,000 K, tint 20, lift 0.02, gamma 1.1, gain 0.9, saturation 1.1,
+vignette 0.3, grain 0.05), a temporary change not kept. `render.output` and the GPU frame, in milliseconds; the edge
+anti-aliasing (`render.anti_aliasing`, FXAA at Low, SMAA at Medium), which adds the grain there, in the last columns.
+
+| Resolution | Preset | `render.output`, `main` | Neutral grading | Every effect | GPU frame, `main` → every effect | Anti-aliasing, `main` → every effect |
+|---|---|---|---|---|---|---|
+| 1920×1080 | Low | 0.042 | 0.066 | 0.065 | 0.689 → 0.716 | 0.068 → 0.060 |
+| 1920×1080 | Medium | 0.040 | 0.056 | 0.053 | 0.772 → 0.798 | 0.094 → 0.110 |
+| 1920×1080 | High | 0.039 | 0.064 | 0.067 | 0.856 → 0.894 | |
+| 1920×1080 | Ultra | 0.036 | 0.053 | 0.060 | 1.361 → 1.365 | |
+| 3840×2160 | Low | 0.150 | 0.221 | 0.243 | 2.451 → 2.665 | 0.208 → 0.200 |
+| 3840×2160 | Medium | 0.149 | 0.204 | 0.216 | 2.641 → 2.904 | 0.293 → 0.313 |
+| 3840×2160 | High | 0.141 | 0.214 | 0.257 | 2.965 → 3.506 | |
+| 3840×2160 | Ultra | 0.135 | 0.206 | 0.216 | 4.920 → 5.219 | |
+
+The other passes, which did not change, move by up to 30 % between runs, as noted for the presets: the GPU frame's
+differences are mostly theirs.
+
+What it means for the games:
+
+- **Grading costs about 0.02 ms at 1080p and 0.07 ms at 4K** on this GPU, whatever the values: half again the
+  output's cost, three sRGB conversions and a power per channel and pixel. The grain adds about 0.01 ms at 1080p and
+  0.02 ms at 4K, and nothing measurable to FXAA and SMAA.
+- **Every preset keeps every effect.** The GPUs of [ADR 0011](decisions/0011-hardware-targets.md), about a twentieth
+  of this one, would pay around 0.5 ms more at 1080p at Low, over the 11 ms or so estimated there: the Low preset
+  keeps its 60 FPS, to confirm on the hardware ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+- Blending the volumes' looks on the CPU (`render.post_process`) costs what weighing them does
+  ([Volumes](#volumes)): microseconds.
+
 ## Volumes
 
 The volumes' weights at the reference point, each frame ([volumes.md](architecture/volumes.md#the-weights-each-frame)):

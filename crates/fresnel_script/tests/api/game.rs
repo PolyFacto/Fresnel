@@ -42,11 +42,12 @@ impl ScriptComponent for Counter {
     }
 }
 
-/// A component with fields: one written, one read only, a method.
+/// A component with fields: two written, one of them unset unless given, one read only, a method.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Probe {
     pub value: f32,
     pub label: String,
+    pub limit: Option<f32>,
     pub total: f32,
 }
 
@@ -66,6 +67,11 @@ impl ScriptComponent for Probe {
                 "label",
                 |probe| probe.label.clone(),
                 |probe, label| probe.label = label,
+            )
+            .field_or_nil(
+                "limit",
+                |probe| probe.limit,
+                |probe, limit| probe.limit = limit,
             )
             .read_only("total", |probe| probe.total)
             .method("add", |probe, amount: f32| probe.total += amount)

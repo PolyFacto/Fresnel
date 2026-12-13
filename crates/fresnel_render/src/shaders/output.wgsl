@@ -1,8 +1,9 @@
-// The frame's image (`output_pass.rs`): the light buffer blended with its bloom, through the tonemapper, or for the
-// debug view, the shadows, the lights per tile, a layer of the G-buffer or the bloom alone; dithered for the 8-bit surface, or
-// sRGB-encoded for the edge anti-aliasing. Follows `octahedral.wgsl`, `screen_triangle.wgsl`, `gbuffer.wgsl`,
-// `light_tiles.wgsl`, `tonemapping.wgsl`, `filters.wgsl`, `dither.wgsl`, `thickness.wgsl`, `shadow_settings.wgsl`,
-// `shadow_edges.wgsl` and `shadow_mask.wgsl`.
+// The frame's image (`output_pass.rs`): the light buffer blended with its bloom, graded (`grading.wgsl`), through
+// the tonemapper, or for the debug view, the shadows, the lights per tile, a layer of the G-buffer or the bloom alone;
+// grained and dithered for the 8-bit surface, or sRGB-encoded for the edge anti-aliasing. Follows `octahedral.wgsl`,
+// `screen_triangle.wgsl`, `gbuffer.wgsl`, `light_tiles.wgsl`, `tonemapping.wgsl`, `filters.wgsl`, `dither.wgsl`,
+// `grading.wgsl`, `film_grain.wgsl`, `thickness.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl` and
+// `shadow_mask.wgsl`.
 
 // The lit image, multiplied by the exposure (`lighting_pass.rs`).
 @group(0) @binding(0)
@@ -24,6 +25,8 @@ struct Settings {
     bloom_intensity: f32,
     // What turns the bloom's finest level, the sum of its levels, into their average.
     bloom_level_scale: f32,
+    // The frame's grading.
+    grading: Grading,
 }
 
 @group(0) @binding(1)
@@ -38,8 +41,9 @@ var<storage, read> tile_lights: array<u32>;
 var bloom: texture_2d<f32>;
 @group(0) @binding(5)
 var bloom_sampler: sampler;
-// Where the shadows are bound (`shadow_mask.wgsl`), after the G-buffer.
+// Where the shadows are bound (`shadow_mask.wgsl`), after the G-buffer, then the film grain (`film_grain.wgsl`).
 const SHADOW_MASK_GROUP: u32 = 2u;
+const FILM_GRAIN_GROUP: u32 = 3u;
 
 // `DebugView` in `output_pass.rs`: the picture, the light alone, the shadows, the volumes (the picture, under the
 // renderer's lines) and the lights per tile come from the light buffer and its bloom; 12, the emission, is the
@@ -140,9 +144,17 @@ fn bloomed(pixel: vec2<i32>) -> vec3<f32> {
     return mix(light, bloom_at(pixel), settings.bloom_intensity);
 }
 
-// The light buffer at `pixel`, with its bloom, as the screen shows it.
+// The light buffer at `pixel`, with its bloom, graded: where the corners lie at a distance of 1 from the center,
+// for the vignette, whatever the screen's shape.
+fn graded(pixel: vec2<i32>) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(light_buffer));
+    let from_center = (vec2<f32>(pixel) + 0.5 - 0.5 * size) / (0.5 * length(size));
+    return grade(settings.grading, bloomed(pixel), from_center);
+}
+
+// The light buffer at `pixel`, with its bloom, graded, as the screen shows it.
 fn tonemapped(pixel: vec2<i32>) -> vec3<f32> {
-    return tonemap(bloomed(pixel), settings.tonemapping);
+    return tonemap(graded(pixel), settings.tonemapping);
 }
 
 // The heat map at `pixel`: the picture in grey, under the color of how many lights its tile lists; the tiles'
@@ -241,11 +253,11 @@ fn shown(pixel: vec2<i32>) -> vec3<f32> {
     return saturate(layer(pixel));
 }
 
-// The frame's image into the surface, dithered: without edge anti-aliasing.
+// The frame's image into the surface, grained and dithered: without edge anti-aliasing.
 @fragment
 fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(position.xy);
-    return vec4<f32>(dither(shown(pixel), pixel), 1.0);
+    return vec4<f32>(dither_encoded(grained(srgb_encode(shown(pixel)), pixel), pixel), 1.0);
 }
 
 // The frame's image sRGB-encoded, for the edge anti-aliasing to smooth (`anti_aliasing_pass.rs`): it compares and

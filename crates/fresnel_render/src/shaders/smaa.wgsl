@@ -5,7 +5,8 @@
 // 1. `detect_edges`: where the luma of the image changes, between each pixel and the one at its left, and above.
 // 2. `blending_weights`: the shape of the edges each pixel lies on (their length, how they end, along rows and
 //    columns or diagonals), and from it, through the precomputed area texture, how much of each neighbor covers it.
-// 3. `blend_neighborhood`: each pixel blended with its neighbors by those weights, dithered into the surface.
+// 3. `blend_neighborhood`: each pixel blended with its neighbors by those weights, with the film grain, dithered
+//    into the surface.
 //
 // Ported from the reference implementation, `SMAA.hlsl` (https://github.com/iryoku/smaa), whose terms follow. Its
 // area and search textures (`smaa/`) are the reference's own data.
@@ -31,7 +32,10 @@
 // CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 // IN THE SOFTWARE.
 //
-// Follows `screen_triangle.wgsl`, `filters.wgsl` and `dither.wgsl`.
+// Follows `screen_triangle.wgsl`, `filters.wgsl`, `dither.wgsl` and `film_grain.wgsl`.
+
+// Where the last pass reads the film grain (`film_grain.wgsl`), after the image and its textures.
+const FILM_GRAIN_GROUP: u32 = 1u;
 
 // Blends the four nearest texels, stretches the edges: every pass's.
 @group(0) @binding(0)
@@ -380,7 +384,8 @@ fn color_at(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(image, smaa_sampler, uv, 0.0).rgb;
 }
 
-// The pixel blended with its neighbors by the weights of the edges around it, dithered into the surface.
+// The pixel blended with its neighbors by the weights of the edges around it, with the film grain, dithered into
+// the surface.
 @fragment
 fn blend_neighborhood(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let m = metrics(image);
@@ -405,5 +410,6 @@ fn blend_neighborhood(@builtin(position) position: vec4<f32>) -> @location(0) ve
         let coords = offsets * vec4<f32>(m.xy, -m.xy) + uv.xyxy;
         color = shares.x * color_at(coords.xy) + shares.y * color_at(coords.zw);
     }
-    return vec4<f32>(dither_encoded(color, vec2<i32>(position.xy)), 1.0);
+    let pixel = vec2<i32>(position.xy);
+    return vec4<f32>(dither_encoded(grained(color, pixel), pixel), 1.0);
 }

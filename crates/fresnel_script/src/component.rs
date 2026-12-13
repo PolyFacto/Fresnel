@@ -148,14 +148,36 @@ impl<C: ScriptComponent> ComponentDescription<C> {
             name,
             luau_type: T::LUAU_TYPE,
             is_optional: true,
-            get: Box::new(move |world, entity| {
-                world.get::<C>(entity).map(|component| {
-                    get(component).map_or(ScriptValue::Nil, |value| value.to_script())
-                })
-            }),
+            get: optional_getter(get),
             set: Some(Box::new(move |world, entity, value| {
                 let value = convert::<T>(value, world)?;
                 set(component_mut::<C>(world, entity)?, value)
+            })),
+        });
+        self
+    }
+
+    /// A field the component may leave unset, such as a value a volume does not name: `get` gives `None`, which
+    /// scripts read as `nil`, and a script writing `nil` unsets it through `set`:
+    /// `PostProcess[flash].saturation = nil`.
+    pub fn field_or_nil<T: ScriptType + 'static>(
+        &mut self,
+        name: &'static str,
+        get: fn(&C) -> Option<T>,
+        set: fn(&mut C, Option<T>),
+    ) -> &mut Self {
+        self.fields.push(Field {
+            name,
+            luau_type: T::LUAU_TYPE,
+            is_optional: true,
+            get: optional_getter(get),
+            set: Some(Box::new(move |world, entity, value| {
+                let value = match value {
+                    ScriptValue::Nil => None,
+                    value => Some(convert::<T>(value, world)?),
+                };
+                set(component_mut::<C>(world, entity)?, value);
+                Ok(())
             })),
         });
         self
@@ -384,6 +406,15 @@ fn getter<C: Component, T: ScriptType + 'static>(get: fn(&C) -> T) -> Getter {
         world
             .get::<C>(entity)
             .map(|component| get(component).to_script())
+    })
+}
+
+/// What reads a field `get` gives `None` for where the component lacks it: `nil` to scripts.
+fn optional_getter<C: Component, T: ScriptType + 'static>(get: fn(&C) -> Option<T>) -> Getter {
+    Box::new(move |world, entity| {
+        world
+            .get::<C>(entity)
+            .map(|component| get(component).map_or(ScriptValue::Nil, |value| value.to_script()))
     })
 }
 

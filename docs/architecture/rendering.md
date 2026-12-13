@@ -150,7 +150,8 @@ world.spawn((Position::new(Vec3::new(0.0, 4.0, 3.0)), lamp));
 // A window of 1 × 1.5 m in the west wall, its moonlight towards +X.
 let window = AreaLight::new(Color::new(0.6, 0.7, 1.0), 400.0, 8.0, 1.0, 1.5).aimed(90_f32.to_radians(), 0.0);
 world.spawn((Position::new(Vec3::new(-3.0, 2.0, 1.2)), window));
-world.insert_resource(Exposure { ev100: 1.5 });
+// The exposure: the scene's global volume (Post-processing).
+world.spawn((Volume::new(VolumeShape::Everywhere), PostProcess::with_exposure(1.5)));
 ```
 
 | Component | Fields | Meaning |
@@ -161,11 +162,11 @@ world.insert_resource(Exposure { ev100: 1.5 });
 | `DirectionalLight` | `color`, `illuminance_lux`, `heading`, `elevation` | The sun or the moon: illuminance of a surface facing it, in lux (noon sun 100,000, sunset 400, full moon 0.3); where it stands, in radians, heading like the camera's yaw (0 towards +Y, π/2 towards +X), elevation above the horizon. `direction()` gives the unit vector towards it. It casts [shadows](#shadows) when it brings enough light where the camera looks to take one of the four channels, as the point lights do |
 | `AmbientLight` | `sky`, `ground`, `illuminance_lux` | Light from all around: a surface facing up receives `illuminance_lux` of the sky's color, one facing down of the ground's, one facing sideways half of each; darkened by the sprites' ambient occlusion |
 
-| Resource | Meaning | Default |
+| Setting | Meaning | Default |
 |---|---|---|
-| `Exposure` | `ev100`, the exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night | 0: 1.2 cd/m² gives 1, the light buffer's white, which the tonemapper shows light grey (0.18 cd/m² gives middle grey, shown as it is) |
-| `Tonemapping` | How the exposed light reaches the screen ([Output](#output)): `AgX` or `AcesFilmic` | `AgX` |
-| `Bloom` | How bright light glows around itself ([Bloom](#bloom)): `intensity`, `levels` | 0.08, 6 levels |
+| `PostProcess`'s `exposure_ev100`, a volume's ([Post-processing](#post-processing)) | The exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night. The renderer reads the frame's, `FramePostProcess::exposure()`, blended from the volumes at the camera's target | 0: 1.2 cd/m² gives 1, the light buffer's white, which the tonemapper shows light grey (0.18 cd/m² gives middle grey, shown as it is) |
+| `Tonemapping` (resource) | How the exposed light reaches the screen ([Output](#output)): `AgX` or `AcesFilmic` | `AgX` |
+| `Bloom` (resource) | How far bright light glows around itself ([Bloom](#bloom)): `levels`; how much is a volume's `bloom_intensity` | 6 levels |
 | `Shadows` | How shadows look ([Shadows](#shadows)): `thickness_m`, how far behind their front plain sprites reach; `sun_reach_m`, how long the directional light's shadows may be. What they cost is `RenderQuality::shadows` | 0.5 m, 6 m |
 | `RenderQuality` | The player's settings ([Quality presets](#quality-presets)); for the lights, `light_culling` (a `LightCulling`): `max_lights`, point, spot and area lights in view lighting the frame, at most; `max_lights_per_tile`, lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`, off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)). `shadows` (an `Option<ShadowQuality>`, `None` off): `resolution` (`Half`, `Full`), `steps`, `max_lights` (1 to 4) ([Shadows](#shadows)) | High: 4,096 lights, 256 per tile, enabled; shadows at half resolution, 16 steps, 4 lights |
 
@@ -438,13 +439,17 @@ only what is much brighter than white leaves a visible glow.
 
 ```rust
 // A misty dungeon: a stronger glow, reaching further. The look is the game's; what it costs is the player's.
-world.insert_resource(Bloom { intensity: 0.12, levels: 7 });
+world.insert_resource(Bloom { levels: 7 });
+world.spawn((
+    Volume::new(VolumeShape::Everywhere),
+    PostProcess { bloom_intensity: Some(0.12), ..PostProcess::default() },
+));
 ```
 
-| `Bloom` field (the look) | Meaning | Default |
+| The look | Meaning | Default |
 |---|---|---|
-| `intensity` | The share of each pixel's light spread around it, from 0 to 1; more than a few hundredths reads as fog. At 0, no pass runs | 0.08 |
-| `levels` | How far the glow reaches: the coarsest copy is `2^levels` times smaller than the screen, each level doubling the reach; at least the first of the resolution, at most what the screen's size allows | 6 |
+| `PostProcess`'s `bloom_intensity`, a volume's ([Post-processing](#post-processing)) | The share of each pixel's light spread around it, from 0 to 1; more than a few hundredths reads as fog. At 0, no pass runs. A place can glow more than another: a misty crypt, a dry clearing | 0.08 (`Bloom::DEFAULT_INTENSITY`) |
+| `Bloom`'s `levels`, a resource | How far the glow reaches: the coarsest copy is `2^levels` times smaller than the screen, each level doubling the reach; at least the first of the resolution, at most what the screen's size allows. Game-wide: it sizes the bloom's textures | 6 |
 
 | `RenderQuality`'s `bloom` (the player's) | Meaning |
 |---|---|
@@ -472,10 +477,79 @@ Levels are counted from the screen: at 1080p the finest is 960×540, the coarses
 buffer's format, a mip per level (2.8 MB at 1080p at `Half`), made again with the window's size and when the
 levels or the resolution change. Cost: [performance.md](../performance.md#bloom-80-december-2026).
 
+### Post-processing
+
+Implemented ([issue #188](https://github.com/PolyFacto/Fresnel/issues/188),
+[ADR 0080](../decisions/0080-volumes-and-post-processing.md)). A place's look: its exposure, its bloom, and a grading
+with Blender's own nodes, so that what the founder grades in Blender's compositor copies over number for number. The
+look is a component, `PostProcess`, next to a [`Volume`](volumes.md): a scene's **global volume** (`Everywhere`)
+gives the game's look; a crypt's box, a clearing's cylinder change it where the camera looks, faded across their
+margins. Every field is optional: a volume changes what it names and leaves the rest to the volumes below it, then to
+the defaults.
+
+```rust
+// The game's look: its exposure, everywhere.
+world.spawn((Volume::new(VolumeShape::Everywhere), PostProcess::with_exposure(2.5)));
+// A crypt: colder, darker, the colors faded, over 2 m around its walls.
+world.spawn((
+    Position::new(Vec3::new(12.0, 4.0, 0.0)),
+    Volume { margin_m: 2.0, priority: 1, ..Volume::new(VolumeShape::Box { size_m: Vec3::new(8.0, 6.0, 3.0), heading: 0.0 }) },
+    PostProcess { temperature_k: Some(4200.0), gain_base: Some(0.6), saturation: Some(0.75), ..PostProcess::default() },
+));
+```
+
+| `PostProcess` field | Meaning | Default (neutral) |
+|---|---|---|
+| `exposure_ev100` | The exposure ([Lighting](#lighting)) | 0 |
+| `bloom_intensity` | The bloom's share ([Bloom](#bloom)) | 0.08 |
+| `temperature_k`, `tint` | Blender's Color Balance in *White Point* mode, its input temperature and tint: the white of the light the picture is taken under, brought back to white. A warm light (3,200 K) gives a colder picture; above 10, the light is taken as greener and the picture turns magenta. 1,800 to 100,000 K, −150 to 150 | 6,500 K, 10 |
+| `lift_base`, `lift_color`; `gamma_base`, `gamma_color`; `gain_base`, `gain_color` | Blender's Color Balance in *Lift/Gamma/Gain* mode, each a base value and a color as Blender shows them: lift = base + color, gamma and gain = base × color, per channel. Lift raises the darks, gamma the middle tones, gain scales everything; beyond 1 they work on light above white, as in Blender | 0 and white, 1 and white, 1 and white |
+| `saturation` | Blender's RGB to BW node mixed with the image by this factor, unclamped: 0 grey, 1 as it is, above 1 richer | 1 |
+| `vignette` | How much darker the corners show, from 0 to 0.99: the light falls as a lens' (cos⁴), from the center to the corners | 0 |
+| `film_grain` | Animated grain over the picture, its strength: about 0.05 reads as film, 0.2 as an old camera | 0 |
+
+The renderer reads one resource, **`FramePostProcess`**, the look of the frame: every field resolved, blended from
+the volumes at the camera's target each frame (`render.post_process`, after the volumes are weighed); nothing else
+writes it. `Tonemapping` and `Bloom`'s `levels` stay game-wide resources; `RenderQuality` is never touched: every
+preset keeps every effect. Scenes save it as any component (`PostProcess: (exposure_ev100: 2.5, saturation: 0.8)`,
+[scenes.md](scenes.md)); scripts read and write it ([scripting.md](scripting.md)).
+
+**In the output pass**, on the exposed light, no pass added, in this order:
+
+1. the [bloom](#bloom) blended in;
+2. the **vignette**: `1 / (1 + r² s)²`, `r` the distance from the center over the half-diagonal (1 in the corners),
+   `s` so that the corners keep `1 − vignette`;
+3. the **white balance**: a 3 × 3 matrix the CPU computes from the frame's temperature and tint, as Blender 4.5 does
+   (`post_process/white_balance.rs`): each white from Robertson's isotemperature lines (Wyszecki and Stiles' table,
+   interpolated by mired), the tint moving it along the isotherm by tint / 3,000 in CIE 1960 *uv*, then Bradford's
+   adaptation from that white to the neutral one, in Rec. 709 through IEC 61966-2-1's matrix. Implemented from the
+   published method and data (Blender's code is GPL); within 0.001 % of Blender's own matrices, tested against them
+   (`post_process/blender_white_balance.py` writes them);
+4. the **lift, gamma and gain**: `pow(linear(max(encoded(x) (2 − lift) gain + (lift − 1) gain, 0)), 1 / gamma)`,
+   `encoded` the sRGB encoding, extended above 1: Blender's own formula, within 0.03 % (Blender's identity is
+   0.02 % from its input). The CPU folds the frame's values into one slope, offset and power per channel;
+5. the **saturation**: `max(mix(luminance, x, saturation), 0)`, Rec. 709's luminance;
+6. the [tonemapper](#output); then the **film grain**, in the last pass that dithers (the output, or FXAA's or
+   SMAA's last), so that nothing smooths it: triangular noise from a hash of the pixel and the frame, the same in
+   every channel, strongest in the middle tones (`4b(1 − b)` of the encoded brightness), before the dithering.
+
+**Checked against Blender** ([Light test](#light-test)): sixteen colors from black to white through the whole
+chain, captured from the shader on the GPU, against Blender 4.5's compositor: 0.09 of 255 apart at most, the
+dithering's own noise. The light test's graded shots stand as close to Cycles as its ungraded ones.
+
+**Previewing a look in Blender** (the same numbers, the same picture): in the compositor, after the render layers,
+an **Exposure** node at `log₂(683 / 1.2) − EV100` (9.15 − EV100), a **Color Balance** node in *White Point* mode (the
+temperature and tint), a **Color Balance** node in *Lift/Gamma/Gain* mode (the six inputs), then an **RGB to BW**
+node and a **Mix** node (*Mix*, clamp off) from its grey to the image by the saturation; Color Management's view
+transform **AgX**, look *None*, exposure **0**. Blender has no node for the vignette and the grain: judge them in the
+game. Grading the exposed light keeps a lift of 0.05 meaning the same in a crypt and in the sun.
+
+Cost: [performance.md](../performance.md#post-processing-188-december-2026).
+
 ### Output
 
-The frame's image is the light buffer, blended with its [bloom](#bloom), through the **tonemapper** the
-`Tonemapping` resource chooses
+The frame's image is the light buffer, blended with its [bloom](#bloom) and [graded](#post-processing), through the
+**tonemapper** the `Tonemapping` resource chooses
 (`render.output`, `output_pass.rs`, `shaders/tonemapping.wgsl`,
 [ADR 0045](../decisions/0045-tonemapping-and-dithering.md)): light far above white rolls off toward it instead of
 clipping, and middle grey (0.18) shows as it is with either curve.
@@ -607,17 +681,22 @@ render of the same scene, light by light, measured. The scene is reused as light
   ball on its pedestal, the barrel and the pillar casting long shadows towards the camera's right), an area light
   (3,000 lm, cool white, of a 12 m range, a 1.2 × 0.6 m panel 2.6 m up on the camera's side, tilted 45° down towards the polished
   ball, casting shadows: soft light on the rough floor and the wall, its rectangle mirrored in the ball), and the
-  brazier's and the test model's eyes' emission (400 and 100 cd/m²).
+  brazier's and the test model's eyes' emission (400 and 100 cd/m²). Its global volume is the demo's (the
+  meter's exposure, the bloom); the scene holds two grading volumes, spheres of 1 m with margins of 1.5 m, 3 m on
+  each side of the camera's target along the screen: a cold, dark one (4,200 K, gain 0.55, gamma bluer, saturation
+  0.75) on the left, a warm one (9,000 K, tint 20, lift and gain warmer, saturation 1.15) on the right.
 - **The demo**, `cargo run -p fresnel_platform --example light_test --release --features dev,profiling`: Space goes
   to the next shot (each light alone, the emission alone, then every light under each sun); 1 switches the ambient
-  light, 2 the sun, 3 the emission, 4 to 9 the point lights, then the spot lights, then the area lights; S steps through the suns; the arrows change the
-  exposure by half a step; P the quality preset, T the tonemapper, B the bloom (off at first: Blender has none);
-  F4 the debug views. The exposure follows a light meter at the camera's target, so that each light alone shows in
-  the middle tones. "Off" for the ambient light is an ambient light of 0 lux: without any, the renderer lights
+  light, 2 the sun, 3 the emission, 4 to 9 the point lights, then the spot lights, then the area lights; S steps through the suns; the up and down arrows change
+  the exposure by half a step; the left and right arrows pan the camera by half a meter, up to 3 m, across the grading
+  volumes; P the quality preset, T the tonemapper, B the bloom (off at first: Blender has none);
+  F4 the debug views. The exposure follows a light meter at the camera's target (where it stands unpanned), set on
+  the demo's global volume, so that each light alone shows in the middle tones. "Off" for the ambient light is an ambient light of 0 lux: without any, the renderer lights
   with its white default ([Lighting](#lighting)).
-- **Captures**: C, or `--capture-all` (every shot, numbered, then quits), saves the frame
-  ([Frame capture](#frame-capture)) and a description of it, `shot.json` (camera, exposure, tonemapper, every
-  light on and every sprite, in the world's units), into `target/light_test/<shot>/`.
+- **Captures**: C, or `--capture-all` (every shot, numbered, then every light under the low sun panned 3 and 1.5 m
+  each way, then quits), saves the frame ([Frame capture](#frame-capture)) and a description of it, `shot.json`
+  (camera, exposure, tonemapper, the grading the volumes blended, every light on and every sprite, in the world's
+  units), into `target/light_test/<shot>/`.
 - **The reference**: `fresnel_tools light-reference target/light_test --models target/test_scene` builds each
   capture's scene in Blender from its description (`blender/light_reference.py`, the models' own Blender files)
   and renders it with Cycles, about 4 s each on the reference GPU, then writes beside it `blender.png` and
@@ -627,7 +706,8 @@ render of the same scene, light by light, measured. The scene is reused as light
   differing by 8 levels or more, the mean difference of red, green and blue.
 
 The reference renders what the engine computes, and nothing else: Cycles with **direct light only** (no bounce, no
-caustics), 128 samples and the denoiser, the same orthographic camera, AgX with no look, the same exposure. The
+caustics), 128 samples and the denoiser, the same orthographic camera, AgX with no look, the same exposure and
+grading, through the compositor as [Post-processing](#post-processing) previews it (the view's own exposure 0). The
 models' `Collision` collections are hidden. Point and spot lights have no size and no soft falloff; area lights
 are unseen by the camera; the sun keeps Blender's
 default angle, nearly sharp. The floor is seen by the camera only (`FLOOR_MODELS`): it shadows nothing and hides
@@ -646,7 +726,8 @@ along every seam.
 | `DirectionalLight` of *E* lux | Sun of strength *E* / 683 |
 | `AmbientLight` of *E* lux | World of strength *E* / (π · 683), the sky's color above the horizon, the ground's below |
 | `emission_nits` *L* | The material's emission strength × *L* / 683 |
-| `Exposure` EV100 | Exposure log₂(683 / 1.2) − EV100 (9.15 − EV100) |
+| `exposure_ev100` | The compositor's Exposure node, log₂(683 / 1.2) − EV100 (9.15 − EV100) |
+| The grading | Color Balance (*White Point*), Color Balance (*Lift/Gamma/Gain*), RGB to BW and Mix, the same numbers |
 
 Measured in Cycles 4.5: a white matte surface under a sun of strength 1 sends 1/π, under a world of strength 1 and
 color 1 it sends 1, at 1 m from a point of 1 W it sends 1/(4π²) within 1 %: the engine's formulas at 683 lm/W.
@@ -668,6 +749,13 @@ color 1 it sends 1, at 1 m from a point of 1 W it sends 1/(4π²) within 1 %: th
 | Everything, low sun | +1.0 | 3.6 | 9 % |
 | Everything, noon sun | +2.3 | 3.1 | 6 % |
 | Everything, moon | −0.4 | 3.4 | 9 % |
+| Everything, low sun, in the cold volume (−3 m) | 0.0 | 2.1 | 5 % |
+| Everything, low sun, its margin (−1.5 m) | +0.3 | 2.4 | 6 % |
+| Everything, low sun, the warm volume's margin (+1.5 m) | +0.8 | 3.4 | 8 % |
+| Everything, low sun, in the warm volume (+3 m) | +0.3 | 3.1 | 8 % |
+
+The graded shots ([#188](https://github.com/PolyFacto/Fresnel/issues/188)) stand as close to Cycles as the ungraded
+ones: the grading adds no difference of its own; what differs is the light's, as in every shot.
 
 The spot light moved in [#184](https://github.com/PolyFacto/Fresnel/issues/184) to cast its shadows in view (−0.7,
 0.8, 3 % where it stood behind the camera, its shadows hidden behind what cast them).
@@ -738,9 +826,9 @@ panel's rectangle mirrored in the polished ball, of the same size and brightness
 7. **HDR post-processing**, driven by [volumes](volumes.md): physically based bloom, exposure, tonemapping,
    white balance, color balance and saturation as Blender's compositor nodes, before the tonemapper, vignette,
    film grain, all in the output pass; height fog in the lighting pass and volumetric lighting in a grid of cells,
-   by place ([ADR 0080](../decisions/0080-volumes-and-post-processing.md)). Bloom, exposure and tonemapping are
-   implemented ([Bloom](#bloom), [Output](#output)), as resources; volumes will set the exposure and the bloom's
-   intensity (#188). Later: depth of field, chromatic aberration, distortion, automatic exposure. The temporal
+   by place ([ADR 0080](../decisions/0080-volumes-and-post-processing.md)). Bloom, exposure, tonemapping and the
+   grading are implemented ([Bloom](#bloom), [Post-processing](#post-processing), [Output](#output)), the volumes
+   setting the exposure, the bloom's intensity and the grading. Later: depth of field, chromatic aberration, distortion, automatic exposure. The temporal
    anti-aliasing runs first, on the light; edge anti-aliasing after tonemapping ([Anti-aliasing](#anti-aliasing)).
 8. Game **UI**.
 
@@ -753,8 +841,8 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 |---|---|---|
 | `ClearColor` | The `Color` shown where nothing was drawn: not lit, not exposed, but tonemapped like the rest | Black (also without the resource) |
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)) | `AgX` |
-| `Bloom` | How bright light glows around itself ([Bloom](#bloom)) | 0.08, 6 levels |
-| `Exposure` | How bright the world shows ([Lighting](#lighting)) | EV100 0 |
+| `Bloom` | How far bright light glows around itself ([Bloom](#bloom)) | 6 levels |
+| `FramePostProcess` | The frame's look, blended from the volumes' `PostProcess` each frame: exposure, bloom intensity, grading ([Post-processing](#post-processing)); read only | `FramePostProcess::DEFAULT` |
 | `RenderQuality` | The player's settings ([Quality presets](#quality-presets)): the anti-aliasing (`Taa`, `Smaa`, `Fxaa` or `Off`, [Anti-aliasing](#anti-aliasing)), the bloom's resolution or none ([Bloom](#bloom)), how many point lights the frame and each tile of the screen take ([Lighting](#lighting)) | High: TAA, bloom at half, 4,096 lights, 256 per tile |
 | `MipmapBias` | How many levels sharper (below 0) or steadier (above 0) packed sprites' mipmaps are read ([Animated sprites](#animated-sprites)) | 0 |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |
@@ -1372,7 +1460,7 @@ Implemented ([issue #81](https://github.com/PolyFacto/Fresnel/issues/81),
 [ADR 0051](../decisions/0051-quality-presets.md)), per [ADR 0011](../decisions/0011-hardware-targets.md): every
 costly effect has a cheaper path or an off switch, gathered in **one resource, `RenderQuality`**, the player's
 settings, which the game's settings menu edits. It changes what the frame costs, never what the scene looks like:
-the look is the game's (`Bloom`'s intensity and reach, `Exposure`, `Tonemapping`, later the volumes).
+the look is the game's (`Tonemapping`, `Bloom`'s reach, the volumes' `PostProcess`).
 
 ```rust
 // The player chose Low, then turned the bloom off: a custom profile.

@@ -8,7 +8,7 @@ use fresnel_app::FrameTime;
 use fresnel_assets::Assets;
 #[cfg(feature = "dev")]
 use fresnel_core::info;
-use fresnel_core::math::UVec2;
+use fresnel_core::math::{UVec2, Vec3};
 #[cfg(feature = "profiling")]
 use fresnel_core::profile::FrameProfile;
 use fresnel_core::{profile_count, profile_scope, profile_set};
@@ -28,7 +28,7 @@ use crate::camera::{Camera, CameraAxes, CameraView};
 use crate::clear_color::ClearColor;
 use crate::debug_lines::DebugLines;
 use crate::error::Error;
-use crate::exposure::Exposure;
+use crate::film_grain::FilmGrain;
 #[cfg(feature = "dev")]
 use crate::frame_capture::FrameCapture;
 use crate::gbuffer::GBuffer;
@@ -46,6 +46,7 @@ use crate::mesh_casters::MeshCasters;
 use crate::mipmap_bias::MipmapBias;
 use crate::output_pass::{DebugView, OutputPass, OutputReads, OutputTarget};
 use crate::picking::{ScenePicking, SceneSelection};
+use crate::post_process::FramePostProcess;
 use crate::profiling_overlay::ProfilingOverlay;
 use crate::quality::RenderQuality;
 use crate::screen_pass::begin_screen_pass;
@@ -64,7 +65,7 @@ use crate::texture::Texture;
 use crate::tonemapping::Tonemapping;
 use crate::ui::{ScenePanel, UiFrame};
 use crate::ui_pass::UiPass;
-use crate::view_uniform::{GpuView, ViewUniform};
+use crate::view_uniform::{GpuView, ViewUniform, view_uniform};
 #[cfg(feature = "dev")]
 use crate::volume_lines::VolumeLines;
 
@@ -103,6 +104,7 @@ pub struct Renderer {
     taa: TaaPass,
     bloom: BloomPass,
     output: OutputPass,
+    film_grain: FilmGrain,
     anti_aliasing: AntiAliasingPass,
     shows_through: ShowsThroughPass,
     lines: LinePass,
@@ -146,7 +148,7 @@ impl Renderer {
         let surface = create_surface(&instance, &window)?;
         let gpu = Gpu::open(choose_adapter(&instance, backends, &surface)?)?;
         let surface = WindowSurface::new(window, surface, &gpu, (width, height), is_vsync_enabled)?;
-        let view = ViewUniform::new(&gpu.device);
+        let view = view_uniform(&gpu.device);
         let textures = GpuTextures::new(&gpu.device, &gpu.queue);
         let pages = GpuPages::new(&gpu.device);
         let gbuffer = GBuffer::new(&gpu.device, surface.size());
@@ -164,6 +166,7 @@ impl Renderer {
         );
         let taa = TaaPass::new(&gpu.device, &gbuffer);
         let bloom = BloomPass::new(&gpu.device, &gpu.queue, lighting.target(), gbuffer.size());
+        let film_grain = FilmGrain::new(&gpu.device);
         let output = OutputPass::new(
             &gpu.device,
             surface.format(),
@@ -172,10 +175,11 @@ impl Renderer {
                 lights: &lights,
                 bloom: &bloom,
             },
-            &gbuffer,
-            shadows.mask_layout(),
+            (&gbuffer, shadows.mask_layout()),
+            &film_grain,
         );
-        let anti_aliasing = AntiAliasingPass::new(&gpu.device, &gpu.queue, surface.format());
+        let anti_aliasing =
+            AntiAliasingPass::new(&gpu.device, &gpu.queue, surface.format(), &film_grain);
         let shows_through =
             ShowsThroughPass::new(&gpu.device, (&view, &textures, &pages), surface.format());
         let lines = LinePass::new(&gpu.device, surface.format(), &view);
@@ -203,6 +207,7 @@ impl Renderer {
             taa,
             bloom,
             output,
+            film_grain,
             anti_aliasing,
             shows_through,
             lines,
@@ -286,10 +291,10 @@ impl Renderer {
 
     /// Draws a frame of `world` and presents it: fills the G-buffer with the sprites the presentation prepared
     /// (see [`add_render_systems`](crate::add_render_systems)), lists the lights reaching each tile of the screen
-    /// within the limits of the [`RenderQuality`], lights it with them under the [`Exposure`], the [`ClearColor`]
-    /// where nothing was drawn, blends it with the previous frames if its [`AntiAliasing`] says to, blooms it as
-    /// [`Bloom`] and the quality say, makes the image from it through the [`Tonemapping`], smooths its edges as the
-    /// anti-aliasing says, then draws the [`DebugLines`] over it, through the [`Camera`], then the [`ScreenText`]
+    /// within the limits of the [`RenderQuality`], lights it with them under the [`FramePostProcess`]' exposure,
+    /// the [`ClearColor`] where nothing was drawn, blends it with the previous frames if its [`AntiAliasing`] says
+    /// to, blooms it as [`Bloom`], the frame and the quality say, grades it as the frame says, makes the image from it
+    /// through the [`Tonemapping`], grains it, smooths its edges as the anti-aliasing says, then draws the [`DebugLines`] over it, through the [`Camera`], then the [`ScreenText`]
     /// (each resource's default when the world lacks it).
     /// With VSync on, waits for the display when frames come faster than it shows them.
     ///
@@ -504,7 +509,10 @@ impl Renderer {
             queue,
             &GpuView::of_camera(&camera_view, mipmap_bias, &temporal),
         );
-        let exposure = world.resource::<Exposure>().copied().unwrap_or_default();
+        let post_process = world
+            .resource::<FramePostProcess>()
+            .copied()
+            .unwrap_or_default();
         let clear_color = world.resource::<ClearColor>().copied().unwrap_or_default();
         let no_lights = LightList::default();
         let are_lights_remade = self.lights.prepare(
@@ -516,7 +524,7 @@ impl Renderer {
                 camera: &camera_view,
                 size: self.gbuffer.size(),
                 target: camera.target,
-                exposure,
+                exposure: post_process.exposure(),
                 clear_color,
                 max_shadowed_lights: quality
                     .shadows
@@ -539,6 +547,7 @@ impl Renderer {
             self.gbuffer.size(),
             (
                 world.resource::<Bloom>().copied().unwrap_or_default(),
+                post_process.bloom_intensity,
                 quality.bloom,
             ),
             is_resized,
@@ -553,15 +562,8 @@ impl Renderer {
                 },
             );
         }
-        let tonemapping = world.resource::<Tonemapping>().copied().unwrap_or_default();
-        self.output.prepare(
-            queue,
-            &camera_view,
-            camera.target,
-            exposure,
-            tonemapping,
-            self.bloom.blend(),
-        );
+        self.prepare_output(world, (&camera_view, camera.target), &post_process);
+        let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         if let Some(textures) = world.resource::<Assets<Texture>>() {
             self.textures.update(device, queue, textures);
         }
@@ -577,6 +579,27 @@ impl Renderer {
             .prepare((device, queue), (sprites, &camera_view), &self.gbuffer);
         self.prepare_lines(world, camera_view.axes());
         self.prepare_hud(world, &quality, scene.size);
+    }
+
+    /// Copies the output's settings to the GPU: the frame's `post_process` and `world`'s tonemapper, seen through
+    /// `camera`, looking at its target; and the grain, over the picture, never over a debug view of what the frame is
+    /// made of.
+    fn prepare_output(
+        &mut self,
+        world: &World,
+        camera: (&CameraView, Vec3),
+        post_process: &FramePostProcess,
+    ) {
+        let queue = &self.gpu.queue;
+        let tonemapping = world.resource::<Tonemapping>().copied().unwrap_or_default();
+        self.output
+            .prepare(queue, camera, post_process, tonemapping, self.bloom.blend());
+        let grain = if self.output.shown().shows_picture() {
+            post_process.film_grain
+        } else {
+            0.0
+        };
+        self.film_grain.prepare(queue, grain);
     }
 
     /// Copies what is drawn flat over the frame, of `viewport` pixels, to the GPU: the screen text of `world`, and
@@ -789,8 +812,8 @@ impl Renderer {
                 begin_screen_pass(encoder, OUTPUT_PASS, target, self.timer.pass(OUTPUT_PASS));
             self.output.draw(
                 &mut pass,
-                &self.gbuffer,
-                self.shadows.mask_group(),
+                (&self.gbuffer, self.shadows.mask_group()),
+                &self.film_grain,
                 OutputTarget::Surface,
             );
             return 1 + u32::from(self.lines.draw(&mut pass, &self.view));
@@ -800,14 +823,14 @@ impl Renderer {
                 begin_screen_pass(encoder, OUTPUT_PASS, image, self.timer.pass(OUTPUT_PASS));
             self.output.draw(
                 &mut pass,
-                &self.gbuffer,
-                self.shadows.mask_group(),
+                (&self.gbuffer, self.shadows.mask_group()),
+                &self.film_grain,
                 OutputTarget::EncodedImage,
             );
         }
         let (mut pass, smoothing_draws) = self
             .anti_aliasing
-            .record(encoder, &mut self.timer, target)
+            .record(encoder, &mut self.timer, (target, &self.film_grain))
             .expect("the anti-aliasing smooths the image it gives");
         1 + smoothing_draws + u32::from(self.lines.draw(&mut pass, &self.view))
     }
