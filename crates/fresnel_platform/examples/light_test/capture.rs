@@ -19,7 +19,7 @@ use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::{Host, HostFlow};
 use fresnel_render::{
     AmbientLight, AnimatedSprite, Bloom, Camera, Color, DirectionalLight, Exposure, PointLight,
-    Renderer, Texture, Tonemapping,
+    Renderer, SpotLight, Texture, Tonemapping,
 };
 use winit::event::WindowEvent;
 use winit::window::Window;
@@ -121,13 +121,9 @@ pub fn describe(
     time: Res<FrameTime>,
     mut captures: ResMut<Captures>,
     view: (Res<Camera>, Res<Exposure>, Res<Tonemapping>, Res<Bloom>),
-    project: Res<ProjectSettings>,
-    packed: Res<Assets<PackedSprite>>,
-    lights: (
-        Query<&AmbientLight>,
-        Query<&DirectionalLight>,
-        Query<(&PointLight, &Position)>,
-    ),
+    models: (Res<ProjectSettings>, Res<Assets<PackedSprite>>),
+    sky: (Query<&AmbientLight>, Query<&DirectionalLight>),
+    bulbs: Query<(Option<&PointLight>, Option<&SpotLight>, &Position)>,
     sprites: Query<(&AnimatedSprite, &Position)>,
 ) {
     let Step::Settling { name, left_secs } = &mut captures.step else {
@@ -138,7 +134,7 @@ pub fn describe(
         return;
     }
     let (camera, exposure, tonemapping, bloom) = view;
-    let (ambients, suns, points) = lights;
+    let (project, packed) = models;
     let mut json = String::from("{\n");
     let _ = writeln!(
         json,
@@ -156,6 +152,39 @@ pub fn describe(
         "  \"sprite_directions\": {},",
         project.sprite_directions
     );
+    describe_lights(&mut json, &sky.0, &sky.1, &bulbs);
+    let sprites: Vec<String> = sprites
+        .iter()
+        .filter_map(|(sprite, position)| {
+            let model = packed.path(sprite.sprite)?.parent();
+            let model = model.as_str().strip_prefix(SPRITES_DIRECTORY)?.trim_start_matches('/');
+            Some(format!(
+                "    {{\"model\": \"{model}\", \"animation\": \"{}\", \"position\": {}, \"heading_rad\": {}, \
+                 \"emission_nits\": {}}}",
+                sprite.animation,
+                vector(position.current),
+                sprite.heading,
+                sprite.emission_nits
+            ))
+        })
+        .collect();
+    let _ = writeln!(json, "  \"sprites\": [\n{}\n  ]", sprites.join(",\n"));
+    json.push('}');
+    let name = std::mem::take(name);
+    captures.step = Step::Ready {
+        name,
+        description: json,
+    };
+}
+
+/// Writes the lights that are on into `json`: the ambient light, the directional light, the point and spot lights
+/// (`bulbs`).
+fn describe_lights(
+    json: &mut String,
+    ambients: &Query<&AmbientLight>,
+    suns: &Query<&DirectionalLight>,
+    bulbs: &Query<(Option<&PointLight>, Option<&SpotLight>, &Position)>,
+) {
     let ambient = ambients.iter().next().map_or_else(
         || "null".to_owned(),
         |ambient| {
@@ -180,8 +209,9 @@ pub fn describe(
         },
     );
     let _ = writeln!(json, "  \"sun\": {sun},");
-    let points: Vec<String> = points
+    let points: Vec<String> = bulbs
         .iter()
+        .filter_map(|(point, _, position)| point.map(|point| (point, position)))
         .map(|(point, position)| {
             format!(
                 "    {{\"color\": {}, \"intensity_lm\": {}, \"range_m\": {}, \"position\": {}}}",
@@ -193,28 +223,24 @@ pub fn describe(
         })
         .collect();
     let _ = writeln!(json, "  \"points\": [\n{}\n  ],", points.join(",\n"));
-    let sprites: Vec<String> = sprites
+    let spots: Vec<String> = bulbs
         .iter()
-        .filter_map(|(sprite, position)| {
-            let model = packed.path(sprite.sprite)?.parent();
-            let model = model.as_str().strip_prefix(SPRITES_DIRECTORY)?.trim_start_matches('/');
-            Some(format!(
-                "    {{\"model\": \"{model}\", \"animation\": \"{}\", \"position\": {}, \"heading_rad\": {}, \
-                 \"emission_nits\": {}}}",
-                sprite.animation,
+        .filter_map(|(_, spot, position)| spot.map(|spot| (spot, position)))
+        .map(|(spot, position)| {
+            format!(
+                "    {{\"color\": {}, \"intensity_lm\": {}, \"range_m\": {}, \"position\": {}, \"aim\": {}, \
+                 \"cone_angle_rad\": {}, \"cone_blend\": {}}}",
+                color(spot.color),
+                spot.intensity_lm,
+                spot.range_m,
                 vector(position.current),
-                sprite.heading,
-                sprite.emission_nits
-            ))
+                vector(spot.aim()),
+                spot.cone_angle,
+                spot.cone_blend
+            )
         })
         .collect();
-    let _ = writeln!(json, "  \"sprites\": [\n{}\n  ]", sprites.join(",\n"));
-    json.push('}');
-    let name = std::mem::take(name);
-    captures.step = Step::Ready {
-        name,
-        description: json,
-    };
+    let _ = writeln!(json, "  \"spots\": [\n{}\n  ],", spots.join(",\n"));
 }
 
 /// A vector as JSON: `[x, y, z]`.

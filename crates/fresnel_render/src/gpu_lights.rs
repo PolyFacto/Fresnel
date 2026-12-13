@@ -1,5 +1,5 @@
-//! The frame's lights on the GPU (ADR 0043, ADR 0044): the lighting's settings, the point lights in view, and the
-//! lists of the lights each tile of the screen is touched by, which the light culling fills, the lighting and the
+//! The frame's lights on the GPU (ADR 0043, ADR 0044, ADR 0079): the lighting's settings, the point and spot lights
+//! in view (their bounding spheres, what the lighting reads of each, their shapes), and the lists of the lights each tile of the screen is touched by, which the light culling fills, the lighting and the
 //! output read (`shaders/light_tiles.wgsl`).
 
 use std::mem::size_of;
@@ -21,7 +21,7 @@ use crate::color::{Color, luminance};
 use crate::exposure::Exposure;
 use crate::light::AmbientLight;
 use crate::light_culling::LightCulling;
-use crate::light_list::{GpuPointLight, LightList, NO_SHADOW};
+use crate::light_list::{GpuLight, GpuLightShape, LightEntry, LightList, NO_SHADOW};
 use crate::shadow_casters::{Candidate, ShadowCasters, ShadowLight};
 
 /// Pixels along each side of a tile of the light culling, a multiple of the 16 invocations along each side of its
@@ -48,7 +48,7 @@ struct GpuLighting {
     clear_color: Vec4,
     /// [`Exposure::scale`].
     exposure: f32,
-    point_light_count: u32,
+    light_count: u32,
     /// Not 0: base colors taken as white and emission left out.
     shows_light_alone: u32,
     /// Not 0: each pixel reads its tile's lights; 0: every light.
@@ -61,7 +61,7 @@ struct GpuLighting {
 }
 
 impl GpuLighting {
-    /// The frame's `lights` under `exposure`, with `clear_color` where nothing was drawn; no point light.
+    /// The frame's `lights` under `exposure`, with `clear_color` where nothing was drawn; no point or spot light.
     fn new(lights: &LightList, exposure: Exposure, clear_color: ClearColor) -> Self {
         let (sun_direction, sun_illuminance) = lights.sun().map_or((Vec3::Z, Vec3::ZERO), |sun| {
             (sun.direction(), illuminance(sun.color, sun.illuminance_lux))
@@ -92,8 +92,10 @@ fn illuminance(color: Color, lux: f32) -> Vec3 {
 
 /// Bytes of the lighting in its buffer.
 const LIGHTING_SIZE: BufferAddress = size_of::<GpuLighting>() as BufferAddress;
-/// Bytes of a point light in the lights' buffer.
-const POINT_LIGHT_SIZE: BufferAddress = size_of::<GpuPointLight>() as BufferAddress;
+/// Bytes of a light's bounding sphere, its record and its shape, each in its buffer.
+const SPHERE_SIZE: BufferAddress = size_of::<Vec4>() as BufferAddress;
+const LIGHT_SIZE: BufferAddress = size_of::<GpuLight>() as BufferAddress;
+const SHAPE_SIZE: BufferAddress = size_of::<GpuLightShape>() as BufferAddress;
 /// Bytes of a value of the tiles' lists (a count or a light's index): the least a binding of them holds.
 const TILE_VALUE_SIZE: BufferAddress = size_of::<u32>() as BufferAddress;
 
@@ -140,16 +142,76 @@ impl TileGrid {
     }
 }
 
-/// The frame's lights on the GPU: the lighting's settings, the point lights in view, the tiles' lists.
+/// The buffers of the lights in view: for each light, at the same index, its bounding sphere, its record, its shape.
+struct RecordBuffers {
+    spheres: Buffer,
+    lights: Buffer,
+    shapes: Buffer,
+}
+
+impl RecordBuffers {
+    /// The buffers of `capacity` lights; room for one at least, since a binding is never empty.
+    fn new(device: &Device, capacity: u32) -> Self {
+        debug!("lights' buffers made for {capacity} lights");
+        let buffer = |label, size: BufferAddress| {
+            let size = size * BufferAddress::from(capacity.max(1));
+            create_buffer(device, label, size, BufferUsages::STORAGE)
+        };
+        Self {
+            spheres: buffer("render.light_spheres", SPHERE_SIZE),
+            lights: buffer("render.lights", LIGHT_SIZE),
+            shapes: buffer("render.light_shapes", SHAPE_SIZE),
+        }
+    }
+}
+
+/// The frame's lights in view, as [`RecordBuffers`] hold them: kept from frame to frame.
+#[derive(Default)]
+struct Records {
+    spheres: Vec<Vec4>,
+    lights: Vec<GpuLight>,
+    shapes: Vec<GpuLightShape>,
+}
+
+impl Records {
+    fn clear(&mut self) {
+        self.spheres.clear();
+        self.lights.clear();
+        self.shapes.clear();
+    }
+
+    /// Adds `entry`'s records.
+    fn push(&mut self, entry: &LightEntry) {
+        self.spheres.push(entry.sphere);
+        self.lights.push(entry.light);
+        self.shapes.push(entry.shape);
+    }
+
+    fn len(&self) -> usize {
+        self.lights.len()
+    }
+
+    /// Copies them to `buffers`.
+    fn write(&self, queue: &Queue, buffers: &RecordBuffers) {
+        if self.lights.is_empty() {
+            return;
+        }
+        queue.write_buffer(&buffers.spheres, 0, bytemuck::cast_slice(&self.spheres));
+        queue.write_buffer(&buffers.lights, 0, bytemuck::cast_slice(&self.lights));
+        queue.write_buffer(&buffers.shapes, 0, bytemuck::cast_slice(&self.shapes));
+    }
+}
+
+/// The frame's lights on the GPU: the lighting's settings, the point and spot lights in view, the tiles' lists.
 pub(crate) struct GpuLights {
     lighting: Buffer,
-    point_lights: Buffer,
-    /// Point lights [`point_lights`](Self::point_lights) holds.
+    records: RecordBuffers,
+    /// Lights [`records`](Self::records) holds.
     capacity: u32,
     tiles: Buffer,
     grid: TileGrid,
-    /// The frame's point lights in view, at most the most lighting a frame: kept from frame to frame.
-    in_view: Vec<GpuPointLight>,
+    /// The frame's lights in view, at most the most lighting a frame.
+    in_view: Records,
     /// Whether base colors are taken as white and emission left out.
     shows_light_alone: bool,
     /// The lights casting shadows, each in a channel of the shadow pass's images.
@@ -168,11 +230,11 @@ impl GpuLights {
                 LIGHTING_SIZE,
                 BufferUsages::UNIFORM,
             ),
-            point_lights: create_point_lights(device, culling.max_point_lights),
-            capacity: culling.max_point_lights,
+            records: RecordBuffers::new(device, culling.max_lights),
+            capacity: culling.max_lights,
             tiles: create_tiles(device, grid),
             grid,
-            in_view: Vec::new(),
+            in_view: Records::default(),
             shows_light_alone: false,
             casters: ShadowCasters::default(),
         }
@@ -194,10 +256,7 @@ impl GpuLights {
         frame: &LightFrame<'_>,
     ) -> bool {
         let limits = device.limits();
-        let max_point_lights = frame
-            .culling
-            .max_point_lights
-            .min(most_point_lights(&limits));
+        let max_lights = frame.culling.max_lights.min(most_lights(&limits));
         let grid = TileGrid::new(frame.size, frame.culling.max_lights_per_tile)
             .fitting(limits.max_storage_buffer_binding_size);
         if grid.max_lights_per_tile != frame.culling.max_lights_per_tile {
@@ -218,18 +277,16 @@ impl GpuLights {
             self.tiles = create_tiles(device, grid);
             is_remade = true;
         }
-        if max_point_lights != self.capacity {
-            self.capacity = max_point_lights;
-            self.point_lights = create_point_lights(device, max_point_lights);
+        if max_lights != self.capacity {
+            self.capacity = max_lights;
+            self.records = RecordBuffers::new(device, max_lights);
             is_remade = true;
         }
         self.gather_in_view(frame);
-        if !self.in_view.is_empty() {
-            queue.write_buffer(&self.point_lights, 0, bytemuck::cast_slice(&self.in_view));
-        }
+        self.in_view.write(queue, &self.records);
         let lighting = GpuLighting {
             sun_shadow_channel: channel_code(self.casters.sun_channel()),
-            point_light_count: u32::try_from(self.in_view.len()).expect("at most `capacity`"),
+            light_count: u32::try_from(self.in_view.len()).expect("at most `capacity`"),
             shows_light_alone: u32::from(self.shows_light_alone),
             culls_lights: u32::from(frame.culling.is_enabled),
             tile_columns: grid.tiles.x,
@@ -240,9 +297,9 @@ impl GpuLights {
         is_remade
     }
 
-    /// Keeps the point lights of the frame's lights that its camera may show, the brightest first, as many as the
-    /// buffer holds, and warns when there are more; chooses those casting shadows among them and the directional
-    /// light.
+    /// Keeps the point and spot lights of the frame's lights that its camera may show (what they light, against
+    /// the view's box), the brightest first, as many as the buffer holds, and warns when there are more; chooses
+    /// those casting shadows among them and the directional light.
     fn gather_in_view(&mut self, frame: &LightFrame<'_>) {
         self.in_view.clear();
         self.casters.clear();
@@ -252,20 +309,21 @@ impl GpuLights {
                 .offer(Candidate::sun(sun.direction(), luminance(illuminance)));
         }
         let mut count = 0_usize;
-        for entry in frame.lights.point_lights() {
-            let light = &entry.light;
-            if frame.camera.may_show_sphere(light.position, light.range_m) {
+        for entry in frame.lights.lights() {
+            if frame
+                .camera
+                .may_show_sphere(entry.sphere.truncate(), entry.sphere.w)
+            {
                 count += 1;
                 if self.in_view.len() < self.capacity as usize {
                     if entry.casts_shadows {
                         self.casters.offer(Candidate::point(
-                            entry.id,
+                            entry,
                             self.in_view.len(),
-                            light,
                             frame.target,
                         ));
                     }
-                    self.in_view.push(*light);
+                    self.in_view.push(entry);
                 }
             }
         }
@@ -273,7 +331,7 @@ impl GpuLights {
             .choose(frame.max_shadowed_lights, frame.shadow_fade);
         for (channel, light) in self.casters.channels().iter().enumerate() {
             if let Some(ShadowLight::Point { index, .. }) = light.map(|channel| channel.light) {
-                self.in_view[index].shadow_channel = channel_code(Some(channel));
+                self.in_view.lights[index].set_shadow_channel(channel_code(Some(channel)));
             }
         }
         profile_set!("render.lights", self.in_view.len() as u64);
@@ -281,26 +339,10 @@ impl GpuLights {
             log_every!(
                 REPORT_INTERVAL,
                 Level::Warn,
-                "{count} point lights in view, only the brightest {} lighting the frame: \
-                 `LightCulling::max_point_lights`",
+                "{count} lights in view, only the brightest {} lighting the frame: `LightCulling::max_lights`",
                 self.in_view.len()
             );
         }
-    }
-
-    /// The lighting's settings, a uniform buffer of [`LIGHTING_SIZE`] bytes.
-    pub(crate) fn lighting(&self) -> &Buffer {
-        &self.lighting
-    }
-
-    /// The point lights in view, a storage buffer of [`POINT_LIGHT_SIZE`] bytes each.
-    pub(crate) fn point_lights(&self) -> &Buffer {
-        &self.point_lights
-    }
-
-    /// The tiles' lists, a storage buffer of `u32`.
-    pub(crate) fn tiles(&self) -> &Buffer {
-        &self.tiles
     }
 
     /// Tiles along a row and a column of the screen: the culling's workgroups.
@@ -363,39 +405,92 @@ pub(crate) fn buffer_entry(
     }
 }
 
-/// How a shader seen by `visibility` declares the frame's lights from binding `first` on: the lighting (a
-/// uniform), the point lights (read-only storage) and the tiles' lists (storage, `tiles` of them).
-pub(crate) fn lights_layout_entries(
-    first: u32,
-    visibility: ShaderStages,
-    tiles: BufferBindingType,
-) -> [BindGroupLayoutEntry; 3] {
-    let read_only = BufferBindingType::Storage { read_only: true };
-    [
-        buffer_entry(first, visibility, BufferBindingType::Uniform, LIGHTING_SIZE),
-        buffer_entry(first + 1, visibility, read_only, POINT_LIGHT_SIZE),
-        buffer_entry(first + 2, visibility, tiles, TILE_VALUE_SIZE),
-    ]
+/// A buffer of the frame's lights, as shaders bind it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LightBuffer {
+    /// The lighting's settings, a uniform (`Lighting` in `shaders/light_tiles.wgsl`).
+    Lighting,
+    /// The bounding sphere of each light in view, a `vec4<f32>`: what the culling tests.
+    Spheres,
+    /// What the lighting reads of each light in view (`Light`).
+    Lights,
+    /// The shape of each light in view (`LightShape`), which the lighting reads for spots.
+    Shapes,
+    /// The tiles' lists, which the culling writes and the others read.
+    Tiles { is_written: bool },
 }
 
-/// The entries binding `lights` from binding `first` on, as [`lights_layout_entries`] declares them.
-pub(crate) fn lights_entries(first: u32, lights: &GpuLights) -> [BindGroupEntry<'_>; 3] {
-    fn entry(binding: u32, buffer: &Buffer) -> BindGroupEntry<'_> {
-        BindGroupEntry {
-            binding,
-            resource: buffer.as_entire_binding(),
+impl LightBuffer {
+    /// How shaders declare it.
+    fn binding_type(self) -> BufferBindingType {
+        match self {
+            Self::Lighting => BufferBindingType::Uniform,
+            Self::Tiles { is_written } => BufferBindingType::Storage {
+                read_only: !is_written,
+            },
+            Self::Spheres | Self::Lights | Self::Shapes => {
+                BufferBindingType::Storage { read_only: true }
+            }
         }
     }
-    [
-        entry(first, lights.lighting()),
-        entry(first + 1, lights.point_lights()),
-        entry(first + 2, lights.tiles()),
-    ]
+
+    /// The least a binding of it holds: one value.
+    fn min_size(self) -> BufferAddress {
+        match self {
+            Self::Lighting => LIGHTING_SIZE,
+            Self::Spheres => SPHERE_SIZE,
+            Self::Lights => LIGHT_SIZE,
+            Self::Shapes => SHAPE_SIZE,
+            Self::Tiles { .. } => TILE_VALUE_SIZE,
+        }
+    }
 }
 
-/// The most point lights a storage buffer that shaders bind holds under `limits`.
-fn most_point_lights(limits: &Limits) -> u32 {
-    u32::try_from(limits.max_storage_buffer_binding_size / POINT_LIGHT_SIZE).unwrap_or(u32::MAX)
+/// How a shader seen by `visibility` declares `buffers` of the frame's lights, from binding `first` on.
+pub(crate) fn lights_layout_entries<const N: usize>(
+    first: u32,
+    visibility: ShaderStages,
+    buffers: [LightBuffer; N],
+) -> [BindGroupLayoutEntry; N] {
+    let mut binding = first;
+    buffers.map(|buffer| {
+        let entry = buffer_entry(
+            binding,
+            visibility,
+            buffer.binding_type(),
+            buffer.min_size(),
+        );
+        binding += 1;
+        entry
+    })
+}
+
+/// The entries binding `buffers` of `lights` from binding `first` on, as [`lights_layout_entries`] declares them.
+pub(crate) fn lights_entries<const N: usize>(
+    first: u32,
+    lights: &GpuLights,
+    buffers: [LightBuffer; N],
+) -> [BindGroupEntry<'_>; N] {
+    let mut binding = first;
+    buffers.map(|buffer| {
+        let resource = match buffer {
+            LightBuffer::Lighting => &lights.lighting,
+            LightBuffer::Spheres => &lights.records.spheres,
+            LightBuffer::Lights => &lights.records.lights,
+            LightBuffer::Shapes => &lights.records.shapes,
+            LightBuffer::Tiles { .. } => &lights.tiles,
+        }
+        .as_entire_binding();
+        let entry = BindGroupEntry { binding, resource };
+        binding += 1;
+        entry
+    })
+}
+
+/// The most lights the storage buffers that shaders bind hold under `limits`: their largest record bounds them.
+fn most_lights(limits: &Limits) -> u32 {
+    let largest = SPHERE_SIZE.max(LIGHT_SIZE).max(SHAPE_SIZE);
+    u32::try_from(limits.max_storage_buffer_binding_size / largest).unwrap_or(u32::MAX)
 }
 
 /// A buffer of `size` bytes, named `label`, used as `usage`, which the frame's data are copied into.
@@ -406,13 +501,6 @@ fn create_buffer(device: &Device, label: &str, size: BufferAddress, usage: Buffe
         usage: usage | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
-}
-
-/// The buffer of `capacity` point lights; room for one at least, since a binding is never empty.
-fn create_point_lights(device: &Device, capacity: u32) -> Buffer {
-    debug!("point lights' buffer made for {capacity} lights");
-    let size = POINT_LIGHT_SIZE * BufferAddress::from(capacity.max(1));
-    create_buffer(device, "render.point_lights", size, BufferUsages::STORAGE)
 }
 
 /// The buffer of the lists of `grid`'s tiles.
@@ -442,8 +530,12 @@ mod tests {
     fn layouts_match_the_shader() {
         // Five `vec4<f32>`, an `f32` and seven `u32`.
         assert_eq!(LIGHTING_SIZE, 112);
+        // A `vec4<f32>`.
+        assert_eq!(SPHERE_SIZE, 16);
         // A `vec3<f32>` and an `f32`, then a `vec3<f32>` and a `u32`.
-        assert_eq!(POINT_LIGHT_SIZE, 32);
+        assert_eq!(LIGHT_SIZE, 32);
+        // A `vec3<f32>`, two `f32`, rounded up to 16 bytes.
+        assert_eq!(SHAPE_SIZE, 32);
     }
 
     #[test]
@@ -489,7 +581,7 @@ mod tests {
             assert!(grid.bytes() <= max_bytes, "{preset}");
             assert_eq!(grid.fitting(max_bytes), grid, "{preset}");
             assert!(
-                culling.max_point_lights <= most_point_lights(&Limits::default()),
+                culling.max_lights <= most_lights(&Limits::default()),
                 "{preset}"
             );
         }

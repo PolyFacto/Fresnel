@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_SHADOWED_LIGHTS: u32 = 4;
 
 /// How sprites cast shadows, a resource of the game: the look of the shadows of the directional light and of the
-/// [`PointLight`](crate::PointLight)s that [cast shadows](crate::PointLight::casts_shadows).
+/// [`PointLight`](crate::PointLight)s and [`SpotLight`](crate::SpotLight)s that
+/// [cast shadows](crate::PointLight::casts_shadows).
 ///
 /// What a static model renders and collides casts its shadows through its mesh, exported from Blender (ADR 0061):
 /// exactly, wherever the camera looks. Everything else (characters, animated models, decor, plain sprites) exists

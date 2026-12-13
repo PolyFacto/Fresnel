@@ -4,12 +4,12 @@
 
 use fresnel_core::math::UVec2;
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupLayout, BindGroupLayoutDescriptor, BufferBindingType,
-    Device, RenderPass, RenderPipeline, ShaderStages, TextureFormat, TextureView,
+    BindGroup, BindGroupDescriptor, BindGroupLayout, BindGroupLayoutDescriptor, Device, RenderPass,
+    RenderPipeline, ShaderStages, TextureFormat, TextureView,
 };
 
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
-use crate::gpu_lights::{GpuLights, lights_entries, lights_layout_entries};
+use crate::gpu_lights::{GpuLights, LightBuffer, lights_entries, lights_layout_entries};
 use crate::render_target::RenderTarget;
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::view_uniform::{ViewUniform, with_view};
@@ -113,15 +113,20 @@ impl LightingPass {
     }
 }
 
-/// How the lighting shader declares the frame's lights: the tiles' lists read-only.
+/// The frame's lights the lighting shader reads, from binding 0 on (`shaders/lighting.wgsl`): the lights' records
+/// and shapes, and the tiles' lists.
+const LIGHT_BUFFERS: [LightBuffer; 4] = [
+    LightBuffer::Lighting,
+    LightBuffer::Lights,
+    LightBuffer::Shapes,
+    LightBuffer::Tiles { is_written: false },
+];
+
+/// How the lighting shader declares the frame's lights.
 fn create_layout(device: &Device) -> BindGroupLayout {
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("render.lighting"),
-        entries: &lights_layout_entries(
-            0,
-            ShaderStages::FRAGMENT,
-            BufferBindingType::Storage { read_only: true },
-        ),
+        entries: &lights_layout_entries(0, ShaderStages::FRAGMENT, LIGHT_BUFFERS),
     })
 }
 
@@ -130,7 +135,7 @@ fn create_bind_group(device: &Device, layout: &BindGroupLayout, lights: &GpuLigh
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("render.lighting"),
         layout,
-        entries: &lights_entries(0, lights),
+        entries: &lights_entries(0, lights, LIGHT_BUFFERS),
     })
 }
 

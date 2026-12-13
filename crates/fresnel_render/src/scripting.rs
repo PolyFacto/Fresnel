@@ -6,17 +6,21 @@ use fresnel_script::{
     ComponentDescription, ScriptComponent, ScriptType, ScriptValue, register_component,
 };
 
-use crate::{AnimatedSprite, Color, PointLight, ShowsThrough, Sprite};
+use crate::{AnimatedSprite, Color, PointLight, ShowsThrough, SpotLight, Sprite};
 
 /// A light a script spawns before giving it its fields: white, and dark until given its intensity.
 const SCRIPTED_LIGHT: PointLight = PointLight::new(Color::WHITE, 0.0, SCRIPTED_LIGHT_RANGE_M);
+/// A spot light a script spawns before giving it its fields: as [`SCRIPTED_LIGHT`], in Blender's default cone,
+/// shining straight down.
+const SCRIPTED_SPOT: SpotLight = SpotLight::new(Color::WHITE, 0.0, SCRIPTED_LIGHT_RANGE_M);
 /// The range of a light a script spawns, until it gives another, in meters: a lamp's.
 const SCRIPTED_LIGHT_RANGE_M: f32 = 5.0;
 
-/// Makes the rendering's components known to scripts: [`PointLight`], [`Sprite`], [`AnimatedSprite`] and
-/// [`ShowsThrough`].
+/// Makes the rendering's components known to scripts: [`PointLight`], [`SpotLight`], [`Sprite`], [`AnimatedSprite`]
+/// and [`ShowsThrough`].
 pub(crate) fn register_script_components(world: &mut World) {
     register_component::<PointLight>(world);
+    register_component::<SpotLight>(world);
     register_component::<Sprite>(world);
     register_component::<AnimatedSprite>(world);
     register_component::<ShowsThrough>(world);
@@ -63,6 +67,58 @@ impl ScriptComponent for PointLight {
                 |light, casts_shadows| light.casts_shadows = casts_shadows,
             )
             .constructed_by(|| SCRIPTED_LIGHT);
+    }
+}
+
+/// `SpotLight[lamp].cone_angle = math.rad(60)`; `world.spawn({ Position = p, SpotLight = { intensity_lm = 800 } })`
+/// lights a new one, white, reaching 5 m, in Blender's default cone (45°, blended over 0.15), shining straight down,
+/// unless given its other fields. Angles in radians, as `AnimatedSprite.heading`.
+impl ScriptComponent for SpotLight {
+    const NAME: &'static str = "SpotLight";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        description
+            .field(
+                "color",
+                |light| light.color,
+                |light, color| light.color = color,
+            )
+            .field(
+                "intensity_lm",
+                |light| light.intensity_lm,
+                |light, intensity| light.intensity_lm = intensity,
+            )
+            .field(
+                "range_m",
+                |light| light.range_m,
+                |light, range| light.range_m = range,
+            )
+            .field(
+                "cone_angle",
+                |light| light.cone_angle,
+                |light, angle| light.cone_angle = angle,
+            )
+            .field(
+                "cone_blend",
+                |light| light.cone_blend,
+                |light, blend| light.cone_blend = blend,
+            )
+            .field(
+                "aim_heading",
+                |light| light.aim_heading,
+                |light, heading| light.aim_heading = heading,
+            )
+            .field(
+                "aim_elevation",
+                |light| light.aim_elevation,
+                |light, elevation| light.aim_elevation = elevation,
+            )
+            .field(
+                "casts_shadows",
+                |light| light.casts_shadows,
+                |light, casts_shadows| light.casts_shadows = casts_shadows,
+            )
+            .constructed_by(|| SCRIPTED_SPOT);
     }
 }
 

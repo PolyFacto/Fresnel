@@ -93,6 +93,15 @@ Two prototypes settled the open questions (not kept, see Consequences for their 
   a dot product and a smoothstep to a point light's work; an area light reads two small textures and integrates four
   to five edges, several times a point light. If the 64-byte records slow point lights down measurably, the shape's
   half moves to a buffer of its own, read only by spots and area lights.
+- **Three records per light** ([issue #182](https://github.com/PolyFacto/Fresnel/issues/182), amending the 64-byte
+  records above): measured, they slowed point lights down (the culling 0.030 → 0.052 ms and the lighting
+  0.193 → 0.216 ms at 4,096 lights in view, [performance.md](../performance.md#spot-lights-182-december-2026)). Each
+  light now lies at the same index of three buffers: its bounding sphere (16 bytes), computed on the CPU, which the
+  culling alone reads; what the lighting reads of every light (32 bytes: position and range, intensity, the kind
+  and the shadow channel sharing one word); its shape (32 bytes), which the lighting reads only for spots and area
+  lights. Point lights cost what they cost before spots, and the culling no longer computes spheres. One 32-byte
+  record per light pointing to its shape, the spots' shapes alone in their buffer, was measured too: the culling,
+  branching by kind to find the sphere, took 10 to 25 % longer than with the spheres apart.
 
 ### Shadows
 
@@ -141,7 +150,7 @@ Two prototypes settled the open questions (not kept, see Consequences for their 
 - The engine holds about 100 KB of fitted tables, in the repository, to fit again (one command) whenever the
   lighting's BRDF changes; the test says when.
 - Point lights' records grow from 32 to 64 bytes: 256 KB for 4,096 lights, read by the culling for each tile. Measured
-  in #182.
+  in #182: too slow; 80 bytes in three buffers instead (320 KB for 4,096), the culling reading 16 of them.
 - `max_point_lights` is renamed in `RenderQuality`'s saved profiles; no game has shipped, so no player's file breaks.
 - Area lights' shadows are evenly soft where Cycles' widen with distance from the caster; a window's light shows it
   most.

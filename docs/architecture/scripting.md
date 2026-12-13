@@ -141,6 +141,7 @@ local levels = PointLight.get_many(torches, "intensity_lm") -- batched, one fiel
 | `Ball` | `fresnel_physics` | `velocity`, `angular_velocity` (vectors), `is_at_rest` and `ground` (the name of the surface it rolls on, nil in the air), read only; `Ball.shoot(e, v)`, `Ball.set_velocity(e, v)` (`vector.zero` stops it), `Ball.add_acceleration(e, a)`; `Ball = {}` places a new ball, `Ball[e] = nil` takes it out of play |
 | `Trigger` | `fresnel_physics` | `size_m` (vector) |
 | `PointLight` | `fresnel_render` | `color` (vector: red, green, blue), `intensity_lm`, `range_m`, `casts_shadows`; spawned white, dark and reaching 5 m until given its fields |
+| `SpotLight` | `fresnel_render` | As `PointLight`, and `cone_angle`, `cone_blend`, `aim_heading`, `aim_elevation` (angles in radians); spawned white, dark, reaching 5 m, in Blender's cone (45°, blend 0.15), shining straight down until given its fields. Scripts animate its aim; the scene keeps its values |
 | `Sprite` | `fresnel_render` | `tint` (vector), `emission_nits` |
 | `AnimatedSprite` | `fresnel_render` | `heading` (radians), `tint`, `emission_nits` |
 | `ShowsThrough` | `fresnel_render` | `color` (vector); spawned white (`ShowsThrough[ball] = {}`), removed with `nil` |

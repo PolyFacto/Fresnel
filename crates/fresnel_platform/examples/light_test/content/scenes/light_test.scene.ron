@@ -1,7 +1,7 @@
 // The light test (issue #180): the test scene's models on a floor, before a plain wall, lit by every light of the
 // engine. The demo `light_test` keeps one directional light at a time and switches each light on and off; Blender
 // renders the same scene from what the demo captures (docs/architecture/rendering.md#light-test).
-// Entities 1 to 7 are the lights, in the order of the demo's keys; then the wall and the props; then the floor.
+// Entities 1 to 8 are the lights, in the order of the demo's keys; then the wall and the props; then the floor.
 (
     entities: {
         // The ambient light: a dusk sky, the ground's bounce warmer and dimmer.
@@ -39,8 +39,14 @@
             PointLight: (color: (red: 0.5, green: 0.7, blue: 1.0), intensity_lm: 400.0, range_m: 2.5, casts_shadows: true),
             Position: (-3.25, -0.14, 0.6),
         ),
-        // The wall, facing the camera: plain plaster, where the falloff reads.
+        // A spot high above the camera's left, aimed at the foot of the wall: its pool slants across the floor and
+        // climbs the wall, its soft edge on both, and the polished ball shows it.
         8: (
+            SpotLight: (color: (red: 1.0, green: 0.92, blue: 0.8), intensity_lm: 1500.0, range_m: 8.0, cone_angle_deg: 50.0, cone_blend: 0.2, aim_heading_deg: 45.0, aim_elevation_deg: -49.0, casts_shadows: true),
+            Position: (-0.5, -0.5, 3.2),
+        ),
+        // The wall, facing the camera: plain plaster, where the falloff reads.
+        9: (
             AnimatedSprite: (
                 sprite: "sprites/wall/sprite.ron",
                 animation: "static",
@@ -49,7 +55,7 @@
             Position: (1.77, 1.77, 0.0),
         ),
         // A fluted stone pillar: rough stone, normals and ambient occlusion.
-        9: (
+        10: (
             AnimatedSprite: (
                 sprite: "sprites/pillar/sprite.ron",
                 animation: "static",
@@ -58,7 +64,7 @@
             Position: (2.05, -0.07, 0.0),
         ),
         // The polished metal ball on its stone pedestal: sharp highlights and reflections.
-        10: (
+        11: (
             AnimatedSprite: (
                 sprite: "sprites/ball/sprite.ron",
                 animation: "static",
@@ -67,7 +73,7 @@
             Position: (0.14, 0.57, 0.0),
         ),
         // A barrel: wood and worn metal, roughness and metal varying over one surface.
-        11: (
+        12: (
             AnimatedSprite: (
                 sprite: "sprites/barrel/sprite.ron",
                 animation: "static",
@@ -76,7 +82,7 @@
             Position: (0.92, -1.63, 0.0),
         ),
         // A brazier: worn metal, glowing embers and fire, which light nothing around them.
-        12: (
+        13: (
             AnimatedSprite: (
                 sprite: "sprites/brazier/sprite.ron",
                 animation: "static",
@@ -86,7 +92,7 @@
             Position: (-1.84, 2.12, 0.0),
         ),
         // The test model, standing still facing the camera: its normals, ambient occlusion and glowing eyes.
-        13: (
+        14: (
             AnimatedSprite: (
                 sprite: "sprites/test_model/sprite.ron",
                 animation: "idle",
@@ -94,407 +100,407 @@
             ),
             Position: (-1.34, 0.07, 0.0),
         ),
-        14: (
-            AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, -7.0, 0.0),
-        ),
         15: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-9.0, -9.0, 0.0),
+            Position: (-7.0, -7.0, 0.0),
         ),
         16: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-9.0, -7.0, 0.0),
+            Position: (-9.0, -9.0, 0.0),
         ),
         17: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-9.0, -5.0, 0.0),
+            Position: (-9.0, -7.0, 0.0),
         ),
         18: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-9.0, -3.0, 0.0),
+            Position: (-9.0, -5.0, 0.0),
         ),
         19: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-9.0, -1.0, 0.0),
+            Position: (-9.0, -3.0, 0.0),
         ),
         20: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-9.0, 1.0, 0.0),
+            Position: (-9.0, -1.0, 0.0),
         ),
         21: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-9.0, 3.0, 0.0),
+            Position: (-9.0, 1.0, 0.0),
         ),
         22: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-9.0, 5.0, 0.0),
+            Position: (-9.0, 3.0, 0.0),
         ),
         23: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-9.0, 7.0, 0.0),
+            Position: (-9.0, 5.0, 0.0),
         ),
         24: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-9.0, 9.0, 0.0),
+            Position: (-9.0, 7.0, 0.0),
         ),
         25: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, -9.0, 0.0),
+            Position: (-9.0, 9.0, 0.0),
         ),
         26: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, -7.0, 0.0),
+            Position: (-7.0, -9.0, 0.0),
         ),
         27: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, -5.0, 0.0),
+            Position: (-7.0, -7.0, 0.0),
         ),
         28: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, -3.0, 0.0),
+            Position: (-7.0, -5.0, 0.0),
         ),
         29: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, -1.0, 0.0),
+            Position: (-7.0, -3.0, 0.0),
         ),
         30: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, 1.0, 0.0),
+            Position: (-7.0, -1.0, 0.0),
         ),
         31: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, 3.0, 0.0),
+            Position: (-7.0, 1.0, 0.0),
         ),
         32: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, 5.0, 0.0),
+            Position: (-7.0, 3.0, 0.0),
         ),
         33: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, 7.0, 0.0),
+            Position: (-7.0, 5.0, 0.0),
         ),
         34: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-7.0, 9.0, 0.0),
+            Position: (-7.0, 7.0, 0.0),
         ),
         35: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-5.0, -9.0, 0.0),
+            Position: (-7.0, 9.0, 0.0),
         ),
         36: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-5.0, -7.0, 0.0),
+            Position: (-5.0, -9.0, 0.0),
         ),
         37: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-5.0, -5.0, 0.0),
+            Position: (-5.0, -7.0, 0.0),
         ),
         38: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-5.0, -3.0, 0.0),
+            Position: (-5.0, -5.0, 0.0),
         ),
         39: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-5.0, -1.0, 0.0),
+            Position: (-5.0, -3.0, 0.0),
         ),
         40: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-5.0, 1.0, 0.0),
+            Position: (-5.0, -1.0, 0.0),
         ),
         41: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-5.0, 3.0, 0.0),
+            Position: (-5.0, 1.0, 0.0),
         ),
         42: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-5.0, 5.0, 0.0),
+            Position: (-5.0, 3.0, 0.0),
         ),
         43: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-5.0, 7.0, 0.0),
+            Position: (-5.0, 5.0, 0.0),
         ),
         44: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-5.0, 9.0, 0.0),
+            Position: (-5.0, 7.0, 0.0),
         ),
         45: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-3.0, -9.0, 0.0),
+            Position: (-5.0, 9.0, 0.0),
         ),
         46: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-3.0, -7.0, 0.0),
+            Position: (-3.0, -9.0, 0.0),
         ),
         47: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-3.0, -5.0, 0.0),
+            Position: (-3.0, -7.0, 0.0),
         ),
         48: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-3.0, -3.0, 0.0),
+            Position: (-3.0, -5.0, 0.0),
         ),
         49: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-3.0, -1.0, 0.0),
+            Position: (-3.0, -3.0, 0.0),
         ),
         50: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-3.0, 1.0, 0.0),
+            Position: (-3.0, -1.0, 0.0),
         ),
         51: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-3.0, 3.0, 0.0),
+            Position: (-3.0, 1.0, 0.0),
         ),
         52: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-3.0, 5.0, 0.0),
+            Position: (-3.0, 3.0, 0.0),
         ),
         53: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-3.0, 7.0, 0.0),
+            Position: (-3.0, 5.0, 0.0),
         ),
         54: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-3.0, 9.0, 0.0),
+            Position: (-3.0, 7.0, 0.0),
         ),
         55: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-1.0, -9.0, 0.0),
+            Position: (-3.0, 9.0, 0.0),
         ),
         56: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-1.0, -7.0, 0.0),
+            Position: (-1.0, -9.0, 0.0),
         ),
         57: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-1.0, -5.0, 0.0),
+            Position: (-1.0, -7.0, 0.0),
         ),
         58: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-1.0, -3.0, 0.0),
+            Position: (-1.0, -5.0, 0.0),
         ),
         59: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-1.0, -1.0, 0.0),
+            Position: (-1.0, -3.0, 0.0),
         ),
         60: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-1.0, 1.0, 0.0),
+            Position: (-1.0, -1.0, 0.0),
         ),
         61: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-1.0, 3.0, 0.0),
+            Position: (-1.0, 1.0, 0.0),
         ),
         62: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-1.0, 5.0, 0.0),
+            Position: (-1.0, 3.0, 0.0),
         ),
         63: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-1.0, 7.0, 0.0),
+            Position: (-1.0, 5.0, 0.0),
         ),
         64: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (-1.0, 9.0, 0.0),
+            Position: (-1.0, 7.0, 0.0),
         ),
         65: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (1.0, -9.0, 0.0),
+            Position: (-1.0, 9.0, 0.0),
         ),
         66: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (1.0, -7.0, 0.0),
+            Position: (1.0, -9.0, 0.0),
         ),
         67: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (1.0, -5.0, 0.0),
+            Position: (1.0, -7.0, 0.0),
         ),
         68: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (1.0, -3.0, 0.0),
+            Position: (1.0, -5.0, 0.0),
         ),
         69: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (1.0, -1.0, 0.0),
+            Position: (1.0, -3.0, 0.0),
         ),
         70: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (1.0, 1.0, 0.0),
+            Position: (1.0, -1.0, 0.0),
         ),
         71: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (1.0, 3.0, 0.0),
+            Position: (1.0, 1.0, 0.0),
         ),
         72: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (1.0, 5.0, 0.0),
+            Position: (1.0, 3.0, 0.0),
         ),
         73: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (1.0, 7.0, 0.0),
+            Position: (1.0, 5.0, 0.0),
         ),
         74: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (1.0, 9.0, 0.0),
+            Position: (1.0, 7.0, 0.0),
         ),
         75: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (3.0, -9.0, 0.0),
+            Position: (1.0, 9.0, 0.0),
         ),
         76: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (3.0, -7.0, 0.0),
+            Position: (3.0, -9.0, 0.0),
         ),
         77: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (3.0, -5.0, 0.0),
+            Position: (3.0, -7.0, 0.0),
         ),
         78: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (3.0, -3.0, 0.0),
+            Position: (3.0, -5.0, 0.0),
         ),
         79: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (3.0, -1.0, 0.0),
+            Position: (3.0, -3.0, 0.0),
         ),
         80: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (3.0, 1.0, 0.0),
+            Position: (3.0, -1.0, 0.0),
         ),
         81: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (3.0, 3.0, 0.0),
+            Position: (3.0, 1.0, 0.0),
         ),
         82: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (3.0, 5.0, 0.0),
+            Position: (3.0, 3.0, 0.0),
         ),
         83: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (3.0, 7.0, 0.0),
+            Position: (3.0, 5.0, 0.0),
         ),
         84: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (3.0, 9.0, 0.0),
+            Position: (3.0, 7.0, 0.0),
         ),
         85: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (5.0, -9.0, 0.0),
+            Position: (3.0, 9.0, 0.0),
         ),
         86: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (5.0, -7.0, 0.0),
+            Position: (5.0, -9.0, 0.0),
         ),
         87: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (5.0, -5.0, 0.0),
+            Position: (5.0, -7.0, 0.0),
         ),
         88: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (5.0, -3.0, 0.0),
+            Position: (5.0, -5.0, 0.0),
         ),
         89: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (5.0, -1.0, 0.0),
+            Position: (5.0, -3.0, 0.0),
         ),
         90: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (5.0, 1.0, 0.0),
+            Position: (5.0, -1.0, 0.0),
         ),
         91: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (5.0, 3.0, 0.0),
+            Position: (5.0, 1.0, 0.0),
         ),
         92: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (5.0, 5.0, 0.0),
+            Position: (5.0, 3.0, 0.0),
         ),
         93: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (5.0, 7.0, 0.0),
+            Position: (5.0, 5.0, 0.0),
         ),
         94: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (5.0, 9.0, 0.0),
+            Position: (5.0, 7.0, 0.0),
         ),
         95: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (7.0, -9.0, 0.0),
+            Position: (5.0, 9.0, 0.0),
         ),
         96: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (7.0, -7.0, 0.0),
+            Position: (7.0, -9.0, 0.0),
         ),
         97: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (7.0, -5.0, 0.0),
+            Position: (7.0, -7.0, 0.0),
         ),
         98: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (7.0, -3.0, 0.0),
+            Position: (7.0, -5.0, 0.0),
         ),
         99: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (7.0, -1.0, 0.0),
+            Position: (7.0, -3.0, 0.0),
         ),
         100: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (7.0, 1.0, 0.0),
+            Position: (7.0, -1.0, 0.0),
         ),
         101: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (7.0, 3.0, 0.0),
+            Position: (7.0, 1.0, 0.0),
         ),
         102: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (7.0, 5.0, 0.0),
+            Position: (7.0, 3.0, 0.0),
         ),
         103: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (7.0, 7.0, 0.0),
+            Position: (7.0, 5.0, 0.0),
         ),
         104: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (7.0, 9.0, 0.0),
+            Position: (7.0, 7.0, 0.0),
         ),
         105: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (9.0, -9.0, 0.0),
+            Position: (7.0, 9.0, 0.0),
         ),
         106: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (9.0, -7.0, 0.0),
+            Position: (9.0, -9.0, 0.0),
         ),
         107: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (9.0, -5.0, 0.0),
+            Position: (9.0, -7.0, 0.0),
         ),
         108: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (9.0, -3.0, 0.0),
+            Position: (9.0, -5.0, 0.0),
         ),
         109: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (9.0, -1.0, 0.0),
+            Position: (9.0, -3.0, 0.0),
         ),
         110: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (9.0, 1.0, 0.0),
+            Position: (9.0, -1.0, 0.0),
         ),
         111: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (9.0, 3.0, 0.0),
+            Position: (9.0, 1.0, 0.0),
         ),
         112: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (9.0, 5.0, 0.0),
+            Position: (9.0, 3.0, 0.0),
         ),
         113: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
-            Position: (9.0, 7.0, 0.0),
+            Position: (9.0, 5.0, 0.0),
         ),
         114: (
+            AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
+            Position: (9.0, 7.0, 0.0),
+        ),
+        115: (
             AnimatedSprite: (sprite: "sprites/ground/sprite.ron", animation: "static"),
             Position: (9.0, 9.0, 0.0),
         ),

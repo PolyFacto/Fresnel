@@ -21,7 +21,7 @@ use crate::camera::CameraView;
 use crate::color::Color;
 use crate::exposure::Exposure;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
-use crate::gpu_lights::{GpuLights, lights_entries, lights_layout_entries};
+use crate::gpu_lights::{GpuLights, LightBuffer, lights_entries, lights_layout_entries};
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::shadow_casters::SHADOW_CHANNELS;
 use crate::tonemapping::Tonemapping;
@@ -44,18 +44,24 @@ const SHADER: &str = concat!(
 );
 
 /// Where the light buffer, the settings, the frame's lights and the bloom are bound (`shaders/output.wgsl`), in
-/// group 0: the lighting, the point lights (which the shader does not read) and the tiles' lists from
-/// [`LIGHTS_BINDING`] on, then the bloom's finest level and its sampler.
+/// group 0: the [`LIGHT_BUFFERS`] from [`LIGHTS_BINDING`] on, then the bloom's finest level and its sampler.
 const LIGHT_BUFFER_BINDING: u32 = 0;
 const SETTINGS_BINDING: u32 = 1;
 const LIGHTS_BINDING: u32 = 2;
-const BLOOM_BINDING: u32 = 5;
-const BLOOM_SAMPLER_BINDING: u32 = 6;
+const BLOOM_BINDING: u32 = 4;
+const BLOOM_SAMPLER_BINDING: u32 = 5;
+/// The frame's lights the output reads, for the heat map of the lights per tile: the lighting's settings and the
+/// tiles' lists.
+const LIGHT_BUFFERS: [LightBuffer; 2] = [
+    LightBuffer::Lighting,
+    LightBuffer::Tiles { is_written: false },
+];
 /// Where the output binds the shadows (`SHADOW_MASK_GROUP` in `shaders/output.wgsl`), after the G-buffer.
 const SHADOW_MASK_GROUP: u32 = GBUFFER_GROUP + 1;
 
 /// The color each channel of the shadow mask shows its light's shadows in, in the [`DebugView::Shadows`] view
-/// (`CHANNEL_COLORS` in `shaders/output.wgsl`), and the color of the markers around the point lights casting them.
+/// (`CHANNEL_COLORS` in `shaders/output.wgsl`), and the color of the markers around the point and
+/// spot lights casting them.
 pub(crate) const SHADOW_CHANNEL_COLORS: [Color; SHADOW_CHANNELS] = [
     Color::new(1.0, 0.3, 0.3),
     Color::new(0.3, 1.0, 0.3),
@@ -76,7 +82,7 @@ pub enum DebugView {
     /// The light alone: the picture with white base colors and no emission.
     LightAlone,
     /// The shadows of each light casting them, each tinting the picture in grey in its channel's color; the
-    /// renderer marks the point lights casting them in the same color.
+    /// renderer marks the point and spot lights casting them in the same color.
     Shadows,
     /// The lights each tile of the light culling lists, as a heat map over the picture in grey.
     LightsPerTile,
@@ -315,11 +321,8 @@ pub(crate) struct OutputReads<'a> {
 
 /// How the output shader declares the light buffer, its settings, the frame's lights and the bloom.
 fn create_layout(device: &Device) -> BindGroupLayout {
-    let [lighting, point_lights, tiles] = lights_layout_entries(
-        LIGHTS_BINDING,
-        ShaderStages::FRAGMENT,
-        BufferBindingType::Storage { read_only: true },
-    );
+    let [lighting, tiles] =
+        lights_layout_entries(LIGHTS_BINDING, ShaderStages::FRAGMENT, LIGHT_BUFFERS);
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("render.output"),
         entries: &[
@@ -344,7 +347,6 @@ fn create_layout(device: &Device) -> BindGroupLayout {
                 count: None,
             },
             lighting,
-            point_lights,
             tiles,
             BindGroupLayoutEntry {
                 binding: BLOOM_BINDING,
@@ -373,7 +375,7 @@ fn create_bind_group(
     reads: &OutputReads<'_>,
     settings: &Buffer,
 ) -> BindGroup {
-    let [lighting, point_lights, tiles] = lights_entries(LIGHTS_BINDING, reads.lights);
+    let [lighting, tiles] = lights_entries(LIGHTS_BINDING, reads.lights, LIGHT_BUFFERS);
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("render.output"),
         layout,
@@ -387,7 +389,6 @@ fn create_bind_group(
                 resource: settings.as_entire_binding(),
             },
             lighting,
-            point_lights,
             tiles,
             BindGroupEntry {
                 binding: BLOOM_BINDING,

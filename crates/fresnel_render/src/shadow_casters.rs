@@ -1,6 +1,7 @@
 //! Which lights cast shadows this frame (ADR 0053): at most [`ShadowQuality::max_lights`](crate::ShadowQuality),
-//! each in a channel of the shadow pass's images, chosen among the directional light and the point lights in view
-//! that cast shadows by how much they light where the camera looks.
+//! each in a channel of the shadow pass's images, chosen among the directional light and the point and spot lights
+//! in view that cast shadows by how much they light where the camera looks. A spot light casts as a point light
+//! does, through a cube around it.
 //!
 //! A light keeps its channel from frame to frame while it stays a candidate, so that the shadows' history in that
 //! channel stays its own; another takes its place only when it lights far more, so that two lights of about the
@@ -10,7 +11,7 @@
 use fresnel_core::math::Vec3;
 
 use crate::color::luminance;
-use crate::light_list::GpuPointLight;
+use crate::light_list::{LightEntry, LightId};
 use crate::shadows::MAX_SHADOWED_LIGHTS;
 
 /// Channels of the shadow pass's images: one light each.
@@ -20,7 +21,7 @@ pub(crate) const SHADOW_CHANNELS: usize = MAX_SHADOWED_LIGHTS as usize;
 /// take its channel.
 const TAKEOVER_RATIO: f32 = 2.0;
 
-/// Squared meters below which a point light is taken as this near where the camera looks: 1 m, so that a light
+/// Squared meters below which a point or spot light is taken as this near where the camera looks: 1 m, so that a light
 /// passing through it does not outweigh every other.
 const MIN_DISTANCE_SQUARED_M2: f32 = 1.0;
 
@@ -33,7 +34,8 @@ pub(crate) const SHADOW_FADE_SECS: f32 = 0.25;
 pub(crate) enum ShadowLight {
     /// The directional light, towards `direction`, a unit vector.
     Sun { direction: Vec3 },
-    /// A point light at `position`, reaching `range_m` meters, `index`-th of the frame's point lights in view.
+    /// A light at a point, `position`, casting through a cube around it, reaching `range_m` meters, `index`-th of
+    /// the frame's lights in view: a point light or a spot light.
     Point {
         position: Vec3,
         range_m: f32,
@@ -42,11 +44,11 @@ pub(crate) enum ShadowLight {
 }
 
 /// Who a channel belongs to, kept from frame to frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Owner {
     Sun,
-    /// A point light, by its entity's index.
-    Point(u32),
+    /// A point or spot light.
+    Light(LightId),
 }
 
 /// A light that may cast shadows this frame.
@@ -68,21 +70,23 @@ impl Candidate {
         }
     }
 
-    /// `light`, of entity index `id`, `index`-th of the frame's point lights in view, seen from `target`, where
-    /// the camera looks.
-    pub(crate) fn point(id: u32, index: usize, light: &GpuPointLight, target: Vec3) -> Self {
+    /// `entry`, `index`-th of the frame's lights in view, seen from `target`, where the camera looks: a spot light
+    /// weighs what its cone lets out towards it.
+    pub(crate) fn point(entry: &LightEntry, index: usize, target: Vec3) -> Self {
+        let light = &entry.light;
         let position = light.position;
         let distance_squared = position
             .distance_squared(target)
             .max(MIN_DISTANCE_SQUARED_M2);
+        let cone_mask = entry.cone_mask((target - position).normalize_or_zero());
         Self {
-            owner: Owner::Point(id),
+            owner: Owner::Light(entry.id),
             light: ShadowLight::Point {
                 position,
                 range_m: light.range_m,
                 index,
             },
-            weight: luminance(light.intensity_cd) / distance_squared,
+            weight: luminance(light.intensity_cd) * cone_mask / distance_squared,
         }
     }
 }
@@ -208,12 +212,12 @@ impl ShadowCasters {
             .position(|owner| *owner == Some(Owner::Sun))
     }
 
-    /// The channel of the point light of entity index `id`, if it casts shadows.
+    /// The channel of the point light of entity index `entity`, if it casts shadows.
     #[cfg(test)]
-    fn point_channel(&self, id: u32) -> Option<usize> {
+    fn point_channel(&self, entity: u32) -> Option<usize> {
         self.owners
             .iter()
-            .position(|owner| *owner == Some(Owner::Point(id)))
+            .position(|owner| *owner == Some(owner_of(entity)))
     }
 }
 
@@ -226,24 +230,37 @@ fn weakest_channel(kept: &[Option<(Owner, f32)>; SHADOW_CHANNELS]) -> Option<usi
         .map(|(channel, _)| channel)
 }
 
+/// The owner of the point light of entity index `entity`.
+#[cfg(test)]
+fn owner_of(entity: u32) -> Owner {
+    Owner::Light(LightId {
+        entity,
+        kind: crate::light_list::LightKind::Point,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::light_list::NO_SHADOW;
+    use std::f32::consts::PI;
 
-    /// A point light of entity index `id` lighting `weight` lux where the camera looks, from within a meter.
-    fn point(id: u32, weight: f32) -> Candidate {
-        Candidate::point(id, 0, &light(Vec3::ZERO, weight), Vec3::ZERO)
+    use super::*;
+    use crate::color::Color;
+    use crate::light::{PointLight, SpotLight};
+
+    /// A point light of entity index `entity` lighting `weight` lux where the camera looks, from within a meter.
+    fn point(entity: u32, weight: f32) -> Candidate {
+        Candidate::point(&light(entity, Vec3::ZERO, weight), 0, Vec3::ZERO)
     }
 
-    /// A white point light at `position` of `intensity_cd`.
-    fn light(position: Vec3, intensity_cd: f32) -> GpuPointLight {
-        GpuPointLight {
-            position,
-            range_m: 1.0,
-            intensity_cd: Vec3::splat(intensity_cd),
-            shadow_channel: NO_SHADOW,
-        }
+    /// The lumens of a bare bulb of `intensity_cd` candelas.
+    fn lumens(intensity_cd: f32) -> f32 {
+        intensity_cd * 4.0 * PI
+    }
+
+    /// A white point light of entity index `entity` at `position` of `intensity_cd`.
+    fn light(entity: u32, position: Vec3, intensity_cd: f32) -> LightEntry {
+        let light = PointLight::new(Color::WHITE, lumens(intensity_cd), 1.0);
+        LightEntry::point(entity, &light, position)
     }
 
     /// Chooses among `candidates`, at most `max_lights`, without fading; returns the owners of each channel.
@@ -273,10 +290,7 @@ mod tests {
 
     fn chosen(owners: &[Option<Owner>; SHADOW_CHANNELS]) -> Vec<Owner> {
         let mut chosen: Vec<Owner> = owners.iter().flatten().copied().collect();
-        chosen.sort_by_key(|owner| match owner {
-            Owner::Sun => None,
-            Owner::Point(id) => Some(*id),
-        });
+        chosen.sort();
         chosen
     }
 
@@ -288,7 +302,7 @@ mod tests {
             &[point(1, 1.0), point(2, 10.0), point(3, 5.0), point(4, 0.5)],
             2,
         );
-        assert_eq!(chosen(&owners), [Owner::Point(2), Owner::Point(3)]);
+        assert_eq!(chosen(&owners), [owner_of(2), owner_of(3)]);
         assert!(casters.point_channel(2).is_some());
         assert_eq!(casters.point_channel(1), None);
     }
@@ -307,7 +321,7 @@ mod tests {
         let mut casters = ShadowCasters::default();
         let moon = Candidate::sun(Vec3::Z, 0.4);
         let owners = choose(&mut casters, &[moon, point(1, 7.0), point(2, 6.0)], 2);
-        assert_eq!(chosen(&owners), [Owner::Point(1), Owner::Point(2)]);
+        assert_eq!(chosen(&owners), [owner_of(1), owner_of(2)]);
         let day = Candidate::sun(Vec3::Z, 100_000.0);
         let owners = choose(&mut ShadowCasters::default(), &[day, point(1, 7.0)], 1);
         assert_eq!(chosen(&owners), [Owner::Sun]);
@@ -324,7 +338,7 @@ mod tests {
     fn a_light_keeps_its_channel_unless_another_lights_far_more() {
         let mut casters = ShadowCasters::default();
         let first = choose(&mut casters, &[point(1, 4.0), point(2, 3.0)], 1);
-        assert_eq!(chosen(&first), [Owner::Point(1)]);
+        assert_eq!(chosen(&first), [owner_of(1)]);
         // Light 2 now lights more, but not twice as much: light 1 keeps its channel.
         let second = choose(&mut casters, &[point(1, 4.0), point(2, 6.0)], 1);
         assert_eq!(second, first);
@@ -337,8 +351,8 @@ mod tests {
         );
         // Twice as much: it takes the channel, whose history is no longer the light's.
         let third = choose(&mut casters, &[point(1, 4.0), point(2, 9.0)], 1);
-        assert_eq!(chosen(&third), [Owner::Point(2)]);
-        assert_eq!(third, [first[0].map(|_| Owner::Point(2)), None, None, None]);
+        assert_eq!(chosen(&third), [owner_of(2)]);
+        assert_eq!(third, [first[0].map(|_| owner_of(2)), None, None, None]);
         assert!(
             casters
                 .channels()
@@ -364,7 +378,7 @@ mod tests {
         let lights = [point(1, 1.0), point(2, 2.0), point(3, 3.0)];
         choose(&mut casters, &lights, 3);
         let owners = choose(&mut casters, &lights, 1);
-        assert_eq!(chosen(&owners), [Owner::Point(3)]);
+        assert_eq!(chosen(&owners), [owner_of(3)]);
     }
 
     #[test]
@@ -383,12 +397,12 @@ mod tests {
         let after = [point(1, 4.0), point(2, 40.0)];
         for expected in [0.75, 0.5, 0.25] {
             let owners = choose_fading(&mut casters, &after, 1, quarter);
-            assert_eq!(chosen(&owners), [Owner::Point(1)]);
+            assert_eq!(chosen(&owners), [owner_of(1)]);
             assert_eq!(strength(&casters), Some(expected));
         }
         // Faded out: light 2 takes the channel, its shadows hidden, then fading in.
         let owners = choose_fading(&mut casters, &after, 1, quarter);
-        assert_eq!(chosen(&owners), [Owner::Point(2)]);
+        assert_eq!(chosen(&owners), [owner_of(2)]);
         assert!(casters.channels()[0].is_some_and(|channel| channel.is_new));
         assert_eq!(strength(&casters), Some(0.0));
         choose_fading(&mut casters, &after, 1, quarter);
@@ -400,16 +414,29 @@ mod tests {
         let mut casters = ShadowCasters::default();
         choose_fading(&mut casters, &[point(1, 4.0)], 1, 0.25);
         let owners = choose_fading(&mut casters, &[point(2, 1.0)], 1, 0.25);
-        assert_eq!(chosen(&owners), [Owner::Point(2)]);
+        assert_eq!(chosen(&owners), [owner_of(2)]);
     }
 
     #[test]
     fn nearer_lights_weigh_more() {
         let target = Vec3::ZERO;
-        let near = Candidate::point(1, 0, &light(Vec3::X * 2.0, 10.0), target);
-        let far = Candidate::point(2, 1, &light(Vec3::X * 4.0, 10.0), target);
+        let near = Candidate::point(&light(1, Vec3::X * 2.0, 10.0), 0, target);
+        let far = Candidate::point(&light(2, Vec3::X * 4.0, 10.0), 1, target);
         assert!((near.weight / far.weight - 4.0).abs() < 1e-5);
-        let inside = Candidate::point(3, 2, &light(Vec3::ZERO, 10.0), target);
-        assert!((inside.weight - 10.0).abs() < 1e-5, "taken as 1 m away");
+        let inside = Candidate::point(&light(3, Vec3::ZERO, 10.0), 2, target);
+        assert!((inside.weight - 10.0).abs() < 1e-4, "taken as 1 m away");
+    }
+
+    #[test]
+    fn a_spot_light_weighs_what_its_cone_lets_out_where_the_camera_looks() {
+        let target = Vec3::ZERO;
+        let above = Vec3::Z * 2.0;
+        let spot = |aim_elevation| {
+            let light = SpotLight::new(Color::WHITE, lumens(10.0), 5.0).aimed(0.0, aim_elevation);
+            Candidate::point(&LightEntry::spot(1, &light, above), 0, target)
+        };
+        let bulb = Candidate::point(&light(2, above, 10.0), 1, target);
+        assert!((spot(SpotLight::STRAIGHT_DOWN).weight - bulb.weight).abs() < 1e-4);
+        assert!(spot(0.0).weight.abs() < f32::EPSILON, "aimed away");
     }
 }

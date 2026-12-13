@@ -1,24 +1,54 @@
-// The frame's point lights and the tiles of the screen listing them (`gpu_lights.rs`, ADR 0044), shared by the
-// light culling, the lighting and the output. The shader including it declares `lighting`, a `Lighting` uniform,
+// The frame's point and spot lights and the tiles of the screen listing them (`gpu_lights.rs`, ADR 0044, ADR 0079),
+// shared by the light culling, the lighting and the output. The shader including it declares `lighting`, a `Lighting` uniform,
 // and `tile_lights`, an `array<u32>` in storage.
 //
 // `tile_lights` holds one list per tile, row by row from the top-left tile, each `max_lights_per_tile + 1` values
 // long: how many lights touch the tile (more than it lists when it overflows), then the indices of those it lists
-// in `point_lights`, in their order there: the brightest first.
+// in `lights`, in their order there: the brightest first.
 
-// A point light (`GpuPointLight` in `light_list.rs`).
-struct PointLight {
+// What the lighting reads of every light (`GpuLight` in `light_list.rs`): 32 bytes. Its bounding sphere and its
+// shape lie in buffers of their own, at the same index.
+struct Light {
     // Meters.
     position: vec3<f32>,
     // Meters beyond which it lights nothing.
     range_m: f32,
-    // Luminous intensity, candelas, per color component.
+    // Luminous intensity, candelas, per color component: a spot's before its cone masks it.
     intensity_cd: vec3<f32>,
-    // The channel of the shadow mask holding its shadows this frame, or `NO_SHADOW`.
-    shadow_channel: u32,
+    // Its kind (`LIGHT_POINT`, `LIGHT_SPOT`) in the high half; in the low half, the channel of the shadow mask
+    // holding its shadows this frame, all set for none: read through `light_kind` and `light_shadow_channel`.
+    channel_and_kind: u32,
 }
 
-// What a light's shadow channel holds when it casts no shadow this frame (`NO_SHADOW` in `light_list.rs`).
+// A spot's shape (`GpuLightShape` in `light_list.rs`): 32 bytes.
+struct LightShape {
+    // The way it shines, a unit vector: its cone's axis.
+    axis: vec3<f32>,
+    // The cosine of its cone's half angle, where its edge ends.
+    cos_half_angle: f32,
+    // One over its edge's width, in the cosine of the angle from the axis.
+    edge_scale: f32,
+}
+
+// The kinds of lights (`LightKind` in `light_list.rs`).
+const LIGHT_POINT: u32 = 0u;
+const LIGHT_SPOT: u32 = 1u;
+// Bits of `Light::channel_and_kind` holding the shadow channel (`CHANNEL_BITS` in `light_list.rs`).
+const CHANNEL_BITS: u32 = 16u;
+const CHANNEL_MASK: u32 = (1u << CHANNEL_BITS) - 1u;
+
+// The kind of `light`.
+fn light_kind(light: Light) -> u32 {
+    return light.channel_and_kind >> CHANNEL_BITS;
+}
+
+// The channel of the shadow mask holding the shadows of `light` this frame, or `NO_SHADOW`.
+fn light_shadow_channel(light: Light) -> u32 {
+    let channel = light.channel_and_kind & CHANNEL_MASK;
+    return select(channel, NO_SHADOW, channel == CHANNEL_MASK);
+}
+
+// The shadow channel of a light casting no shadow this frame (`NO_SHADOW` in `light_list.rs`).
 const NO_SHADOW: u32 = 0xffffffffu;
 
 // The frame's lighting (`GpuLighting` in `gpu_lights.rs`).
@@ -34,7 +64,7 @@ struct Lighting {
     clear_color: vec4<f32>,
     // Multiplies luminance into the value shown (`Exposure::scale`).
     exposure: f32,
-    point_light_count: u32,
+    light_count: u32,
     // Not 0: base colors are taken as white and emission left out, to show the light alone.
     shows_light_alone: u32,
     // Not 0: each pixel reads the lights its tile lists; 0: every light, to compare.
@@ -60,7 +90,7 @@ fn tile_light_count(list: u32) -> u32 {
     return tile_lights[list];
 }
 
-// The index in `point_lights` of the `rank`-th light the tile whose list starts at `list` lists.
+// The index in `lights` of the `rank`-th light the tile whose list starts at `list` lists.
 fn tile_light(list: u32, rank: u32) -> u32 {
     return tile_lights[list + 1u + rank];
 }

@@ -1,15 +1,16 @@
-// Tiled light culling (`light_culling_pass.rs`, ADR 0044): for each tile of the screen, the point lights whose
-// sphere touches what the tile shows, listed in `tile_lights` in their order in `point_lights` (the brightest
-// first), so that the lighting adds the same lights in the same order as without culling. Follows `view.wgsl`,
-// `octahedral.wgsl`, `gbuffer.wgsl` and `light_tiles.wgsl`.
+// Tiled light culling (`light_culling_pass.rs`, ADR 0044, ADR 0079): for each tile of the screen, the lights whose
+// bounding sphere touches what the tile shows, listed in `tile_lights` in their order in `lights`
+// (the brightest first), so that the lighting adds the same lights in the same order as without culling. Follows
+// `view.wgsl`, `octahedral.wgsl`, `gbuffer.wgsl` and `light_tiles.wgsl`.
 //
 // The camera is orthographic: what a tile shows, between its nearest and farthest depths, is a box aligned with
-// the view. A light reaches the tile when its sphere touches that box: an exact test.
+// the view. A light reaches the tile when its bounding sphere touches that box: an exact test of the sphere.
 
 @group(2) @binding(0)
 var<uniform> lighting: Lighting;
+// The bounding sphere of each light (`LightEntry::sphere` in `light_list.rs`): its center, and its radius in `w`.
 @group(2) @binding(1)
-var<storage, read> point_lights: array<PointLight>;
+var<storage, read> light_spheres: array<vec4<f32>>;
 @group(2) @binding(2)
 var<storage, read_write> tile_lights: array<u32>;
 
@@ -67,11 +68,11 @@ fn view_box(low: vec2<u32>, high: vec2<u32>, bounds: vec2<f32>) -> ViewBox {
     return ViewBox(min(a, b), max(a, b));
 }
 
-// Whether `light` reaches into `box`.
-fn touches(light: PointLight, box: ViewBox) -> bool {
-    let center = in_view(light.position);
+// Whether a light whose bounding sphere is `sphere` reaches into `box`.
+fn touches(sphere: vec4<f32>, box: ViewBox) -> bool {
+    let center = in_view(sphere.xyz);
     let outside = max(box.low - center, vec3<f32>(0.0)) + max(center - box.high, vec3<f32>(0.0));
-    let reach = light.range_m + RANGE_MARGIN_M;
+    let reach = sphere.w + RANGE_MARGIN_M;
     return dot(outside, outside) < reach * reach;
 }
 
@@ -83,13 +84,13 @@ fn list_lights(box: ViewBox, list: u32, invocation: u32) -> u32 {
     let bit = 1u << (invocation % BITS_PER_WORD);
     var count = 0u;
     var mask = 0u;
-    for (var first = 0u; first < lighting.point_light_count; first += threads) {
+    for (var first = 0u; first < lighting.light_count; first += threads) {
         // The other mask was read before the previous batch's last barrier.
         if invocation < MASK_WORDS {
             atomicStore(&touching[1u - mask][invocation], 0u);
         }
         let index = first + invocation;
-        let is_touching = index < lighting.point_light_count && touches(point_lights[index], box);
+        let is_touching = index < lighting.light_count && touches(light_spheres[index], box);
         if is_touching {
             atomicOr(&touching[mask][word], bit);
         }

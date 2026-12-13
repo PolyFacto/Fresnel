@@ -28,16 +28,15 @@ struct Settings {
 
 @group(0) @binding(1)
 var<uniform> settings: Settings;
-// The frame's lighting and the lights each tile lists (`gpu_lights.rs`), for the heat map; the point lights,
-// binding 3, are not read.
+// The frame's lighting and the lights each tile lists (`gpu_lights.rs`), for the heat map.
 @group(0) @binding(2)
 var<uniform> lighting: Lighting;
-@group(0) @binding(4)
+@group(0) @binding(3)
 var<storage, read> tile_lights: array<u32>;
 // The bloom's finest level, holding the sum of every level (`bloom_pass.rs`), and the sampler blending its texels.
-@group(0) @binding(5)
+@group(0) @binding(4)
 var bloom: texture_2d<f32>;
-@group(0) @binding(6)
+@group(0) @binding(5)
 var bloom_sampler: sampler;
 // Where the shadows are bound (`shadow_mask.wgsl`), after the G-buffer.
 const SHADOW_MASK_GROUP: u32 = 2u;

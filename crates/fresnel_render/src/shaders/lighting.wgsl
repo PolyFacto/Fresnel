@@ -1,17 +1,20 @@
 // Deferred lighting (`lighting_pass.rs`, ADR 0043): each pixel of the G-buffer lit by the ambient light, the
-// directional light and the point lights its tile lists (ADR 0044), physically based (metallic and roughness: GGX,
-// Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer, multiplied by the exposure; the
-// directional light and the point lights casting shadows are kept off what is hidden from them, as the shadow mask
-// says (`shadow_mask.wgsl`). Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`, `gbuffer.wgsl`,
-// `light_tiles.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl` and `shadow_mask.wgsl`.
+// directional light and the point and spot lights its tile lists (ADR 0044, ADR 0079), physically based (metallic
+// and roughness: GGX, Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer, multiplied by
+// the exposure; the directional light and the lights casting shadows are kept off what is hidden from them, as the
+// shadow mask says (`shadow_mask.wgsl`). Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
+// `gbuffer.wgsl`, `light_tiles.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl` and `shadow_mask.wgsl`.
 //
 // Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
 
 @group(2) @binding(0)
 var<uniform> lighting: Lighting;
 @group(2) @binding(1)
-var<storage, read> point_lights: array<PointLight>;
+var<storage, read> lights: array<Light>;
+// Each light's shape, at its index in `lights`: read for spots only.
 @group(2) @binding(2)
+var<storage, read> light_shapes: array<LightShape>;
+@group(2) @binding(3)
 var<storage, read> tile_lights: array<u32>;
 // Where the shadows are bound (`shadow_mask.wgsl`), after the frame's lights.
 const SHADOW_MASK_GROUP: u32 = 3u;
@@ -22,7 +25,7 @@ const PI: f32 = 3.14159265358979;
 const MIN_ROUGHNESS: f32 = 0.045;
 // Reflectance of non-metals facing the viewer: 4 %, that of most of them (stone, wood, skin, plastic).
 const DIELECTRIC_REFLECTANCE: f32 = 0.04;
-// Squared meters below which a surface is taken as this near a point light: 1 cm, so that no light is infinite
+// Squared meters below which a surface is taken as this near a point or spot light: 1 cm, so that no light is infinite
 // at its center.
 const MIN_LIGHT_DISTANCE_SQUARED_M2: f32 = 0.0001;
 // Smallest cosine between the normal and the view: surfaces seen edge-on keep a finite highlight.
@@ -123,8 +126,17 @@ fn shadow_visibility(mask: vec4<f32>, channel: u32) -> f32 {
     return mask[channel];
 }
 
-// Luminance sent to the camera by `surface`, at `position`, under `light`, `mask` being the pixel's shadow mask.
-fn point_light(surface: Shading, position: vec3<f32>, light: PointLight, mask: vec4<f32>) -> vec3<f32> {
+// The share of its light a spot of `shape` lets out towards `-direction` (from the light, a unit vector): Blender's
+// edge (`SpotCone::mask` in `light.rs`).
+fn spot_cone(shape: LightShape, direction: vec3<f32>) -> f32 {
+    let edge = saturate((dot(shape.axis, -direction) - shape.cos_half_angle) * shape.edge_scale);
+    return edge * edge * (3.0 - 2.0 * edge);
+}
+
+// Luminance sent to the camera by `surface`, at `position`, under the light of index `index`, `mask` being the
+// pixel's shadow mask: a point light, or a spot light, the point light its cone masks.
+fn light_at(surface: Shading, position: vec3<f32>, index: u32, mask: vec4<f32>) -> vec3<f32> {
+    let light = lights[index];
     let to_light = light.position - position;
     let distance_squared = dot(to_light, to_light);
     let range_squared = light.range_m * light.range_m;
@@ -139,8 +151,15 @@ fn point_light(surface: Shading, position: vec3<f32>, light: PointLight, mask: v
     if !faces(surface, direction) {
         return vec3<f32>(0.0);
     }
-    let visibility = shadow_visibility(mask, light.shadow_channel);
-    let illuminance = light.intensity_cd * (fade * fade * visibility) / near_squared;
+    var cone = 1.0;
+    if light_kind(light) == LIGHT_SPOT {
+        cone = spot_cone(light_shapes[index], direction);
+        if cone <= 0.0 {
+            return vec3<f32>(0.0);
+        }
+    }
+    let visibility = shadow_visibility(mask, light_shadow_channel(light));
+    let illuminance = light.intensity_cd * (fade * fade * cone * visibility) / near_squared;
     return direct_light(surface, direction, illuminance);
 }
 
@@ -193,15 +212,15 @@ fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
     var luminance = surface.emission + ambient_light(shaded, surface.ambient_occlusion);
     luminance += sun_light(shaded, mask);
     if lighting.culls_lights != 0u {
-        // The lights the tile lists, in the order of `point_lights`: the sum is the same as over every light.
+        // The lights the tile lists, in the order of `lights`: the sum is the same as over every light.
         let list = tile_list(vec2<u32>(pixel));
         let count = min(tile_light_count(list), lighting.max_lights_per_tile);
         for (var rank = 0u; rank < count; rank += 1u) {
-            luminance += point_light(shaded, at, point_lights[tile_light(list, rank)], mask);
+            luminance += light_at(shaded, at, tile_light(list, rank), mask);
         }
     } else {
-        for (var index = 0u; index < lighting.point_light_count; index += 1u) {
-            luminance += point_light(shaded, at, point_lights[index], mask);
+        for (var index = 0u; index < lighting.light_count; index += 1u) {
+            luminance += light_at(shaded, at, index, mask);
         }
     }
     return vec4<f32>(luminance * lighting.exposure, 1.0);
