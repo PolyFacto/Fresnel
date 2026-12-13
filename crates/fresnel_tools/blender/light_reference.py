@@ -1,0 +1,331 @@
+"""Renders, in Blender, what a light test capture shows in Fresnel: the same models at the same places, through the
+same isometric camera, under the same lights converted to Blender's units, with Cycles and direct light only, at the
+same exposure, through AgX (docs/architecture/rendering.md#light-test).
+
+Run by `fresnel_tools light-reference` (docs/asset-pipeline.md), which starts Blender as:
+
+    blender --background --factory-startup --python light_reference.py -- <models directory> <capture>...
+
+Each capture is a directory the light test demo wrote: `shot.json` describes the view, and the script writes
+`blender.png` beside its `fresnel.png`, the same size. A model named `ball` in the description is the Blender file
+`<models directory>/ball.blend`, the one its sprite was rendered from.
+
+Units (ADR 0078): Blender's watts are taken at 683 lumens each, the luminous efficacy of the light the eye sees best,
+which Blender's documentation uses. A point light of `lm` lumens has `lm / 683` W; a directional light of `lux` a
+strength of `lux / 683` W/m²; the ambient light's sky (and ground) a radiance of `lux / (π × 683)` times its color,
+the radiance of a uniform hemisphere lighting a surface facing it with `lux`; emission of `nits` cd/m² a strength of
+`nits / 683` times what the model's materials set. A pixel's value in Blender, times 683, is then Fresnel's luminance
+in cd/m², and Fresnel's exposure `1 / (1.2 × 2^EV100)` is Blender's `log2(683 / 1.2) - EV100`.
+
+As in Fresnel: point lights are points (no radius, no soft falloff), no light bounces (Fresnel has no global
+illumination), the model's own `Collision` collection is not rendered, and the floor hides neither the world's ground
+from what stands on it nor any light from itself (`FLOOR_MODELS`). Unlike Fresnel, by design: what glows lights what
+is around it, the sky is hidden by what stands around a surface, not only by the model's own ambient occlusion, and
+every surface is seen as it is, not as a sprite rendered from one of a few directions.
+"""
+
+import json
+import math
+import os
+import sys
+
+import bpy
+from mathutils import Vector
+
+# The Blender release the script is tested on, as the render script's.
+SUPPORTED_BLENDER = (4, 5)
+
+# Lumens per watt: the luminous efficacy of 555 nm light, the eye's most sensitive.
+LUMENS_PER_WATT = 683.0
+# Fresnel's exposure: `1 / (EXPOSURE_CALIBRATION × 2^EV100)` turns luminance into what is shown.
+EXPOSURE_CALIBRATION = 1.2
+
+# Samples per pixel, then denoised: the direct light of a few small lights converges fast.
+SAMPLES = 128
+# Room between the camera and the target, in meters: everything in view stands between.
+CAMERA_DISTANCE_M = 100.0
+CLIP_MARGIN_M = 1.0
+
+# The models of the floor: the test scene's ground tile. The camera sees them, no other ray does: tiles reach under
+# their neighbors (the same stone in both), which would shadow each other along every seam; and Fresnel's ambient
+# light lights from the ground below the horizon as well as from the sky, standing for what the floor sends back,
+# which a render of direct light only cannot give: through the floor, the world's ground gives it back.
+FLOOR_MODELS = {"ground"}
+
+# The collection whose objects collide and are not rendered (ADR 0056), as the render script names it.
+COLLISION_COLLECTION = "Collision"
+# Object types that are not part of a model: the model file's own camera and lights.
+SCENE_TYPES = {"CAMERA", "LIGHT", "LIGHT_PROBE", "SPEAKER"}
+
+# GPU backends tried, in order, before the CPU.
+GPU_BACKENDS = ("OPTIX", "CUDA", "HIP", "ONEAPI")
+
+# The files of a capture.
+DESCRIPTION_FILE = "shot.json"
+REFERENCE_FILE = "blender.png"
+
+
+class ReferenceError(Exception):
+    """A problem with a capture or a model, reported without a traceback."""
+
+
+def main():
+    arguments = sys.argv[sys.argv.index("--") + 1 :]
+    models, captures = arguments[0], arguments[1:]
+    try:
+        check_blender_version()
+        for capture in captures:
+            render_capture(models, capture)
+    except ReferenceError as error:
+        report("error", str(error))
+        sys.exit(1)
+
+
+def report(level, message):
+    """A line `fresnel_tools` forwards to its log, at this level."""
+    print(f"fresnel:{level}:{message}", flush=True)
+
+
+def check_blender_version():
+    if tuple(bpy.app.version[:2]) != SUPPORTED_BLENDER:
+        supported = ".".join(map(str, SUPPORTED_BLENDER))
+        raise ReferenceError(f"Blender {bpy.app.version_string} is not supported: the light reference is tested on "
+                             f"Blender {supported} LTS only")
+
+
+def render_capture(models, capture):
+    with open(os.path.join(capture, DESCRIPTION_FILE), encoding="utf-8") as file:
+        shot = json.load(file)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    setup_render(scene, shot)
+    place_camera(scene, shot)
+    light(scene, shot)
+    for sprite, collection in zip(shot["sprites"], load_models(models, shot["sprites"])):
+        place(scene, sprite, collection, shot["sprite_directions"])
+    scene.render.filepath = os.path.abspath(os.path.join(capture, REFERENCE_FILE))
+    bpy.ops.render.render(write_still=True)
+    report("info", f"rendered `{scene.render.filepath}`")
+
+
+def setup_render(scene, shot):
+    width, height = shot["size_px"]
+    scene.render.engine = "CYCLES"
+    use_gpu(scene)
+    scene.cycles.samples = SAMPLES
+    scene.cycles.use_denoising = True
+    # Direct light only: no bounce of any kind.
+    for bounces in ("max_bounces", "diffuse_bounces", "glossy_bounces", "transmission_bounces", "volume_bounces",
+                    "transparent_max_bounces"):
+        setattr(scene.cycles, bounces, 0)
+    scene.cycles.caustics_reflective = False
+    scene.cycles.caustics_refractive = False
+    scene.render.resolution_x = width
+    scene.render.resolution_y = height
+    scene.render.resolution_percentage = 100
+    scene.display_settings.display_device = "sRGB"
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.look = "None"
+    scene.view_settings.gamma = 1.0
+    scene.view_settings.exposure = math.log2(LUMENS_PER_WATT / EXPOSURE_CALIBRATION) - shot["exposure_ev100"]
+    if shot["tonemapping"] != "AgX":
+        report("warn", f"Fresnel used {shot['tonemapping']}: Blender renders through AgX, which it has")
+    if shot["bloom_intensity"] > 0:
+        report("warn", "Fresnel's bloom was on: Blender renders without it")
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGBA"
+    scene.render.image_settings.color_depth = "8"
+
+
+def use_gpu(scene):
+    """Renders on the first GPU Cycles finds, else on the CPU."""
+    preferences = bpy.context.preferences.addons["cycles"].preferences
+    for backend in GPU_BACKENDS:
+        try:
+            preferences.compute_device_type = backend
+        except TypeError:
+            continue
+        preferences.get_devices()
+        devices = [device for device in preferences.devices if device.type == backend]
+        if devices:
+            for device in devices:
+                device.use = True
+            scene.cycles.device = "GPU"
+            return
+    scene.cycles.device = "CPU"
+
+
+def place_camera(scene, shot):
+    """An orthographic camera as Fresnel's: looking at the target from `elevation` above the horizon, towards the
+    compass heading `yaw`, showing `view_height_m` meters of the world across the image's height."""
+    view = shot["camera"]
+    width, height = shot["size_px"]
+    camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
+    scene.collection.objects.link(camera)
+    camera.data.type = "ORTHO"
+    # Blender's orthographic scale spans the image's larger side.
+    camera.data.ortho_scale = view["view_height_m"] * max(width, height) / height
+    camera.data.clip_start = CLIP_MARGIN_M
+    camera.data.clip_end = 2 * CAMERA_DISTANCE_M
+    elevation, yaw = view["elevation_rad"], view["yaw_rad"]
+    forward = Vector((math.sin(yaw) * math.cos(elevation), math.cos(yaw) * math.cos(elevation), -math.sin(elevation)))
+    camera.location = Vector(view["target"]) - CAMERA_DISTANCE_M * forward
+    # As the render script's camera: without rotation it looks down -Z.
+    camera.rotation_euler = (math.pi / 2 - elevation, 0.0, -yaw)
+    scene.camera = camera
+
+
+def light(scene, shot):
+    """The world as the ambient light, the directional light and the point lights, in Blender's units."""
+    world(scene, shot["ambient"])
+    sun = shot["sun"]
+    if sun is not None:
+        data = bpy.data.lights.new("sun", "SUN")
+        data.energy = sun["illuminance_lux"] / LUMENS_PER_WATT
+        data.color = sun["color"]
+        obj = bpy.data.objects.new("sun", data)
+        # A sun shines along its -Z: its +Z towards where it stands.
+        obj.rotation_euler = Vector(sun["direction"]).to_track_quat("Z", "Y").to_euler()
+        scene.collection.objects.link(obj)
+    for index, point in enumerate(shot["points"]):
+        # Cycles' lights have no range: what Fresnel fades out at `range_m`, Blender lights.
+        data = bpy.data.lights.new(f"point_{index}", "POINT")
+        data.energy = point["intensity_lm"] / LUMENS_PER_WATT
+        data.color = point["color"]
+        data.shadow_soft_size = 0.0
+        data.use_soft_falloff = False
+        obj = bpy.data.objects.new(f"point_{index}", data)
+        obj.location = point["position"]
+        scene.collection.objects.link(obj)
+
+
+def world(scene, ambient):
+    """The ambient light: a sky above the horizon and a ground below, each of uniform radiance; black without one."""
+    scene.world = bpy.data.worlds.new("ambient")
+    scene.world.use_nodes = True
+    nodes, links = scene.world.node_tree.nodes, scene.world.node_tree.links
+    background = nodes["Background"]
+    if ambient is None:
+        background.inputs["Strength"].default_value = 0.0
+        return
+    background.inputs["Strength"].default_value = ambient["illuminance_lux"] / (math.pi * LUMENS_PER_WATT)
+    coordinates = nodes.new("ShaderNodeTexCoord")
+    axes = nodes.new("ShaderNodeSeparateXYZ")
+    above = nodes.new("ShaderNodeMath")
+    above.operation = "GREATER_THAN"
+    above.inputs[1].default_value = 0.0
+    mix = nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs["A"].default_value = (*ambient["ground"], 1.0)
+    mix.inputs["B"].default_value = (*ambient["sky"], 1.0)
+    links.new(coordinates.outputs["Generated"], axes.inputs[0])
+    links.new(axes.outputs["Z"], above.inputs[0])
+    links.new(above.outputs[0], mix.inputs["Factor"])
+    links.new(mix.outputs["Result"], background.inputs["Color"])
+
+
+def load_models(models, sprites):
+    """The collection of each sprite's model, each model loaded once from its Blender file, kept out of the scene:
+    the sprites show it as instances. Its emission is scaled to the first of its sprites' brightness."""
+    loaded = {}
+    collections = []
+    for sprite in sprites:
+        name = sprite["model"]
+        if name not in loaded:
+            loaded[name] = load_model(models, name)
+            if name in FLOOR_MODELS:
+                seen_by_the_camera_alone(loaded[name]["collection"])
+            scale_emission(loaded[name], sprite["emission_nits"] / LUMENS_PER_WATT)
+        elif sprite["emission_nits"] != loaded[name]["nits"]:
+            report("warn", f"`{name}` glows at several brightnesses: Blender uses its first, "
+                           f"{loaded[name]['nits']} cd/m²")
+        loaded[name].setdefault("nits", sprite["emission_nits"])
+        collections.append(loaded[name]["collection"])
+    return collections
+
+
+def load_model(models, name):
+    path = os.path.abspath(os.path.join(models, f"{name}.blend"))
+    if not os.path.isfile(path):
+        raise ReferenceError(f"the model `{name}` has no Blender file `{path}`")
+    with bpy.data.libraries.load(path, link=False) as (source, target):
+        target.objects = source.objects
+        target.collections = source.collections
+    hidden = set()
+    for collection in target.collections:
+        if collection is not None and collection.name.split(".")[0] == COLLISION_COLLECTION:
+            hidden.update(collection.all_objects)
+    model = bpy.data.collections.new(f"model_{name}")
+    for obj in target.objects:
+        if obj is not None and obj.type not in SCENE_TYPES and obj not in hidden:
+            model.objects.link(obj)
+    return {"collection": model}
+
+
+def seen_by_the_camera_alone(collection):
+    """Hides the objects of `collection` from every ray but the camera's: they cast no shadow and nothing sees them."""
+    for obj in collection.objects:
+        obj.visible_shadow = False
+        obj.visible_diffuse = False
+        obj.visible_glossy = False
+        obj.visible_transmission = False
+        obj.visible_volume_scatter = False
+
+
+def scale_emission(model, scale):
+    """Multiplies the emission of every material of `model` by `scale`."""
+    materials = {slot.material for obj in model["collection"].objects for slot in obj.material_slots
+                 if slot.material is not None and slot.material.use_nodes}
+    for material in materials:
+        tree = material.node_tree
+        for node in list(tree.nodes):
+            if node.type == "BSDF_PRINCIPLED":
+                scale_input(tree, node.inputs["Emission Strength"], scale)
+            elif node.type == "EMISSION":
+                scale_input(tree, node.inputs["Strength"], scale)
+
+
+def scale_input(tree, socket, scale):
+    """Multiplies what `socket` receives by `scale`: its value, or what is linked to it."""
+    if not socket.is_linked:
+        socket.default_value *= scale
+        return
+    link = socket.links[0]
+    multiply = tree.nodes.new("ShaderNodeMath")
+    multiply.operation = "MULTIPLY"
+    multiply.inputs[1].default_value = scale
+    tree.links.new(link.from_socket, multiply.inputs[0])
+    tree.links.new(multiply.outputs[0], socket)
+
+
+def place(scene, sprite, collection, directions):
+    """An instance of `collection` where the sprite stands, turned to the direction its sprite shows: the nearest of
+    the `directions` it was rendered from, as the render script turns it, and on its animation's first frame."""
+    instance = bpy.data.objects.new(f"{sprite['model']}_instance", None)
+    instance.instance_type = "COLLECTION"
+    instance.instance_collection = collection
+    instance.location = sprite["position"]
+    step = 2 * math.pi / directions
+    heading = round(sprite["heading_rad"] / step) % directions * step
+    # The model faces -Y, heading π, as in the render script.
+    instance.rotation_euler = (0.0, 0.0, math.pi - heading)
+    scene.collection.objects.link(instance)
+    pose(collection, sprite["animation"], scene)
+
+
+def pose(collection, animation, scene):
+    """Puts the armatures of `collection` on the first frame of `animation`, if it is one of the file's actions."""
+    action = bpy.data.actions.get(animation)
+    if action is None:
+        return
+    for obj in collection.objects:
+        if obj.type != "ARMATURE":
+            continue
+        obj.animation_data_create()
+        obj.animation_data.action = action
+        if obj.animation_data.action_slot is None and action.slots:
+            obj.animation_data.action_slot = action.slots[0]
+    scene.frame_set(round(action.frame_range[0]))
+
+
+main()

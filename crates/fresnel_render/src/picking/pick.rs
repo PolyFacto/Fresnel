@@ -3,14 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use fresnel_core::math::UVec2;
-use wgpu::{
-    BufferAddress, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoder, Device, Extent3d, Origin3d,
-    TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect, TextureView,
-};
+use wgpu::{CommandEncoder, Device, TextureView};
 
 use super::{PickArea, entity_index};
-use crate::readback::ReadbackBuffer;
+use crate::readback::{ImageLayout, ReadbackBuffer};
 
 /// Name of the buffers of picks in graphics debuggers.
 const LABEL: &str = "render.picking.pick";
@@ -27,7 +23,7 @@ pub(super) struct PickReadback {
 /// A pick sent: the buffer the area is copied into, and how its rows lie in it.
 struct SentPick {
     buffer: ReadbackBuffer,
-    layout: PickLayout,
+    layout: ImageLayout,
 }
 
 impl PickReadback {
@@ -40,33 +36,9 @@ impl PickReadback {
         ids: &TextureView,
         area: PickArea,
     ) {
-        let layout = PickLayout::of(area);
+        let layout = ImageLayout::new(area.min, area.max - area.min, PIXEL_BYTES);
         let buffer = ReadbackBuffer::new(device, LABEL, layout.bytes());
-        encoder.copy_texture_to_buffer(
-            TexelCopyTextureInfo {
-                texture: ids.texture(),
-                mip_level: 0,
-                origin: Origin3d {
-                    x: area.min.x,
-                    y: area.min.y,
-                    z: 0,
-                },
-                aspect: TextureAspect::All,
-            },
-            TexelCopyBufferInfo {
-                buffer: buffer.buffer(),
-                layout: TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(layout.row_bytes),
-                    rows_per_image: None,
-                },
-            },
-            Extent3d {
-                width: layout.size.x,
-                height: layout.size.y,
-                depth_or_array_layers: 1,
-            },
-        );
+        layout.copy(encoder, ids.texture(), buffer.buffer());
         buffer.map_on_submit(encoder);
         self.on_its_way = Some(SentPick { buffer, layout });
     }
@@ -79,7 +51,7 @@ impl PickReadback {
         };
         let mut received = None;
         let is_back = sent.buffer.receive(|bytes| {
-            received = Some(bytes.map_or_else(Vec::new, |bytes| sent.layout.entities(bytes)));
+            received = Some(bytes.map_or_else(Vec::new, |bytes| entities(sent.layout, bytes)));
         });
         if is_back {
             self.on_its_way = None;
@@ -93,70 +65,30 @@ impl PickReadback {
     }
 }
 
-/// How an area's pixels lie in the buffer it is copied into: row after row, each padded to the GPU's alignment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PickLayout {
-    /// Pixels across and down.
-    size: UVec2,
-    /// Bytes from a row to the next.
-    row_bytes: u32,
-}
-
-impl PickLayout {
-    /// The layout of `area`'s pixels.
-    fn of(area: PickArea) -> Self {
-        let size = area.max - area.min;
-        Self {
-            size,
-            row_bytes: (size.x * PIXEL_BYTES).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT),
-        }
-    }
-
-    /// Bytes of the buffer: every row padded, the last one too.
-    fn bytes(self) -> BufferAddress {
-        BufferAddress::from(self.row_bytes) * BufferAddress::from(self.size.y)
-    }
-
-    /// The indices of the entities in `bytes`, laid out as this says, sorted, each once.
-    fn entities(self, bytes: &[u8]) -> Vec<u32> {
-        let row_len = (self.size.x * PIXEL_BYTES) as usize;
-        let indices: BTreeSet<u32> = bytes
-            .chunks(self.row_bytes as usize)
-            .flat_map(|row| row[..row_len].as_chunks::<{ PIXEL_BYTES as usize }>().0)
-            .filter_map(|pixel| entity_index(u32::from_ne_bytes(*pixel)))
-            .collect();
-        indices.into_iter().collect()
-    }
+/// The indices of the entities in `bytes`, laid out as `layout` says, sorted, each once.
+fn entities(layout: ImageLayout, bytes: &[u8]) -> Vec<u32> {
+    let indices: BTreeSet<u32> = layout
+        .rows(bytes)
+        .flat_map(|row| row.as_chunks::<{ PIXEL_BYTES as usize }>().0)
+        .filter_map(|pixel| entity_index(u32::from_ne_bytes(*pixel)))
+        .collect();
+    indices.into_iter().collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use fresnel_core::math::UVec2;
+
     use super::*;
     use crate::picking::layer_id;
 
     #[test]
-    fn rows_are_padded_to_the_gpu_s_alignment() {
-        let layout = PickLayout::of(PickArea {
-            min: UVec2::new(4, 4),
-            max: UVec2::new(7, 6),
-        });
-        assert_eq!(layout.size, UVec2::new(3, 2));
-        assert_eq!(layout.row_bytes, COPY_BYTES_PER_ROW_ALIGNMENT);
-        assert_eq!(
-            layout.bytes(),
-            2 * BufferAddress::from(COPY_BYTES_PER_ROW_ALIGNMENT)
-        );
-    }
-
-    #[test]
     fn a_pick_gives_each_entity_shown_once_and_skips_the_padding() {
-        let layout = PickLayout::of(PickArea {
-            min: UVec2::ZERO,
-            max: UVec2::new(2, 2),
-        });
+        let layout = ImageLayout::new(UVec2::ZERO, UVec2::new(2, 2), PIXEL_BYTES);
+        let row_bytes = (layout.bytes() / 2) as usize;
         let row = |pixels: [u32; 2], padding: u32| {
             let mut bytes: Vec<u8> = pixels.iter().flat_map(|id| id.to_ne_bytes()).collect();
-            bytes.resize(layout.row_bytes as usize, 0);
+            bytes.resize(row_bytes, 0);
             // What lies in the padding is no pixel.
             bytes[8..12].copy_from_slice(&padding.to_ne_bytes());
             bytes
@@ -166,6 +98,6 @@ mod tests {
             row([layer_id(9), layer_id(2)], layer_id(3)),
         ]
         .concat();
-        assert_eq!(layout.entities(&bytes), [2, 9]);
+        assert_eq!(entities(layout, &bytes), [2, 9]);
     }
 }

@@ -26,6 +26,10 @@ pub(crate) const USAGE: &str = "usage:
   fresnel_tools test-kit <directory> [--blender <executable>]
       Builds the mini golf test kit, pieces of a course with their collision, into a Blender file per piece in
       the directory.
+  fresnel_tools light-reference <captures directory> --models <directory> [--blender <executable>]
+      Renders in Blender what the light test demo captured (each subdirectory holding a `shot.json`), with
+      the models' Blender files of the directory `--models` names (`<model>.blend`), and compares each
+      render with the demo's frame.
   fresnel_tools help
       Shows this text.
 
@@ -52,8 +56,21 @@ pub(crate) enum Command {
         /// Blender's executable, if the command line names one.
         blender: Option<PathBuf>,
     },
+    /// Render the light test's captures in Blender, and compare them with the demo's frames.
+    LightReference(LightReferenceRequest),
     /// Show the usage.
     Help,
+}
+
+/// What `light-reference` renders, with what.
+#[derive(Debug, PartialEq)]
+pub(crate) struct LightReferenceRequest {
+    /// The directory of the captures.
+    pub(crate) captures: PathBuf,
+    /// The directory of the models' Blender files.
+    pub(crate) models: PathBuf,
+    /// Blender's executable, if the command line names one.
+    pub(crate) blender: Option<PathBuf>,
 }
 
 /// What `render` renders, where to, and how.
@@ -120,6 +137,17 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Com
         Some("test-model") => arguments.build_test(Script::TestModel, "<model.blend>"),
         Some("test-scene") => arguments.build_test(Script::TestScene, "<directory>"),
         Some("test-kit") => arguments.build_test(Script::TestKit, "<directory>"),
+        Some("light-reference") => {
+            let models = arguments.option("--models")?;
+            let blender = arguments.option("--blender")?;
+            let captures = arguments.finish("<captures directory>")?;
+            Ok(Command::LightReference(LightReferenceRequest {
+                captures,
+                models: models
+                    .ok_or_else(|| usage("`light-reference` needs `--models <directory>`"))?,
+                blender,
+            }))
+        }
         Some("help" | "--help" | "-h") => Ok(Command::Help),
         _ => Err(usage(format!("unknown command `{}`", command.display()))),
     }
@@ -292,6 +320,23 @@ mod tests {
                 output: "target/test_kit".into(),
                 blender: None,
             }
+        );
+    }
+
+    #[test]
+    fn light_reference_reads_the_captures_and_the_models() {
+        assert_eq!(
+            parse_line("light-reference target/light_test --models target/test_scene")
+                .expect("the line is valid"),
+            Command::LightReference(LightReferenceRequest {
+                captures: "target/light_test".into(),
+                models: "target/test_scene".into(),
+                blender: None,
+            })
+        );
+        assert_eq!(
+            usage_problem("light-reference target/light_test"),
+            "`light-reference` needs `--models <directory>`"
         );
     }
 

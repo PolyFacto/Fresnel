@@ -14,6 +14,7 @@ so that it renders as one animation of one frame (`static`).
 - `brazier`: a bowl of worn metal on a tripod, holding embers and an emissive fire.
 - `ball`: a ball of polished metal on a stone pedestal.
 - `barrel`: wooden staves bound by worn metal hoops: roughness and metal that vary over one surface.
+- `wall`: a straight wall of plain matte plaster, one color all over: how a light falls off reads on its face.
 - `orb`: a glowing ball of magic, the projectile of the showcase demo: emission alone, white at its heart, blue at its
   rim. Unlike the others it is centered on the origin, not standing on it: it flies.
 """
@@ -133,6 +134,12 @@ FLAME_TWIST_PER_M = 9.0
 FLAME_WIDEST_AT = 0.3
 FLAME_TIP_SHARPNESS = 0.7
 
+# Wall: a straight length of plaster along X, its face towards -Y, standing on the origin at its middle.
+WALL_LENGTH_M = 4.0
+WALL_HEIGHT_M = 2.5
+WALL_THICKNESS_M = 0.2
+WALL_BEVEL_M = 0.02
+
 # Ball: polished metal on a square stone pedestal.
 BALL_RADIUS_M = 0.3
 PEDESTAL_SIZE_M = 0.5
@@ -177,6 +184,9 @@ WORN_METAL_ROUGHNESS = (0.35, 0.9)
 RUST_PER_M = 4.0
 RUST_OCTAVES = 6.0
 RUST_EDGE = (0.5, 0.62)
+# Plaster: a neutral middle grey, matte, the same all over, so that only the light changes across the wall.
+PLASTER = (0.5, 0.5, 0.5)
+PLASTER_ROUGHNESS = 0.9
 POLISHED_METAL = (0.95, 0.93, 0.88)
 POLISHED_METAL_ROUGHNESS = 0.1
 # How far a stave's color strays from the wood's, as a fraction of its brightness.
@@ -204,6 +214,7 @@ def main():
         ("ball", build_ball),
         ("barrel", build_barrel),
         ("orb", build_orb),
+        ("wall", build_wall),
     )
     # Each prop its own generator, seeded alike: changing one prop leaves the others as they were.
     builders = [(name, functools.partial(build, random.Random(SEED))) for name, build in props]
@@ -403,6 +414,12 @@ def build_orb(_rng):
     add_object("orb", lathe(orb, ROUND_SEGMENTS), orb_material())
 
 
+def build_wall(_rng):
+    placement = Matrix.Translation((0, 0, WALL_HEIGHT_M / 2))
+    mesh = box_mesh((WALL_LENGTH_M, WALL_THICKNESS_M, WALL_HEIGHT_M), placement, WALL_BEVEL_M)
+    add_object("wall", mesh, plaster_material(), smooth=False)
+
+
 def build_barrel(rng):
     lid_height = BARREL_HEIGHT_M - LID_DEPTH_M
     staves = [Ring(0, 0), Ring(BARREL_END_RADIUS_M, 0, sharp=True, modulated=True)]
@@ -477,6 +494,14 @@ def worn_metal_material():
     shader.set("Base Color", shader.ramp(rust, ((0.0, IRON), (1.0, RUST))))
     shader.set("Metallic", shader.math("SUBTRACT", 1.0, rust))
     shader.set("Roughness", shader.map_range(rust, (0.0, 1.0), WORN_METAL_ROUGHNESS))
+    return shader.material
+
+
+def plaster_material():
+    shader = Shader("plaster")
+    shader.set("Base Color", (*PLASTER, 1.0))
+    shader.set("Metallic", 0.0)
+    shader.set("Roughness", PLASTER_ROUGHNESS)
     return shader.material
 
 

@@ -1,0 +1,93 @@
+//! The text over the light test: the shot, which lights are on and their keys, the exposure and the look. Gone while
+//! a capture settles, so that the captured frame shows the scene alone.
+
+use std::fmt::Write as _;
+
+use fresnel_core::math::Vec2;
+use fresnel_ecs::{Res, ResMut};
+use fresnel_render::{
+    Bloom, Color, Exposure, RenderQuality, ScreenText, TextPlacement, Tonemapping,
+};
+
+use crate::capture::Captures;
+use crate::switchboard::Switchboard;
+
+/// The legend's place: the window's top-left corner, small.
+const PLACEMENT: TextPlacement = TextPlacement {
+    anchor: Vec2::ZERO,
+    margin: 4.0,
+    size: 1,
+};
+/// The legend's color: light grey, readable over the lit scene and the dark.
+const TEXT_COLOR: Color = Color::new(0.85, 0.85, 0.85);
+
+/// Writes the legend, or clears it while a capture is on its way (presentation).
+pub fn write(
+    board: Res<Switchboard>,
+    captures: Res<Captures>,
+    look: (
+        Res<Exposure>,
+        Res<Tonemapping>,
+        Res<Bloom>,
+        Res<RenderQuality>,
+    ),
+    mut text: ResMut<ScreenText>,
+) {
+    text.clear();
+    if captures.is_busy() || !board.is_ready() {
+        return;
+    }
+    let (exposure, tonemapping, bloom, quality) = look;
+    let switches = board.switches();
+    let on = |is_on: bool| if is_on { "ON " } else { "off" };
+    let mut legend = format!(
+        "Shot {}/{} (Space): {}\n",
+        board.shot() + 1,
+        board.shots().len(),
+        board.shot_name(board.shot())
+    );
+    if let Some(ambient) = board.ambient() {
+        let _ = writeln!(
+            legend,
+            "1 ambient     {}  {} lux",
+            on(switches.ambient),
+            ambient.illuminance_lux
+        );
+    }
+    let suns = board.suns().count();
+    if let Some(sun) = board.suns().nth(switches.sun_index) {
+        let _ = writeln!(
+            legend,
+            "2 sun         {}  directional light {}/{suns} (S): {} lux, {:.0} deg high",
+            on(switches.sun),
+            switches.sun_index + 1,
+            sun.illuminance_lux,
+            sun.elevation.to_degrees()
+        );
+    }
+    let _ = writeln!(legend, "3 emission    {}", on(switches.emission));
+    for (index, (point, is_on)) in board.points().zip(&switches.points).enumerate() {
+        let _ = writeln!(
+            legend,
+            "{} point {}     {}  {} lm, range {} m",
+            index + 4,
+            index + 1,
+            on(*is_on),
+            point.intensity_lm,
+            point.range_m
+        );
+    }
+    let preset = quality
+        .preset()
+        .map_or_else(|| "custom".to_owned(), |preset| format!("{preset:?}"));
+    let _ = write!(
+        legend,
+        "EV100 {:.1} (meter {:+.1}, up/down)  T {tonemapping:?}  P {preset}  B bloom {}  F4 debug views  \
+         C capture",
+        exposure.ev100,
+        switches.compensation_ev,
+        if bloom.intensity > 0.0 { "on" } else { "off" },
+        tonemapping = *tonemapping
+    );
+    text.write(legend, PLACEMENT, TEXT_COLOR);
+}

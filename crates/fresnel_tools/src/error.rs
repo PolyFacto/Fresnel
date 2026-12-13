@@ -129,6 +129,13 @@ pub(crate) enum Error {
         /// Underlying I/O error.
         source: io::Error,
     },
+    /// The light test's captures cannot be read, or there are none.
+    ReadCaptures {
+        /// The captures' directory.
+        path: PathBuf,
+        /// What is wrong.
+        problem: String,
+    },
     /// A rendered shadow mesh is not valid.
     InvalidShadow {
         /// The file.
@@ -230,6 +237,9 @@ impl fmt::Display for Error {
             Self::ReadShadow { path, source } => {
                 write!(f, "cannot read shadow mesh `{}`: {source}", path.display())
             }
+            Self::ReadCaptures { path, problem } => {
+                write!(f, "captures `{}`: {problem}", path.display())
+            }
             Self::InvalidShadow { path, problem } => {
                 write!(f, "invalid shadow mesh `{}`: {problem}", path.display())
             }
@@ -293,7 +303,8 @@ impl std::error::Error for Error {
             | Self::InvalidFrame { .. }
             | Self::FrameTooLarge { .. }
             | Self::OutputIsInput { .. }
-            | Self::InvalidShadowSource { .. } => None,
+            | Self::InvalidShadowSource { .. }
+            | Self::ReadCaptures { .. } => None,
         }
     }
 }

@@ -44,6 +44,11 @@ impl LayerFormat {
         }
     }
 
+    /// 8-bit RGBA: the albedo layer's, and the frames the light test compares.
+    pub(crate) fn rgba8() -> Self {
+        Self::of(SpriteLayer::Albedo)
+    }
+
     /// Channels of one pixel.
     pub(crate) fn channels(self) -> usize {
         self.color.samples()
@@ -134,8 +139,7 @@ impl Image {
     }
 
     /// The PNG file of the image, the same bytes for the same pixels: no metadata (date, software) is written.
-    /// Tests render frames with it.
-    #[cfg(test)]
+    /// Tests render frames with it; the light test writes its comparisons.
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);

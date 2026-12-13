@@ -95,6 +95,8 @@ mod drawn_sprite;
 mod error;
 mod exposure;
 mod frame_buffer;
+#[cfg(feature = "dev")]
+mod frame_capture;
 mod fxaa_pass;
 mod gbuffer;
 mod gpu;
