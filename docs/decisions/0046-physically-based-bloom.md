@@ -1,7 +1,7 @@
 # 0046 — Physically based bloom: a chain of half-size levels without a threshold, blended before tonemapping
 
 - **Status**: Accepted; the bloom's `resolution` and `is_enabled` superseded by [0051](0051-quality-presets.md),
-  `RenderQuality`'s `bloom`
+  `RenderQuality`'s `bloom`; its `intensity` by [0080](0080-volumes-and-post-processing.md), set by volumes
 - **Date**: 2026-12-09
 
 ## Context

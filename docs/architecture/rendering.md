@@ -735,8 +735,11 @@ panel's rectangle mirrored in the polished ball, of the same size and brightness
    with their motion, or after it, is decided with how effects are made
    ([issue #100](https://github.com/PolyFacto/Fresnel/issues/100)).
 7. **HDR post-processing**, driven by [volumes](volumes.md): physically based bloom, exposure, tonemapping,
-   color grading (LUT), vignette, film grain, chromatic aberration, distortion. Bloom, exposure and tonemapping are
-   implemented ([Bloom](#bloom), [Output](#output)), as resources; volumes will drive them. The temporal
+   white balance, color balance and saturation as Blender's compositor nodes, before the tonemapper, vignette,
+   film grain, all in the output pass; height fog in the lighting pass and volumetric lighting in a grid of cells,
+   by place ([ADR 0080](../decisions/0080-volumes-and-post-processing.md)). Bloom, exposure and tonemapping are
+   implemented ([Bloom](#bloom), [Output](#output)), as resources; volumes will set the exposure and the bloom's
+   intensity (#188). Later: depth of field, chromatic aberration, distortion, automatic exposure. The temporal
    anti-aliasing runs first, on the light; edge anti-aliasing after tonemapping ([Anti-aliasing](#anti-aliasing)).
 8. Game **UI**.
 
