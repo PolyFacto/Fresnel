@@ -1,4 +1,6 @@
-//! The scene being edited: opened from the game's content, saved back to its file.
+//! The document being edited, a scene or a prefab: opened from the game's content, saved back to its file. A prefab is
+//! a file in the scene's form (ADR 0069), opened as a scene whose origin is the world's: its entities' positions are
+//! already relative to the point it is placed at.
 
 use std::fmt;
 use std::fs;
@@ -19,13 +21,49 @@ pub(crate) const SCENE_EXTENSION: &str = ".scene.ron";
 /// How prefab files end (ADR 0069).
 pub(crate) const PREFAB_EXTENSION: &str = ".prefab.ron";
 
-/// The scene open in the editor, if any.
+/// What a document is: a scene, or a prefab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DocumentKind {
+    /// A level, which plays.
+    Scene,
+    /// Entities placed as copies in scenes, around its origin.
+    Prefab,
+}
+
+impl DocumentKind {
+    /// The kind of the file at `path`, by how it ends: a prefab's, or a scene's.
+    pub(crate) fn of(path: &VirtualPath) -> Self {
+        if path.as_str().ends_with(PREFAB_EXTENSION) {
+            Self::Prefab
+        } else {
+            Self::Scene
+        }
+    }
+
+    /// What the developer calls it.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Scene => "scene",
+            Self::Prefab => "prefab",
+        }
+    }
+
+    /// How a file of this kind ends.
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Scene => SCENE_EXTENSION,
+            Self::Prefab => PREFAB_EXTENSION,
+        }
+    }
+}
+
+/// The scene, or the prefab, open in the editor, if any.
 #[derive(Debug, Default)]
 pub(crate) struct Document {
     open: Option<OpenScene>,
 }
 
-/// A scene opened from the content.
+/// A scene, or a prefab, opened from the content.
 #[derive(Debug)]
 struct OpenScene {
     scene: Handle<Scene>,
@@ -58,13 +96,24 @@ impl fmt::Display for SaveError {
 }
 
 impl Document {
-    /// The open scene and its path in the content.
+    /// The open document, as a scene (a prefab's entities spawn as a scene's), and its path in the content.
     pub(crate) fn scene(&self) -> Option<(Handle<Scene>, &VirtualPath)> {
         self.open.as_ref().map(|open| (open.scene, &open.path))
     }
 
-    /// Opens the scene at `path` of the world's content, closing the one open: its entities are despawned, and
-    /// those of the new one appear once its file is loaded. Logs an error if the world holds no content.
+    /// What the open document is, if one is open.
+    pub(crate) fn kind(&self) -> Option<DocumentKind> {
+        self.open.as_ref().map(|open| DocumentKind::of(&open.path))
+    }
+
+    /// Whether the open document is a prefab.
+    pub(crate) fn is_prefab(&self) -> bool {
+        self.kind() == Some(DocumentKind::Prefab)
+    }
+
+    /// Opens the scene, or the prefab, at `path` of the world's content, closing the document open: its entities
+    /// are despawned, and those of the new one appear once its file is loaded. Logs an error if the world holds no
+    /// content.
     pub(crate) fn open(&mut self, world: &mut World, path: VirtualPath) {
         if let Some(open) = self.open.take() {
             despawn_scene(world, open.scene);
@@ -72,17 +121,21 @@ impl Document {
         let mut scenes = world.remove_resource::<Assets<Scene>>().unwrap_or_default();
         let Some(files) = world.resource::<VirtualFileSystem>() else {
             world.insert_resource(scenes);
-            error!("cannot open scene `{path}`: the game gave the editor no content");
+            error!(
+                "cannot open the {} `{path}`: the game gave the editor no content",
+                DocumentKind::of(&path).label()
+            );
             return;
         };
         let scene = scenes.load(files, &path);
         world.insert_resource(scenes);
         spawn(world, scene);
-        info!("scene `{path}` opened");
+        info!("{} `{path}` opened", DocumentKind::of(&path).label());
         self.open = Some(OpenScene { scene, path });
     }
 
-    /// Follows `moves` of entries of the content, made in order: the open scene, moved, is edited at its new path.
+    /// Follows `moves` of entries of the content, made in order: the open document, moved, is edited at its new
+    /// path.
     pub(crate) fn follow_moves(&mut self, moves: &[Move]) {
         let Some(open) = &mut self.open else {
             return;
@@ -94,8 +147,10 @@ impl Document {
         }
     }
 
-    /// Writes the open scene's entities, as they are in `world`, to its file, in the layer of the content it was
-    /// read from; returns where. Nothing happens without an open scene.
+    /// Writes the open document's entities, as they are in `world`, to its file, in the layer of the content it was
+    /// read from; returns where. Nothing happens without an open document. A prefab is written as a scene is: its
+    /// entities keep their numbers, which placing it gives new ones anyway, so that the history and the selection
+    /// survive its saves.
     ///
     /// # Errors
     ///
@@ -175,6 +230,23 @@ mod tests {
         let document = Document::default();
         assert!(document.scene().is_none());
         assert!(matches!(document.save(&World::new()), Ok(None)));
+    }
+
+    #[test]
+    fn a_document_is_a_prefab_by_its_file_s_end() {
+        assert_eq!(
+            DocumentKind::of(&path("prefabs/lantern.prefab.ron")),
+            DocumentKind::Prefab
+        );
+        assert_eq!(
+            DocumentKind::of(&path("scenes/course.scene.ron")),
+            DocumentKind::Scene
+        );
+        let mut document = Document::default();
+        assert_eq!(document.kind(), None);
+        let (mut world, _) = crate::test_support::scene_world("(entities: {})", |_| {});
+        document.open(&mut world, path("prefabs/lantern.prefab.ron"));
+        assert!(document.is_prefab());
     }
 
     #[test]

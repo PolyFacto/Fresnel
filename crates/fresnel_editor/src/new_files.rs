@@ -1,5 +1,5 @@
-//! Files the editor adds to the game's content: new scenes and prefabs, named by the developer, written into the
-//! folder the content browser shows; and files opened in the system's own applications (a script in its text
+//! Files the editor adds to the game's content: new scenes and prefabs (empty, or of the selected entities), named by
+//! the developer, written into the folder the content browser shows; and files opened in the system's own applications (a script in its text
 //! editor, a folder in its file manager).
 
 use std::path::{Path, PathBuf};
@@ -8,30 +8,41 @@ use std::process::Command;
 use fresnel_assets::{VirtualFileSystem, VirtualPath};
 use fresnel_ecs::World;
 
-use crate::document::{PREFAB_EXTENSION, SCENE_EXTENSION};
+use crate::document::DocumentKind;
 
 /// What a new file of the content is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NewFile {
+    /// An empty scene, opened then.
     Scene,
-    Prefab,
+    /// An empty prefab, opened then, to be set up from nothing.
+    EmptyPrefab,
+    /// A prefab of the selected entities, around the first one's position.
+    PrefabOfSelection,
 }
 
 impl NewFile {
+    /// What the file is once written.
+    pub(crate) fn kind(self) -> DocumentKind {
+        match self {
+            Self::Scene => DocumentKind::Scene,
+            Self::EmptyPrefab | Self::PrefabOfSelection => DocumentKind::Prefab,
+        }
+    }
+
     /// What the developer calls it.
     pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Scene => "scene",
-            Self::Prefab => "prefab",
-        }
+        self.kind().label()
     }
 
     /// How a file of this kind ends.
     pub(crate) fn extension(self) -> &'static str {
-        match self {
-            Self::Scene => SCENE_EXTENSION,
-            Self::Prefab => PREFAB_EXTENSION,
-        }
+        self.kind().extension()
+    }
+
+    /// Whether the editor opens it once written: an empty file, to fill.
+    pub(crate) fn is_opened(self) -> bool {
+        self != Self::PrefabOfSelection
     }
 }
 

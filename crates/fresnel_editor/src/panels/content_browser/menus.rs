@@ -18,7 +18,8 @@ pub(super) struct MenuTarget<'a> {
     pub(super) has_entities_selected: bool,
 }
 
-/// The entries adding to `folder`: a folder, a scene, a prefab of the selected entities, each named first.
+/// The entries adding to `folder`: a folder, a scene, an empty prefab, a prefab of the selected entities, each named
+/// first.
 pub(super) fn add_entries(ui: &mut Ui, folder: &VirtualPath, target: &mut MenuTarget<'_>) {
     if ui.button("New folder…").clicked() {
         *target.naming = Some(Naming::new(NameFor::NewFolder(folder.clone())));
@@ -26,6 +27,12 @@ pub(super) fn add_entries(ui: &mut Ui, folder: &VirtualPath, target: &mut MenuTa
     if ui.button("New scene…").clicked() {
         *target.naming = Some(Naming::new(NameFor::NewFile(
             NewFile::Scene,
+            folder.clone(),
+        )));
+    }
+    if ui.button("New prefab…").clicked() {
+        *target.naming = Some(Naming::new(NameFor::NewFile(
+            NewFile::EmptyPrefab,
             folder.clone(),
         )));
     }
@@ -37,7 +44,7 @@ pub(super) fn add_entries(ui: &mut Ui, folder: &VirtualPath, target: &mut MenuTa
         .on_disabled_hover_text("Select entities of the scene first");
     if prefab.clicked() {
         *target.naming = Some(Naming::new(NameFor::NewFile(
-            NewFile::Prefab,
+            NewFile::PrefabOfSelection,
             folder.clone(),
         )));
     }
@@ -67,9 +74,9 @@ pub(super) fn item_menu(
     actions: &mut Vec<Action>,
 ) {
     let opening = match item.kind {
-        ItemKind::Folder | ItemKind::Scene => Some("Open"),
+        ItemKind::Folder | ItemKind::Scene | ItemKind::Prefab => Some("Open"),
         ItemKind::Sprite => None,
-        ItemKind::Prefab | ItemKind::Script | ItemKind::Other => Some("Open in its application"),
+        ItemKind::Script | ItemKind::Other => Some("Open in its application"),
     };
     if let Some(label) = opening
         && ui.button(label).clicked()

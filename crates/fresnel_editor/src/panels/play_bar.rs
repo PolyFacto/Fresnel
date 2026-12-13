@@ -4,6 +4,7 @@
 use egui::{Button, ComboBox, Key, KeyboardShortcut, Modifiers, Slider, Ui};
 
 use super::{Action, PanelState, PlayState};
+use crate::document::DocumentKind;
 use crate::play::{PlayControls, Speed};
 
 /// Plays the open scene, or stops the game.
@@ -90,11 +91,12 @@ pub(super) fn shortcuts(
     });
 }
 
-/// Whether Play, or Stop, can be asked for: the game stops whenever, a scene open plays if there is a game.
+/// Whether Play, or Stop, can be asked for: the game stops whenever, a scene open plays if there is a game. A prefab
+/// is not a level: it does not play.
 fn can_toggle(state: &PanelState<'_>) -> bool {
     match state.play {
         PlayState::Playing => true,
-        PlayState::Stopped => state.document.scene().is_some(),
+        PlayState::Stopped => state.document.kind() == Some(DocumentKind::Scene),
         PlayState::NoGame => false,
     }
 }
@@ -108,10 +110,12 @@ fn toggle(play: PlayState) -> Action {
     }
 }
 
-/// Why the open scene cannot be played.
+/// Why the open document cannot be played.
 fn why_not_playable(state: &PanelState<'_>) -> &'static str {
     if state.play == PlayState::NoGame {
         "This editor's binary gives no game to play (EditorSettings::game)"
+    } else if state.document.is_prefab() {
+        "A prefab is not a level: open a scene to play"
     } else {
         "No scene open"
     }

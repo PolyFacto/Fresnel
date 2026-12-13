@@ -4,7 +4,7 @@
 //! strip for the others. A search or a filter shows the items of the folder's whole tree.
 //!
 //! A click selects an item (Ctrl toggles, Shift selects the tiles from the one clicked last, Ctrl+Shift adds them), a
-//! double click opens it: a folder, a scene in the editor, a script or another file in the system's application. The
+//! double click opens it: a folder, a scene or a prefab in the editor, a script or another file in the system's application. The
 //! folders opened are kept, to go back and forward through: the bar's arrows, the mouse's side buttons, Alt+← and
 //! Alt+→. Dragging items onto a folder (a tile, the tree, the path)
 //! moves them; dragging a prefab or a sprite into the scene view places it there. A right click on an item (a tile,
@@ -327,14 +327,14 @@ fn moves_into(items: &[VirtualPath], folder: &VirtualPath) -> Vec<Move> {
         .collect()
 }
 
-/// What a double click on `item` does: a folder opens in the browser, a scene in the editor, a sprite nothing, any
-/// other file in the system's application for it.
+/// What a double click on `item` does: a folder opens in the browser, a scene or a prefab in the editor, a sprite
+/// nothing, any other file in the system's application for it.
 fn open(item: &Item, browser: &mut ContentBrowser, actions: &mut Vec<Action>) {
     match item.kind {
         ItemKind::Folder => browser.open_folder(item.path.clone()),
-        ItemKind::Scene => actions.push(Action::OpenScene(item.path.clone())),
+        ItemKind::Scene | ItemKind::Prefab => actions.push(Action::Open(item.path.clone())),
         ItemKind::Sprite => {}
-        ItemKind::Prefab | ItemKind::Script | ItemKind::Other => {
+        ItemKind::Script | ItemKind::Other => {
             actions.push(Action::OpenInSystem(item.path.clone()));
         }
     }

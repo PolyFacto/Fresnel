@@ -79,6 +79,7 @@ a new record **supersedes** it and the old one gets the status "Superseded by NN
 | [0072](0072-per-asset-pack-settings.md) | Per-asset pack settings: `<model>.pack.ron` next to the Blender model (directions, mipmaps 0–2, colors kept uncompressed in RGBA8), found through the model's path from the game's root, recorded by `render` and carried by `pack` (`PackedSprite::model`); `pack` takes `--project` and refuses a sprite rendered from other directions; edited from the inspector; settings files share `SettingsFile` | Accepted |
 | [0073](0073-shadow-casting-setting.md) | What casts a static model's shadows is a pack setting: `object` (ADR 0061's rule per object, the default), `collision` (its collision, stand-ins included, for the whole model) or `screen_space`; `pack` refuses a sprite rendered otherwise; the `Shadow` collection dropped | Accepted |
 | [0074](0074-content-browser.md) | Content browser: one Unreal-like browser (tree, tiles, search, kind filters), placing by dragging, no folder imposed; moves, renames, copies and deletions in every layer holding an entry; scenes and prefabs naming a moved path rewritten as text, Luau pointed at; assets keep their handles across moves | Accepted |
+| [0075](0075-prefabs-edited-as-documents.md) | Prefabs edited as the editor's document, as scenes are: numbers kept as edited, no Play; shown under an ambient light of the editor's, neutral at the game's exposure or none (the dark); New prefab… in the content browser | Accepted |
 
 ## Template
 

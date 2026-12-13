@@ -67,11 +67,11 @@ const SNAP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::G);
 /// What the developer asked for in a frame's interface, applied once it is laid out.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Action {
-    /// Opens the scene at this path of the content, closing the one open, once its changes are saved or
-    /// dropped.
-    OpenScene(VirtualPath),
-    /// Saves the open scene to its file.
-    SaveScene,
+    /// Opens the scene, or the prefab, at this path of the content, closing the document open, once its changes
+    /// are saved or dropped.
+    Open(VirtualPath),
+    /// Saves the open scene, or prefab, to its file.
+    Save,
     /// Changes the open scene's entities, and records it in the history.
     Edit(Edit),
     /// Starts placing the prefab, or the packed sprite, described at this path of the content, dragged out of the
@@ -90,8 +90,8 @@ pub(crate) enum Action {
     /// Makes a new entity in the open scene, holding only a position at the center of the scene view, and selects
     /// it.
     NewEntity,
-    /// Adds a file of this kind at this path of the content: a scene, opened then, or a prefab of the selected
-    /// entities.
+    /// Adds a file of this kind at this path of the content: a scene or an empty prefab, opened then, or a prefab
+    /// of the selected entities.
     NewFile(NewFile, VirtualPath),
     /// Changes the content: a folder made, entries moved, renamed, duplicated or deleted.
     Content(ContentOp),
@@ -131,7 +131,7 @@ pub(crate) enum Action {
 pub(crate) enum AfterSaving {
     /// Closing the editor.
     Quit,
-    /// Opening this scene.
+    /// Opening this scene, or prefab.
     Open(VirtualPath),
 }
 
@@ -299,7 +299,7 @@ fn side_panels(
 /// a new entity, G turns the grid's snapping of `scene_view` on or off.
 fn shortcuts(ui: &Ui, scene_view: &mut SceneView, is_browsing: bool, actions: &mut Vec<Action>) {
     if ui.input_mut(|input| input.consume_shortcut(&SAVE)) {
-        actions.push(Action::SaveScene);
+        actions.push(Action::Save);
     }
     if ui.ctx().egui_wants_keyboard_input() {
         return;

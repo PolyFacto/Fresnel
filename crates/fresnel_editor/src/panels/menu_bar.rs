@@ -1,6 +1,7 @@
-//! The menu bar: File (a new scene in the content browser's folder, open a scene of the content, save it, the project settings, quit), Edit (undo, redo; a new entity;
+//! The menu bar: File (a new scene in the content browser's folder, open a scene of the content, save the scene or
+//! the prefab open, the project settings, quit), Edit (undo, redo; a new entity;
 //! copy, duplicate, delete the selection, make a prefab of it in the content browser's folder) and View (frame the scene or the selection, the overlays and
-//! the grid, the debug views), then the play bar. Opening, saving and editing wait for the game to stop.
+//! the grid, the light a prefab open is shown under, the debug views), then the play bar. Opening, saving and editing wait for the game to stop.
 
 use egui::{MenuBar, Ui};
 use fresnel_assets::{VirtualFileSystem, VirtualPath};
@@ -8,9 +9,10 @@ use fresnel_render::DebugView;
 
 use super::entity_menu::{self, EDIT_MENU, EntityTarget};
 use super::{Action, NameFor, Naming, PanelState, play_bar};
-use crate::document::scene_paths;
+use crate::document::{DocumentKind, scene_paths};
 use crate::new_files::NewFile;
 use crate::play::PlayControls;
+use crate::prefab_light::PrefabLighting;
 use crate::scene_view::{FrameRequest, SceneView};
 use crate::selection::Selection;
 
@@ -76,7 +78,7 @@ fn file_menu(
     }
 }
 
-/// The items opening and saving scenes.
+/// The items opening scenes, and saving the open scene or prefab.
 fn scene_items(ui: &mut Ui, state: &PanelState<'_>, actions: &mut Vec<Action>) {
     ui.menu_button("Open scene", |ui| {
         let scenes = state
@@ -89,19 +91,22 @@ fn scene_items(ui: &mut Ui, state: &PanelState<'_>, actions: &mut Vec<Action>) {
         }
         for path in scenes {
             if ui.button(path.as_str()).clicked() {
-                actions.push(Action::OpenScene(path));
+                actions.push(Action::Open(path));
             }
         }
     });
-    let has_scene = state.document.scene().is_some();
+    let save = match state.document.kind() {
+        Some(DocumentKind::Prefab) => "Save prefab",
+        Some(DocumentKind::Scene) | None => "Save scene",
+    };
     if ui
         .add_enabled(
-            has_scene,
-            egui::Button::new("Save scene").shortcut_text("Ctrl+S"),
+            state.document.kind().is_some(),
+            egui::Button::new(save).shortcut_text("Ctrl+S"),
         )
         .clicked()
     {
-        actions.push(Action::SaveScene);
+        actions.push(Action::Save);
     }
 }
 
@@ -173,6 +178,8 @@ fn view_menu(
     ui.separator();
     overlay_items(ui, is_editing, scene_view);
     ui.separator();
+    prefab_lighting_items(ui, is_editing && state.document.is_prefab(), scene_view);
+    ui.separator();
     ui.label("Show");
     for view in DebugView::ALL {
         if ui.radio(view == shown, view.name()).clicked() && view != shown {
@@ -191,4 +198,16 @@ fn overlay_items(ui: &mut Ui, is_editing: bool, scene_view: &mut SceneView) {
     ui.checkbox(&mut overlays.light_ranges, "Light ranges");
     let grid = scene_view.grid_mut();
     ui.add_enabled(is_editing, egui::Checkbox::new(&mut grid.is_shown, "Grid"));
+}
+
+/// The items choosing the light a prefab open alone is shown under, while `is_shown`: a prefab open, edited.
+fn prefab_lighting_items(ui: &mut Ui, is_shown: bool, scene_view: &mut SceneView) {
+    ui.label("Prefab lighting")
+        .on_hover_text("The light a prefab is shown under while it is open: it is never saved");
+    ui.add_enabled_ui(is_shown, |ui| {
+        let lighting = scene_view.prefab_lighting_mut();
+        for choice in PrefabLighting::ALL {
+            ui.radio_value(lighting, choice, choice.name());
+        }
+    });
 }

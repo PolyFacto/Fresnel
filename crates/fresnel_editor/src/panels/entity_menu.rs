@@ -111,7 +111,7 @@ impl EntityEntry {
             Self::Delete => Action::Delete,
             Self::MakePrefab => {
                 *target.naming = Some(Naming::new(NameFor::NewFile(
-                    NewFile::Prefab,
+                    NewFile::PrefabOfSelection,
                     target.folder.clone(),
                 )));
                 return;

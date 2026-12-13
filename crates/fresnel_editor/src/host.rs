@@ -27,7 +27,7 @@ use fresnel_render::{AnimatedSprite, DebugView, Renderer, SceneSelection, UiFram
 use winit::event::{ElementState, WindowEvent};
 use winit::window::Window;
 
-use crate::document::{Document, PREFAB_EXTENSION};
+use crate::document::{Document, DocumentKind, PREFAB_EXTENSION};
 use crate::group::Group;
 use crate::hints::InspectorHints;
 use crate::history::{Components, Edit, History, make};
@@ -38,6 +38,7 @@ use crate::panels::{
     PlayState, UNSAVED_MARK, UnsavedAnswer,
 };
 use crate::play::{MakeGame, PlayControls, Playing, apply_volume};
+use crate::prefab_light::PrefabLight;
 use crate::preview::Preview;
 use crate::references::Move;
 use crate::scene_edits;
@@ -97,6 +98,8 @@ pub(crate) struct EditorHost {
     moves_to_follow: Vec<Move>,
     /// The entities showing what is being placed.
     preview: Preview,
+    /// The light a prefab open is shown under.
+    prefab_light: PrefabLight,
     /// The game's project settings file, if the game's editor binary gives it.
     project_file: Option<PathBuf>,
     /// The project settings being edited, if they are.
@@ -145,6 +148,7 @@ impl EditorHost {
             naming: None,
             moves_to_follow: Vec::new(),
             preview: Preview::default(),
+            prefab_light: PrefabLight::default(),
             project_file,
             project: None,
             pack: None,
@@ -157,8 +161,8 @@ impl EditorHost {
         &self.context
     }
 
-    /// Opens the scene at `path` of the content of `world`, closing the one open and forgetting its history, and
-    /// frames it once it appears. Nothing is selected.
+    /// Opens the scene, or the prefab, at `path` of the content of `world`, closing the document open and forgetting
+    /// its history, and frames it once it appears. Nothing is selected.
     pub(crate) fn open_scene(&mut self, world: &mut World, path: VirtualPath) {
         self.stop_placing(world);
         self.document.open(world, path);
@@ -176,7 +180,8 @@ impl EditorHost {
             warn!("this editor gives no game to play");
             return;
         }
-        if self.document.scene().is_none() || self.playing.is_some() {
+        // A prefab is not a level: it does not play.
+        if self.document.kind() != Some(DocumentKind::Scene) || self.playing.is_some() {
             return;
         }
         self.stop_placing(app.world_mut());
@@ -288,10 +293,10 @@ impl EditorHost {
             }
             let world = app.world_mut();
             match action {
-                Action::OpenScene(path) => {
+                Action::Open(path) => {
                     flow = self.unless_unsaved(world, AfterSaving::Open(path.clone()));
                 }
-                Action::SaveScene => {
+                Action::Save => {
                     self.save(world);
                 }
                 Action::Edit(edit) => self.edit(world, edit),
@@ -374,18 +379,23 @@ impl EditorHost {
         }
     }
 
-    /// Saves the open scene to its file; returns whether it was saved (or there was none to save).
+    /// Saves the open document to its file; returns whether it was saved (or there was none to save). A prefab's
+    /// thumbnail is made again: its first sprite may have changed.
     fn save(&mut self, world: &World) -> bool {
+        let label = self.document.kind().map_or("", DocumentKind::label);
         match self.document.save(world) {
             Ok(saved) => {
                 if let Some(path) = saved {
-                    info!("scene saved to `{}`", path.display());
+                    info!("{label} saved to `{}`", path.display());
+                }
+                if self.document.is_prefab() {
+                    self.thumbnails.forget();
                 }
                 self.history.mark_saved();
                 true
             }
             Err(problem) => {
-                error!("scene not saved: {problem}");
+                error!("{label} not saved: {problem}");
                 false
             }
         }
@@ -660,12 +670,12 @@ impl EditorHost {
         }
     }
 
-    /// Adds a file of `kind` at `path` of the content of `world`: a new scene, then opened, or a prefab of the
-    /// selected entities.
+    /// Adds a file of `kind` at `path` of the content of `world`: a new scene or an empty prefab, then opened, or a
+    /// prefab of the selected entities.
     fn new_file(&mut self, world: &mut World, kind: NewFile, path: &VirtualPath) -> HostFlow {
         let text = match kind {
-            NewFile::Scene => Ok(Vec::new()),
-            NewFile::Prefab => self
+            NewFile::Scene | NewFile::EmptyPrefab => Ok(Vec::new()),
+            NewFile::PrefabOfSelection => self
                 .selected_group(world)
                 .map(|group| group.to_values())
                 .ok_or_else(|| "nothing is selected".to_owned()),
@@ -687,7 +697,7 @@ impl EditorHost {
                     physical.display()
                 );
                 self.thumbnails.forget();
-                if kind == NewFile::Scene {
+                if kind.is_opened() {
                     return self.unless_unsaved(world, AfterSaving::Open(path.clone()));
                 }
             }
@@ -830,6 +840,12 @@ impl Host for EditorHost {
             self.follow_moves_in_world(app.world_mut());
             self.follow_reloads(app.world_mut());
             self.thumbnails.update(app.world_mut());
+            let lighting = self
+                .document
+                .is_prefab()
+                .then(|| self.scene_view.prefab_lighting());
+            self.prefab_light
+                .follow(app.world_mut(), lighting, &self.entities);
         }
         let Some(input) = &mut self.input else {
             return Ok(HostFlow::Continue);

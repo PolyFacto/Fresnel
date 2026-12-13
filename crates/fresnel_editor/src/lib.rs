@@ -79,6 +79,7 @@ mod new_files;
 mod paint;
 mod panels;
 mod play;
+mod prefab_light;
 mod preview;
 mod references;
 mod saved_values;

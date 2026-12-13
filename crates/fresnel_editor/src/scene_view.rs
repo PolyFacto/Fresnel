@@ -26,6 +26,7 @@ use fresnel_render::{Camera, CameraView, PickArea, ScenePanel};
 use crate::editor_camera::EditorCamera;
 use crate::paint::SCENE_TEXTURE;
 use crate::panels::{Action, ContentDrag, PanelState};
+use crate::prefab_light::PrefabLighting;
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
 use gizmos::{Gizmos, Sight};
@@ -76,6 +77,8 @@ pub(crate) struct SceneView {
     is_drag_placed: bool,
     gizmos: Gizmos,
     overlays: Overlays,
+    /// The light a prefab opened alone is shown under.
+    prefab_lighting: PrefabLighting,
 }
 
 impl SceneView {
@@ -93,6 +96,7 @@ impl SceneView {
             is_drag_placed: false,
             gizmos: Gizmos::default(),
             overlays: Overlays::default(),
+            prefab_lighting: PrefabLighting::default(),
         }
     }
 
@@ -104,6 +108,16 @@ impl SceneView {
     /// The overlays, as the developer turns them on.
     pub(crate) fn overlays_mut(&mut self) -> &mut Overlays {
         &mut self.overlays
+    }
+
+    /// The light a prefab opened alone is shown under.
+    pub(crate) fn prefab_lighting(&self) -> PrefabLighting {
+        self.prefab_lighting
+    }
+
+    /// The light a prefab opened alone is shown under, as the developer chooses it.
+    pub(crate) fn prefab_lighting_mut(&mut self) -> &mut PrefabLighting {
+        &mut self.prefab_lighting
     }
 
     /// Starts placing `placement`, in place of what was placed.
@@ -328,8 +342,8 @@ impl SceneView {
     }
 
     /// Frames what `request` says of the open scene of `state`, a viewport of `size` pixels, each entity with the
-    /// tiles around it, once the scene is spawned. A request for a scene, or a selection, none of whose entities has
-    /// a position is dropped: the view stays where it is.
+    /// tiles around it, once the scene is spawned; a prefab's whole is framed with its origin. A request for a scene,
+    /// or a selection, none of whose entities has a position is dropped: the view stays where it is.
     fn frame(
         &mut self,
         request: FrameRequest,
@@ -358,8 +372,12 @@ impl SceneView {
                 .collect(),
         };
         let reach = Vec3::splat(ENTITY_FRAME_REACH_M);
+        // A prefab is framed with its origin, where it is placed from: an empty one shows it.
+        let origin =
+            (request == FrameRequest::Scene && state.document.is_prefab()).then_some(Vec3::ZERO);
         let points: Vec<Vec3> = positions(state.world, entities.into_iter())
             .into_iter()
+            .chain(origin)
             .flat_map(|position| [position - reach, position + reach])
             .collect();
         self.camera.frame(size, points);
