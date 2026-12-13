@@ -13,6 +13,12 @@ const MIN_FOG_SPAN_M: f32 = 1.0;
 // The least sine of the camera's elevation the fog is seen through: a camera looking along the horizon sees through as
 // much mist as one 0.6° above it, not through endless mist.
 const MIN_VIEW_ELEVATION_SINE: f32 = 0.01;
+// Rows of cells whose depth on a level floor a pixel reads the grid in front of, then a slice: the cells it blends
+// (its own, its neighbors') stand above the surface there, none reaching below the floor, where the mist thickens
+// without end. Rows up the screen reach farther along the view across a floor, by their height over the tangent of
+// the camera's elevation.
+const FOG_SURFACE_ROWS: f32 = 2.0;
+const FOG_SURFACE_EXTRA_SLICES: f32 = 1.0;
 
 // `GpuFogGrid` in `volumetric_fog_pass.rs`.
 struct FogGrid {
@@ -71,6 +77,15 @@ fn fog_slice_of(span: FogSpan, depth: f32) -> f32 {
 // Meters a slice of the grid of `span` spans along the view.
 fn fog_slice_length_m(span: FogSpan) -> f32 {
     return (span.far - span.near) / (view.forward.w * f32(fog_grid.cells.z));
+}
+
+// Slices, along the view, from the surface a pixel shows to where it reads the grid (`FOG_SURFACE_ROWS`), in the grid
+// of `span`.
+fn fog_surface_slices(span: FogSpan) -> f32 {
+    let sine = view_elevation_sine();
+    let tangent = sine / sqrt(max(1.0 - sine * sine, MIN_VIEW_ELEVATION_SINE));
+    let depth_m = FOG_SURFACE_ROWS * fog_grid.cell_size_m.y / tangent;
+    return depth_m / fog_slice_length_m(span) + FOG_SURFACE_EXTRA_SLICES;
 }
 
 // Where the point at `uv` of the screen (0 to 1 across it and down it) and of depth buffer value `depth` stands.

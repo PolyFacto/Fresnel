@@ -403,11 +403,14 @@ from the frame's own cells.
 **Towards the camera**: the column's first invocation adds the slices up front to back, storing at each slice's near
 end the light the slices before it send and how much of what lies behind them shows through: each slice dims what
 lies behind by `T = e^−(extinction × length)` and adds its light times `1 − T`. **The lighting pass reads it** in
-place of the closed form, filtered across the columns: the mist above the grid, then the slices down to the one the
-pixel lies in, then that slice's light from its near end down to the surface, in closed form with the fog's values
-at the surface. The thin mist lying on a floor is not spread over a whole slice; and where only the ambient light
-lights a mist that stays the same along the view, the two agree (the light test's haze: 0.15 of 255 apart, on
-average, between High and Low).
+place of the closed form, filtered across the columns and along the view: the mist above the grid, then the grid
+read a little in front of the surface, then the light of the cells there from that point down to the surface, in
+closed form with the fog's values at the surface. A little in front: two rows of cells' depth across a level floor,
+and a slice (`FOG_SURFACE_ROWS`), so that the cells a pixel blends, its own and its neighbors', stand above its
+surface. Cells reaching below a floor hold the mist that thickens without end beneath it; read at the surface, they
+striped a misty floor along the rows and slices (#198's demo). The thin mist lying on a floor is not spread over a
+slice either; and where only the ambient light lights a mist that stays the same along the view, the two agree (the
+light test's haze: 0.1 of 255 apart, on average, between High and Low, as close as two captures without fog).
 
 | `VolumetricFogQuality` field | Meaning | Default |
 |---|---|---|
@@ -915,15 +918,15 @@ hide the sky from the floor around them in Cycles, the engine's ambient occlusio
 | Everything, low sun, in the warm volume (+3 m) | +0.8 | 3.8 | 10 % |
 | Ambient light, the mist on the floor ([#197](https://github.com/PolyFacto/Fresnel/issues/197)) | +6.2 | 10.2 | 41 % |
 | Ambient light, the haze everywhere | +10.1 | 10.9 | 56 % |
-| Low sun in both fog volumes ([#198](https://github.com/PolyFacto/Fresnel/issues/198)) | +1.0 | 3.3 | 7 % |
-| Noon sun in them | +1.4 | 2.2 | 5 % |
-| Moon in them | +0.7 | 2.4 | 6 % |
-| Point light near the wall in them | −1.6 | 3.3 | 7 % |
-| Point light, high and bright, in them | −2.4 | 5.9 | 17 % |
+| Low sun in both fog volumes ([#198](https://github.com/PolyFacto/Fresnel/issues/198)) | +1.4 | 3.5 | 8 % |
+| Noon sun in them | +1.5 | 2.2 | 5 % |
+| Moon in them | +0.9 | 2.5 | 7 % |
+| Point light near the wall in them | −1.5 | 3.3 | 8 % |
+| Point light, high and bright, in them | −2.2 | 5.9 | 17 % |
 | Point light of short range in them | −1.2 | 1.3 | 1 % |
-| Spot light in them | +1.4 | 2.4 | 6 % |
-| Area light in them | +0.1 | 4.6 | 14 % |
-| Everything, low sun, in them | +1.5 | 3.3 | 7 % |
+| Spot light in them | +1.5 | 2.6 | 7 % |
+| Area light in them | +0.3 | 4.7 | 15 % |
+| Everything, low sun, in them | +1.8 | 3.5 | 8 % |
 
 The graded shots ([#188](https://github.com/PolyFacto/Fresnel/issues/188)) stand as close to Cycles as the ungraded
 ones: the grading adds no difference of its own; what differs is the light's, as in every shot.
@@ -947,7 +950,7 @@ little darker than Cycles' near the light, where it falls off fast across a cell
 first version, the mist above the grid lit by the ambient light alone, was 10 levels darker than Cycles under the low
 sun, 7 under the noon sun: from far above the scene, the directional light lights the haze all the way down, which the
 closed form above the grid now counts. Under the ambient light alone, the grid and the closed form agree where the
-mist stays the same along the view (the haze, 0.15 of 255 apart on average); around the floor's mist, the grid follows
+mist stays the same along the view (the haze, 0.1 of 255 apart on average); around the floor's mist, the grid follows
 the mist the view crosses before the surface, closer to Cycles (1.8 levels above the shot without fog, 2.3 for the
 closed form).
 

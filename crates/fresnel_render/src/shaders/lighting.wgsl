@@ -234,25 +234,27 @@ fn height_fog(luminance: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
 
 // `exposed`, the light sent towards the camera from `at` times the exposure, as it reaches the camera through the
 // volumetric fog, `at` showing at `uv` of the screen (0 to 1 across it and down it), of depth buffer value `depth`.
-// Above the grid, the height fog's closed form, lit by the ambient and directional lights unshadowed; then the slices before the one `at`
-// lies in, read from the grid; then that slice's light, from its near end down to `at`, through the fog's values at
-// `at`, in closed form: the same as the height fog where only the ambient light lights the mist, and the fog is the
-// same along the way.
+// Above the grid, the height fog's closed form, lit by the ambient and directional lights unshadowed; then the grid,
+// read a little in front of the surface (`fog_surface_slices`), where the cells it blends lie above it, filtered
+// across the slices so that nothing steps from one to the next; then the light of the cells there, from that point
+// down to `at`, through the fog's values at `at`, in closed form: the same as the height fog where only the ambient
+// light lights the mist, and the fog is the same along the way.
 fn volumetric_fog(exposed: vec3<f32>, at: vec3<f32>, uv: vec2<f32>, depth: f32) -> vec3<f32> {
     let span = fog_span(shown_depths);
     let slices = f32(fog_grid.cells.z);
     let slice = clamp(fog_slice_of(span, depth), 0.0, slices);
-    let first = min(floor(slice), slices - 1.0);
+    let read_slice = max(slice - fog_surface_slices(span), 0.0);
+    let read_at = (read_slice + 0.5) / slices;
     let top = fog_world_position(uv, span.near);
     let top_values = fog_at(top);
     let above = exp(-fog_depth_above(top_values, top.z, view_elevation_sine()));
     let above_light = top_values.color * mist_open_air_radiance() * (lighting.exposure * (1.0 - above));
-    let before = textureSampleLevel(fog_accumulated, linear_sampler, vec3<f32>(uv, (first + 0.5) / slices), 0.0);
-    let start = fog_world_position(uv, fog_slice_depth(span, first));
+    let before = textureSampleLevel(fog_accumulated, linear_sampler, vec3<f32>(uv, read_at), 0.0);
+    let start = fog_world_position(uv, fog_slice_depth(span, read_slice));
     let through = exp(-fog_stretch_depth(fog_at(at), at.z, start.z - at.z, distance(start, at)));
-    let cell = textureSampleLevel(fog_cells, linear_sampler, vec3<f32>(uv, slice / slices), 0.0).rgb;
-    let in_slice = cell * (1.0 - through) + exposed * through;
-    return above_light + above * (before.rgb + before.a * in_slice);
+    let cell = textureSampleLevel(fog_cells, linear_sampler, vec3<f32>(uv, read_at), 0.0).rgb;
+    let near_surface = cell * (1.0 - through) + exposed * through;
+    return above_light + above * (before.rgb + before.a * near_surface);
 }
 
 // The light buffer's value at `position`, a pixel's center; `has_area_lights` if the frame has some.
