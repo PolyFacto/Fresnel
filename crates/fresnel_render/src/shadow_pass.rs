@@ -504,6 +504,42 @@ impl ShadowPass {
         &self.stages.mask
     }
 
+    /// The shadow maps, as the march reads them: for the volumetric fog, which looks for its lights in them too.
+    pub(crate) fn maps_group(&self) -> &BindGroup {
+        self.maps.group()
+    }
+
+    /// How a shader seen by `visibility` declares the settings at `binding` (`shadow` in
+    /// `shaders/shadow_settings.wgsl`).
+    pub(crate) fn settings_layout_entry(
+        binding: u32,
+        visibility: ShaderStages,
+    ) -> BindGroupLayoutEntry {
+        BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: BindingType::Buffer {
+                ty: BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: NonZeroU64::new(SETTINGS_SIZE),
+            },
+            count: None,
+        }
+    }
+
+    /// The settings, bound at `binding`.
+    pub(crate) fn settings_entry(&self, binding: u32) -> BindGroupEntry<'_> {
+        BindGroupEntry {
+            binding,
+            resource: self.settings.as_entire_binding(),
+        }
+    }
+
+    /// How the volumetric fog declares the shadow maps.
+    pub(crate) fn maps_layout(&self) -> &BindGroupLayout {
+        self.maps.layout()
+    }
+
     /// The settings and the frame's smoothed shadows, for the passes reading them after the shadows' passes.
     pub(crate) fn mask_group(&self) -> &BindGroup {
         self.targets
@@ -551,16 +587,7 @@ fn idle_settings() -> GpuShadowSettings {
 
 /// How a shader declares the shadows' settings and `textures` textures, read texel by texel, in a group.
 fn create_layout(device: &Device, label: &str, textures: u32) -> BindGroupLayout {
-    let settings = BindGroupLayoutEntry {
-        binding: SETTINGS_BINDING,
-        visibility: ShaderStages::FRAGMENT,
-        ty: BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: NonZeroU64::new(SETTINGS_SIZE),
-        },
-        count: None,
-    };
+    let settings = ShadowPass::settings_layout_entry(SETTINGS_BINDING, ShaderStages::FRAGMENT);
     let textures = (SETTINGS_BINDING + 1..=textures).map(|binding| BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::FRAGMENT,

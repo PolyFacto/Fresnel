@@ -10,6 +10,7 @@ use crate::anti_aliasing::AntiAliasing;
 use crate::bloom::BloomResolution;
 use crate::light_culling::LightCulling;
 use crate::shadows::{MAX_SHADOWED_LIGHTS, ShadowQuality, ShadowResolution};
+use crate::volumetric_fog::VolumetricFogQuality;
 
 /// One of the four quality tiers of ADR 0011, from the minimum PC and the Steam Deck (`Low`) to where the full
 /// visual ambition lives (`Ultra`): a starting point for [`RenderQuality`], which the player may then adjust effect
@@ -29,12 +30,13 @@ use crate::shadows::{MAX_SHADOWED_LIGHTS, ShadowQuality, ShadowResolution};
 pub enum QualityPreset {
     /// The minimum PC (GTX 1050 Ti class) and the Steam Deck, at 60 frames per second: the cheapest edge smoothing,
     /// the bloom from a quarter of the screen, a thousand lights, two of them casting shadows, decals without their
-    /// relief.
+    /// relief, the mist lit by the ambient light alone.
     Low,
-    /// Sharper edges (SMAA), the bloom's tightest glow, two thousand lights, three casting shadows.
+    /// Sharper edges (SMAA), the bloom's tightest glow, two thousand lights, three casting shadows, the light seen in
+    /// the mist through a coarse grid.
     Medium,
     /// The default: the temporal anti-aliasing, which steadies the detail inside sprites, four thousand lights,
-    /// four casting shadows.
+    /// four casting shadows, the light seen in the mist through a fine grid.
     High,
     /// Everything at its finest: twice High's lights, shadows found at the screen's resolution, and the costliest
     /// options of the effects to come.
@@ -80,8 +82,22 @@ impl QualityPreset {
             ),
             Self::Ultra => (4_096, ShadowQuality::DEFAULT_POINT_MAP_PX),
         };
+        let volumetric_fog = match self {
+            Self::Low => None,
+            Self::Medium => Some(VolumetricFogQuality {
+                columns: 80,
+                rows: 45,
+                slices: 32,
+            }),
+            Self::High | Self::Ultra => Some(VolumetricFogQuality {
+                columns: VolumetricFogQuality::DEFAULT_COLUMNS,
+                rows: VolumetricFogQuality::DEFAULT_ROWS,
+                slices: VolumetricFogQuality::DEFAULT_SLICES,
+            }),
+        };
         RenderQuality {
             decal_relief: !matches!(self, Self::Low),
+            volumetric_fog,
             anti_aliasing,
             bloom: Some(bloom),
             light_culling: LightCulling {
@@ -156,6 +172,9 @@ pub struct RenderQuality {
     /// G-buffer's normals in frames drawing one (8 bytes a pixel); without it, they keep the surface's relief and
     /// bring their color, roughness, metallic, ambient occlusion and glow alone. The decals drawn stay the game's.
     pub decal_relief: bool,
+    /// What the light seen in the mist of the [`Fog`](crate::Fog) volumes may cost, or `None` to find the mist in
+    /// closed form, lit by the ambient light alone: no glow around the lights in it but the bloom's, no shafts.
+    pub volumetric_fog: Option<VolumetricFogQuality>,
 }
 
 impl RenderQuality {
@@ -178,8 +197,9 @@ impl Default for RenderQuality {
 impl Resource for RenderQuality {}
 
 impl fmt::Display for RenderQuality {
-    /// As the profiling overlay and the logs show it: the preset or `Custom`, then each effect but the shadows, which
-    /// show on a line of their own ([`ShadowQuality`]'s), and the decals' relief, in a line of at most 50 characters.
+    /// As the profiling overlay and the logs show it: the preset or `Custom`, then each effect but the shadows and the
+    /// volumetric fog, which show on lines of their own ([`ShadowQuality`]'s, [`VolumetricFogQuality`]'s), and the
+    /// decals' relief, in a line of at most 50 characters.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.preset() {
             Some(preset) => write!(formatter, "{preset}")?,
@@ -222,6 +242,21 @@ mod tests {
         assert_eq!(quality.light_culling, LightCulling::default());
         assert_eq!(quality.shadows, Some(ShadowQuality::default()));
         assert!(quality.decal_relief);
+        assert_eq!(
+            quality.volumetric_fog,
+            Some(VolumetricFogQuality::default())
+        );
+    }
+
+    #[test]
+    fn only_low_finds_the_mist_in_closed_form() {
+        for preset in QualityPreset::ALL {
+            assert_eq!(
+                preset.quality().volumetric_fog.is_none(),
+                preset == QualityPreset::Low,
+                "{preset}"
+            );
+        }
     }
 
     #[test]
@@ -254,6 +289,13 @@ mod tests {
             assert!(cheaper.resolution.scale() >= finer.resolution.scale());
             assert!(cheaper.sun_map_px <= finer.sun_map_px);
             assert!(cheaper.point_map_px <= finer.point_map_px);
+            let cells = |preset: QualityPreset| {
+                preset
+                    .quality()
+                    .volumetric_fog
+                    .map_or(0, |fog| fog.cells().element_product())
+            };
+            assert!(cells(pair[0]) <= cells(pair[1]));
         }
     }
 

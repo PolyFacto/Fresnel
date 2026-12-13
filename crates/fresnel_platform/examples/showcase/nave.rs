@@ -13,7 +13,7 @@ use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, Color, DirectionalLight, PointLight, PostProcess,
+    AmbientLight, AnimatedSprite, Color, DirectionalLight, Fog, PointLight, PostProcess,
 };
 use fresnel_volumes::{Volume, VolumeShape};
 
@@ -241,6 +241,21 @@ pub fn scorch(world: &mut World, sprite: Handle<PackedSprite>) {
         "the nave's floor: {} scorch marks",
         SCORCH_COLUMNS * SCORCH_ROWS
     );
+}
+
+/// The mist of the nave (`--fog`): lying on the floor, thick at it, nearly gone half a meter up, a little blue, as a
+/// cold stone hall's. The fires light it below them, the moon's light falls on it between the pillars.
+const MIST: Fog = Fog {
+    density: Some(1.5),
+    height_m: Some(0.0),
+    falloff_m: Some(0.2),
+    color: Some(Color::new(0.85, 0.9, 1.0)),
+};
+
+/// Lays mist on the nave's floor: one fog volume everywhere (`--fog`).
+pub fn lay_mist(world: &mut World) {
+    world.spawn((Volume::new(VolumeShape::Everywhere), MIST));
+    info!("the nave: mist on the floor");
 }
 
 /// Where the walker enters: the middle of the nave's first row.

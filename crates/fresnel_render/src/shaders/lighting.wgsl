@@ -2,10 +2,11 @@
 // directional light and the point, spot and area lights its tile lists (ADR 0044, ADR 0079), physically based
 // (metallic and roughness: GGX, Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer,
 // multiplied by the exposure; the directional light and the lights casting shadows are kept off what is hidden from
-// them, as the shadow mask says (`shadow_mask.wgsl`); then veiled by the height fog of the volumes where each pixel
-// lies (ADR 0080, `fog_density.wgsl`). Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
-// `gbuffer.wgsl`, `light_tiles.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl`, `shadow_mask.wgsl` and
-// `fog_density.wgsl`; `area_light.wgsl` follows it.
+// them, as the shadow mask says (`shadow_mask.wgsl`); then veiled by the fog of the volumes (ADR 0080,
+// `fog_density.wgsl`): read from the volumetric fog's cells where they were lit this frame (`volumetric_fog.wgsl`),
+// otherwise in closed form, the height fog. Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
+// `gbuffer.wgsl`, `light_tiles.wgsl`, `light_reach.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl`,
+// `shadow_mask.wgsl`, `fog_density.wgsl` and `fog_grid.wgsl`; `area_light.wgsl` follows it.
 //
 // Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
 //
@@ -22,15 +23,26 @@ var<storage, read> lights: array<Light>;
 var<storage, read> light_shapes: array<LightShape>;
 @group(2) @binding(3)
 var<storage, read> tile_lights: array<u32>;
-// The area lights' tables are bound at bindings 4 to 6 (`area_light.wgsl`).
+// The area lights' tables are bound at bindings 4 and 5 (`area_light.wgsl`), read through this sampler, which reads
+// the volumetric fog's cells too.
+@group(2) @binding(6)
+var linear_sampler: sampler;
 // The frame's fog: the volumes carrying it in view (`fog_density.wgsl`).
 @group(2) @binding(7)
 var<uniform> fog: Fog;
+// The volumetric fog's grid, the depths it spans, its cells and what they send towards the camera
+// (`volumetric_fog.wgsl`).
+@group(2) @binding(8)
+var<uniform> fog_grid: FogGrid;
+@group(2) @binding(9)
+var<storage, read> shown_depths: ShownDepths;
+@group(2) @binding(10)
+var fog_cells: texture_3d<f32>;
+@group(2) @binding(11)
+var fog_accumulated: texture_3d<f32>;
 // Where the shadows are bound
 // (`shadow_mask.wgsl`), after the frame's lights.
 const SHADOW_MASK_GROUP: u32 = 3u;
-
-const PI: f32 = 3.14159265358979;
 
 // Roughness below which GGX's highlight becomes a speck too small to stay steady: polished, not mirror-like.
 const MIN_ROUGHNESS: f32 = 0.045;
@@ -51,9 +63,6 @@ const ENVIRONMENT_FIT_C0: vec4<f32> = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
 const ENVIRONMENT_FIT_C1: vec4<f32> = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
 const ENVIRONMENT_FIT_FRESNEL: f32 = -9.28;
 const ENVIRONMENT_FIT_SCALE: vec2<f32> = vec2<f32>(-1.04, 1.04);
-// The least sine of the camera's elevation the height fog is seen through: a camera looking along the horizon sees
-// through as much mist as one 0.6° above it, not through endless mist.
-const MIN_VIEW_ELEVATION_SINE: f32 = 0.01;
 
 // A surface as lighting sees it.
 struct Shading {
@@ -140,21 +149,6 @@ fn shadow_visibility(mask: vec4<f32>, channel: u32) -> f32 {
     return mask[channel];
 }
 
-// The share of its light a spot of `shape` lets out towards `-direction` (from the light, a unit vector): Blender's
-// edge (`SpotCone::mask` in `light.rs`).
-fn spot_cone(shape: LightShape, direction: vec3<f32>) -> f32 {
-    let edge = saturate((dot(shape.first.xyz, -direction) - shape.first.w) * shape.second.x);
-    return edge * edge * (3.0 - 2.0 * edge);
-}
-
-// The fade of a light reaching `range_squared` at `distance_squared` from it: inverse square, faded smoothly to
-// nothing at the range (Karis, "Real Shading in Unreal Engine 4", 2013), squared.
-fn range_fade(distance_squared: f32, range_squared: f32) -> f32 {
-    let reach = distance_squared / range_squared;
-    let fade = saturate(1.0 - reach * reach);
-    return fade * fade;
-}
-
 // Luminance sent to the camera by `surface`, at `position`, under the light of index `index`, `mask` being the
 // pixel's shadow mask: a point light, a spot light (the point light its cone masks) or, `has_area_lights`, an area
 // light.
@@ -234,12 +228,31 @@ fn height_fog(luminance: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
         return luminance;
     }
     let values = fog_at(at);
-    let elevation_sine = max(-view.forward.z, MIN_VIEW_ELEVATION_SINE);
-    let optical_depth = fog_density(values, at.z) * fog_falloff(values) / elevation_sine;
-    let transmittance = exp(-optical_depth);
-    // The mean radiance of a sky and a ground of uniform radiance (their illuminance over π), over the sphere.
-    let ambient = (lighting.sky_illuminance.rgb + lighting.ground_illuminance.rgb) / (2.0 * PI);
-    return mix(values.color * ambient, luminance, transmittance);
+    let transmittance = exp(-fog_depth_above(values, at.z, view_elevation_sine()));
+    return mix(values.color * mist_ambient_radiance(), luminance, transmittance);
+}
+
+// `exposed`, the light sent towards the camera from `at` times the exposure, as it reaches the camera through the
+// volumetric fog, `at` showing at `uv` of the screen (0 to 1 across it and down it), of depth buffer value `depth`.
+// Above the grid, the height fog's closed form, lit by the ambient and directional lights unshadowed; then the slices before the one `at`
+// lies in, read from the grid; then that slice's light, from its near end down to `at`, through the fog's values at
+// `at`, in closed form: the same as the height fog where only the ambient light lights the mist, and the fog is the
+// same along the way.
+fn volumetric_fog(exposed: vec3<f32>, at: vec3<f32>, uv: vec2<f32>, depth: f32) -> vec3<f32> {
+    let span = fog_span(shown_depths);
+    let slices = f32(fog_grid.cells.z);
+    let slice = clamp(fog_slice_of(span, depth), 0.0, slices);
+    let first = min(floor(slice), slices - 1.0);
+    let top = fog_world_position(uv, span.near);
+    let top_values = fog_at(top);
+    let above = exp(-fog_depth_above(top_values, top.z, view_elevation_sine()));
+    let above_light = top_values.color * mist_open_air_radiance() * (lighting.exposure * (1.0 - above));
+    let before = textureSampleLevel(fog_accumulated, linear_sampler, vec3<f32>(uv, (first + 0.5) / slices), 0.0);
+    let start = fog_world_position(uv, fog_slice_depth(span, first));
+    let through = exp(-fog_stretch_depth(fog_at(at), at.z, start.z - at.z, distance(start, at)));
+    let cell = textureSampleLevel(fog_cells, linear_sampler, vec3<f32>(uv, slice / slices), 0.0).rgb;
+    let in_slice = cell * (1.0 - through) + exposed * through;
+    return above_light + above * (before.rgb + before.a * in_slice);
 }
 
 // The light buffer's value at `position`, a pixel's center; `has_area_lights` if the frame has some.
@@ -271,6 +284,9 @@ fn lit_pixel(position: vec4<f32>, has_area_lights: bool) -> vec4<f32> {
         for (var index = 0u; index < lighting.light_count; index += 1u) {
             luminance += light_at(shaded, at, index, mask, has_area_lights);
         }
+    }
+    if fog_grid.is_enabled != 0u {
+        return vec4<f32>(volumetric_fog(luminance * lighting.exposure, at, position.xy / size, depth), 1.0);
     }
     return vec4<f32>(height_fog(luminance, at) * lighting.exposure, 1.0);
 }

@@ -566,12 +566,14 @@ impl MapTextures {
     }
 }
 
-/// How the march declares what it reads of the maps (`shaders/shadow_meshes.wgsl`): the settings, the directional
-/// light's map, the point lights' maps, the comparison sampler.
+/// How the march and the volumetric fog declare what they read of the maps (`shaders/shadow_meshes.wgsl`): the
+/// settings, the directional light's map, the point lights' maps, the comparison sampler.
 fn create_read_layout(device: &Device) -> BindGroupLayout {
+    // The march reads them, and the volumetric fog.
+    let visibility = ShaderStages::FRAGMENT | ShaderStages::COMPUTE;
     let depth = |binding, view_dimension| BindGroupLayoutEntry {
         binding,
-        visibility: ShaderStages::FRAGMENT,
+        visibility,
         ty: BindingType::Texture {
             sample_type: TextureSampleType::Depth,
             view_dimension,
@@ -584,7 +586,7 @@ fn create_read_layout(device: &Device) -> BindGroupLayout {
         entries: &[
             BindGroupLayoutEntry {
                 binding: 0,
-                visibility: ShaderStages::FRAGMENT,
+                visibility,
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -596,7 +598,7 @@ fn create_read_layout(device: &Device) -> BindGroupLayout {
             depth(2, TextureViewDimension::D2Array),
             BindGroupLayoutEntry {
                 binding: 3,
-                visibility: ShaderStages::FRAGMENT,
+                visibility,
                 ty: BindingType::Sampler(SamplerBindingType::Comparison),
                 count: None,
             },

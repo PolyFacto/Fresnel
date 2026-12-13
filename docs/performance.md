@@ -1045,6 +1045,55 @@ What it means for the games:
 - Gathering the fog volumes on the CPU (`render.fog`) is a query and a sort of a few dozen entries, as weighing the
   volumes ([Volumes](#volumes)): not measured apart.
 
+### Volumetric fog ([#198](https://github.com/PolyFacto/Fresnel/issues/198), December 2026)
+
+Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round,
+VSync off), Windows 11, 2026-12-14. A global fog volume filled the nave with haze (density 0.12 at the floor,
+falloff 2.5 m): every cell of the grid holds mist, the four braziers and the orbs light it (about 8 point lights in
+view), the moon too. Without it, the frame has no fog and the grid does not run. One run each, in milliseconds:
+`render.volumetric_fog` lights the cells; `render.light_culling` lists the columns' lights besides the tiles'.
+
+| Resolution | Preset | Grid | `render.light_culling`, no fog → fog | `render.volumetric_fog` | `render.lighting`, no fog → fog | GPU frame, no fog → fog |
+|---|---|---|---|---|---|---|
+| 1920×1080 | Low | Closed form | 0.015 → 0.015 | — | 0.076 → 0.085 | 0.483 → 0.508 |
+| 1920×1080 | Medium | 80 × 45 × 32 | 0.015 → 0.041 | 0.027 | 0.086 → 0.155 | 0.671 → 0.751 |
+| 1920×1080 | High | 160 × 90 × 64 | 0.018 → 0.128 | 0.172 | 0.105 → 0.119 | 0.739 → 1.050 |
+| 1920×1080 | Ultra | 160 × 90 × 64 | 0.018 → 0.097 | 0.198 | 0.114 → 0.126 | 1.311 → 1.666 |
+| 3840×2160 | Low | Closed form | 0.081 → 0.084 | — | 0.432 → 0.456 | 2.387 → 2.426 |
+| 3840×2160 | Medium | 80 × 45 × 32 | 0.068 → 0.125 | 0.037 | 0.393 → 0.481 | 2.629 → 2.780 |
+| 3840×2160 | High | 160 × 90 × 64 | 0.088 → 0.199 | 0.182 | 0.394 → 0.481 | 3.076 → 3.374 |
+| 3840×2160 | Ultra | 160 × 90 × 64 | 0.069 → 0.198 | 0.178 | 0.408 → 0.453 | 5.714 → 5.937 |
+
+The other passes move by up to 30 % between runs, as noted for the presets (Medium's lighting at 1080p among them).
+`--fog` now lays mist on the floor instead (density 1.5, falloff 0.2 m), for the demo: measured again, the grid's
+passes take the same within 0.02 ms (a cell costs the same whatever its mist), the others moving with the GPU's
+clocks.
+A first version, each invocation of a column's culling reading the frame's depths with atomics, took 0.16 ms more
+at High: one invocation reads them now, for its workgroup.
+
+GPU memory, the same at every resolution (the cells' count is fixed; they grow with the screen): three textures of
+8 bytes a cell and the columns' lists, made the first frame a fog volume is in view.
+
+| Preset | Cells | Columns' lists | Total |
+|---|---|---|---|
+| Low | — | — | 0 |
+| Medium | 2.8 MB | 1.9 MB (128 lights a column) | 4.6 MB |
+| High | 22.1 MB | 14.8 MB (256) | 37 MB |
+| Ultra | 22.1 MB | 29.5 MB (512) | 52 MB |
+
+What it means for the games:
+
+- **Medium's grid is nearly free**: under 0.1 ms of GPU at 1080p, 0.15 ms at 4K, and 5 MB.
+- **High's costs about 0.3 ms**, at any resolution: the grid is eight times Medium's. Half of it is the light
+  culling of its 14,400 columns, a workgroup each, though each finds only a few lights: what to make cheaper first if
+  a game needs it (smaller workgroups for the columns).
+- **The cost follows the cells, not the pixels**: the grid's passes take as long at 4K as at 1080p; the lighting
+  pass reads the grid for a few hundredths of a millisecond at 1080p, under 0.1 ms at 4K. More lights cost each cell as they cost each pixel; the
+  shadow maps' lookups are a cell's largest cost.
+- **Low keeps its target**: it runs the closed form of the height fog ([above](#height-fog-197-december-2026)), as
+  before; the minimum tier, about a twentieth of this GPU, would pay Medium's grid around 1.5 ms at 1080p, to confirm
+  on the hardware ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+
 ### Decals ([#102](https://github.com/PolyFacto/Fresnel/issues/102), December 2026)
 
 Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round,

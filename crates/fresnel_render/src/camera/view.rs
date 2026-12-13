@@ -63,6 +63,15 @@ impl CameraView {
         clip.cmpge(low).all() && clip.cmple(high).all()
     }
 
+    /// Meters of the world the viewport shows across and up the screen.
+    pub(crate) fn visible_size_m(&self) -> Vec2 {
+        // The orthographic projection takes the visible width and height to the clip space's 2.
+        2.0 / Vec2::new(
+            self.view_projection.row(0).truncate().length(),
+            self.view_projection.row(1).truncate().length(),
+        )
+    }
+
     /// The matrix taking world positions to the GPU's clip space (depth from 0, nearest, to 1).
     #[must_use]
     pub fn view_projection(&self) -> Mat4 {

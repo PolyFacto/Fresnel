@@ -1,7 +1,9 @@
 // Tiled light culling (`light_culling_pass.rs`, ADR 0044, ADR 0079): for each tile of the screen, the lights whose
 // bounding sphere touches what the tile shows, listed in `tile_lights` in their order in `lights`
-// (the brightest first), so that the lighting adds the same lights in the same order as without culling. Follows
-// `view.wgsl`, `octahedral.wgsl`, `gbuffer.wgsl` and `light_tiles.wgsl`.
+// (the brightest first), so that the lighting adds the same lights in the same order as without culling; and the
+// nearest and farthest depths the frame shows, which the volumetric fog's grid spans (`fog_grid.wgsl`). A second entry
+// point lists, for each column of the grid's cells, the lights reaching it, the same way. Follows `view.wgsl`,
+// `octahedral.wgsl`, `gbuffer.wgsl`, `light_tiles.wgsl`, `light_reach.wgsl` and `fog_grid.wgsl`.
 //
 // The camera is orthographic: what a tile shows, between its nearest and farthest depths, is a box aligned with
 // the view. A light reaches the tile when its bounding sphere touches that box: an exact test of the sphere. An area
@@ -24,10 +26,26 @@ struct CullingStats {
     full_tiles: atomic<u32>,
     // The most lights touching a tile.
     most_lights: atomic<u32>,
+    // Columns of the volumetric fog's cells reached by more lights than they list.
+    full_fog_columns: atomic<u32>,
+    // The most lights reaching a column of the volumetric fog's cells.
+    most_fog_column_lights: atomic<u32>,
 }
 
 @group(2) @binding(4)
 var<storage, read_write> stats: CullingStats;
+
+// The nearest and farthest depths the frame shows (`ShownDepths` in `fog_grid.wgsl`), gathered from every tile's.
+struct ShownDepthsFound {
+    nearest_flipped: atomic<u32>,
+    farthest: atomic<u32>,
+}
+
+@group(2) @binding(5)
+var<storage, read_write> shown_depths: ShownDepthsFound;
+// The volumetric fog's grid, which `cull_fog_columns` lists the lights of.
+@group(2) @binding(6)
+var<uniform> fog_grid: FogGrid;
 
 // Pixels along each side of a tile (`LIGHT_TILE_SIZE`): a multiple of `WORKGROUP_SIDE`.
 override TILE_SIZE: u32;
@@ -52,6 +70,8 @@ var<workgroup> depth_bounds: vec2<f32>;
 // Which invocations' lights touch the tile, for the batch being listed: two masks, used in turn, so that one is
 // cleared while the other is read.
 var<workgroup> touching: array<array<atomic<u32>, MASK_WORDS>, 2>;
+// The depths the frame shows, as the column's workgroup read them (`cull_fog_columns`).
+var<workgroup> column_shown_depths: ShownDepths;
 
 // A box of the view: along the screen's right, its up, and into it, meters.
 struct ViewBox {
@@ -64,11 +84,10 @@ fn in_view(point: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(dot(point, view.right.xyz), dot(point, view.up.xyz), dot(point, view.forward.xyz));
 }
 
-// What the pixels from `low` to `high` (their edges) show between the depths `bounds`.
-fn view_box(low: vec2<u32>, high: vec2<u32>, bounds: vec2<f32>) -> ViewBox {
-    let size = vec2<f32>(textureDimensions(depth_target));
-    let a = in_view(world_position(vec2<f32>(low), size, bounds.x));
-    let b = in_view(world_position(vec2<f32>(high), size, bounds.y));
+// What the screen shows from `low` to `high` (0 to 1 across it and down it) between the depths `bounds`.
+fn view_box(low: vec2<f32>, high: vec2<f32>, bounds: vec2<f32>) -> ViewBox {
+    let a = in_view(fog_world_position(low, bounds.x));
+    let b = in_view(fog_world_position(high, bounds.y));
     return ViewBox(min(a, b), max(a, b));
 }
 
@@ -168,7 +187,8 @@ fn cull_lights(
     let list = tile_list(low);
     var count = 0u;
     if bounds.x < FAR_DEPTH {
-        let box = view_box(low, min(low + TILE_SIZE, size), bounds);
+        let screen = vec2<f32>(size);
+        let box = view_box(vec2<f32>(low) / screen, vec2<f32>(min(low + TILE_SIZE, size)) / screen, bounds);
         count = list_lights(box, list, invocation);
     }
     if invocation == 0u {
@@ -177,5 +197,35 @@ fn cull_lights(
             atomicAdd(&stats.full_tiles, 1u);
         }
         atomicMax(&stats.most_lights, count);
+        if bounds.x < FAR_DEPTH {
+            atomicMax(&shown_depths.nearest_flipped, ~bitcast<u32>(bounds.x));
+            atomicMax(&shown_depths.farthest, bitcast<u32>(bounds.y));
+        }
+    }
+}
+
+// Lists the lights reaching the column of the volumetric fog's cells `column`, over the depths the grid spans, into
+// `tile_lights`, bound to the columns' lists: after `cull_lights`, which found those depths.
+@compute @workgroup_size(WORKGROUP_SIDE, WORKGROUP_SIDE)
+fn cull_fog_columns(
+    @builtin(workgroup_id) column: vec3<u32>,
+    @builtin(local_invocation_index) invocation: u32,
+) {
+    // One invocation reads the depths the frame shows for the workgroup: each reading them would queue the GPU's
+    // every invocation on the same two atomics.
+    if invocation == 0u {
+        column_shown_depths = ShownDepths(atomicLoad(&shown_depths.nearest_flipped), atomicLoad(&shown_depths.farthest));
+    }
+    let span = fog_span(workgroupUniformLoad(&column_shown_depths));
+    let cells = vec2<f32>(fog_grid.cells.xy);
+    let box = view_box(vec2<f32>(column.xy) / cells, vec2<f32>(column.xy + 1u) / cells, vec2<f32>(span.near, span.far));
+    let list = fog_column_list(column.xy);
+    let count = list_lights(box, list, invocation);
+    if invocation == 0u {
+        tile_lights[list] = count;
+        if count > lighting.max_lights_per_tile {
+            atomicAdd(&stats.full_fog_columns, 1u);
+        }
+        atomicMax(&stats.most_fog_column_lights, count);
     }
 }

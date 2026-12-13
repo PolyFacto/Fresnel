@@ -39,9 +39,11 @@ from what stands on it nor any light from itself (`FLOOR_MODELS`). Unlike Fresne
 is around it, the sky is hidden by what stands around a surface, not only by the model's own ambient occlusion, and
 every surface is seen as it is, not as a sprite rendered from one of a few directions; an area light's shadows
 soften away from what casts them, where Fresnel casts them from its center. And the fog: Cycles integrates the mist
-along each ray, through and out of the volumes' shapes, where Fresnel reads the fog where the surface lies and takes it
-as reaching up forever; and Cycles' mist dims the light scattered deep in it, the mist shadowing itself, which
-Fresnel's does not. The mist is hidden from shadow rays: it dims no light reaching a surface, as in Fresnel.
+along each ray up to the box's top, where Fresnel does in a grid of cells over the view from Medium up (in closed form
+above it), and at Low reads the fog where the surface lies and takes it as reaching up forever; and Cycles' mist dims
+the light scattered deep in it, the mist shadowing itself, which Fresnel's does not. The mist is hidden from shadow
+rays: it dims no light reaching a surface, as in Fresnel. It scatters evenly (the *Principled Volume*'s anisotropy
+0), as Fresnel's.
 """
 
 import json
