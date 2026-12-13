@@ -1255,7 +1255,8 @@ demos, whose ball shows through the tree and the rails (`examples/minigolf_hole`
 - Lighting: tiles over silhouettes list every
   light between the prop and what lies behind it: splitting their depth (2.5D culling) would help if games show
   it matters.
-  Emission lights nothing around it. No spot or area lights: to add when a game needs them.
+  Emission lights nothing around it. No spot or area lights yet: decided in
+  [ADR 0079](../decisions/0079-spot-and-area-lights.md), written in M8 (#182 to #185).
 - Bloom: a highlight of a pixel or two on polished metal glows about as much as a white pixel however bright it is,
   so that it never flickers ([ADR 0046](../decisions/0046-physically-based-bloom.md)); specular anti-aliasing,
   which would let it bloom, waits for mipmapped normals ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)). The glow spreads in screen space: what is out of view spreads nothing into it.
