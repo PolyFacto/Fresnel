@@ -896,10 +896,11 @@ panel's rectangle mirrored in the polished ball, of the same size and brightness
 ## Pipeline stages
 
 1. **G-buffer pass**: opaque sprites (alpha test) and static meshes.
-   **Deferred decals** follow it ([issue #102](https://github.com/PolyFacto/Fresnel/issues/102)): a box in the
-   world; each pixel inside it, from the depth, changes the G-buffer's layers (albedo, normal, roughness, metallic,
-   emission), so that a scorch mark wraps over the ground and the walls of pre-rendered sprites and is lit like
-   them. A mask keeps them off characters.
+   **Deferred decals** follow it ([issue #102](https://github.com/PolyFacto/Fresnel/issues/102),
+   [ADR 0081](../decisions/0081-deferred-decals.md)): a box in the world; each pixel inside it, from the depth,
+   changes the G-buffer's layers (albedo, normal, roughness, metallic, emission), never its motion, depth nor
+   thickness, so that a scorch mark wraps over the ground and the walls of pre-rendered sprites and is lit like
+   them. A stencil mask keeps them off characters.
 2. **Shadows**: in screen space, from each pixel towards each light through the depth and the thickness the
    G-buffer holds, in a pass of its own at half resolution, smoothed in time and space ([Shadows](#shadows),
    [ADR 0052](../decisions/0052-screen-space-shadows.md), [ADR 0053](../decisions/0053-shadow-pass.md)).
