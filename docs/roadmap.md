@@ -17,7 +17,7 @@ Progress is tracked on the [GitHub Project board](https://github.com/users/PolyF
 | M5 | **Shadows v1** | Screen-space shadows chosen by prototype ([ADR 0052](decisions/0052-screen-space-shadows.md)), each sprite's thickness exported by Blender; made stable, smooth and cheap enough for the Low tier, with the presets' options | Pillars and characters cast shadows under torches and the sun |
 | M6 | **First playable prototype** | Luau integration and script API, collisions v1 (a rolling ball against the course's meshes, exported from Blender), aiming with mouse and stick, audio v1 | One mini golf hole played in the dark, lit by the ball |
 | M7 | **Editor v1** | egui shell, scene view, selection, inspector and undo, placement of prefabs, asset explorer, gizmos, overlays, Play mode, project settings | The founder builds a mini golf hole and plays it, without touching a text file |
-| M8 | **Light test** | Every light checked against Blender's render of the same scene, spot and area lights with their shadows, volumes and post-processing by place, deferred decals, all of them in the editor | Each light reads as in Blender; a hole with lamps' cones, glowing panels, places with their own mood and scorch marks |
+| M8 | **Light test** | Every light checked against Blender's render of the same scene, spot and area lights with their shadows, volumes and post-processing by place, height fog and volumetric lighting, deferred decals, all of them in the editor | Each light reads as in Blender; a hole with lamps' cones, glowing panels, torches glowing in the mist, places with their own mood and scorch marks |
 | M9 | **Reflections v1** | How reflections are made (ADR), screen-space reflections, environment maps per place carried by M8's volumes, water when a hole has some | The ball and the torches reflected in wet stone and polished metal, as in Blender |
 | M10 | **VFX v1** | How effects are made (ADR), GPU particles, particle editor | Fire, smoke and sparks in a lit scene, tuned in the editor |
 | M11 | **Editor UI/UX design** | The editor's UI components (widgets, theme) and features brought in from Layzi, the founder's 3D modeling software made with egui; the layout stays the editor's own | The founder edits a hole with widgets as comfortable as Layzi's |
@@ -63,7 +63,7 @@ an asset ([ADR 0052](decisions/0052-screen-space-shadows.md)).
 
 M4 and M5 checked the lighting by eye, in the engine alone. Before adding lights, M8 builds a test scene and the same
 scene in Blender, the founder's reference, and compares them light by light: what differs is either fixed or written
-down as differing by design. Spot and area lights join it then, compared the same way. Volumes and post-processing
+down as differing by design. Spot and area lights join it then, compared the same way. Fog, volumes and post-processing
 (from "Later") and decals (from the effects' milestone) come with them: all three change how a lit place looks, the
 founder wants them for the mini golf's holes now, and the editor's handles for them are drawn at the same time.
 
