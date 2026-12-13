@@ -2,9 +2,9 @@
 //! lights that are on (docs/architecture/rendering.md#light-test).
 //!
 //! The scene's lights are taken stock of once its entities are spawned: its ambient light, its directional lights
-//! (one at a time is on: the renderer uses a single one), its point lights, its spot lights, and what glows (every animated sprite's
-//! emission). A light switched off loses its component, kept here until it is switched on again; the ambient light
-//! goes dark instead, the renderer lighting a world without one with a white one.
+//! (one at a time is on: the renderer uses a single one), its point lights, its spot lights, and what glows (every
+//! animated sprite's emission). A light switched off loses its component, kept here until it is switched on again;
+//! the ambient light goes dark instead, the renderer lighting a world without one with a white one.
 
 use std::f32::consts::PI;
 
@@ -285,17 +285,22 @@ pub fn take_stock(
             .collect(),
     };
     info!(
-        "light test: {} ambient light, {} directional lights, {} point lights, {} spot lights, {} sprites whose \
-         emission is switched",
-        usize::from(inventory.ambient.is_some()),
-        inventory.suns.len(),
-        inventory.points.len(),
-        inventory.spots.len(),
-        inventory.emitters.len()
+        "light test: {}, {}, {}, {}, {} whose emission is switched",
+        counted(usize::from(inventory.ambient.is_some()), "ambient light"),
+        counted(inventory.suns.len(), "directional light"),
+        counted(inventory.points.len(), "point light"),
+        counted(inventory.spots.len(), "spot light"),
+        counted(inventory.emitters.len(), "sprite")
     );
     board.shots = shots(&inventory);
     board.inventory = Some(inventory);
     board.select(0);
+}
+
+/// `count` `noun`s, the noun in the singular for one.
+fn counted(count: usize, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
 }
 
 /// Every shot of a scene holding `inventory`: each light alone, then every light under each directional light.
