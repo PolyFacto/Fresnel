@@ -1,8 +1,8 @@
 //! Which lights cast shadows this frame (ADR 0053): at most [`ShadowQuality::max_lights`](crate::ShadowQuality),
 //! each in a channel of the shadow pass's images, chosen among the directional light and the point, spot and area
 //! lights in view that cast shadows by how much they light where the camera looks. A spot light, or an area light
-//! from its center, casts as a point light
-//! does, through a cube around it.
+//! from its center, casts from its position as a point light does, through maps of its own shape
+//! ([`PointMaps`]).
 //!
 //! A light keeps its channel from frame to frame while it stays a candidate, so that the shadows' history in that
 //! channel stays its own; another takes its place only when it lights far more, so that two lights of about the
@@ -13,6 +13,7 @@ use fresnel_core::math::Vec3;
 
 use crate::color::luminance;
 use crate::light_list::{LightEntry, LightId};
+use crate::shadow_maps::PointMaps;
 use crate::shadows::MAX_SHADOWED_LIGHTS;
 
 /// Channels of the shadow pass's images: one light each.
@@ -35,11 +36,12 @@ pub(crate) const SHADOW_FADE_SECS: f32 = 0.25;
 pub(crate) enum ShadowLight {
     /// The directional light, towards `direction`, a unit vector.
     Sun { direction: Vec3 },
-    /// A light at a point, `position`, casting through a cube around it, reaching `range_m` meters, `index`-th of
+    /// A light at a point, `position`, casting through `maps` what stands within `range_m` of it, `index`-th of
     /// the frame's lights in view: a point, spot or area light.
     Point {
         position: Vec3,
         range_m: f32,
+        maps: PointMaps,
         index: usize,
     },
 }
@@ -80,11 +82,13 @@ impl Candidate {
             .distance_squared(target)
             .max(MIN_DISTANCE_SQUARED_M2);
         let share = entry.share_towards((target - position).normalize_or_zero());
+        let (maps, range_m) = entry.shadow_maps();
         Self {
             owner: Owner::Light(entry.id),
             light: ShadowLight::Point {
                 position,
-                range_m: light.range_m,
+                range_m,
+                maps,
                 index,
             },
             weight: luminance(light.intensity_cd) * share / distance_squared,

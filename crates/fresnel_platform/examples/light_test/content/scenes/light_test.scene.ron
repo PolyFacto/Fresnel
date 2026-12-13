@@ -39,11 +39,12 @@
             PointLight: (color: (red: 0.5, green: 0.7, blue: 1.0), intensity_lm: 400.0, range_m: 2.5, casts_shadows: true),
             Position: (-3.25, -0.14, 0.6),
         ),
-        // A spot high above the camera's left, aimed at the foot of the wall: its pool slants across the floor and
-        // climbs the wall, its soft edge on both, and the polished ball shows it.
+        // A spot high on the left, beyond the test model, aimed past it at the ball: its pool slants across the
+        // floor, its soft edge on it, the test model, the ball and the pillar casting their shadows towards the
+        // camera's right, and the polished ball shows it.
         8: (
-            SpotLight: (color: (red: 1.0, green: 0.92, blue: 0.8), intensity_lm: 1500.0, range_m: 8.0, cone_angle_deg: 50.0, cone_blend: 0.2, aim_heading_deg: 45.0, aim_elevation_deg: -49.0, casts_shadows: true),
-            Position: (-0.5, -0.5, 3.2),
+            SpotLight: (color: (red: 1.0, green: 0.92, blue: 0.8), intensity_lm: 1500.0, range_m: 20.0, cone_angle_deg: 50.0, cone_blend: 0.2, aim_heading_deg: 108.0, aim_elevation_deg: -43.0, casts_shadows: true),
+            Position: (-3.0, 1.0, 3.0),
         ),
         // A ceiling panel of 1.2 × 0.6 m above the camera's side, tilted towards the polished ball: soft light on the
         // floor, its rectangle mirrored in the ball and the floor's sheen.

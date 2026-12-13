@@ -124,6 +124,18 @@ Two prototypes settled the open questions (not kept, see Consequences for their 
   march, as a point light. **Its size does not widen the penumbra** in this version: shadows are blurred evenly, as
   every light's now. Cycles' shadows of a large panel soften with distance; the light test of #184 measures by how
   much, and the difference is written down as by design until a game needs more.
+- **Shadows as built** ([issue #184](https://github.com/PolyFacto/Fresnel/issues/184), amending the points above):
+  - a spot wider than 120° casts through a cube with its faces wholly behind it left blank, as an area light's: the
+    plane through the light across its axis bounds any cone up to 180°, so the same rule serves both;
+  - a blank face is cleared, not drawn: a point behind the light reads it as lit, where the light sends nothing. A
+    panel facing straight down, or a window facing along an axis of the world, leaves one face blank; facing between
+    two axes, two; slanted both ways, as the light test's panel, none;
+  - an area light's cube reaches its range plus half its diagonal, as far as its light: its range counts from the
+    rectangle, not its center;
+  - measured: one frustum drawn in 0.017 ms where the spot's cube took 0.032 ms, the light test's few casters turning
+    each frame ([performance.md](../performance.md#spot-and-area-light-shadows-184-december-2026)); at the end of a
+    barrel's shadow under the test's panel, Cycles' penumbra spans 43 cm and the engine's 8 cm
+    ([rendering.md](../architecture/rendering.md#light-test)): kept, as decided.
 
 ### Data
 

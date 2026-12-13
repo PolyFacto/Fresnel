@@ -163,11 +163,6 @@ impl LightKind {
     fn code_f32(self) -> f32 {
         f32::from(self as u8)
     }
-
-    /// The kind as the shadow maps' settings hold it (`shadow_maps.rs`).
-    pub(crate) fn code(self) -> u32 {
-        u32::from(self as u8)
-    }
 }
 
 /// The settings of the shaders (`ShadowSettings` in `shaders/shadow_settings.wgsl`).

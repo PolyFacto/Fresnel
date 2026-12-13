@@ -1,13 +1,15 @@
-//! The shadow maps (ADR 0061): the triangles of the meshes casting shadows (`mesh_casters.rs`) drawn, depth only,
-//! from each light of a channel of the shadows: one map for the directional light, looking along it over the box
-//! holding every caster; six for a point light, the faces of a cube around it. The shadows' march then reads them
+//! The shadow maps (ADR 0061, ADR 0079): the triangles of the meshes casting shadows (`mesh_casters.rs`) drawn,
+//! depth only, from each light of a channel of the shadows: one map for the directional light, looking along it
+//! over the box holding every caster; six for a point light, the faces of a cube around it; one for a spot light,
+//! a frustum over its cone, unless its cone is too wide for one; an area light's cube from its center, and a wide
+//! spot's, leaving blank the faces behind the way it shines. The shadows' march then reads them
 //! (`shaders/shadow_meshes.wgsl`): a pixel is in shadow where its map saw a caster nearer the light.
 //!
 //! A map is drawn again only when what it shows changed: the casters, or its light (moved, turned, another light
 //! in its channel). Still lights over a still level cost one read per pixel; a light moving among them (the ball's)
-//! draws its six faces each frame.
+//! draws its six faces each frame, a spot its one.
 
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_3};
 use std::mem::size_of;
 use std::num::NonZeroU64;
 
@@ -60,8 +62,18 @@ const FACES: [(Vec3, Vec3); CUBE_FACES] = [
 /// Meters from a point light its maps start: what stands nearer casts nothing. Below the ball's radius, which holds
 /// its light.
 const POINT_NEAR_M: f32 = 0.01;
-/// Above this cosine between the directional light and +Z, the light's map takes +Y for its up: +Z would lie along
-/// the light, where it gives no up.
+/// The widest cone, radians across, a spot casts through one frustum (ADR 0079): wider, the frustum's texels
+/// stretch far towards its edges, and it casts through a cube.
+const MAX_FRUSTUM_ANGLE: f32 = 2.0 * FRAC_PI_3;
+/// The narrowest frustum, radians across: a spot of a narrower cone (lighting next to nothing) is drawn through
+/// this, a perspective needing an angle. A degree.
+const MIN_FRUSTUM_ANGLE: f32 = 1.0_f32.to_radians();
+/// The cosine from the way a light shines up to which a face of its cube counts as behind it, left blank: its
+/// corners lie at most this little in front of the light's plane. Not 0: an aim rounded from its angles leaves a
+/// face lying along the plane a hair in front of it; a light's area sends a thousandth of its strongest there.
+const GRAZING_COS: f32 = 1.0e-3;
+/// Above this cosine between the way a map looks and +Z, the map takes +Y for its up: +Z would lie along the way
+/// it looks, where it gives no up.
 const UP_ALONG_LIGHT_COS: f32 = 0.99;
 /// Meters of room the directional light's map leaves around the casters, so that their edges are not cut by
 /// rounding.
@@ -83,9 +95,55 @@ struct GpuMapSettings {
     sun_from_world: Mat4,
     /// World to each face of each channel's cube, in clip space: channel `c`'s face `f` at `c × 6 + f`.
     faces_from_world: [Mat4; POINT_LAYERS],
-    /// Per channel, the [`LightKind`] of its map: [`LightKind::NoLight`] where none is drawn (no light, or no
-    /// caster).
+    /// Per channel, the [`MapKind`] of its maps; where none is drawn (no light, or no caster), 0, the settings'
+    /// start: [`LightKind::NoLight`].
     kinds: UVec4,
+}
+
+/// What a channel's maps are, as the march reads them (`SUN`, `POINT`, `FRUSTUM` in `shaders/shadow_meshes.wgsl`,
+/// the first two [`LightKind`]'s codes).
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MapKind {
+    Sun = LightKind::Sun as u32,
+    /// A cube of six faces around the light.
+    Cube = LightKind::Point as u32,
+    /// One frustum, in the first layer of the channel's cube.
+    Frustum = LightKind::Point as u32 + 1,
+}
+
+impl MapKind {
+    /// The kind as the settings hold it.
+    fn code(self) -> u32 {
+        self as u32
+    }
+}
+
+/// The maps a light at a point casts its shadows through (ADR 0079).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PointMaps {
+    /// The six faces of a cube around it. With `front`, the way it shines (a unit vector), the faces wholly behind
+    /// the plane through it facing `front`, where it lights nothing, are left blank: an area light's, a wide
+    /// spot's.
+    Cube { front: Option<Vec3> },
+    /// One frustum along `axis`, a unit vector, holding the cone whose half angle has `cos_half_angle` for
+    /// cosine: a spot's, drawn into the first layer of its channel's cube.
+    Frustum { axis: Vec3, cos_half_angle: f32 },
+}
+
+impl PointMaps {
+    /// A spot's, shining along `axis` in the cone whose half angle has `cos_half_angle` for cosine: one frustum,
+    /// or a cube for a cone wider than [`MAX_FRUSTUM_ANGLE`].
+    pub(crate) fn spot(axis: Vec3, cos_half_angle: f32) -> Self {
+        if cos_half_angle >= (0.5 * MAX_FRUSTUM_ANGLE).cos() {
+            Self::Frustum {
+                axis,
+                cos_half_angle,
+            }
+        } else {
+            Self::Cube { front: Some(axis) }
+        }
+    }
 }
 
 /// Bytes of the settings in their buffer.
@@ -98,6 +156,8 @@ struct MapKey {
     casters: u64,
     /// Towards the directional light, or a point light's position then its range in `w`.
     light: [f32; 4],
+    /// A point light's maps.
+    maps: Option<PointMaps>,
 }
 
 /// A map to draw this frame: the slot of its view, and the layer it is drawn into.
@@ -116,6 +176,21 @@ impl MapLayer {
             Self::Point(layer) => 1 + layer,
         }
     }
+}
+
+/// A map to draw this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingMap {
+    layer: MapLayer,
+    /// Whether it is left blank, cleared without its casters: a face of a cube behind the way its light shines.
+    blank: bool,
+}
+
+/// A map of a point light's channel: its view, world to its clip space, and whether it is left blank.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LayerMap {
+    view: Mat4,
+    blank: bool,
 }
 
 /// The maps' textures at one size.
@@ -152,7 +227,7 @@ pub(crate) struct ShadowMaps {
     /// What the directional light's map, then each channel's cube, shows: `None` until drawn.
     drawn: [Option<MapKey>; 1 + SHADOW_CHANNELS],
     /// The maps the next [`record`](Self::record) draws.
-    pending: Vec<MapLayer>,
+    pending: Vec<PendingMap>,
 }
 
 impl ShadowMaps {
@@ -272,55 +347,72 @@ impl ShadowMaps {
             };
             match light.light {
                 ShadowLight::Sun { direction } => {
-                    settings.kinds[channel] = LightKind::Sun.code();
+                    settings.kinds[channel] = MapKind::Sun.code();
                     settings.sun_from_world = sun_view(direction, bounds);
                     views[MapLayer::Sun.slot()] = settings.sun_from_world;
                     let key = MapKey {
                         casters: version,
                         light: direction.extend(0.0).to_array(),
+                        maps: None,
                     };
                     if self.mark_drawn(0, key) {
-                        self.pending.push(MapLayer::Sun);
+                        self.pending.push(PendingMap {
+                            layer: MapLayer::Sun,
+                            blank: false,
+                        });
                     }
                 }
                 ShadowLight::Point {
-                    position, range_m, ..
+                    position,
+                    range_m,
+                    maps,
+                    ..
                 } => {
-                    settings.kinds[channel] = LightKind::Point.code();
                     let key = MapKey {
                         casters: version,
                         light: position.extend(range_m).to_array(),
+                        maps: Some(maps),
                     };
                     let is_new = self.mark_drawn(1 + channel, key);
-                    for (face, view) in face_views(position, range_m).into_iter().enumerate() {
+                    let (kind, layers) = point_views(position, range_m, maps);
+                    settings.kinds[channel] = kind.code();
+                    for (face, map) in layers.into_iter().enumerate() {
+                        let Some(map) = map else {
+                            continue;
+                        };
                         let layer = MapLayer::Point(channel * CUBE_FACES + face);
-                        settings.faces_from_world[channel * CUBE_FACES + face] = view;
-                        views[layer.slot()] = view;
+                        settings.faces_from_world[channel * CUBE_FACES + face] = map.view;
+                        views[layer.slot()] = map.view;
                         if is_new {
-                            self.pending.push(layer);
+                            self.pending.push(PendingMap {
+                                layer,
+                                blank: map.blank,
+                            });
                         }
                     }
                 }
             }
         }
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
-        for layer in &self.pending {
+        for map in self.pending.iter().filter(|map| !map.blank) {
+            let slot = map.layer.slot();
             queue.write_buffer(
                 &self.views,
-                self.view_stride * layer.slot() as u64,
-                bytemuck::bytes_of(&views[layer.slot()]),
+                self.view_stride * slot as u64,
+                bytemuck::bytes_of(&views[slot]),
             );
         }
     }
 
-    /// Records into `encoder` the maps that must be drawn again, timed together by `timer`; returns their draw
-    /// calls.
+    /// Records into `encoder` the maps that must be drawn again, the blank ones cleared, timed together by
+    /// `timer`; returns their draw calls.
     pub(crate) fn record(&self, encoder: &mut CommandEncoder, timer: &mut GpuTimer) -> u32 {
         let Some(vertices) = &self.vertices else {
             return 0;
         };
-        for (index, layer) in self.pending.iter().enumerate() {
-            let target = match *layer {
+        let mut draws = 0_u32;
+        for (index, map) in self.pending.iter().enumerate() {
+            let target = match map.layer {
                 MapLayer::Sun => &self.textures.sun,
                 MapLayer::Point(layer) => &self.textures.point_layers[layer],
             };
@@ -338,14 +430,18 @@ impl ShadowMaps {
                 timestamp_writes: timer.span_pass(MAPS_ZONE, index, self.pending.len()),
                 ..RenderPassDescriptor::default()
             });
+            if map.blank {
+                continue;
+            }
             pass.set_pipeline(&self.pipeline);
-            let offset = u32::try_from(self.view_stride * layer.slot() as u64)
+            let offset = u32::try_from(self.view_stride * map.layer.slot() as u64)
                 .expect("the views' buffer is a few kilobytes");
             pass.set_bind_group(0, &self.views_group, &[offset]);
             pass.set_vertex_buffer(0, vertices.buffer.slice(..));
             pass.draw(0..vertices.corners, 0..1);
+            draws += 1;
         }
-        u32::try_from(self.pending.len()).expect("at most a few maps a frame")
+        draws
     }
 
     /// Frees the casters' triangles and the maps, while the shadows are off: drawn again once they are on.
@@ -554,13 +650,11 @@ fn create_pipeline(device: &Device, views_layout: &BindGroupLayout) -> RenderPip
 fn sun_view(direction: Vec3, bounds: Bounds) -> Mat4 {
     let center = (bounds.min + bounds.max) * 0.5;
     let radius = (bounds.max - bounds.min).length() * 0.5 + SUN_MARGIN_M;
-    // Any up that is not along the light.
-    let up = if direction.z.abs() < UP_ALONG_LIGHT_COS {
-        Vec3::Z
-    } else {
-        Vec3::Y
-    };
-    let view = look_to_mat4(center + direction * radius, -direction, up);
+    let view = look_to_mat4(
+        center + direction * radius,
+        -direction,
+        up_across(direction),
+    );
     // The box's corners seen from the light: what the map must hold across.
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for corner in 0..8_u32 {
@@ -580,22 +674,87 @@ fn sun_view(direction: Vec3, bounds: Bounds) -> Mat4 {
     orthographic(low.x, high.x, low.y, high.y, 0.0, 2.0 * radius) * view
 }
 
+/// An up for a map looking along `forward`, a unit vector: +Z, or +Y where +Z lies along it.
+fn up_across(forward: Vec3) -> Vec3 {
+    if forward.z.abs() < UP_ALONG_LIGHT_COS {
+        Vec3::Z
+    } else {
+        Vec3::Y
+    }
+}
+
+/// The maps of a light at `position`, reaching `range_m`, cast through `maps`: their kind, and by face of its
+/// channel's cube, its view and whether it is left blank; a frustum's in the first face, the others unused.
+fn point_views(
+    position: Vec3,
+    range_m: f32,
+    maps: PointMaps,
+) -> (MapKind, [Option<LayerMap>; CUBE_FACES]) {
+    match maps {
+        PointMaps::Cube { front } => {
+            let views = face_views(position, range_m);
+            let layers = std::array::from_fn(|face| {
+                Some(LayerMap {
+                    view: views[face],
+                    blank: front.is_some_and(|front| is_behind(FACES[face], front)),
+                })
+            });
+            (MapKind::Cube, layers)
+        }
+        PointMaps::Frustum {
+            axis,
+            cos_half_angle,
+        } => {
+            let mut layers = [None; CUBE_FACES];
+            layers[0] = Some(LayerMap {
+                view: frustum_view(position, range_m, axis, cos_half_angle),
+                blank: false,
+            });
+            (MapKind::Frustum, layers)
+        }
+    }
+}
+
+/// A perspective from a point light's position, `angle` radians across a square, reaching `range_m`.
+fn point_projection(angle: f32, range_m: f32) -> Mat4 {
+    // wgpu's clip space is DirectX's: depth from 0 to 1.
+    perspective(angle, 1.0, POINT_NEAR_M, range_m.max(2.0 * POINT_NEAR_M))
+}
+
 /// World to each face of a point light's cube at `position`, reaching `range_m`, in clip space, in the order of
 /// [`FACES`].
 fn face_views(position: Vec3, range_m: f32) -> [Mat4; CUBE_FACES] {
-    // wgpu's clip space is DirectX's: depth from 0 to 1.
-    let projection = perspective(
-        FRAC_PI_2,
-        1.0,
-        POINT_NEAR_M,
-        range_m.max(2.0 * POINT_NEAR_M),
-    );
+    let projection = point_projection(FRAC_PI_2, range_m);
     FACES.map(|(forward, up)| projection * look_to_mat4(position, forward, up))
+}
+
+/// World to a spot's map at `position`, reaching `range_m`, in clip space: a frustum along `axis`, a unit vector,
+/// holding the cone whose half angle has `cos_half_angle` for cosine, the circle of its edge within the square.
+fn frustum_view(position: Vec3, range_m: f32, axis: Vec3, cos_half_angle: f32) -> Mat4 {
+    let angle = (2.0 * cos_half_angle.clamp(-1.0, 1.0).acos()).max(MIN_FRUSTUM_ANGLE);
+    point_projection(angle, range_m) * look_to_mat4(position, axis, up_across(axis))
+}
+
+/// Whether the face of a cube looking along `forward`, `up` its up, lies wholly behind the plane through the
+/// cube's center facing `front`, a unit vector: each of its corners [`GRAZING_COS`] at most in front of it.
+fn is_behind((forward, up): (Vec3, Vec3), front: Vec3) -> bool {
+    let right = forward.cross(up);
+    [-1.0, 1.0].into_iter().all(|across| {
+        [-1.0, 1.0].into_iter().all(|along| {
+            let corner = (forward + right * across + up * along).normalize();
+            corner.dot(front) <= GRAZING_COS
+        })
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::{FRAC_PI_4, PI};
+
     use super::*;
+    use crate::color::Color;
+    use crate::light::{AreaLight, SpotLight};
+    use crate::light_list::LightEntry;
     use crate::view_uniform::assert_shader_is_valid;
 
     #[test]
@@ -610,6 +769,8 @@ mod tests {
         let shader = include_str!("shaders/shadow_meshes.wgsl");
         assert!(shader.contains(&format!("array<mat4x4<f32>, {POINT_LAYERS}>")));
         assert!(shader.contains(&format!("const CUBE_FACES: u32 = {CUBE_FACES}u;")));
+        let frustum = MapKind::Frustum.code();
+        assert!(shader.contains(&format!("const FRUSTUM: u32 = {frustum}u;")));
     }
 
     /// Where `point` falls in the map of `view`: its texture coordinates, and its depth.
@@ -637,6 +798,98 @@ mod tests {
         let top = in_map(view, Vec3::new(0.0, 0.0, 1.0));
         let bottom = in_map(view, Vec3::ZERO);
         assert!(top.z < bottom.z, "nearer the light, nearer 0");
+    }
+
+    /// The faces of a light's cube left blank, of the maps it casts through as `entry`.
+    fn blank_faces(entry: &LightEntry) -> Vec<usize> {
+        let (maps, range_m) = entry.shadow_maps();
+        let (kind, layers) = point_views(Vec3::ZERO, range_m, maps);
+        assert_eq!(kind, MapKind::Cube);
+        (0..CUBE_FACES)
+            .filter(|&face| layers[face].expect("every face").blank)
+            .collect()
+    }
+
+    #[test]
+    fn a_spot_s_frustum_holds_its_cone() {
+        let light = Vec3::new(1.0, 2.0, 3.0);
+        // 50° across, aimed down and to the east, as the light test's.
+        let spot = SpotLight::new(Color::WHITE, 1_000.0, 6.0)
+            .with_cone(50.0_f32.to_radians(), 0.2)
+            .aimed(FRAC_PI_2, -FRAC_PI_4);
+        let entry = LightEntry::spot(1, &spot, light);
+        let (maps, range_m) = entry.shadow_maps();
+        assert_eq!(range_m, 6.0);
+        let (kind, layers) = point_views(light, range_m, maps);
+        assert_eq!(kind, MapKind::Frustum);
+        assert!(layers[1..].iter().all(Option::is_none), "one map");
+        let view = layers[0].expect("its map").view;
+        let axis = spot.aim();
+        let center = in_map(view, light + axis * 2.0);
+        assert!(
+            center.abs_diff_eq(Vec3::new(0.5, 0.5, center.z), 1e-5),
+            "{center}"
+        );
+        // Around its edge, 25° from the axis: within the map.
+        let across = axis.cross(Vec3::Z).normalize();
+        let up = across.cross(axis);
+        for step in 0..16 {
+            let turn = PI * step as f32 / 8.0;
+            let side = across * turn.cos() + up * turn.sin();
+            let edge_angle = 25.0_f32.to_radians();
+            let edge = light + (axis * edge_angle.cos() + side * edge_angle.sin()) * 3.0;
+            let seen = in_map(view, edge);
+            assert!(
+                seen.cmpge(Vec3::splat(-1e-4)).all() && seen.cmple(Vec3::splat(1.0 + 1e-4)).all(),
+                "{step}: {seen}"
+            );
+        }
+    }
+
+    #[test]
+    fn wide_spots_cast_through_a_cube_blank_behind_them() {
+        let spot = |angle_deg: f32| {
+            let light =
+                SpotLight::new(Color::WHITE, 1_000.0, 6.0).with_cone(angle_deg.to_radians(), 0.15);
+            LightEntry::spot(1, &light, Vec3::ZERO).shadow_maps().0
+        };
+        assert!(matches!(spot(120.0), PointMaps::Frustum { .. }));
+        assert!(matches!(spot(10.0), PointMaps::Frustum { .. }));
+        let wide =
+            SpotLight::new(Color::WHITE, 1_000.0, 6.0).with_cone(150.0_f32.to_radians(), 0.15);
+        // Straight down: the face looking up is left blank.
+        assert_eq!(blank_faces(&LightEntry::spot(1, &wide, Vec3::ZERO)), [4]);
+        assert!(matches!(spot(180.0), PointMaps::Cube { front: Some(_) }));
+    }
+
+    #[test]
+    fn a_point_light_draws_its_six_faces() {
+        let maps = PointMaps::Cube { front: None };
+        let (kind, layers) = point_views(Vec3::ZERO, 4.0, maps);
+        assert_eq!(kind, MapKind::Cube);
+        assert!(layers.iter().all(|map| map.is_some_and(|map| !map.blank)));
+    }
+
+    #[test]
+    fn an_area_light_leaves_blank_the_faces_behind_its_lit_side() {
+        let panel = |aim_heading: f32, aim_elevation: f32| {
+            let light = AreaLight::new(Color::WHITE, 1_000.0, 5.0, 1.2, 0.6)
+                .aimed(aim_heading, aim_elevation);
+            LightEntry::area(1, &light, Vec3::ZERO)
+        };
+        // Facing down: +Z. Facing +X along the horizon: -X. Facing between +X and +Y: -X and -Y.
+        assert_eq!(blank_faces(&panel(0.0, -FRAC_PI_2)), [4]);
+        assert_eq!(blank_faces(&panel(FRAC_PI_2, 0.0)), [1]);
+        assert_eq!(blank_faces(&panel(FRAC_PI_4, 0.0)), [1, 3]);
+        // Tilted 45° down towards +X: -X and +Z, each with an edge along its plane.
+        assert_eq!(blank_faces(&panel(FRAC_PI_2, -FRAC_PI_4)), [1, 4]);
+    }
+
+    #[test]
+    fn an_area_light_s_maps_reach_its_range_from_its_edge() {
+        let light = AreaLight::new(Color::WHITE, 1_000.0, 5.0, 1.2, 0.5);
+        let (_, range_m) = LightEntry::area(1, &light, Vec3::ZERO).shadow_maps();
+        assert!((range_m - 5.65).abs() < 1e-5, "{range_m}");
     }
 
     #[test]
