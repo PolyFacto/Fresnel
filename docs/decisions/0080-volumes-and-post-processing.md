@@ -31,8 +31,9 @@ What constrains it:
   ([ADR 0011](0011-hardware-targets.md)), estimated around 11 ms at 1080p today
   ([rendering.md](../architecture/rendering.md#quality-presets)).
 
-The founder chose two points (13 December 2026): grading by sliders, the same as Blender's nodes, rather than a
-lookup table made in Blender's compositor; and the blend margin outside the shape drawn.
+The founder chose three points (13 December 2026): grading by sliders, the same as Blender's nodes, rather than a
+lookup table made in Blender's compositor; the blend margin outside the shape drawn; and the polygon drawn on the
+ground left for later.
 
 A prototype settled whether the sliders can match Blender (not kept): known colors from 0 to 8 run through Blender
 4.5's compositor headless, one render per color, read back as 32-bit floats, against candidate formulas in Python:
@@ -55,15 +56,15 @@ A prototype settled whether the sliders can match Blender (not kept): known colo
       heading (a room askew to the world's axes);
     - `Cylinder { radius_m, height_m }`: vertical, centered;
     - `Sphere { radius_m }`;
-    - `Polygon { points_m, height_m }`: a shape drawn point by point on the ground around the position (points
-      relative to it, in meters), from the position's height up `height_m`. Concave allowed, its edges never crossing;
-      the most natural shape in isometric (fitting a room, a crypt, a clearing);
     - `Everywhere`: the **global volume**, no shape, its weight always 1.
   - `margin_m`: the blend margin, **outside the shape**: the weight is 1 inside, then falls to 0 over `margin_m`
     beyond it, by a smoothstep of the distance (no visible kink where the fade starts or ends). 0 is a hard edge. A
     crypt drawn on its walls is fully cold as soon as one enters, its mood starting a little before the door.
   - `priority`, an integer: volumes apply in priority order, the lowest first; equal priorities by entity, the
     smallest first, the same order on every run.
+- **The polygon comes later**: a shape drawn point by point on the ground with a height, fitting a room of any
+  outline, as [volumes.md](../architecture/volumes.md) first sketched it. A turned box covers the mini golf's rooms
+  until then; the polygon will be one more `VolumeShape`, with its handles in the editor, nothing else changing.
 - **What a volume brings is other components on the same entity**: `PostProcess` and `Fog` now, a reverb (audio) and
   an environment map (M9's reflections) later. `fresnel_volumes` knows shapes and weights, never what they carry:
   each user blends its own component.
@@ -93,7 +94,7 @@ that gameplay acts on. Volumes are the **presentation's**: one point, the camera
 fades. Merging them would either make the simulation read the camera (breaking headless runs and replays) or make
 volumes run twice for two kinds of answers. A script that cares where the ball is uses a trigger zone; one that
 cares about the mood (the music turning sombre in the crypt) reads a volume's weight. If a trigger zone ever needs
-a cylinder or a polygon, it takes `fresnel_volumes`' shapes instead of growing its own; the editor shares the box's
+a cylinder or a sphere, it takes `fresnel_volumes`' shapes instead of growing its own; the editor shares the box's
 handles between them.
 
 ### Post-processing
@@ -164,11 +165,10 @@ the global ones the base, blended as above at each point.
 ### Data
 
 ```ron
-// The crypt: polygon on the ground, 3 m high; colder, darker, its own mist.
+// The crypt: a box of 6 × 4 × 3 m, turned by 30°; colder, darker, its own mist.
 (
-    Position: (12.0, 4.0, 0.0),
-    Volume: (shape: Polygon(points_m: [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)], height_m: 3.0),
-             margin_m: 1.0, priority: 1),
+    Position: (15.0, 6.0, 1.5),
+    Volume: (shape: Box(size_m: (6.0, 4.0, 3.0), heading_deg: 30.0), margin_m: 1.0, priority: 1),
     PostProcess: (exposure_ev100: -0.5, temperature_k: 4500.0, saturation: 0.8),
     Fog: (density: 0.4, height_m: 0.3, falloff_m: 0.8),
 )
@@ -185,9 +185,8 @@ the global ones the base, blended as above at each point.
   with its shape); presentation scripts read `volumes.weight(entity)`, the weight at the reference point this frame
   (never the simulation's, which must not depend on the camera).
 - **The editor** (#189): each shape's handles drawn as trigger zones' are (veiled faces, the footprint on the ground):
-  face knobs and a heading ring for the box; radius and height knobs for the cylinder, radius for the sphere; the
-  polygon's points dragged on the ground, added on an edge, removed; the margin as a fainter outline with its own
-  knob. The global volume has no handle, an icon in the entity list. The inspector shows each optional field with a
+  face knobs and a heading ring for the box; radius and height knobs for the cylinder, radius for the sphere; the margin
+  as a fainter outline with its own knob. The global volume has no handle, an icon in the entity list. The inspector shows each optional field with a
   box ticking whether the volume names it, color balance as Blender's base value and color. The scene view's focus
   is the reference point while editing: panning into the crypt previews it. A volumes overlay in the View menu.
 

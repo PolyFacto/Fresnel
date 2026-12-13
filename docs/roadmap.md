@@ -21,7 +21,7 @@ Progress is tracked on the [GitHub Project board](https://github.com/users/PolyF
 | M9 | **Reflections v1** | How reflections are made (ADR), screen-space reflections, environment maps per place carried by M8's volumes, water when a hole has some | The ball and the torches reflected in wet stone and polished metal, as in Blender |
 | M10 | **VFX v1** | How effects are made (ADR), GPU particles, particle editor | Fire, smoke and sparks in a lit scene, tuned in the editor |
 | M11 | **Editor UI/UX design** | The editor's UI components (widgets, theme) and features brought in from Layzi, the founder's 3D modeling software made with egui; the layout stays the editor's own | The founder edits a hole with widgets as comfortable as Layzi's |
-| Later | — | Greybox primitives and live camera angles in the editor, game UI + text + localization, radiance cascades, Steam integration, networking, modding | Order set by the first game |
+| Later | — | Greybox primitives and live camera angles in the editor, polygon volumes drawn on the ground, game UI + text + localization, radiance cascades, Steam integration, networking, modding | Order set by the first game |
 
 ## Rule
 

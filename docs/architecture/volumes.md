@@ -27,8 +27,10 @@ editor handle it as any component.
 | `Box` | `size_m`, `heading_deg` | Centered on the position, as a trigger zone, turned about the vertical |
 | `Cylinder` | `radius_m`, `height_m` | Vertical, centered |
 | `Sphere` | `radius_m` | Centered |
-| `Polygon` | `points_m`, `height_m` | Drawn point by point on the ground around the position (points relative to it), from its height up `height_m`; concave allowed, edges never crossing. The most natural shape in isometric (a room, a crypt, a clearing) |
 | `Everywhere` | | The **global volume**: weight always 1, no position needed |
+
+**Later**: a polygon drawn point by point on the ground with a height, fitting a room of any outline; a turned box
+stands for it until then ([roadmap](../roadmap.md), Later).
 
 ## What volumes carry
 
@@ -63,9 +65,8 @@ takes the volumes' ([ADR 0080](../decisions/0080-volumes-and-post-processing.md#
 ```ron
 // The crypt: colder, darker, its own mist.
 (
-    Position: (12.0, 4.0, 0.0),
-    Volume: (shape: Polygon(points_m: [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)], height_m: 3.0),
-             margin_m: 1.0, priority: 1),
+    Position: (15.0, 6.0, 1.5),
+    Volume: (shape: Box(size_m: (6.0, 4.0, 3.0), heading_deg: 30.0), margin_m: 1.0, priority: 1),
     PostProcess: (exposure_ev100: -0.5, temperature_k: 4500.0, saturation: 0.8),
     Fog: (density: 0.4, height_m: 0.3, falloff_m: 0.8),
 )
@@ -74,7 +75,7 @@ takes the volumes' ([ADR 0080](../decisions/0080-volumes-and-post-processing.md#
 ## Editor
 
 Volumes are drawn and edited directly in the isometric view (see [editor.md](../editor.md), #189), as trigger zones
-are: veiled faces, the footprint on the ground; each shape's handles; a polygon edited point by point on the ground;
-the margin as a fainter outline with its own knob. The inspector ticks which fields a volume names. While editing,
-the scene view's focus is the reference point: panning into a volume previews its mood. Development builds draw
-volumes as debug lines, and the profiling overlay lists the weights at the reference point.
+are: veiled faces, the footprint on the ground; each shape's handles; the margin as a fainter outline with its own
+knob. The inspector ticks which fields a volume names. While editing, the scene view's focus is the reference point:
+panning into a volume previews its mood. Development builds draw volumes as debug lines, and the profiling overlay
+lists the weights at the reference point.
