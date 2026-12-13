@@ -11,6 +11,7 @@ use fresnel_volumes::add_volumes;
 
 use crate::animated_sprite::animate_sprites;
 use crate::camera::Camera;
+use crate::fog::{FogVolumes, prepare_fog};
 use crate::light_list::{LightList, prepare_lights};
 use crate::mesh_casters::{MeshCasters, prepare_mesh_casters};
 use crate::post_process::{FramePostProcess, blend_post_process};
@@ -53,6 +54,8 @@ const POST_PROCESS: &str = "render.post_process";
 /// - `render.lights` gathers the lights of the world: the [`PointLight`](crate::PointLight)s and
 ///   [`SpotLight`](crate::SpotLight)s at their interpolated position, the [`DirectionalLight`](crate::DirectionalLight) and the
 ///   [`AmbientLight`](crate::AmbientLight).
+/// - `render.fog` gathers the volumes carrying a [`Fog`](crate::Fog), at their interpolated position, in the order
+///   they apply: the renderer blends them at each fogged point.
 /// - With the `dev` feature, `render.volume_lines` draws the volumes' shapes and margins, which the volumes' debug
 ///   view shows.
 ///
@@ -67,10 +70,10 @@ const POST_PROCESS: &str = "render.post_process";
 /// [`Assets<Scene>`] or [`SceneSpawner`] resource, an empty one; and without a [`VirtualFileSystem`] resource, the game's content, an empty one too.
 /// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, `Turn`, [`Sprite`](crate::Sprite),
 /// [`AnimatedSprite`](crate::AnimatedSprite), [`ShowsThrough`](crate::ShowsThrough), the lights and
-/// [`PostProcess`](crate::PostProcess)), adding the registry if the game gave none: a game registers its own
+/// [`PostProcess`](crate::PostProcess) and [`Fog`](crate::Fog)), adding the registry if the game gave none: a game registers its own
 /// components in it. Scripts see the lights, sprites and post-processing ([`PointLight`](crate::PointLight),
 /// [`SpotLight`](crate::SpotLight), [`Sprite`](crate::Sprite), [`AnimatedSprite`](crate::AnimatedSprite),
-/// [`ShowsThrough`](crate::ShowsThrough), [`PostProcess`](crate::PostProcess)), on both sides: write them from the
+/// [`ShowsThrough`](crate::ShowsThrough), [`PostProcess`](crate::PostProcess), [`Fog`](crate::Fog)), on both sides: write them from the
 /// presentation's scripts, which a server does not run (ADR 0060).
 ///
 /// The windowed runner of `fresnel_platform` calls it before the first frame, once the game has added its own
@@ -84,6 +87,7 @@ pub fn add_render_systems(app: &mut App) {
     world.insert_resource(LightList::default());
     world.insert_resource(MeshCasters::default());
     world.insert_resource(FramePostProcess::default());
+    world.insert_resource(FogVolumes::default());
     if world.resource::<Camera>().is_none() {
         world.insert_resource(Camera::default());
     }
@@ -152,6 +156,7 @@ pub fn add_render_systems(app: &mut App) {
     schedule.add_system(world, stage, "render.sprites", prepare_sprites);
     schedule.add_system(world, stage, "render.mesh_casters", prepare_mesh_casters);
     schedule.add_system(world, stage, "render.lights", prepare_lights);
+    schedule.add_system(world, stage, "render.fog", prepare_fog);
     #[cfg(feature = "dev")]
     schedule.add_system(world, stage, "render.volume_lines", draw_volumes);
 }

@@ -1,4 +1,4 @@
-//! What scripts see of the rendering (ADR 0060): colors, lights, the look of sprites and the post-processing
+//! What scripts see of the rendering (ADR 0060): colors, lights, the look of sprites, and the post-processing and fog
 //! volumes carry.
 
 use fresnel_core::math::Vec3;
@@ -8,7 +8,7 @@ use fresnel_script::{
 };
 
 use crate::{
-    AnimatedSprite, AreaLight, Color, PointLight, PostProcess, ShowsThrough, SpotLight, Sprite,
+    AnimatedSprite, AreaLight, Color, Fog, PointLight, PostProcess, ShowsThrough, SpotLight, Sprite,
 };
 
 /// A light a script spawns before giving it its fields: white, and dark until given its intensity.
@@ -31,7 +31,7 @@ const SCRIPTED_AREA_SIDE_M: f32 = 1.0;
 const SCRIPTED_LIGHT_RANGE_M: f32 = 5.0;
 
 /// Makes the rendering's components known to scripts: [`PointLight`], [`SpotLight`], [`AreaLight`], [`Sprite`],
-/// [`AnimatedSprite`], [`ShowsThrough`] and [`PostProcess`].
+/// [`AnimatedSprite`], [`ShowsThrough`], [`PostProcess`] and [`Fog`].
 pub(crate) fn register_script_components(world: &mut World) {
     register_component::<PointLight>(world);
     register_component::<SpotLight>(world);
@@ -40,6 +40,7 @@ pub(crate) fn register_script_components(world: &mut World) {
     register_component::<AnimatedSprite>(world);
     register_component::<ShowsThrough>(world);
     register_component::<PostProcess>(world);
+    register_component::<Fog>(world);
 }
 
 /// A color is a `vector` to scripts: red, green and blue, linear.
@@ -248,14 +249,14 @@ impl ScriptComponent for ShowsThrough {
     }
 }
 
-/// Describes each field of [`PostProcess`] named, as scripts see it: `nil` where the volume does not name it, and
-/// unnamed by writing `nil`.
+/// Describes each optional field of what a volume carries ([`PostProcess`], [`Fog`]), as scripts see it: `nil` where
+/// the volume does not name it, and unnamed by writing `nil`.
 macro_rules! fields_or_nil {
     ($description:expr, $($field:ident),+ $(,)?) => {
         $description$(.field_or_nil(
             stringify!($field),
-            |post_process| post_process.$field,
-            |post_process, value| post_process.$field = value,
+            |effect| effect.$field,
+            |effect, value| effect.$field = value,
         ))+
     };
 }
@@ -284,6 +285,18 @@ impl ScriptComponent for PostProcess {
             film_grain,
         )
         .constructed_by(Self::default);
+    }
+}
+
+/// `Fog[pit].density = 0.8` thickens a pit's mist; `Fog[pit].density = nil` leaves it to the volumes under it;
+/// `world.spawn({ Position = p, Volume = { shape = "Sphere", radius_m = 3, margin_m = 1 }, Fog = { density = 0.5 } })`
+/// lays a new one.
+impl ScriptComponent for Fog {
+    const NAME: &'static str = "Fog";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        fields_or_nil!(description, density, height_m, falloff_m, color)
+            .constructed_by(Self::default);
     }
 }
 

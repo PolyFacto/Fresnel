@@ -2,7 +2,8 @@
 // engine. The demo `light_test` keeps one directional light at a time and switches each light on and off; Blender
 // renders the same scene from what the demo captures (docs/architecture/rendering.md#light-test).
 // Entities 1 to 9 are the lights, in the order of the demo's keys; then the wall and the props; then the floor; then
-// two grading volumes the demo's arrows pan the camera across (docs/architecture/rendering.md#light-test).
+// two grading volumes the demo's arrows pan the camera across; then two fog volumes, which the demo keeps off but in
+// their own shots (docs/architecture/rendering.md#light-test).
 (
     entities: {
         // The ambient light: a dusk sky, the ground's bounce warmer and dimmer.
@@ -536,6 +537,18 @@
                 saturation: 1.15,
             ),
             Position: (2.8, -1.4, 0.8),
+        ),
+        // A mist lying on the floor around the barrel and the pillar, right of the camera's target, which stays clear:
+        // thick at the floor, gone a meter up, fading in over a meter around a box turned askew to the floor's tiles.
+        119: (
+            Volume: (shape: Box(size_m: (2.6, 3.4, 1.0), heading_deg: 30.0), margin_m: 1.0, priority: 1),
+            Fog: (density: 0.6, height_m: 0.1, falloff_m: 0.35, color: (red: 0.85, green: 0.9, blue: 1.0)),
+            Position: (1.7, -1.0, 0.5),
+        ),
+        // A haze everywhere, thinning slowly upwards.
+        120: (
+            Volume: (shape: Everywhere),
+            Fog: (density: 0.04, height_m: 0.0, falloff_m: 3.0),
         ),
     },
 )

@@ -66,7 +66,7 @@ Other components on the volume's entity; `fresnel_volumes` knows shapes and weig
 | Component | Blended | Fields | Issue |
 |---|---|---|---|
 | `PostProcess` | At the reference point | Exposure (EV100), bloom intensity, white balance (temperature, tint), color balance (lift, gamma, gain, as Blender's), saturation, vignette, film grain | Implemented, #188 ([rendering.md](rendering.md#post-processing)) |
-| `Fog` | At each fogged point, on the GPU | `density` at `height_m`, `falloff_m` (exponential, denser below), `color` | #197, #198 |
+| `Fog` | At each fogged point, on the GPU | `density` at `height_m`, `falloff_m` (exponential, denser below), `color` | Height fog implemented, #197 ([rendering.md](rendering.md#height-fog)); volumetric lighting #198 |
 | Reverb, filtering (muffled sounds), see [audio.md](audio.md) | At the listener | | Later |
 | Environment map (reflections) | | | M9 |
 
@@ -107,7 +107,8 @@ takes the volumes' ([ADR 0080](../decisions/0080-volumes-and-post-processing.md#
 
 `Volume` is an engine component of scene files ([scenes.md](scenes.md)): `shape` is `Box(size_m, heading_deg)`,
 `Cylinder(radius_m, height_m)`, `Sphere(radius_m)` or `Everywhere`; a heading, a margin and a priority of 0 are left
-out. `PostProcess` and `Fog` come with #188 and #197.
+out. `PostProcess` and `Fog` are `fresnel_render`'s ([Post-processing](rendering.md#post-processing),
+[Height fog](rendering.md#height-fog)), every field left out when not named.
 
 ## From Luau
 

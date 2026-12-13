@@ -2,9 +2,10 @@
 // directional light and the point, spot and area lights its tile lists (ADR 0044, ADR 0079), physically based
 // (metallic and roughness: GGX, Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer,
 // multiplied by the exposure; the directional light and the lights casting shadows are kept off what is hidden from
-// them, as the shadow mask says (`shadow_mask.wgsl`). Follows `view.wgsl`, `octahedral.wgsl`,
-// `screen_triangle.wgsl`, `gbuffer.wgsl`, `light_tiles.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl` and
-// `shadow_mask.wgsl`; `area_light.wgsl` follows it.
+// them, as the shadow mask says (`shadow_mask.wgsl`); then veiled by the height fog of the volumes where each pixel
+// lies (ADR 0080, `fog_density.wgsl`). Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
+// `gbuffer.wgsl`, `light_tiles.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl`, `shadow_mask.wgsl` and
+// `fog_density.wgsl`; `area_light.wgsl` follows it.
 //
 // Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
 //
@@ -21,7 +22,11 @@ var<storage, read> lights: array<Light>;
 var<storage, read> light_shapes: array<LightShape>;
 @group(2) @binding(3)
 var<storage, read> tile_lights: array<u32>;
-// The area lights' tables are bound at bindings 4 to 6 (`area_light.wgsl`). Where the shadows are bound
+// The area lights' tables are bound at bindings 4 to 6 (`area_light.wgsl`).
+// The frame's fog: the volumes carrying it in view (`fog_density.wgsl`).
+@group(2) @binding(7)
+var<uniform> fog: Fog;
+// Where the shadows are bound
 // (`shadow_mask.wgsl`), after the frame's lights.
 const SHADOW_MASK_GROUP: u32 = 3u;
 
@@ -46,6 +51,9 @@ const ENVIRONMENT_FIT_C0: vec4<f32> = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
 const ENVIRONMENT_FIT_C1: vec4<f32> = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
 const ENVIRONMENT_FIT_FRESNEL: f32 = -9.28;
 const ENVIRONMENT_FIT_SCALE: vec2<f32> = vec2<f32>(-1.04, 1.04);
+// The least sine of the camera's elevation the height fog is seen through: a camera looking along the horizon sees
+// through as much mist as one 0.6° above it, not through endless mist.
+const MIN_VIEW_ELEVATION_SINE: f32 = 0.01;
 
 // A surface as lighting sees it.
 struct Shading {
@@ -216,6 +224,24 @@ fn ambient_light(surface: Shading, occlusion: f32) -> vec3<f32> {
     return (diffuse + specular) * occlusion;
 }
 
+// `luminance`, sent towards the camera from `at`, as it reaches the camera through the height fog of the volumes
+// there (ADR 0080): the mist's optical depth from far above down to `at`, along the view, has a closed form, the
+// camera being orthographic: `density × falloff / sin(elevation) × exp(−(z − height) / falloff)`, from the fog's
+// values at `at`. What the mist takes out of the light, it replaces by the ambient light it scatters: the sky and the
+// ground, uniform, seen from inside the mist, times its color. Nothing changes without fog volumes in view.
+fn height_fog(luminance: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
+    if fog.count == 0u {
+        return luminance;
+    }
+    let values = fog_at(at);
+    let elevation_sine = max(-view.forward.z, MIN_VIEW_ELEVATION_SINE);
+    let optical_depth = fog_density(values, at.z) * fog_falloff(values) / elevation_sine;
+    let transmittance = exp(-optical_depth);
+    // The mean radiance of a sky and a ground of uniform radiance (their illuminance over π), over the sphere.
+    let ambient = (lighting.sky_illuminance.rgb + lighting.ground_illuminance.rgb) / (2.0 * PI);
+    return mix(values.color * ambient, luminance, transmittance);
+}
+
 // The light buffer's value at `position`, a pixel's center; `has_area_lights` if the frame has some.
 fn lit_pixel(position: vec4<f32>, has_area_lights: bool) -> vec4<f32> {
     let pixel = vec2<i32>(position.xy);
@@ -246,7 +272,7 @@ fn lit_pixel(position: vec4<f32>, has_area_lights: bool) -> vec4<f32> {
             luminance += light_at(shaded, at, index, mask, has_area_lights);
         }
     }
-    return vec4<f32>(luminance * lighting.exposure, 1.0);
+    return vec4<f32>(height_fog(luminance, at) * lighting.exposure, 1.0);
 }
 
 // The lighting of a frame without area lights.

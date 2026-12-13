@@ -29,10 +29,12 @@ use crate::clear_color::ClearColor;
 use crate::debug_lines::DebugLines;
 use crate::error::Error;
 use crate::film_grain::FilmGrain;
+use crate::fog::FogVolumes;
 #[cfg(feature = "dev")]
 use crate::frame_capture::FrameCapture;
 use crate::gbuffer::GBuffer;
 use crate::gpu::Gpu;
+use crate::gpu_fog::GpuFogBuffer;
 use crate::gpu_lights::{GpuLights, LightFrame};
 use crate::gpu_pages::GpuPages;
 use crate::gpu_textures::GpuTextures;
@@ -98,6 +100,7 @@ pub struct Renderer {
     gbuffer: GBuffer,
     sprites: SpritePass,
     lights: GpuLights,
+    fog: GpuFogBuffer,
     culling: LightCullingPass,
     shadows: ShadowPass,
     lighting: LightingPass,
@@ -156,12 +159,13 @@ impl Renderer {
         let lights = GpuLights::new(&gpu.device, gbuffer.size());
         let culling = LightCullingPass::new(&gpu.device, &view, &gbuffer, &lights);
         let shadows = ShadowPass::new(&gpu.device, &view, &gbuffer, &textures, &pages);
+        let fog = GpuFogBuffer::new(&gpu.device);
         let lighting = LightingPass::new(
             &gpu.device,
             &gpu.queue,
             &view,
             &gbuffer,
-            &lights,
+            (&lights, &fog),
             shadows.mask_layout(),
         );
         let taa = TaaPass::new(&gpu.device, &gbuffer);
@@ -203,6 +207,7 @@ impl Renderer {
             lights,
             culling,
             shadows,
+            fog,
             lighting,
             taa,
             bloom,
@@ -535,10 +540,13 @@ impl Renderer {
             },
         );
         self.prepare_shadows(world, quality.shadows, &camera_view);
+        let no_fog = FogVolumes::default();
+        let fog = world.resource::<FogVolumes>().unwrap_or(&no_fog);
+        self.fog.prepare(&self.gpu.queue, fog, &camera_view);
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         if are_lights_remade {
             self.culling.bind(device, &self.lights);
-            self.lighting.bind(device, &self.lights);
+            self.lighting.bind(device, &self.lights, &self.fog);
         }
         let is_bloom_remade = self.bloom.prepare(
             device,

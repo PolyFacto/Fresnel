@@ -254,10 +254,11 @@ drawn:
    of the distance, faded to nothing at the range (`(1 − (d/r)⁴)²`), never closer than 1 cm; a spot's times its
    cone's edge, a pixel outside the cone going no further; an **area light** as described below, faded from the
    rectangle's nearest point; each times how much of it reaches the pixel ([Shadows](#shadows)).
-5. Plus the **emission**, times the **exposure** (`1 / (1.2 × 2^ev100)`), into the light buffer.
+5. Plus the **emission**; then veiled by the [height fog](#height-fog) of the volumes where the pixel lies; times the
+   **exposure** (`1 / (1.2 × 2^ev100)`), into the light buffer.
 
-Where nothing was drawn, the light buffer holds the `ClearColor`, as it is: not lit, not exposed (the output
-tonemaps it with the rest).
+Where nothing was drawn, the light buffer holds the `ClearColor`, as it is: not lit, not exposed, not fogged (the
+output tonemaps it with the rest).
 
 **Area lights** (`shaders/area_light.wgsl`, ADR 0079). A pixel behind the rectangle's lit side, or beyond its range
 from the rectangle's nearest point, gets nothing. Otherwise the rectangle's four corners, seen from the pixel, are
@@ -290,6 +291,71 @@ That code, even never run, slowed point lights down by 15 to 40 % ([performance.
 | Target | Format | Content |
 |---|---|---|
 | Light buffer | `Rg11b10Ufloat` | The lit image, linear, times the exposure: 1 is white, above is brighter (HDR). 2 to 3 % of each value; 4 bytes per pixel, made again with the G-buffer at each window size |
+
+### Height fog
+
+Implemented ([issue #197](https://github.com/PolyFacto/Fresnel/issues/197),
+[ADR 0080](../decisions/0080-volumes-and-post-processing.md#fog)). Mist by place: what lies low sinks into it, thick
+at the bottom of a pit, none in the clearing next to it. A component, **`Fog`**, next to a [`Volume`](volumes.md), every
+field optional, as `PostProcess`'s:
+
+```rust
+// A pit's mist, lying under 30 cm, faded in over a meter around the pit; seen from the clearing, it shows.
+world.spawn((
+    Position::new(Vec3::new(15.0, 6.0, -1.0)),
+    Volume { margin_m: 1.0, priority: 1, ..Volume::new(VolumeShape::Cylinder { radius_m: 3.0, height_m: 3.0 }) },
+    Fog { density: Some(0.6), height_m: Some(-0.7), falloff_m: Some(0.35), ..Fog::default() },
+));
+```
+
+| `Fog` field | Meaning | Default |
+|---|---|---|
+| `density` | The light a meter of mist takes out at `height_m`, per meter: 0.1 lets 90 % through a meter | 0: no mist |
+| `height_m` | The height `density` is given at, in the world's meters (not above the volume's position) | 0 |
+| `falloff_m` | Meters over which the density grows e-fold (2.7 times) below `height_m` and falls as much above it: 0.3 for mist lying flat, 3 for a haze thinning slowly upwards. At least 1 cm is used | 1 |
+| `color` | The mist's albedo: the share of each color of the light it takes out that it scatters back (Blender's *Principled Volume* *Color*); white for water droplets, darker for smoke | White |
+
+**Blended where each point lies, on the GPU**, unlike `PostProcess`: a pit's mist must show from the clearing, not
+only when the camera's target stands in it. Each frame, the presentation's `render.fog` gathers the volumes carrying
+`Fog` at their interpolated position, in the order they apply (`FogVolumes`); the renderer keeps those the camera may
+show (their shape's bounding sphere grown by their margin, against the view's box; global volumes always) and copies
+their shape, margin, position and named fields to a uniform buffer (`gpu_fog.rs`). **32 at most**
+(`MAX_FOG_VOLUMES`); beyond, those of the lowest priorities are left out, those the others cover, with a warning every
+5 s; the profiling overlay counts them (`render.fog_volumes`). Each pixel then blends them as `fresnel_volumes` blends
+volumes at the reference point: each field from the engine's default (`BlendedFog::DEFAULT`), moved by each volume
+naming it towards its value by its weight at the pixel, in the order they apply.
+
+**The density field** is one WGSL file, `shaders/fog_density.wgsl`, which the volumetric lighting
+([#198](https://github.com/PolyFacto/Fresnel/issues/198)) will reuse: the shapes' distances and the smoothstep across
+the margin, the blending (`fog_at`), and the density at a height (`fog_density`: `density × exp(−(z − height_m) /
+falloff_m)`, its exponent capped at 80 so that it never overflows, 0 without mist). **Tested against the Rust**: a
+compute shader blends a global haze, a turned box, a cylinder and a nested sphere, each naming some fields, at
+3,971 points inside, across and beyond their margins, on the GPU; the values match `Volume::weight` and
+`Fog::blend_into` within 10⁻⁴ (`gpu_fog/shader_check.rs`). The test runs on the machine's GPU, or a software one:
+lavapipe on the Linux CI (`mesa-vulkan-drivers`), WARP on Windows'; it fails, never skips, without one.
+
+**In the lighting pass**, no pass added, after the lights and the emission: the camera being orthographic, the optical
+depth of the mist from far above down to the pixel, along the view, has a closed form from the fog's values at the
+pixel, `τ = density × falloff / sin(elevation) × exp(−(z − height) / falloff)`, and the light reaching the camera is
+`surface × T + mist × (1 − T)`, `T = e^−τ`. The mist sends the ambient light it scatters: its color times the mean
+radiance of the sky and the ground, `(E_sky + E_ground) / 2π`. It depends on the pixel's height and the camera's
+elevation only: the mist stays still as the view pans. **No distance fog**: every point is equally far from an
+orthographic eye. **The background** (`ClearColor`) shows unfogged: it is no place in the world, and a game wanting
+a world drowned in mist sets its clear color to the mist's. Without fog volumes in view, the pixel skips it all.
+
+What the closed form leaves out, by design, until the volumetric lighting (Medium and up, #198):
+
+- **The fog is read where the surface lies**, and taken as reaching up forever: a surface just outside a pit's
+  margin shows no mist, even where the view crosses the pit's mist in front of it; one inside shows the pit's mist
+  as if it went on above the pit. Margins soften both.
+- **The mist dims no light**: neither the light reaching the surfaces in it, nor the ambient light reaching its own
+  depths. Thick mist shows brighter than Cycles' ([Light test](#light-test)); give a dense mist a darker color.
+- **Only the ambient light lights the mist**: no shafts, no glow around torches but the bloom's.
+
+Scenes save it as any component (`Fog: (density: 0.4, height_m: 0.3)`, [scenes.md](scenes.md)); scripts read and
+write it ([scripting.md](scripting.md)); the editor's fields come with
+[#189](https://github.com/PolyFacto/Fresnel/issues/189). Every preset keeps it. Cost:
+[performance.md](../performance.md#height-fog-197-december-2026).
 
 ### Shadows
 
@@ -684,10 +750,14 @@ render of the same scene, light by light, measured. The scene is reused as light
   brazier's and the test model's eyes' emission (400 and 100 cd/m²). Its global volume is the demo's (the
   meter's exposure, the bloom); the scene holds two grading volumes, spheres of 1 m with margins of 1.5 m, 3 m on
   each side of the camera's target along the screen: a cold, dark one (4,200 K, gain 0.55, gamma bluer, saturation
-  0.75) on the left, a warm one (9,000 K, tint 20, lift and gain warmer, saturation 1.15) on the right.
+  0.75) on the left, a warm one (9,000 K, tint 20, lift and gain warmer, saturation 1.15) on the right; and two fog
+  volumes, off but in their own shots: a mist lying on the floor around the barrel and the pillar, right of the
+  camera's target, which stays clear (a box of 2.6 × 3.4 × 1 m turned by 30°, a margin of 1 m; density 0.6 at
+  0.1 m, falloff 0.35 m, a little blue), and a haze everywhere (density 0.04 at the floor, falloff 3 m).
 - **The demo**, `cargo run -p fresnel_platform --example light_test --release --features dev,profiling`: Space goes
-  to the next shot (each light alone, the emission alone, then every light under each sun); 1 switches the ambient
-  light, 2 the sun, 3 the emission, 4 to 9 the point lights, then the spot lights, then the area lights; S steps through the suns; the up and down arrows change
+  to the next shot (each light alone, the emission alone, every light under each sun, then each fog volume under the
+  ambient light); 1 switches the ambient light, 2 the sun, 3 the emission, 4 to 9 the point lights, then the spot
+  lights, then the area lights, 0 the fog volumes; S steps through the suns; the up and down arrows change
   the exposure by half a step; the left and right arrows pan the camera by half a meter, up to 3 m, across the grading
   volumes; P the quality preset, T the tonemapper, B the bloom (off at first: Blender has none);
   F4 the debug views. The exposure follows a light meter at the camera's target (where it stands unpanned), set on
@@ -695,8 +765,8 @@ render of the same scene, light by light, measured. The scene is reused as light
   with its white default ([Lighting](#lighting)).
 - **Captures**: C, or `--capture-all` (every shot, numbered, then every light under the low sun panned 3 and 1.5 m
   each way, then quits), saves the frame ([Frame capture](#frame-capture)) and a description of it, `shot.json`
-  (camera, exposure, tonemapper, the grading the volumes blended, every light on and every sprite, in the world's
-  units), into `target/light_test/<shot>/`.
+  (camera, exposure, tonemapper, the grading the volumes blended, every light on, the fog volumes on and every
+  sprite, in the world's units), into `target/light_test/<shot>/`.
 - **The reference**: `fresnel_tools light-reference target/light_test --models target/test_scene` builds each
   capture's scene in Blender from its description (`blender/light_reference.py`, the models' own Blender files)
   and renders it with Cycles, about 4 s each on the reference GPU, then writes beside it `blender.png` and
@@ -713,7 +783,13 @@ are unseen by the camera; the sun keeps Blender's
 default angle, nearly sharp. The floor is seen by the camera only (`FLOOR_MODELS`): it shadows nothing and hides
 nothing, so that what stands on it sees the world's ground below the horizon, as the engine's ambient light's ground
 stands for what the floor sends back; and its tiles, which reach under their neighbors, do not shadow each other
-along every seam.
+along every seam. **The fog volumes** become one *Principled Volume* in a box around the view (80 m wide, from just
+under the floor to 15 m up), its density and color blended at each point from the engine's defaults by each volume
+as the GPU blends them (the shapes' distances and margins in nodes, each volume's own axes from an empty at its place),
+the density at a height as the engine's; its *Color* the mist's, its *Absorption Color* black, so that it takes out
+`density` per meter and scatters back `color` of it. The box casts no shadow, so that the mist dims no light reaching
+a surface, as in the engine, and ends just under the floor: below it, the mist would keep thickening and darken the
+ground's light.
 
 **Units.** Cycles counts in watts, the engine in lumens and lux; 683 lm/W converts one into the other
 ([ADR 0078](../decisions/0078-light-test-against-blender.md)):
@@ -727,6 +803,7 @@ along every seam.
 | `AmbientLight` of *E* lux | World of strength *E* / (π · 683), the sky's color above the horizon, the ground's below |
 | `emission_nits` *L* | The material's emission strength × *L* / 683 |
 | `exposure_ev100` | The compositor's Exposure node, log₂(683 / 1.2) − EV100 (9.15 − EV100) |
+| `Fog` | A *Principled Volume*: *Density* the field `density × exp(−(z − height_m) / falloff_m)`, blended by place; *Color* `color`; *Absorption Color* black |
 | The grading | Color Balance (*White Point*), Color Balance (*Lift/Gamma/Gain*), RGB to BW and Mix, the same numbers |
 
 Measured in Cycles 4.5: a white matte surface under a sun of strength 1 sends 1/π, under a world of strength 1 and
@@ -753,9 +830,22 @@ color 1 it sends 1, at 1 m from a point of 1 W it sends 1/(4π²) within 1 %: th
 | Everything, low sun, its margin (−1.5 m) | +0.3 | 2.4 | 6 % |
 | Everything, low sun, the warm volume's margin (+1.5 m) | +0.8 | 3.4 | 8 % |
 | Everything, low sun, in the warm volume (+3 m) | +0.3 | 3.1 | 8 % |
+| Ambient light, the mist on the floor ([#197](https://github.com/PolyFacto/Fresnel/issues/197)) | +4.8 | 9.4 | 39 % |
+| Ambient light, the haze everywhere | +8.9 | 9.8 | 50 % |
 
 The graded shots ([#188](https://github.com/PolyFacto/Fresnel/issues/188)) stand as close to Cycles as the ungraded
 ones: the grading adds no difference of its own; what differs is the light's, as in every shot.
+
+The fog shots ([#197](https://github.com/PolyFacto/Fresnel/issues/197)): **the mist lies where Cycles' does, as
+thick at the floor and gone at the same height**, the barrel's foot veiled and its top clear in both; **the clearing
+stays clear** (left of the camera's target, both renders within 0.1 level of the shot without fog); the margin fades
+it in the same place. **The mist is brighter than Cycles'** where it is thick: 19 levels on the floor by the barrel
+(τ about 1), 2 at its thin edge, 6 for the haze over the open floor. Cycles lights the mist's depths with the ambient
+light the mist above and around has already dimmed, the mist shadowing itself; the engine does not
+([Height fog](#height-fog)). Checked apart, in Cycles 4.5: a black floor under a uniform mist of optical depth 0.8
+along the view, under a white sky and ground of radiance 1, sends 0.304, where the mist shadowing itself gives 0.298
+by integration and not shadowing itself 0.551, the engine's `1 − T`. The rest is the light test's own (the wall, 8
+levels brighter without fog, the same with it).
 
 The spot light moved in [#184](https://github.com/PolyFacto/Fresnel/issues/184) to cast its shadows in view (−0.7,
 0.8, 3 % where it stood behind the camera, its shadows hidden behind what cast them).
@@ -766,6 +856,11 @@ place, as soft, the light inside within 1 level); area lights (the soft light ov
 panel's rectangle mirrored in the polished ball, of the same size and brightness); the lights' colors (within 2 levels per channel); the exposure and AgX; the shadows of static models, through their shadow meshes, in shape and place, under the spot light too (the pillar's, the ball's on its pedestal, the barrel's).
 
 **What differs, by design**:
+
+- **The height fog is a closed form** ([Height fog](#height-fog)): read where the surface lies, reaching up forever,
+  dimming no light, the mist not shadowing itself; Cycles integrates the mist along each ray, and its mist's depths
+  get less light. Thick mist shows brighter in the engine (19 levels at an optical depth of 1), thin mist and haze
+  close (2 to 6 levels).
 
 - **Point lights stop at their range**, fading before it (`(1 − (d/r)⁴)²`); Cycles' do not. The short-ranged light
   leaves the wall black, where Cycles lights it faintly, and the test model, nearly 80 % of its range away, shows
@@ -826,9 +921,10 @@ panel's rectangle mirrored in the polished ball, of the same size and brightness
 7. **HDR post-processing**, driven by [volumes](volumes.md): physically based bloom, exposure, tonemapping,
    white balance, color balance and saturation as Blender's compositor nodes, before the tonemapper, vignette,
    film grain, all in the output pass; height fog in the lighting pass and volumetric lighting in a grid of cells,
-   by place ([ADR 0080](../decisions/0080-volumes-and-post-processing.md)). Bloom, exposure, tonemapping and the
-   grading are implemented ([Bloom](#bloom), [Post-processing](#post-processing), [Output](#output)), the volumes
-   setting the exposure, the bloom's intensity and the grading. Later: depth of field, chromatic aberration, distortion, automatic exposure. The temporal
+   by place ([ADR 0080](../decisions/0080-volumes-and-post-processing.md)). Bloom, exposure, tonemapping, the
+   grading and the height fog are implemented ([Bloom](#bloom), [Post-processing](#post-processing),
+   [Output](#output), [Height fog](#height-fog)), the volumes setting the exposure, the bloom's intensity, the
+   grading and the mist. Later: depth of field, chromatic aberration, distortion, automatic exposure. The temporal
    anti-aliasing runs first, on the light; edge anti-aliasing after tonemapping ([Anti-aliasing](#anti-aliasing)).
 8. Game **UI**.
 

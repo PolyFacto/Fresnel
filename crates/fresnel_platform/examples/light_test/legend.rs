@@ -1,13 +1,13 @@
-//! The text over the light test: the shot, which lights are on and their keys, the exposure, the pan and the look,
-//! as the volumes blend it at the camera's target. Gone while
-//! a capture settles, so that the captured frame shows the scene alone.
+//! The text over the light test: the shot, which lights and fog volumes are on and their keys, the exposure, the pan
+//! and the look, as the volumes blend it at the camera's target. Gone while a capture settles, so that the captured
+//! frame shows the scene alone.
 
 use std::fmt::Write as _;
 
 use fresnel_core::math::Vec2;
 use fresnel_ecs::{Res, ResMut};
 use fresnel_render::{
-    Color, FramePostProcess, RenderQuality, ScreenText, TextPlacement, Tonemapping,
+    BlendedFog, Color, FramePostProcess, RenderQuality, ScreenText, TextPlacement, Tonemapping,
 };
 
 use crate::capture::Captures;
@@ -35,7 +35,6 @@ pub fn write(
     }
     let (frame, tonemapping, quality) = look;
     let switches = board.switches();
-    let on = |is_on: bool| if is_on { "ON " } else { "off" };
     let mut legend = format!(
         "Shot {}/{} (Space): {}\n",
         board.shot() + 1,
@@ -62,6 +61,39 @@ pub fn write(
         );
     }
     let _ = writeln!(legend, "3 emission    {}", on(switches.emission));
+    write_lamps(&mut legend, &board);
+    write_fogs(&mut legend, &board);
+    let preset = quality
+        .preset()
+        .map_or_else(|| "custom".to_owned(), |preset| format!("{preset:?}"));
+    let _ = writeln!(
+        legend,
+        "EV100 {:.1} (meter {:+.1}, up/down)  T {tonemapping:?}  P {preset}  B bloom {}  F4 debug views  \
+         C capture",
+        frame.exposure_ev100,
+        switches.compensation_ev,
+        if frame.bloom_intensity > 0.0 {
+            "on"
+        } else {
+            "off"
+        },
+        tonemapping = *tonemapping
+    );
+    let _ = write!(
+        legend,
+        "Pan {:+.1} m (left/right): white point {:.0} K, tint {:.0}, gain {:.2}, saturation {:.2}",
+        board.pan_m(),
+        frame.temperature_k,
+        frame.tint,
+        frame.gain_base,
+        frame.saturation
+    );
+    text.write(legend, PLACEMENT, TEXT_COLOR);
+}
+
+/// Writes a line per point, spot and area light, with its key: they take the keys from 4 on, in that order.
+fn write_lamps(legend: &mut String, board: &Switchboard) {
+    let switches = board.switches();
     let points = board.points().zip(&switches.points).enumerate();
     for (index, (point, is_on)) in points {
         let _ = writeln!(
@@ -103,30 +135,25 @@ pub fn write(
             area.luminance_nits()
         );
     }
-    let preset = quality
-        .preset()
-        .map_or_else(|| "custom".to_owned(), |preset| format!("{preset:?}"));
-    let _ = writeln!(
-        legend,
-        "EV100 {:.1} (meter {:+.1}, up/down)  T {tonemapping:?}  P {preset}  B bloom {}  F4 debug views  \
-         C capture",
-        frame.exposure_ev100,
-        switches.compensation_ev,
-        if frame.bloom_intensity > 0.0 {
-            "on"
-        } else {
-            "off"
-        },
-        tonemapping = *tonemapping
-    );
-    let _ = write!(
-        legend,
-        "Pan {:+.1} m (left/right): white point {:.0} K, tint {:.0}, gain {:.2}, saturation {:.2}",
-        board.pan_m(),
-        frame.temperature_k,
-        frame.tint,
-        frame.gain_base,
-        frame.saturation
-    );
-    text.write(legend, PLACEMENT, TEXT_COLOR);
+}
+
+/// Writes a line per fog volume, its fields unnamed as the engine's defaults: 0 switches them all.
+fn write_fogs(legend: &mut String, board: &Switchboard) {
+    let switches = board.switches();
+    for (index, (fog, is_on)) in board.fogs().zip(&switches.fogs).enumerate() {
+        let _ = writeln!(
+            legend,
+            "0 fog {}       {}  density {}, height {} m, falloff {} m",
+            index + 1,
+            on(*is_on),
+            fog.density.unwrap_or(BlendedFog::DEFAULT.density),
+            fog.height_m.unwrap_or(BlendedFog::DEFAULT.height_m),
+            fog.falloff_m.unwrap_or(BlendedFog::DEFAULT.falloff_m)
+        );
+    }
+}
+
+/// How the legend shows a switch.
+fn on(is_on: bool) -> &'static str {
+    if is_on { "ON " } else { "off" }
 }
