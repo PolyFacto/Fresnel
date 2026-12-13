@@ -11,7 +11,8 @@
 > [ADR 0046 (bloom)](../decisions/0046-physically-based-bloom.md),
 > [ADR 0047 (anti-aliasing)](../decisions/0047-anti-aliasing.md),
 > [ADR 0050 (temporal anti-aliasing)](../decisions/0050-temporal-anti-aliasing.md),
-> [ADR 0051 (quality presets)](../decisions/0051-quality-presets.md).
+> [ADR 0051 (quality presets)](../decisions/0051-quality-presets.md),
+> [ADR 0076 (silhouettes of what shows through)](../decisions/0076-silhouettes-of-what-shows-through.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -426,8 +427,8 @@ edge [anti-aliasing](#anti-aliasing) (FXAA, SMAA), the output writes the image s
 instead, and the anti-aliasing dithers what it smooths; the temporal anti-aliasing runs before the bloom, and the
 output dithers into the surface as without anti-aliasing.
 
-The debug lines are drawn over the image, then the [screen text](#screen-text), then the profiling overlay: none of
-them is tonemapped, dithered nor smoothed.
+The debug lines are drawn over the image, then the silhouettes of what [shows through](#showing-through), then the
+[screen text](#screen-text), then the profiling overlay: none of them is tonemapped, dithered nor smoothed.
 
 ### Anti-aliasing
 
@@ -569,7 +570,8 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 | `ProjectSettings` | The game's project settings: the renderer reads the sprites' pixels per meter | The default settings (64 pixels per meter) |
 | `DebugLines` | Segments drawn over the frame ([Debug lines](#debug-lines)) | None |
 
-Lights are components: `PointLight`, `DirectionalLight`, `AmbientLight` ([Lighting](#lighting)).
+Lights are components: `PointLight`, `DirectionalLight`, `AmbientLight` ([Lighting](#lighting)). So is
+`ShowsThrough`, on what shows through what hides it ([Showing through](#showing-through)).
 
 `Color` is an opaque linear color (`red`, `green`, `blue`, not sRGB-encoded): the surface encodes it for the
 display.
@@ -818,6 +820,36 @@ Scene files write `Sprite` and `AnimatedSprite` with assets by path and the head
 
 Cost: [performance.md](../performance.md#animated-sprites).
 
+### Showing through
+
+Implemented ([issue #164](https://github.com/PolyFacto/Fresnel/issues/164),
+[ADR 0076](../decisions/0076-silhouettes-of-what-shows-through.md)). What the player must always see (the ball, a
+character) shows through what hides it: an entity with a `ShowsThrough` component has its sprite or animated sprite
+drawn, where a sprite in front covers it (a tree, a lantern post, a rail), as a **silhouette** over the frame: its
+color at 35 % over the hidden part, an outline 2 pixels wide around it at full color, nothing where it shows.
+
+```rust
+// The ball: a warm white silhouette where the tree hides it.
+world.spawn((Position::new(tee), ball_sprite, ShowsThrough::new(Color::new(1.0, 0.92, 0.8))));
+```
+
+- **The color** (`color`, linear, 0 to 1) is shown as it is: neither lit, exposed, tonemapped nor smoothed, so that it
+  reads in the dark. Scene files write `ShowsThrough: (color: ...)`, white left out; scripts `ShowsThrough[ball].color`.
+- **The mask** (`render.silhouettes.mask`, `shows_through_pass.rs`, `shows_through_mask.wgsl`): after the G-buffer,
+  the frame's sprites drawn again through a layer of sprites (`sprite_layer.rs`), each with the color the sprite list
+  gathered for it (`render.sprites`, 4 bytes a sprite), the others collapsed to a point. A pixel is hidden where the
+  sprite lies more than 5 mm behind what the G-buffer's depth shows. Drawn without the jitter, the silhouette stays
+  still where the picture settles; a packed sprite's depth is compared where the jittered G-buffer sampled it, so that
+  a sprite is never hidden by itself. `Rgba8Unorm`, 8 MB at 1080p, made the first frame something shows through.
+- **The silhouettes** (`render.silhouettes`, `mask_overlay.rs`, `shows_through.wgsl`): blended over the frame's image
+  after the anti-aliasing and the debug lines, under the screen text and the profiling overlay, within a scissor around
+  the sprites showing through, grown by the outline.
+- **Nothing runs** in a frame where no entity shows through, nor where none shows on the screen.
+- The edge where what hides a sprite meets its visible part follows the jittered G-buffer: it may move by a pixel from
+  frame to frame. What hides it does not fade ([ADR 0076](../decisions/0076-silhouettes-of-what-shows-through.md)).
+
+Cost: [performance.md](../performance.md#showing-through-164-december-2026).
+
 ### Profiling overlay
 
 With the `profiling` feature, the renderer draws the profiling overlay over the frame while it shows: F3 in the
@@ -893,10 +925,10 @@ types of its own, so that `fresnel_render` knows nothing of egui. Each frame, th
 - **The selection** (`SceneSelection`: the entities to outline, an area of the scene to pick,
   [ADR 0066](../decisions/0066-editor-selection-and-picking.md)), drawn with the sprites again, without the jitter,
   each sprite's entity from the sprite list's draw order (`SpriteList::entity_indices`), read by `instance_index`
-  from a storage buffer (`picking_ids.wgsl`, `picking/sprite_layer.rs`). While something is selected, the
+  from a storage buffer (`picking_ids.wgsl`, `sprite_layer.rs`). While something is selected, the
   **selection mask** (`render.picking.mask`, `R8Uint`, no depth test) marks every pixel a selected entity's sprite
   covers (a bit per entity index in a storage buffer), and the **outline** (`render.picking.outline`,
-  `picking_outline.wgsl`) blends an orange edge, 2 pixels wide, over the scene's image around it. On the frame of a
+  `picking_outline.wgsl`, `mask_overlay.rs`) blends an orange edge, 2 pixels wide, over the scene's image around it. On the frame of a
   pick, the **id layer** (`render.picking.ids`, `R32Uint`) keeps at each pixel the index of the entity shown there
   plus one (0: none), with the sprite shader's coverage test and per-pixel depth against a depth buffer of its own;
   the **pick** copies its area into a buffer mapped once the frame is done; `Renderer::take_picked` gives the
@@ -918,7 +950,7 @@ they use, joined at compile time (`with_view!`).
 | `octahedral.wgsl` | Nothing: the octahedral mapping of normals, shared by the sprites and the passes reading the G-buffer |
 | `screen_triangle.wgsl` | The triangle covering the screen: the vertex shader of the lighting, the bloom, the output and the anti-aliasing (`screen_pass.rs`) |
 | `gbuffer.wgsl` | Nothing: the G-buffer's textures (group 1) and how a pixel's surface and motion are read from them, shared by the lighting, the output and the temporal anti-aliasing |
-| `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, into the G-buffer (`fragment_plain`, `fragment_packed`); the profiling overlay's quads, alpha blended (`fragment_blended`); where a quad's corners go (`sprite_vertex`), shared with the editor's id layer |
+| `sprites.wgsl` | Sprites: instanced quads facing the camera, textured, tinted, into the G-buffer (`fragment_plain`, `fragment_packed`); the profiling overlay's quads, alpha blended (`fragment_blended`); where a quad's corners go (`sprite_vertex`) and where they go without the jitter (`steady_clip`), shared with the editor's id layer and the mask of what shows through |
 | `light_tiles.wgsl` | Nothing: the point lights, the lighting's settings and the tiles' lists, shared by the culling, the lighting and the output |
 | `light_culling.wgsl` | Nothing: a compute shader listing each tile's lights ([Light culling](#light-culling)) |
 | `lighting.wgsl` | The light buffer: each pixel of the G-buffer lit ([Lighting pass](#lighting-pass)) |
@@ -933,6 +965,8 @@ they use, joined at compile time (`with_view!`).
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
 | `picking_ids.wgsl` | The editor's picking layers: the sprites again, without the jitter (`vertex_ids`); the id layer, each pixel the entity shown there (`fragment_ids_plain`, `fragment_ids_packed`); the selection mask (`fragment_mask_plain`, `fragment_mask_packed`) ([Editor UI](#editor-ui)) |
 | `picking_outline.wgsl` | The outline of the editor's selection, blended over the scene's image around the selection mask ([Editor UI](#editor-ui)) |
+| `shows_through_mask.wgsl` | The mask of what shows through: the sprites showing through again, without the jitter, each pixel their color and whether it is hidden; the others collapsed (`vertex_mask`, `fragment_mask_plain`, `fragment_mask_packed`) ([Showing through](#showing-through)) |
+| `shows_through.wgsl` | The silhouettes of what shows through, blended over the frame from the mask: the fill over the hidden part, the outline around it ([Showing through](#showing-through)) |
 | `ui.wgsl` | The editor's UI: textured triangles in points, premultiplied, decoded for an sRGB surface (`fragment_main`) or kept encoded (`fragment_encoded`) ([Editor UI](#editor-ui)) |
 
 ### Verification
@@ -1070,6 +1104,11 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
 - `cargo run -p fresnel_platform --example camera`: a 20 m ground grid, the axes (X red, Y green, Z blue) and a
   one-meter cube under each preset angle in turn (8 s each), with a yellow cross on the point under the cursor,
   which is also logged. The cross must stay exactly under the cursor at every angle and window size.
+
+What shows through is covered by unit tests (each sprite's color gathered in draw order, none when no sprite shows
+through; the colors' encoding, black showing through too; the area the silhouettes draw into, around the sprites
+showing through, within the screen; the outline's reach as the shader has it; the saved form) and by the mini golf
+demos, whose ball shows through the tree and the rails (`examples/minigolf_hole`).
 
 ### Limits
 

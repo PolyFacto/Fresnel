@@ -6,18 +6,20 @@ use fresnel_script::{
     ComponentDescription, ScriptComponent, ScriptType, ScriptValue, register_component,
 };
 
-use crate::{AnimatedSprite, Color, PointLight, Sprite};
+use crate::{AnimatedSprite, Color, PointLight, ShowsThrough, Sprite};
 
 /// A light a script spawns before giving it its fields: white, and dark until given its intensity.
 const SCRIPTED_LIGHT: PointLight = PointLight::new(Color::WHITE, 0.0, SCRIPTED_LIGHT_RANGE_M);
 /// The range of a light a script spawns, until it gives another, in meters: a lamp's.
 const SCRIPTED_LIGHT_RANGE_M: f32 = 5.0;
 
-/// Makes the rendering's components known to scripts: [`PointLight`], [`Sprite`] and [`AnimatedSprite`].
+/// Makes the rendering's components known to scripts: [`PointLight`], [`Sprite`], [`AnimatedSprite`] and
+/// [`ShowsThrough`].
 pub(crate) fn register_script_components(world: &mut World) {
     register_component::<PointLight>(world);
     register_component::<Sprite>(world);
     register_component::<AnimatedSprite>(world);
+    register_component::<ShowsThrough>(world);
 }
 
 /// A color is a `vector` to scripts: red, green and blue, linear.
@@ -104,6 +106,21 @@ impl ScriptComponent for AnimatedSprite {
                 |sprite| sprite.emission_nits,
                 |sprite, nits| sprite.emission_nits = nits,
             );
+    }
+}
+
+/// `ShowsThrough[ball].color`; `ShowsThrough[hero] = {}` makes an entity show through in white, `nil` stops it.
+impl ScriptComponent for ShowsThrough {
+    const NAME: &'static str = "ShowsThrough";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        description
+            .field(
+                "color",
+                |shows| shows.color,
+                |shows, color| shows.color = color,
+            )
+            .constructed_by(Self::default);
     }
 }
 

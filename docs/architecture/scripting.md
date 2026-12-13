@@ -143,6 +143,7 @@ local levels = PointLight.get_many(torches, "intensity_lm") -- batched, one fiel
 | `PointLight` | `fresnel_render` | `color` (vector: red, green, blue), `intensity_lm`, `range_m`, `casts_shadows`; spawned white, dark and reaching 5 m until given its fields |
 | `Sprite` | `fresnel_render` | `tint` (vector), `emission_nits` |
 | `AnimatedSprite` | `fresnel_render` | `heading` (radians), `tint`, `emission_nits` |
+| `ShowsThrough` | `fresnel_render` | `color` (vector); spawned white (`ShowsThrough[ball] = {}`), removed with `nil` |
 
 Rendering components are registered by `add_render_systems`: a headless server does not know them. Write them from
 presentation scripts.

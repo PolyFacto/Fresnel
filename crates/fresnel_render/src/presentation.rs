@@ -40,7 +40,8 @@ const PREPARE_STAGE: &str = "render.prepare";
 ///   `render.shadow_meshes` for the shadow meshes.
 /// - `render.animate` advances the time of the [`AnimatedSprite`](crate::AnimatedSprite)s.
 /// - `render.sprites` gathers the [`Sprite`](crate::Sprite)s and animated sprites of the world, in parallel, at
-///   their interpolated position, and sorts them for the renderer.
+///   their interpolated position, with the color they show through what hides them in
+///   ([`ShowsThrough`](crate::ShowsThrough)), and sorts them for the renderer.
 /// - `render.mesh_casters` places the shadow meshes of the animated sprites whose model has one, as each sprite
 ///   shows its model, and bakes them into the triangles the shadow maps draw, whenever one of them changed.
 /// - `render.lights` gathers the lights of the world: the [`PointLight`](crate::PointLight)s at their
@@ -51,10 +52,11 @@ const PREPARE_STAGE: &str = "render.prepare";
 /// settings; without an [`Assets<Texture>`], [`Assets<PackedSprite>`], [`Assets<ShadowMesh>`],
 /// [`Assets<Scene>`] or [`SceneSpawner`] resource, an empty one; and without a [`VirtualFileSystem`] resource, the game's content, an empty one too.
 /// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, `Turn`, [`Sprite`](crate::Sprite),
-/// [`AnimatedSprite`](crate::AnimatedSprite) and the lights), adding the registry if the game gave none: a game
-/// registers its own components in it. Scripts see the lights and sprites ([`PointLight`](crate::PointLight),
-/// [`Sprite`](crate::Sprite), [`AnimatedSprite`](crate::AnimatedSprite)), on both sides: write them from the
-/// presentation's scripts, which a server does not run (ADR 0060).
+/// [`AnimatedSprite`](crate::AnimatedSprite), [`ShowsThrough`](crate::ShowsThrough) and the lights), adding the
+/// registry if the game gave none: a game registers its own components in it. Scripts see the lights and sprites
+/// ([`PointLight`](crate::PointLight), [`Sprite`](crate::Sprite), [`AnimatedSprite`](crate::AnimatedSprite),
+/// [`ShowsThrough`](crate::ShowsThrough)), on both sides: write them from the presentation's scripts, which a server
+/// does not run (ADR 0060).
 ///
 /// The windowed runner of `fresnel_platform` calls it before the first frame, once the game has added its own
 /// systems: games need not call it.

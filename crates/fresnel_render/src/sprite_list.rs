@@ -13,6 +13,7 @@ use fresnel_jobs::JobSystem;
 use crate::animated_sprite::AnimatedSprite;
 use crate::color::Color;
 use crate::drawn_sprite::{DrawnSprite, SpriteMaterial};
+use crate::shows_through::{NOT_SHOWN_THROUGH, ShowsThrough};
 use crate::sprite::Sprite;
 use crate::sprite_sheet::SpriteSheets;
 
@@ -80,6 +81,9 @@ struct GatheredSprite {
     /// Where it comes in the draw order, its row not set yet.
     order: DrawOrder,
     instance: SpriteInstance,
+    /// The color it shows through what hides it in, as the GPU reads it ([`ShowsThrough::gpu_color`]), or
+    /// [`NOT_SHOWN_THROUGH`].
+    shown_through: u32,
 }
 
 /// Where a sprite comes in the frame, as one integer that sorts in draw order. From the most significant
@@ -144,6 +148,9 @@ pub(crate) struct SpriteList {
     /// Holds [`order`](Self::order) between the passes of the parallel sort.
     sort_scratch: Vec<DrawOrder>,
     instances: Vec<SpriteInstance>,
+    /// The color each of [`instances`](Self::instances) shows through what hides it in, in their order; empty when
+    /// none does.
+    shown_through: Vec<u32>,
     batches: Vec<SpriteBatch>,
     /// When the previous frame was drawn, in ticks of the simulation; `None` before the first.
     previous_frame_ticks: Option<f64>,
@@ -163,6 +170,12 @@ impl SpriteList {
         self.order.iter().map(|order| order.entity())
     }
 
+    /// The color each of the frame's sprites shows through what hides it in ([`ShowsThrough::gpu_color`], or
+    /// [`NOT_SHOWN_THROUGH`]), in the order of [`instances`](Self::instances); `None` when none shows through.
+    pub(crate) fn shown_through(&self) -> Option<&[u32]> {
+        (!self.shown_through.is_empty()).then_some(&self.shown_through)
+    }
+
     /// The frame's draw calls, in order: runs of [`instances`](Self::instances) sharing a material, plain
     /// sprites first.
     pub(crate) fn batches(&self) -> &[SpriteBatch] {
@@ -170,11 +183,15 @@ impl SpriteList {
     }
 
     /// Sets the list to the sprites of `still` and `animated`, cut from `sheets`, as the frame drawn at `time`
-    /// shows them; in parallel on `jobs`.
+    /// shows them, with the colors they show through what hides them in if some entities show through
+    /// (`is_shown_through`); in parallel on `jobs`.
     fn prepare(
         &mut self,
-        still: &Query<'_, (Entity, &Sprite, &Position)>,
-        animated: &Query<'_, (Entity, &AnimatedSprite, &Position, Option<&Turn>)>,
+        (still, animated, is_shown_through): (
+            &Query<'_, StillSprite<'_>>,
+            &Query<'_, MovingSprite<'_>>,
+            bool,
+        ),
         sheets: &SpriteSheets,
         time: FrameTicks,
         jobs: &JobSystem,
@@ -191,21 +208,31 @@ impl SpriteList {
             jobs,
             BATCH_LEN,
             &mut self.gathered,
-            |(entity, sprite, position)| gather(entity, &DrawnSprite::from(sprite), position, time),
+            |(entity, sprite, position, shows_through)| {
+                gather(
+                    (entity, &DrawnSprite::from(sprite), shows_through),
+                    position,
+                    time,
+                )
+            },
         );
         animated.par_map_into(
             jobs,
             BATCH_LEN,
             &mut self.gathered_animated,
-            |(entity, animated, position, turn)| {
+            |(entity, animated, position, turn, shows_through)| {
                 let sprite = sheets.sprite_of(animated, turn)?;
-                Some(gather(entity, &sprite, position, time))
+                Some(gather((entity, &sprite, shows_through), position, time))
             },
         );
         self.gathered
             .extend(self.gathered_animated.iter().flatten().copied());
         self.sort(jobs);
         self.fill_instances(jobs);
+        self.shown_through.clear();
+        if is_shown_through {
+            self.fill_shown_through(jobs);
+        }
         self.cut_batches();
     }
 
@@ -231,6 +258,19 @@ impl SpriteList {
         jobs.parallel_for_mut(&mut self.instances, BATCH_LEN, |first, instances| {
             for (instance, order) in instances.iter_mut().zip(&order[first..]) {
                 *instance = gathered[order.row()].instance;
+            }
+        });
+    }
+
+    /// Copies the colors the gathered sprites show through what hides them in into
+    /// [`shown_through`](Self::shown_through), emptied, in draw order, in parallel on `jobs`.
+    fn fill_shown_through(&mut self, jobs: &JobSystem) {
+        profile_scope!("render.sprites.shown_through");
+        let (gathered, order) = (&self.gathered, &self.order);
+        self.shown_through.resize(order.len(), NOT_SHOWN_THROUGH);
+        jobs.parallel_for_mut(&mut self.shown_through, BATCH_LEN, |first, colors| {
+            for (color, order) in colors.iter_mut().zip(&order[first..]) {
+                *color = gathered[order.row()].shown_through;
             }
         });
     }
@@ -276,13 +316,26 @@ struct GatherTime {
     ticks_since_previous_frame: f32,
 }
 
-/// `sprite`, of `entity`, at `position`, as the frame drawn at `time` shows it.
+/// A sprite of the world as [`prepare_sprites`] queries it: its entity, the sprite, where it stands, and whether
+/// it shows through what hides it.
+type StillSprite<'a> = (Entity, &'a Sprite, &'a Position, Option<&'a ShowsThrough>);
+/// An animated sprite of the world as [`prepare_sprites`] queries it, as [`StillSprite`], with the quarter turns
+/// of its model.
+type MovingSprite<'a> = (
+    Entity,
+    &'a AnimatedSprite,
+    &'a Position,
+    Option<&'a Turn>,
+    Option<&'a ShowsThrough>,
+);
+
+/// `sprite`, of `entity`, showing through what hides it if `shows_through` says so, at `position`, as the frame
+/// drawn at `time` shows it.
 ///
 /// Its motion since the previous frame assumes it moved over the previous tick as over the current one: exact for
 /// steady motion, which is what a frame shows between two ticks.
 fn gather(
-    entity: Entity,
-    sprite: &DrawnSprite,
+    (entity, sprite, shows_through): (Entity, &DrawnSprite, Option<&ShowsThrough>),
     position: &Position,
     time: GatherTime,
 ) -> GatheredSprite {
@@ -300,14 +353,20 @@ fn gather(
             emission_nits: sprite.emission_nits,
             motion: tick_motion * time.ticks_since_previous_frame,
         },
+        shown_through: shows_through.map_or(NOT_SHOWN_THROUGH, |shows| shows.gpu_color()),
     }
 }
 
 /// The presentation system `render.sprites`: fills the [`SpriteList`] with the world's sprites and animated
-/// sprites as the frame shows them.
+/// sprites as the frame shows them, and the colors they show through what hides them in when an entity shows through.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one argument per system parameter, as the schedule passes them"
+)]
 pub(crate) fn prepare_sprites(
-    still: Query<(Entity, &Sprite, &Position)>,
-    animated: Query<(Entity, &AnimatedSprite, &Position, Option<&Turn>)>,
+    still: Query<StillSprite<'_>>,
+    animated: Query<MovingSprite<'_>>,
+    shows_through: Query<&ShowsThrough>,
     sheets: Res<SpriteSheets>,
     simulation: Res<SimulationTime>,
     time: Res<FrameTime>,
@@ -318,7 +377,8 @@ pub(crate) fn prepare_sprites(
         tick: simulation.tick(),
         interpolation: time.interpolation(),
     };
-    list.prepare(&still, &animated, &sheets, time, jobs);
+    let is_shown_through = shows_through.iter().next().is_some();
+    list.prepare((&still, &animated, is_shown_through), &sheets, time, jobs);
 }
 
 #[cfg(test)]
@@ -386,6 +446,25 @@ mod tests {
         let plain = SpriteMaterial::Plain(GRASS);
         assert!(DrawOrder::new(plain, 11) < DrawOrder::new(plain, 12));
         assert!(DrawOrder::new(plain, 12) < DrawOrder::new(packed, 0));
+    }
+
+    #[test]
+    fn sprites_showing_through_give_their_color_in_draw_order() {
+        let (mut app, jobs) = (app(CameraAngle::DIMETRIC), jobs());
+        spawn(&mut app, Vec3::ZERO, GRASS);
+        assert_eq!(
+            prepare(&mut app, &jobs).shown_through(),
+            None,
+            "nothing shows through"
+        );
+        // Drawn first, as its texture's index comes first.
+        let ball = spawn(&mut app, Vec3::X, STONE);
+        let shows = ShowsThrough::new(Color::new(1.0, 0.0, 0.0));
+        app.world_mut().insert(ball, shows).expect("alive");
+        assert_eq!(
+            prepare(&mut app, &jobs).shown_through(),
+            Some(&[shows.gpu_color(), NOT_SHOWN_THROUGH][..])
+        );
     }
 
     #[test]

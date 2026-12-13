@@ -7,7 +7,7 @@ use fresnel_core::info;
 use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, With, World};
 use fresnel_physics::{Ball, BallTuning};
-use fresnel_render::{Color, PointLight, Sprite, Texture};
+use fresnel_render::{Color, PointLight, ShowsThrough, Sprite, Texture};
 use fresnel_script::Tags;
 
 /// Above the middle of the tee mat of the test kit's start piece, at the origin: where the ball is put, to drop onto
@@ -52,8 +52,8 @@ impl Shot {
     }
 }
 
-/// Spawns the player's ball above the tee, drawn with `texture` (a [`disc`]), glowing and lighting around it: it drops
-/// onto the mat.
+/// Spawns the player's ball above the tee, drawn with `texture` (a [`disc`]), glowing and lighting around it, showing
+/// through what hides it (a tree, a lantern post, a rail) in its glow's color: it drops onto the mat.
 pub fn spawn(world: &mut World, texture: Handle<Texture>) {
     world.spawn((
         Position::new(TEE),
@@ -67,6 +67,7 @@ pub fn spawn(world: &mut World, texture: Handle<Texture>) {
             ..Sprite::new(texture, Vec2::ZERO)
         },
         LIGHT,
+        ShowsThrough::new(GLOW),
         // How the demos' scripts find it.
         Tags(vec![BALL_TAG.to_owned()]),
     ));

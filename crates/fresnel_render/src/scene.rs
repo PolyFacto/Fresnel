@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::animated_sprite::AnimatedSprite;
 use crate::color::Color;
 use crate::light::{AmbientLight, DirectionalLight, PointLight};
+use crate::shows_through::ShowsThrough;
 use crate::sprite::{Sprite, TextureRegion};
 
 /// Steps per degree that angles are rounded to when written: thousandths of a degree. An angle read from a file
@@ -27,13 +28,14 @@ const ANGLE_STEPS_PER_DEG: f32 = 1_000.0;
 static ANIMATION_NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
 /// Makes the engine's components known to scene files: `Position`, `Turn`, `Sprite`, `AnimatedSprite`,
-/// `PointLight`, `DirectionalLight` and `AmbientLight`.
+/// `ShowsThrough`, `PointLight`, `DirectionalLight` and `AmbientLight`.
 pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
     registry
         .register::<Position>()
         .register::<Turn>()
         .register::<Sprite>()
         .register::<AnimatedSprite>()
+        .register::<ShowsThrough>()
         .register::<PointLight>()
         .register::<DirectionalLight>()
         .register::<AmbientLight>();
@@ -124,6 +126,28 @@ impl SceneComponent for AnimatedSprite {
     }
 }
 
+/// A [`ShowsThrough`] as scene files write it: `ShowsThrough: (color: (red: 1.0, green: 0.9, blue: 0.7))`, the
+/// color left out when it is white: `ShowsThrough: ()`.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedShowsThrough {
+    #[serde(default = "white")]
+    color: Color,
+}
+
+impl SceneComponent for ShowsThrough {
+    const NAME: &'static str = "ShowsThrough";
+    type Saved = SavedShowsThrough;
+
+    fn from_saved(saved: SavedShowsThrough, _context: &mut SceneLoadContext<'_>) -> Self {
+        Self::new(saved.color)
+    }
+
+    fn to_saved(&self, _context: &SceneSaveContext<'_>) -> Result<SavedShowsThrough, SaveProblem> {
+        Ok(SavedShowsThrough { color: self.color })
+    }
+}
+
 /// `radians` in degrees, as files write angles: rounded to [`ANGLE_STEPS_PER_DEG`].
 fn saved_degrees(radians: f32) -> f32 {
     (radians.to_degrees() * ANGLE_STEPS_PER_DEG).round() / ANGLE_STEPS_PER_DEG
@@ -181,6 +205,13 @@ mod tests {
     entities: {
         1: (
             Position: (2.0, 3.0, 0.0),
+            ShowsThrough: (
+                color: (
+                    red: 1.0,
+                    green: 0.9,
+                    blue: 0.7,
+                ),
+            ),
             Sprite: (
                 texture: "sprites/pillar.png",
                 region: (
@@ -212,6 +243,7 @@ mod tests {
                 animation: "idle",
                 heading_deg: 90.0,
             ),
+            ShowsThrough: (),
         ),
         4: (
             Sprite: (
