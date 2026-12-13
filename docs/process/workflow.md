@@ -67,6 +67,11 @@ pinned in `rust-toolchain.toml`. Each job runs, in order:
 - A newer push to the same branch cancels the running check; a job times out after 30 minutes.
 - Both jobs are **required status checks** on `main`: a pull request cannot be merged while either is red or pending.
   Renaming a job means updating the ruleset in the same change.
+- **A pull request changing only Markdown files** (`*.md`: docs, ADRs) builds nothing: a first job, **Changes**,
+  compares the pull request's merge with its base; when every changed file is Markdown, both checks run with every
+  step skipped and report success within a minute, and **Concurrency (Linux)** is skipped. The checks still run
+  rather than being left out by path, which would leave them pending and block the merge. Pushes to `main` always
+  build everything (they fill the cache).
 
 ## Task tracking
 
