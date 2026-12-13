@@ -4,14 +4,18 @@
 // `view.wgsl`, `octahedral.wgsl`, `gbuffer.wgsl` and `light_tiles.wgsl`.
 //
 // The camera is orthographic: what a tile shows, between its nearest and farthest depths, is a box aligned with
-// the view. A light reaches the tile when its bounding sphere touches that box: an exact test of the sphere.
+// the view. A light reaches the tile when its bounding sphere touches that box: an exact test of the sphere. An area
+// light, lit on one side, also leaves out the boxes lying wholly behind its rectangle.
 
 @group(2) @binding(0)
 var<uniform> lighting: Lighting;
-// The bounding sphere of each light (`LightEntry::sphere` in `light_list.rs`): its center, and its radius in `w`.
+// The bounding sphere of each light (`LightEntry::culled_sphere` in `light_list.rs`): its center, and its radius in
+// `w`, negative for an area light, whose shape is then read.
 @group(2) @binding(1)
 var<storage, read> light_spheres: array<vec4<f32>>;
 @group(2) @binding(2)
+var<storage, read> light_shapes: array<LightShape>;
+@group(2) @binding(3)
 var<storage, read_write> tile_lights: array<u32>;
 
 // What the frame's culling found, read back by the CPU (`CullingStats` in `light_culling_pass.rs`).
@@ -22,7 +26,7 @@ struct CullingStats {
     most_lights: atomic<u32>,
 }
 
-@group(2) @binding(3)
+@group(2) @binding(4)
 var<storage, read_write> stats: CullingStats;
 
 // Pixels along each side of a tile (`LIGHT_TILE_SIZE`): a multiple of `WORKGROUP_SIDE`.
@@ -68,12 +72,25 @@ fn view_box(low: vec2<u32>, high: vec2<u32>, bounds: vec2<f32>) -> ViewBox {
     return ViewBox(min(a, b), max(a, b));
 }
 
-// Whether a light whose bounding sphere is `sphere` reaches into `box`.
-fn touches(sphere: vec4<f32>, box: ViewBox) -> bool {
+// Whether the light of index `index` reaches into `box`: its bounding sphere touches it, and for an area light, the
+// box does not lie wholly behind its lit side.
+fn touches(index: u32, box: ViewBox) -> bool {
+    let sphere = light_spheres[index];
     let center = in_view(sphere.xyz);
     let outside = max(box.low - center, vec3<f32>(0.0)) + max(center - box.high, vec3<f32>(0.0));
-    let reach = sphere.w + RANGE_MARGIN_M;
-    return dot(outside, outside) < reach * reach;
+    let reach = abs(sphere.w) + RANGE_MARGIN_M;
+    if dot(outside, outside) >= reach * reach {
+        return false;
+    }
+    return sphere.w >= 0.0 || is_in_front(light_shapes[index], center, box);
+}
+
+// Whether part of `box` lies in front of the lit side of the area light of `shape` centered on `center` (in the
+// view): its corner farthest along the side's normal.
+fn is_in_front(shape: LightShape, center: vec3<f32>, box: ViewBox) -> bool {
+    let lit_side = in_view(cross(shape.first.xyz, shape.second.xyz));
+    let farthest = select(box.low, box.high, lit_side > vec3<f32>(0.0));
+    return dot(farthest - center, lit_side) > -RANGE_MARGIN_M * length(lit_side);
 }
 
 // Lists into the list at `list` the lights touching `box`, by batches of an invocation per light; returns how many
@@ -90,7 +107,7 @@ fn list_lights(box: ViewBox, list: u32, invocation: u32) -> u32 {
             atomicStore(&touching[1u - mask][invocation], 0u);
         }
         let index = first + invocation;
-        let is_touching = index < lighting.light_count && touches(light_spheres[index], box);
+        let is_touching = index < lighting.light_count && touches(index, box);
         if is_touching {
             atomicOr(&touching[mask][word], bit);
         }

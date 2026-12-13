@@ -117,6 +117,8 @@ pub(crate) enum Error {
     },
     /// A model's collision cannot be exported or carried.
     Collision(CollisionError),
+    /// The job system's workers cannot be started.
+    Jobs(fresnel_jobs::Error),
     /// What the render script exported of the model's shadow mesh is not valid: a bug of the script.
     InvalidShadowSource {
         /// What is wrong.
@@ -230,6 +232,7 @@ impl fmt::Display for Error {
                 write!(f, "cannot write `{}`: {source}", path.display())
             }
             Self::Collision(error) => write!(f, "{error}"),
+            Self::Jobs(error) => write!(f, "cannot start the job system: {error}"),
             Self::InvalidShadowSource { problem } => write!(
                 f,
                 "the render script exported an invalid shadow mesh (a bug of the script): {problem}"
@@ -293,6 +296,7 @@ impl std::error::Error for Error {
             | Self::ReadShadow { source, .. }
             | Self::WriteOutput { source, .. } => Some(source),
             Self::Collision(error) => error.source(),
+            Self::Jobs(error) => Some(error),
             Self::InvalidShadow { problem, .. } => Some(problem),
             Self::Usage(_)
             | Self::ModelNotFound { .. }

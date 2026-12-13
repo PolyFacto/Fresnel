@@ -9,9 +9,11 @@
 //! fresnel_tools test-scene <directory> [--blender <executable>]
 //! fresnel_tools test-kit <directory> [--blender <executable>]
 //! fresnel_tools light-reference <captures directory> --models <directory> [--blender <executable>]
+//! fresnel_tools ltc-fit <directory>
 //! ```
 //!
 //! Blender does the rendering, in the background, through the Python scripts of `blender/`, embedded in the tool.
+//! `ltc-fit` computes the area lights' tables for `fresnel_render` (ADR 0079).
 
 #![forbid(unsafe_code)]
 
@@ -24,6 +26,7 @@ mod exported;
 mod game;
 mod image;
 mod light_reference;
+mod ltc;
 mod mipmap;
 mod pack;
 mod render;
@@ -77,6 +80,7 @@ fn run() -> Result<(), Error> {
             blender,
         } => Blender::locate(blender).run(script, None, &[OsString::from(&output)]),
         Command::LightReference(request) => light_reference::run(&request),
+        Command::LtcFit(directory) => ltc::run(&directory),
         Command::Help => {
             fresnel_core::info!("{}", cli::USAGE);
             Ok(())

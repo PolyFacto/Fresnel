@@ -1,10 +1,11 @@
-//! The frame's lights, ready for the GPU: point and spot lights at their interpolated position, in one list, the
-//! brightest first (ADR 0079), the directional light and the ambient light the renderer uses.
+//! The frame's lights, ready for the GPU: point, spot and area lights at their interpolated position, in one list,
+//! the brightest first (ADR 0079), the directional light and the ambient light the renderer uses.
 //!
 //! Each light reaches the GPU as three records, at the same index of three buffers: its bounding sphere, which the
-//! culling alone reads; what the lighting reads of every light, 32 bytes as point lights were before spots; its
-//! shape, which the lighting reads for spots only. One 64-byte record for every light was measured slowing point
-//! lights down, and so was one record for every light pointing to a spot's shape (`docs/performance.md`).
+//! culling alone reads; what the lighting reads of every light, 32 bytes as point lights were before spots; its shape,
+//! which the lighting reads for spots and area lights, the culling for area lights. One 64-byte record for every light
+//! was measured slowing point lights down, and so was one record for every light pointing to a spot's shape
+//! (`docs/performance.md`).
 
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use fresnel_core::log_every;
 use fresnel_core::math::{Vec3, Vec4};
 use fresnel_ecs::{Component, Entity, Query, Res, ResMut, Resource};
 
-use crate::light::{AmbientLight, DirectionalLight, PointLight, SpotCone, SpotLight};
+use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotCone, SpotLight};
 
 /// Interval between two warnings about the frame's lights, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
@@ -29,13 +30,14 @@ pub(crate) const NO_SHADOW: u32 = u32::MAX;
 const CHANNEL_BITS: u32 = 16;
 const CHANNEL_MASK: u32 = (1 << CHANNEL_BITS) - 1;
 
-/// The kinds of lights shining from a point of the world, as the shaders tell them apart (`LIGHT_POINT` and
-/// `LIGHT_SPOT` in `shaders/light_tiles.wgsl`).
+/// The kinds of lights at a place of the world, as the shaders tell them apart (`LIGHT_POINT`, `LIGHT_SPOT` and
+/// `LIGHT_AREA` in `shaders/light_tiles.wgsl`).
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LightKind {
     Point = 0,
     Spot = 1,
+    Area = 2,
 }
 
 /// What the lighting reads of every light (`Light` in `shaders/light_tiles.wgsl`): 32 bytes.
@@ -46,7 +48,8 @@ pub(crate) struct GpuLight {
     pub(crate) position: Vec3,
     /// Meters beyond which it lights nothing.
     pub(crate) range_m: f32,
-    /// Luminous intensity, candelas, per color component: a spot's before its cone masks it.
+    /// Luminous intensity, candelas, per color component: a spot's before its cone masks it, an area light's along
+    /// its normal.
     pub(crate) intensity_cd: Vec3,
     /// Its [`LightKind`] in the high bits; in the [`CHANNEL_BITS`] low ones, the channel of the shadow pass's images
     /// holding its shadows this frame, all set for none.
@@ -69,6 +72,15 @@ impl GpuLight {
         self.channel_and_kind = (self.channel_and_kind & !CHANNEL_MASK) | (channel & CHANNEL_MASK);
     }
 
+    /// Its kind.
+    pub(crate) fn kind(&self) -> LightKind {
+        match self.channel_and_kind >> CHANNEL_BITS {
+            0 => LightKind::Point,
+            1 => LightKind::Spot,
+            _ => LightKind::Area,
+        }
+    }
+
     /// The channel holding its shadows this frame, or [`NO_SHADOW`].
     #[cfg(test)]
     fn shadow_channel(&self) -> u32 {
@@ -79,26 +91,59 @@ impl GpuLight {
     }
 }
 
-/// A light's shape as the lighting reads it for spots (`LightShape` in `shaders/light_tiles.wgsl`): 32 bytes,
-/// zeroes for a point light.
+/// A light's shape as the lighting reads it for spots and area lights (`LightShape` in
+/// `shaders/light_tiles.wgsl`): 32 bytes, zeroes for a point light.
+///
+/// A spot's: its axis, the way it shines, and [`SpotCone::cos_half_angle`] in `first`, [`SpotCone::edge_scale`] in
+/// `second.x`. An area light's: half its width and half its height, as vectors of the world from its center, in
+/// `first` and `second`, their cross product facing its lit side.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuLightShape {
-    /// The way it shines, a unit vector: its cone's axis.
-    axis: Vec3,
-    /// [`SpotCone::cos_half_angle`].
-    cos_half_angle: f32,
-    /// [`SpotCone::edge_scale`].
-    edge_scale: f32,
-    /// Up to the record's 32 bytes (the shader's struct rounds up to 16 bytes).
-    padding: [u32; 3],
+    first: Vec4,
+    second: Vec4,
+}
+
+impl GpuLightShape {
+    /// A spot's: `cone` around `axis`, a unit vector.
+    fn spot(axis: Vec3, cone: SpotCone) -> Self {
+        Self {
+            first: axis.extend(cone.cos_half_angle),
+            second: Vec4::new(cone.edge_scale, 0.0, 0.0, 0.0),
+        }
+    }
+
+    /// An area light's: `half_width` and `half_height` from its center.
+    fn area(half_width: Vec3, half_height: Vec3) -> Self {
+        Self {
+            first: half_width.extend(0.0),
+            second: half_height.extend(0.0),
+        }
+    }
+
+    /// A spot's axis and cone.
+    fn spot_cone(&self) -> (Vec3, SpotCone) {
+        let cone = SpotCone {
+            cos_half_angle: self.first.w,
+            edge_scale: self.second.x,
+        };
+        (self.first.truncate(), cone)
+    }
+
+    /// An area light's lit side: a unit vector.
+    fn area_normal(&self) -> Vec3 {
+        self.first
+            .truncate()
+            .cross(self.second.truncate())
+            .normalize_or_zero()
+    }
 }
 
 /// The frame's lights, a resource the presentation fills (system `render.lights`) and the renderer copies to the
 /// GPU. Its buffer is kept from frame to frame.
 #[derive(Debug, Default)]
 pub(crate) struct LightList {
-    /// Every point and spot light of the world: the point lights, then the spot lights.
+    /// Every point, spot and area light of the world: the point lights, then the spot lights, then the area lights.
     lights: Vec<LightEntry>,
     /// Each light's [`LightEntry::rank`] and index in [`lights`](Self::lights), the brightest first: sorting these
     /// rather than the entries moves 16 bytes a light, not a hundred.
@@ -117,8 +162,8 @@ pub(crate) struct LightId {
 /// A light of the list, and where it ranks.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LightEntry {
-    /// Sorts the brightest first (the most lumens, comparable across kinds: a spot's are the bulb's it masks), then
-    /// by entity index, then the point light before the spot light of the same entity (which comes later in
+    /// Sorts the brightest first (the most lumens, comparable across kinds: a spot's are the bulb's it masks, an area
+    /// light's those it sends out), then by entity index, then by kind for the lights of one entity (in their order in
     /// [`LightList::lights`]): the order never changes between frames while the lights stay as they are, so that the
     /// lights left out beyond the limits stay the same.
     rank: u64,
@@ -128,7 +173,7 @@ pub(crate) struct LightEntry {
     /// As the GPU reads it, casting no shadow until the renderer gives it a channel.
     pub(crate) light: GpuLight,
     pub(crate) shape: GpuLightShape,
-    /// The smallest sphere holding what it lights: its center, and its radius in `w`.
+    /// A sphere holding what it lights: its center, and its radius in `w`.
     pub(crate) sphere: Vec4,
 }
 
@@ -162,13 +207,31 @@ impl LightEntry {
         let (center, radius) = cone.bounds(position, axis, light.range_m);
         Self {
             casts_shadows: light.casts_shadows,
-            shape: GpuLightShape {
-                axis,
-                cos_half_angle: cone.cos_half_angle,
-                edge_scale: cone.edge_scale,
-                padding: [0; 3],
-            },
+            shape: GpuLightShape::spot(axis, cone),
             sphere: center.extend(radius),
+            ..Self::new(
+                id,
+                light.intensity_lm,
+                position,
+                light.range_m,
+                light.intensity_cd(),
+            )
+        }
+    }
+
+    /// The area light of entity index `entity` centered on `position`: its range around the rectangle, within its
+    /// range plus half its diagonal of its center.
+    pub(crate) fn area(entity: u32, light: &AreaLight, position: Vec3) -> Self {
+        let id = LightId {
+            entity,
+            kind: LightKind::Area,
+        };
+        let (half_width, half_height) = light.half_sides();
+        let half_diagonal = (half_width + half_height).length();
+        Self {
+            casts_shadows: light.casts_shadows,
+            shape: GpuLightShape::area(half_width, half_height),
+            sphere: position.extend(light.range_m + half_diagonal),
             ..Self::new(
                 id,
                 light.intensity_lm,
@@ -200,17 +263,26 @@ impl LightEntry {
         }
     }
 
-    /// The share of its light it sends towards `direction`, a unit vector from it: 1 for a point light.
-    pub(crate) fn cone_mask(&self, direction: Vec3) -> f32 {
+    /// The share of its [`intensity_cd`](GpuLight::intensity_cd) it sends towards `direction`, a unit vector from
+    /// it: 1 for a point light, its cone's mask for a spot, the cosine from its normal for an area light (0 behind
+    /// it).
+    pub(crate) fn share_towards(&self, direction: Vec3) -> f32 {
         match self.id.kind {
             LightKind::Point => 1.0,
             LightKind::Spot => {
-                let cone = SpotCone {
-                    cos_half_angle: self.shape.cos_half_angle,
-                    edge_scale: self.shape.edge_scale,
-                };
-                cone.mask(self.shape.axis.dot(direction))
+                let (axis, cone) = self.shape.spot_cone();
+                cone.mask(axis.dot(direction))
             }
+            LightKind::Area => self.shape.area_normal().dot(direction).max(0.0),
+        }
+    }
+
+    /// Its sphere as the culling reads it (`light_spheres` in `shaders/light_culling.wgsl`): an area light's radius
+    /// negative, telling the culling to read its shape and leave out what lies behind its lit side.
+    pub(crate) fn culled_sphere(&self) -> Vec4 {
+        match self.id.kind {
+            LightKind::Point | LightKind::Spot => self.sphere,
+            LightKind::Area => self.sphere.truncate().extend(-self.sphere.w),
         }
     }
 }
@@ -218,7 +290,7 @@ impl LightEntry {
 impl Resource for LightList {}
 
 impl LightList {
-    /// The frame's point and spot lights, the brightest first.
+    /// The frame's point, spot and area lights, the brightest first.
     pub(crate) fn lights(&self) -> impl ExactSizeIterator<Item = &LightEntry> {
         self.order
             .iter()
@@ -235,12 +307,13 @@ impl LightList {
         &self.ambient
     }
 
-    /// Sets the list to the lights of the world, point and spot lights at `interpolation` of the way from the
+    /// Sets the list to the lights of the world, point, spot and area lights at `interpolation` of the way from the
     /// previous tick to the current one, the brightest first.
     fn prepare(
         &mut self,
         points: &Query<'_, (Entity, &PointLight, &Position)>,
         spots: &Query<'_, (Entity, &SpotLight, &Position)>,
+        areas: &Query<'_, (Entity, &AreaLight, &Position)>,
         suns: &Query<'_, (Entity, &DirectionalLight)>,
         ambients: &Query<'_, (Entity, &AmbientLight)>,
         interpolation: f32,
@@ -253,6 +326,10 @@ impl LightList {
         self.lights
             .extend(spots.iter().map(|(entity, light, position)| {
                 LightEntry::spot(entity.index(), light, position.interpolated(interpolation))
+            }));
+        self.lights
+            .extend(areas.iter().map(|(entity, light, position)| {
+                LightEntry::area(entity.index(), light, position.interpolated(interpolation))
             }));
         self.order.clear();
         self.order
@@ -292,12 +369,20 @@ fn the_one<T: Component + Copy>(lights: &Query<'_, (Entity, &T)>, kind: &str) ->
 pub(crate) fn prepare_lights(
     points: Query<(Entity, &PointLight, &Position)>,
     spots: Query<(Entity, &SpotLight, &Position)>,
+    areas: Query<(Entity, &AreaLight, &Position)>,
     suns: Query<(Entity, &DirectionalLight)>,
     ambients: Query<(Entity, &AmbientLight)>,
     time: Res<FrameTime>,
     mut list: ResMut<LightList>,
 ) {
-    list.prepare(&points, &spots, &suns, &ambients, time.interpolation());
+    list.prepare(
+        &points,
+        &spots,
+        &areas,
+        &suns,
+        &ambients,
+        time.interpolation(),
+    );
 }
 
 #[cfg(test)]
@@ -369,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn spot_lights_take_their_place_among_point_lights_by_their_lumens() {
+    fn spot_and_area_lights_take_their_place_among_point_lights_by_their_lumens() {
         let mut app = app(CameraAngle::DIMETRIC);
         let world = app.world_mut();
         world.spawn((Position::new(Vec3::X), torch(1.0)));
@@ -377,9 +462,10 @@ mod tests {
             Position::new(Vec3::Y),
             SpotLight::new(Color::WHITE, 1_500.0, 1.0),
         ));
-        // Both kinds on one entity, as bright: the point light first.
+        // Every kind on one entity, as bright: the point light first, then the spot, then the area light.
         world.spawn((
             Position::new(Vec3::Z),
+            AreaLight::new(Color::WHITE, 12.0, 1.0, 1.0, 1.0),
             SpotLight::new(Color::WHITE, 12.0, 1.0),
             PointLight::new(Color::WHITE, 12.0, 1.0),
         ));
@@ -391,10 +477,11 @@ mod tests {
                 LightKind::Spot,
                 LightKind::Point,
                 LightKind::Point,
-                LightKind::Spot
+                LightKind::Spot,
+                LightKind::Area
             ]
         );
-        assert_eq!(lights[2].id.entity, lights[3].id.entity);
+        assert_eq!(lights[2].id.entity, lights[4].id.entity);
         assert_ne!(lights[2].id, lights[3].id);
         assert_eq!(lights[0].light.position, Vec3::Y);
     }
@@ -408,14 +495,36 @@ mod tests {
         let entry = LightEntry::spot(1, &spot, at);
         assert_eq!(entry.light.intensity_cd, spot.intensity_cd());
         for direction in [spot.aim(), Vec3::X, Vec3::new(0.3, 0.2, -0.9).normalize()] {
-            assert!((entry.cone_mask(direction) - spot.cone_mask(direction)).abs() < f32::EPSILON);
+            assert!(
+                (entry.share_towards(direction) - spot.cone_mask(direction)).abs() < f32::EPSILON
+            );
         }
         let (center, radius) = spot.cone().bounds(at, spot.aim(), 6.0);
         assert_eq!(entry.sphere, center.extend(radius));
+        assert_eq!(entry.culled_sphere(), entry.sphere);
 
         let point = LightEntry::point(2, &torch(5.0), at);
-        assert!((point.cone_mask(Vec3::X) - 1.0).abs() < f32::EPSILON);
+        assert!((point.share_towards(Vec3::X) - 1.0).abs() < f32::EPSILON);
         assert_eq!(point.sphere, at.extend(5.0));
+    }
+
+    #[test]
+    fn an_area_light_reaches_the_gpu_with_its_rectangle() {
+        // A window of 2 × 1 m facing +X, reaching 3 m from its rectangle.
+        let window = AreaLight::new(Color::WHITE, 1_000.0, 3.0, 2.0, 1.0)
+            .aimed(std::f32::consts::FRAC_PI_2, 0.0);
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let entry = LightEntry::area(1, &window, at);
+        assert_eq!(entry.light.intensity_cd, window.intensity_cd());
+        assert_eq!(entry.light.position, at);
+        // Lit on one side, as the cosine from its normal.
+        assert!((entry.share_towards(Vec3::X) - 1.0).abs() < 1e-6);
+        assert!((entry.share_towards(Vec3::new(0.6, 0.8, 0.0)) - 0.6).abs() < 1e-6);
+        assert!(entry.share_towards(Vec3::NEG_X).abs() < f32::EPSILON);
+        // Its sphere reaches its range beyond its corners, and the culling reads its lit side.
+        let half_diagonal = (1.0_f32 + 0.25).sqrt();
+        assert!((entry.sphere.w - (3.0 + half_diagonal)).abs() < 1e-6);
+        assert_eq!(entry.culled_sphere(), at.extend(-entry.sphere.w));
     }
 
     #[test]
@@ -427,10 +536,7 @@ mod tests {
         assert_eq!(light.shadow_channel(), 3);
         light.set_shadow_channel(NO_SHADOW);
         assert_eq!(light.shadow_channel(), NO_SHADOW);
-        assert_eq!(
-            light.channel_and_kind >> CHANNEL_BITS,
-            LightKind::Spot as u32
-        );
+        assert_eq!(light.kind(), LightKind::Spot);
     }
 
     #[test]
@@ -450,6 +556,8 @@ mod tests {
         app.world_mut().spawn((torch(1.0),));
         app.world_mut()
             .spawn((SpotLight::new(Color::WHITE, 800.0, 1.0),));
+        app.world_mut()
+            .spawn((AreaLight::new(Color::WHITE, 800.0, 1.0, 1.0, 1.0),));
         assert_eq!(prepare(&mut app).lights().len(), 0);
     }
 

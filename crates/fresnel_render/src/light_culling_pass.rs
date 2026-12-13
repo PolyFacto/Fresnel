@@ -1,4 +1,4 @@
-//! Tiled light culling (ADR 0044): a compute pass listing, for each tile of the screen, the point lights whose
+//! Tiled light culling (ADR 0044, ADR 0079): a compute pass listing, for each tile of the screen, the lights whose
 //! range reaches what the G-buffer shows there, so that each pixel pays only for those.
 //!
 //! What it found (the tiles touched by more lights than they list, the most lights touching a tile) comes back to
@@ -40,7 +40,7 @@ const CULLING_PASS: &str = "render.light_culling";
 /// The shader's constant giving the pixels along each side of a tile: [`LIGHT_TILE_SIZE`].
 const TILE_SIZE_CONSTANT: &str = "TILE_SIZE";
 /// Where the culling's results are bound, after the frame's lights.
-const STATS_BINDING: u32 = 3;
+const STATS_BINDING: u32 = 4;
 /// Interval between two warnings about tiles touched by too many lights, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -154,22 +154,25 @@ impl LightCullingPass {
 }
 
 /// The frame's lights the culling shader reads and writes, from binding 0 on (`shaders/light_culling.wgsl`): the
-/// lights' bounding spheres, and the tiles' lists it writes.
-const LIGHT_BUFFERS: [LightBuffer; 3] = [
+/// lights' bounding spheres, their shapes (read for area lights only), and the tiles' lists it writes.
+const LIGHT_BUFFERS: [LightBuffer; 4] = [
     LightBuffer::Lighting,
     LightBuffer::Spheres,
+    LightBuffer::Shapes,
     LightBuffer::Tiles { is_written: true },
 ];
 
 /// How the culling shader declares the frame's lights, the tiles' lists written, and its results.
 fn create_layout(device: &Device) -> BindGroupLayout {
     let read_write = BufferBindingType::Storage { read_only: false };
-    let [lighting, spheres, tiles] = lights_layout_entries(0, ShaderStages::COMPUTE, LIGHT_BUFFERS);
+    let [lighting, spheres, shapes, tiles] =
+        lights_layout_entries(0, ShaderStages::COMPUTE, LIGHT_BUFFERS);
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some(CULLING_PASS),
         entries: &[
             lighting,
             spheres,
+            shapes,
             tiles,
             buffer_entry(STATS_BINDING, ShaderStages::COMPUTE, read_write, STATS_SIZE),
         ],
@@ -183,13 +186,14 @@ fn create_bind_group(
     lights: &GpuLights,
     stats: &Buffer,
 ) -> BindGroup {
-    let [lighting, spheres, tiles] = lights_entries(0, lights, LIGHT_BUFFERS);
+    let [lighting, spheres, shapes, tiles] = lights_entries(0, lights, LIGHT_BUFFERS);
     device.create_bind_group(&BindGroupDescriptor {
         label: Some(CULLING_PASS),
         layout,
         entries: &[
             lighting,
             spheres,
+            shapes,
             tiles,
             BindGroupEntry {
                 binding: STATS_BINDING,

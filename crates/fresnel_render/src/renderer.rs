@@ -152,8 +152,14 @@ impl Renderer {
         let lights = GpuLights::new(&gpu.device, gbuffer.size());
         let culling = LightCullingPass::new(&gpu.device, &view, &gbuffer, &lights);
         let shadows = ShadowPass::new(&gpu.device, &view, &gbuffer, &textures, &pages);
-        let lighting =
-            LightingPass::new(&gpu.device, &view, &gbuffer, &lights, shadows.mask_layout());
+        let lighting = LightingPass::new(
+            &gpu.device,
+            &gpu.queue,
+            &view,
+            &gbuffer,
+            &lights,
+            shadows.mask_layout(),
+        );
         let taa = TaaPass::new(&gpu.device, &gbuffer);
         let bloom = BloomPass::new(&gpu.device, &gpu.queue, lighting.target(), gbuffer.size());
         let output = OutputPass::new(
@@ -759,6 +765,7 @@ impl Renderer {
             &self.view,
             &self.gbuffer,
             self.shadows.mask_group(),
+            self.lights.has_area_lights(),
         );
         1
     }

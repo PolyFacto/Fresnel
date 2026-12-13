@@ -102,6 +102,15 @@ Two prototypes settled the open questions (not kept, see Consequences for their 
   lights. Point lights cost what they cost before spots, and the culling no longer computes spheres. One 32-byte
   record per light pointing to its shape, the spots' shapes alone in their buffer, was measured too: the culling,
   branching by kind to find the sphere, took 10 to 25 % longer than with the spheres apart.
+- **Area lights as built** ([issue #183](https://github.com/PolyFacto/Fresnel/issues/183), amending the points above):
+  - the tables are half floats, as the GPU filters them (`Rgba16Float` and `Rg16Float`): 48 KB, not 100 KB, within
+    the prototype's error (0.23, 3.1 and 10.5 % at roughnesses 0.1, 0.35 and 0.6); fitting takes 6 s on 16 threads;
+  - an area light's sphere reaches the culling with a negative radius, its sign telling the culling to read the
+    light's shape and test the tile's box against its lit side: point lights and spots read nothing more;
+  - the lighting has two entry points, compiled apart, one for frames without area lights: with the area lights'
+    code in the one shader, point lights lit 15 to 40 % slower, the GPU running fewer pixels at once for the
+    registers the area lights need. A frame with one area light in view lights all its lights through the other
+    ([performance.md](../performance.md#area-lights-183-december-2026)).
 
 ### Shadows
 
@@ -147,7 +156,7 @@ Two prototypes settled the open questions (not kept, see Consequences for their 
   | 0.35 | 3.2 % | 0.99 × | 50 % | 0.38 × |
   | 0.6 | 10.5 % | 1.08 × | 53 % | 0.33 × |
 
-- The engine holds about 100 KB of fitted tables, in the repository, to fit again (one command) whenever the
+- The engine holds 48 KB of fitted tables (about 100 KB planned, half floats since #183), in the repository, to fit again (one command) whenever the
   lighting's BRDF changes; the test says when.
 - Point lights' records grow from 32 to 64 bytes: 256 KB for 4,096 lights, read by the culling for each tile. Measured
   in #182: too slow; 80 bytes in three buffers instead (320 KB for 4,096), the culling reading 16 of them.

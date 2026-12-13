@@ -92,6 +92,21 @@ pub fn write(
             spot.cone_blend
         );
     }
+    let first_area_key = first_spot_key + switches.spots.len();
+    for (index, (area, is_on)) in board.areas().zip(&switches.areas).enumerate() {
+        let _ = writeln!(
+            legend,
+            "{} area {}      {}  {} lm, range {} m, {} x {} m, {:.0} cd/m2",
+            first_area_key + index,
+            index + 1,
+            on(*is_on),
+            area.intensity_lm,
+            area.range_m,
+            area.width_m,
+            area.height_m,
+            area.luminance_nits()
+        );
+    }
     let preset = quality
         .preset()
         .map_or_else(|| "custom".to_owned(), |preset| format!("{preset:?}"));

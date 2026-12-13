@@ -18,6 +18,8 @@ workspace = true
 fresnel_core.workspace = true
 # The game's project settings (ADR 0036): the angle and scale the sprites are rendered at.
 fresnel_assets.workspace = true
+# The area lights' tables are fitted on every core (ADR 0079).
+fresnel_jobs.workspace = true
 # The rendered sprite's frames are read, and the atlases written, as PNG (ADR 0032, ADR 0038).
 png.workspace = true
 # Atlas pages are compressed into BC7, BC5 and BC4 blocks for the GPU (ADR 0041).

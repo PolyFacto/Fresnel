@@ -1,15 +1,18 @@
 //! Lights the G-buffer (ADR 0043): each pixel under the frame's lights, those its tile lists (ADR 0044),
-//! physically based, kept off what the shadows say hides them (ADR 0053), into the light buffer, an HDR image
-//! multiplied by the exposure.
+//! physically based, area lights through their tables (ADR 0079), kept off what the shadows say hides them
+//! (ADR 0053), into the light buffer, an HDR image multiplied by the exposure.
 
 use fresnel_core::math::UVec2;
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupLayout, BindGroupLayoutDescriptor, Device, RenderPass,
-    RenderPipeline, ShaderStages, TextureFormat, TextureView,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
+    BindGroupLayoutEntry, BindingResource, BindingType, Device, FilterMode, Queue, RenderPass,
+    RenderPipeline, Sampler, SamplerBindingType, ShaderStages, TextureFormat, TextureView,
 };
 
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_lights::{GpuLights, LightBuffer, lights_entries, lights_layout_entries};
+use crate::gpu_textures::{create_sampler, texture_entry};
+use crate::lookup_texture::LookupTexture;
 use crate::render_target::RenderTarget;
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::view_uniform::{ViewUniform, with_view};
@@ -23,7 +26,8 @@ const SHADER: &str = with_view!(
     "shaders/shadow_settings.wgsl",
     "shaders/shadow_edges.wgsl",
     "shaders/shadow_mask.wgsl",
-    "shaders/lighting.wgsl"
+    "shaders/lighting.wgsl",
+    "shaders/area_light.wgsl"
 );
 
 /// The light buffer: the lit image, multiplied by the exposure so that its values stay near those shown, where
@@ -39,14 +43,66 @@ pub(crate) const LIGHTS_GROUP: u32 = GBUFFER_GROUP + 1;
 /// Where the lighting binds the shadows (`SHADOW_MASK_GROUP` in `shaders/lighting.wgsl`), after the lights.
 const SHADOW_MASK_GROUP: u32 = LIGHTS_GROUP + 1;
 
-/// The lighting pipeline, the light buffer it draws into, and the bind group of the frame's lights.
+/// The area lights' tables (`shaders/area_light.wgsl`), 64 × 64 texels of half floats fitted to the lighting's BRDF
+/// by `fresnel_tools ltc-fit`, rows by roughness, columns by √(1 − cos θ) of the view: the inverse matrices of
+/// linearly transformed cosines, four values each, then the reflections' magnitudes and Fresnel parts.
+const AREA_LIGHT_TABLES: [LookupTexture; 2] = [
+    LookupTexture {
+        label: "render.area_light_matrices",
+        width: AREA_LIGHT_TABLE_SIZE,
+        height: AREA_LIGHT_TABLE_SIZE,
+        format: TextureFormat::Rgba16Float,
+        bytes: include_bytes!("ltc/matrix.bin"),
+    },
+    LookupTexture {
+        label: "render.area_light_amplitudes",
+        width: AREA_LIGHT_TABLE_SIZE,
+        height: AREA_LIGHT_TABLE_SIZE,
+        format: TextureFormat::Rg16Float,
+        bytes: include_bytes!("ltc/amplitude.bin"),
+    },
+];
+
+/// Texels along each side of the area lights' tables (`AREA_LIGHT_TABLE_SIZE` in `shaders/area_light.wgsl`).
+const AREA_LIGHT_TABLE_SIZE: u32 = 64;
+
+/// Where the lighting shader binds the area lights' tables and their sampler, after the frame's lights.
+const AREA_LIGHT_TABLE_BINDINGS: [u32; 2] = [4, 5];
+const AREA_LIGHT_SAMPLER_BINDING: u32 = 6;
+
+/// The area lights' tables on the GPU, and the sampler filtering between their cells.
+struct AreaLightTables {
+    views: [TextureView; 2],
+    sampler: Sampler,
+}
+
+impl AreaLightTables {
+    fn new(device: &Device, queue: &Queue) -> Self {
+        Self {
+            views: AREA_LIGHT_TABLES
+                .each_ref()
+                .map(|table| table.upload(device, queue)),
+            sampler: create_sampler(device, FilterMode::Linear),
+        }
+    }
+}
+
+/// The lighting shader's entry point for frames with area lights; [`FRAGMENT_MAIN`] lights the others, the GPU
+/// running more of its pixels at once without the area lights' code (`docs/performance.md`).
+const FRAGMENT_WITH_AREA_LIGHTS: &str = "fragment_main_with_area_lights";
+
+/// The lighting pipelines, the light buffer they draw into, and the bind group of the frame's lights.
 pub(crate) struct LightingPass {
+    /// For frames without area lights.
     pipeline: RenderPipeline,
+    /// For frames with area lights.
+    area_light_pipeline: RenderPipeline,
     layout: BindGroupLayout,
     /// The light buffer, the G-buffer's size.
     target: TextureView,
-    /// The lighting, the point lights and the tiles' lists, bound as [`LIGHTS_GROUP`]: made again whenever their
-    /// buffers are.
+    area_light_tables: AreaLightTables,
+    /// The lighting, the lights, the tiles' lists and the area lights' tables, bound as [`LIGHTS_GROUP`]: made
+    /// again whenever the lights' buffers are.
     bind_group: BindGroup,
 }
 
@@ -56,26 +112,34 @@ impl LightingPass {
     /// into a light buffer of the G-buffer's size.
     pub(crate) fn new(
         device: &Device,
+        queue: &Queue,
         view: &ViewUniform,
         gbuffer: &GBuffer,
         lights: &GpuLights,
         shadow_mask: &BindGroupLayout,
     ) -> Self {
         let layout = create_layout(device);
-        let pipeline = ScreenPipeline {
-            label: "render.lighting",
-            shader: SHADER,
-            fragment: FRAGMENT_MAIN,
-            bind_groups: &[view.layout(), gbuffer.layout(), &layout, shadow_mask],
-            formats: &[LIGHT_BUFFER.format],
-            blend: None,
-        }
-        .create(device);
+        let bind_groups = [view.layout(), gbuffer.layout(), &layout, shadow_mask];
+        let [pipeline, area_light_pipeline] =
+            [FRAGMENT_MAIN, FRAGMENT_WITH_AREA_LIGHTS].map(|fragment| {
+                ScreenPipeline {
+                    label: "render.lighting",
+                    shader: SHADER,
+                    fragment,
+                    bind_groups: &bind_groups,
+                    formats: &[LIGHT_BUFFER.format],
+                    blend: None,
+                }
+                .create(device)
+            });
+        let area_light_tables = AreaLightTables::new(device, queue);
         Self {
             pipeline,
-            bind_group: create_bind_group(device, &layout, lights),
+            area_light_pipeline,
+            bind_group: create_bind_group(device, &layout, lights, &area_light_tables),
             layout,
             target: LIGHT_BUFFER.create(device, gbuffer.size()),
+            area_light_tables,
         }
     }
 
@@ -86,7 +150,7 @@ impl LightingPass {
 
     /// Reads `lights`, whose buffers were made again.
     pub(crate) fn bind(&mut self, device: &Device, lights: &GpuLights) {
-        self.bind_group = create_bind_group(device, &self.layout, lights);
+        self.bind_group = create_bind_group(device, &self.layout, lights, &self.area_light_tables);
     }
 
     /// The light buffer, which the pass draws into.
@@ -95,16 +159,21 @@ impl LightingPass {
     }
 
     /// Lights `gbuffer` into `pass`, which draws into the light buffer, kept off what the shadows of
-    /// `shadow_mask` (a [`ShadowPass::mask_group`](crate::shadow_pass::ShadowPass::mask_group)) hide: one draw
-    /// call.
+    /// `shadow_mask` (a [`ShadowPass::mask_group`](crate::shadow_pass::ShadowPass::mask_group)) hide, through the
+    /// pipeline for frames with area lights if `has_area_lights`: one draw call.
     pub(crate) fn draw(
         &self,
         pass: &mut RenderPass<'_>,
         view: &ViewUniform,
         gbuffer: &GBuffer,
         shadow_mask: &BindGroup,
+        has_area_lights: bool,
     ) {
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(if has_area_lights {
+            &self.area_light_pipeline
+        } else {
+            &self.pipeline
+        });
         pass.set_bind_group(0, view.bind_group(), &[]);
         pass.set_bind_group(GBUFFER_GROUP, gbuffer.bind_group(), &[]);
         pass.set_bind_group(LIGHTS_GROUP, &self.bind_group, &[]);
@@ -122,20 +191,47 @@ const LIGHT_BUFFERS: [LightBuffer; 4] = [
     LightBuffer::Tiles { is_written: false },
 ];
 
-/// How the lighting shader declares the frame's lights.
+/// How the lighting shader declares the frame's lights and the area lights' tables.
 fn create_layout(device: &Device) -> BindGroupLayout {
+    let [lighting, lights, shapes, tiles] =
+        lights_layout_entries(0, ShaderStages::FRAGMENT, LIGHT_BUFFERS);
+    let [matrices, amplitudes] = AREA_LIGHT_TABLE_BINDINGS.map(texture_entry);
+    let sampler = BindGroupLayoutEntry {
+        binding: AREA_LIGHT_SAMPLER_BINDING,
+        visibility: ShaderStages::FRAGMENT,
+        ty: BindingType::Sampler(SamplerBindingType::Filtering),
+        count: None,
+    };
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("render.lighting"),
-        entries: &lights_layout_entries(0, ShaderStages::FRAGMENT, LIGHT_BUFFERS),
+        entries: &[
+            lighting, lights, shapes, tiles, matrices, amplitudes, sampler,
+        ],
     })
 }
 
-/// The bind group giving `lights` to the lighting shader.
-fn create_bind_group(device: &Device, layout: &BindGroupLayout, lights: &GpuLights) -> BindGroup {
+/// The bind group giving `lights` and the area lights' `tables` to the lighting shader.
+fn create_bind_group(
+    device: &Device,
+    layout: &BindGroupLayout,
+    lights: &GpuLights,
+    tables: &AreaLightTables,
+) -> BindGroup {
+    let [lighting, lights, shapes, tiles] = lights_entries(0, lights, LIGHT_BUFFERS);
+    let [matrices, amplitudes] = [0, 1].map(|index| BindGroupEntry {
+        binding: AREA_LIGHT_TABLE_BINDINGS[index],
+        resource: BindingResource::TextureView(&tables.views[index]),
+    });
+    let sampler = BindGroupEntry {
+        binding: AREA_LIGHT_SAMPLER_BINDING,
+        resource: BindingResource::Sampler(&tables.sampler),
+    };
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("render.lighting"),
         layout,
-        entries: &lights_entries(0, lights, LIGHT_BUFFERS),
+        entries: &[
+            lighting, lights, shapes, tiles, matrices, amplitudes, sampler,
+        ],
     })
 }
 
@@ -150,10 +246,34 @@ mod tests {
     }
 
     #[test]
+    fn both_entry_points_exist() {
+        for fragment in [FRAGMENT_MAIN, FRAGMENT_WITH_AREA_LIGHTS] {
+            assert!(SHADER.contains(&format!("fn {fragment}(")));
+        }
+    }
+
+    #[test]
     fn the_shadows_are_bound_where_the_shader_reads_them() {
         assert!(include_str!("shaders/lighting.wgsl").contains(&format!(
             "const SHADOW_MASK_GROUP: u32 = {SHADOW_MASK_GROUP}u;"
         )));
+    }
+
+    #[test]
+    fn the_area_light_tables_hold_every_texel_where_the_shader_reads_them() {
+        for table in &AREA_LIGHT_TABLES {
+            table.assert_holds_every_texel();
+        }
+        let shader = include_str!("shaders/area_light.wgsl");
+        assert!(shader.contains(&format!(
+            "const AREA_LIGHT_TABLE_SIZE: f32 = {AREA_LIGHT_TABLE_SIZE}.0;"
+        )));
+        for binding in AREA_LIGHT_TABLE_BINDINGS
+            .iter()
+            .chain([&AREA_LIGHT_SAMPLER_BINDING])
+        {
+            assert!(shader.contains(&format!("@group(2) @binding({binding})")));
+        }
     }
 
     #[test]

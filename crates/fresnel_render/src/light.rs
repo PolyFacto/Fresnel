@@ -1,5 +1,5 @@
-//! The lights of the world, in physical units (ADR 0043, ADR 0079): point lights, spot lights, the sun or moon, the
-//! sky's and ground's ambient light.
+//! The lights of the world, in physical units (ADR 0043, ADR 0079): point lights, spot lights, area lights, the sun
+//! or moon, the sky's and ground's ambient light.
 
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI};
 
@@ -135,7 +135,7 @@ impl SpotLight {
     /// Default [`cone_blend`](Self::cone_blend): Blender's.
     pub const DEFAULT_CONE_BLEND: f32 = 0.15;
     /// Default [`aim_elevation`](Self::aim_elevation): straight down.
-    pub const STRAIGHT_DOWN: f32 = -FRAC_PI_2;
+    pub const STRAIGHT_DOWN: f32 = STRAIGHT_DOWN;
 
     /// A light of `color`, giving `intensity_lm` lumens, reaching `range_m` meters, without shadows, shining
     /// straight down in Blender's default cone: 45°, its edge blended over 0.15.
@@ -148,7 +148,7 @@ impl SpotLight {
             cone_angle: Self::DEFAULT_CONE_ANGLE,
             cone_blend: Self::DEFAULT_CONE_BLEND,
             aim_heading: 0.0,
-            aim_elevation: Self::STRAIGHT_DOWN,
+            aim_elevation: STRAIGHT_DOWN,
             casts_shadows: false,
         }
     }
@@ -206,6 +206,9 @@ impl SpotLight {
     }
 }
 
+/// The elevation of a light aimed straight down, in radians: spot and area lights' default.
+const STRAIGHT_DOWN: f32 = -FRAC_PI_2;
+
 /// Smallest width of a spot's edge, in the cosine of the angle from its axis: a blend of 0 gives a hard edge, a
 /// millionth of the cosine wide, without dividing by zero.
 const MIN_EDGE_WIDTH: f32 = 1e-6;
@@ -252,6 +255,155 @@ impl SpotCone {
         (apex + axis * offset, radius)
     }
 }
+
+/// A light shining from a rectangle on one of its sides, at the entity's [`Position`](fresnel_app::Position), the
+/// rectangle's center: a window, a neon strip, a glowing panel. Entities without a `Position` give no light.
+///
+/// Its light is soft, and polished surfaces reflect it as the long highlight of its shape (ADR 0079). It is
+/// Blender's area light, a rectangle with *Normalize* on: [`intensity_lm`](Self::intensity_lm) is what the whole
+/// rectangle sends out, so that enlarging it spreads the same light over more surface. Its width stays horizontal,
+/// along the right of where it shines, so that a window in a wall stands upright. It costs several times a point
+/// light per pixel: keep it for the lights a scene is built around.
+///
+/// Its range, its moving smoothly between ticks and its shadows are a point light's, its range measured from the
+/// rectangle's nearest point; its shadows are cast from its center.
+///
+/// ```
+/// use fresnel_app::Position;
+/// use fresnel_core::math::Vec3;
+/// use fresnel_ecs::World;
+/// use fresnel_render::{AreaLight, Color, Sprite};
+///
+/// let mut world = World::new();
+/// // A ceiling panel of 1 × 0.5 m, 3 m up, shining straight down.
+/// let panel = AreaLight::new(Color::WHITE, 2_000.0, 6.0, 1.0, 0.5);
+/// world.spawn((Position::new(Vec3::new(2.0, 1.0, 3.0)), panel));
+/// // A window in a wall, 1 m wide and 1.5 m high, lighting the room towards +X.
+/// let window = AreaLight::new(Color::new(0.8, 0.9, 1.0), 5_000.0, 8.0, 1.0, 1.5)
+///     .aimed(90_f32.to_radians(), 0.0)
+///     .with_shadows();
+/// world.spawn((Position::new(Vec3::new(0.0, 2.0, 1.2)), window));
+/// // The sprite drawing the panel glows as bright as the light it gives.
+/// let luminance = panel.luminance_nits();
+/// assert!((luminance - 2_000.0 / (std::f32::consts::PI * 0.5)).abs() < 1e-2);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AreaLight {
+    /// The light's color, linear; its brightness is [`intensity_lm`](Self::intensity_lm).
+    pub color: Color,
+    /// Luminous flux the whole rectangle sends out, in lumens: Blender's power with *Normalize* on, times 683.
+    pub intensity_lm: f32,
+    /// Meters from the rectangle beyond which the light lights nothing, above 0: its light fades out smoothly
+    /// before, as a point light's.
+    pub range_m: f32,
+    /// The rectangle's width, in meters, above 0: horizontal, along the right of its aim's heading.
+    pub width_m: f32,
+    /// The rectangle's height, in meters, above 0: across its width.
+    pub height_m: f32,
+    /// Where its lit side faces, in radians, like a compass heading seen from above: 0 is towards +Y, π/2 towards
+    /// +X, as the camera's yaw.
+    pub aim_heading: f32,
+    /// How high its lit side faces above the horizon, in radians: 0 along the horizon (a window), −π/2 straight
+    /// down (a ceiling panel).
+    pub aim_elevation: f32,
+    /// Whether what stands between the light and a surface keeps its light off the surface, as
+    /// [`Shadows`](crate::Shadows) says. Off by default.
+    pub casts_shadows: bool,
+}
+
+impl Component for AreaLight {}
+
+impl AreaLight {
+    /// A rectangle of `width_m` by `height_m` meters, of `color`, sending out `intensity_lm` lumens, reaching
+    /// `range_m` meters, without shadows, shining straight down.
+    #[must_use]
+    pub const fn new(
+        color: Color,
+        intensity_lm: f32,
+        range_m: f32,
+        width_m: f32,
+        height_m: f32,
+    ) -> Self {
+        Self {
+            color,
+            intensity_lm,
+            range_m,
+            width_m,
+            height_m,
+            aim_heading: 0.0,
+            aim_elevation: STRAIGHT_DOWN,
+            casts_shadows: false,
+        }
+    }
+
+    /// The same light, its lit side facing `aim_heading` and `aim_elevation`, in radians.
+    #[must_use]
+    pub const fn aimed(self, aim_heading: f32, aim_elevation: f32) -> Self {
+        Self {
+            aim_heading,
+            aim_elevation,
+            ..self
+        }
+    }
+
+    /// The same light, casting shadows.
+    #[must_use]
+    pub const fn with_shadows(self) -> Self {
+        Self {
+            casts_shadows: true,
+            ..self
+        }
+    }
+
+    /// The way its lit side faces: a unit vector of the world, the rectangle's normal.
+    #[must_use]
+    pub fn aim(&self) -> Vec3 {
+        heading_elevation_direction(self.aim_heading, self.aim_elevation)
+    }
+
+    /// The way its width runs: a horizontal unit vector of the world, the right of its aim's heading.
+    #[must_use]
+    pub fn right(&self) -> Vec3 {
+        let (heading_sin, heading_cos) = self.aim_heading.sin_cos();
+        Vec3::new(heading_cos, -heading_sin, 0.0)
+    }
+
+    /// Its luminance, in candelas per square meter (nits): the same over its lit side, in every direction. A
+    /// sprite drawing it glows as bright with it as its [`emission_nits`](crate::Sprite::emission_nits).
+    #[must_use]
+    pub fn luminance_nits(&self) -> f32 {
+        let (width_m, height_m) = self.sides_m();
+        self.intensity_lm / (PI * width_m * height_m)
+    }
+
+    /// Its luminous intensity along its normal, in candelas, per color component: its luminance times its area,
+    /// whatever its size. It falls with the cosine away from the normal.
+    pub(crate) fn intensity_cd(&self) -> Vec3 {
+        self.color.to_vec3() * (self.intensity_lm / PI)
+    }
+
+    /// Half its width and half its height, as vectors of the world from its center: their cross product faces its
+    /// lit side.
+    pub(crate) fn half_sides(&self) -> (Vec3, Vec3) {
+        let (width_m, height_m) = self.sides_m();
+        let right = self.right();
+        (
+            right * (0.5 * width_m),
+            self.aim().cross(right) * (0.5 * height_m),
+        )
+    }
+
+    /// Its width and height, in meters, at least [`MIN_AREA_SIDE_M`].
+    fn sides_m(&self) -> (f32, f32) {
+        (
+            self.width_m.max(MIN_AREA_SIDE_M),
+            self.height_m.max(MIN_AREA_SIDE_M),
+        )
+    }
+}
+
+/// Smallest side of an area light, in meters: a millimeter, so that its luminance stays finite.
+const MIN_AREA_SIDE_M: f32 = 0.001;
 
 /// Light coming from far away in one direction, the same everywhere: the sun or the moon. The renderer uses one;
 /// the world may have none (a night inside).
@@ -445,6 +597,53 @@ mod tests {
     fn a_spot_light_aims_as_a_directional_light_shines_from() {
         let spot = SpotLight::new(Color::WHITE, 800.0, 8.0).aimed(FRAC_PI_2, 0.0);
         assert!(spot.aim().abs_diff_eq(Vec3::X, TOLERANCE));
+    }
+
+    #[test]
+    fn an_area_light_spreads_its_lumens_over_its_surface() {
+        let color = Color::new(1.0, 0.5, 0.0);
+        let small = AreaLight::new(color, 1_000.0, 5.0, 1.0, 0.5);
+        let large = AreaLight::new(color, 1_000.0, 5.0, 2.0, 1.0);
+        // Φ / (π · width · height): the same light from four times the surface, four times less bright.
+        assert!((small.luminance_nits() - 1_000.0 / (PI * 0.5)).abs() < 1e-2);
+        assert!((small.luminance_nits() / large.luminance_nits() - 4.0).abs() < TOLERANCE);
+        // Its intensity along its normal is its luminance times its area: the same for both.
+        assert_eq!(small.intensity_cd(), large.intensity_cd());
+        let area = 0.5;
+        assert!(
+            small
+                .intensity_cd()
+                .abs_diff_eq(color.to_vec3() * small.luminance_nits() * area, 1e-2)
+        );
+        // A rectangle without a side stays finite.
+        assert!(
+            AreaLight::new(color, 1.0, 1.0, 0.0, 0.0)
+                .luminance_nits()
+                .is_finite()
+        );
+    }
+
+    #[test]
+    fn an_area_light_s_width_stays_horizontal_and_its_sides_face_its_aim() {
+        // A window facing +X: its width along −Y (the right of +X seen from above), its height upright.
+        let window = AreaLight::new(Color::WHITE, 1.0, 1.0, 2.0, 1.0).aimed(FRAC_PI_2, 0.0);
+        assert!(window.aim().abs_diff_eq(Vec3::X, TOLERANCE));
+        let (half_width, half_height) = window.half_sides();
+        assert!(half_width.abs_diff_eq(Vec3::NEG_Y, TOLERANCE));
+        assert!(half_height.abs_diff_eq(Vec3::NEG_Z * 0.5, TOLERANCE));
+        // A ceiling panel turns with its heading, and the sides' cross product faces its lit side.
+        for heading in [0.0, 0.7, 2.0] {
+            let panel =
+                AreaLight::new(Color::WHITE, 1.0, 1.0, 1.0, 0.5).aimed(heading, STRAIGHT_DOWN);
+            let (half_width, half_height) = panel.half_sides();
+            assert!(half_width.z.abs() < TOLERANCE);
+            assert!(half_width.abs_diff_eq(panel.right() * 0.5, TOLERANCE));
+            let normal = half_width.cross(half_height).normalize();
+            assert!(
+                normal.abs_diff_eq(Vec3::NEG_Z, TOLERANCE),
+                "{heading}: {normal}"
+            );
+        }
     }
 
     #[test]

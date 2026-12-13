@@ -3,15 +3,14 @@
 //! neighbors blended by them.
 
 use fresnel_core::math::UVec2;
-use wgpu::util::{DeviceExt, TextureDataOrder};
 use wgpu::{
-    BindGroup, BindGroupLayout, CommandEncoder, Device, Extent3d, Queue, RenderPass,
-    RenderPipeline, Sampler, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
-    TextureView, TextureViewDescriptor,
+    BindGroup, BindGroupLayout, CommandEncoder, Device, Queue, RenderPass, RenderPipeline, Sampler,
+    TextureFormat, TextureView,
 };
 
 use crate::anti_aliasing_pass::{ANTI_ALIASING_PASS, IMAGE_BINDING};
 use crate::gpu_timer::GpuTimer;
+use crate::lookup_texture::LookupTexture;
 use crate::render_target::RenderTarget;
 use crate::screen_pass::{
     ScreenPipeline, begin_screen_pass, draw_screen_triangle, sampled_bind_group, sampled_layout,
@@ -47,16 +46,8 @@ const WEIGHTS: RenderTarget = RenderTarget {
     format: TextureFormat::Rgba8Unorm,
 };
 
-/// A texture of data precomputed by SMAA's reference implementation (`smaa/`, MIT license).
-struct LookupTexture {
-    label: &'static str,
-    width: u32,
-    height: u32,
-    format: TextureFormat,
-    bytes: &'static [u8],
-}
-
-/// The areas each shape of edge covers: 160×560 texels, two bytes each.
+/// The areas each shape of edge covers: 160×560 texels, two bytes each, precomputed by SMAA's reference
+/// implementation (`smaa/`, MIT license).
 const AREA_TEXTURE: LookupTexture = LookupTexture {
     label: "render.smaa.area",
     width: 160,
@@ -65,7 +56,8 @@ const AREA_TEXTURE: LookupTexture = LookupTexture {
     bytes: include_bytes!("smaa/area.bin"),
 };
 
-/// How far the last step of a search went past an edge's end: 64×16 texels, one byte each.
+/// How far the last step of a search went past an edge's end: 64×16 texels, one byte each, precomputed by SMAA's
+/// reference implementation.
 const SEARCH_TEXTURE: LookupTexture = LookupTexture {
     label: "render.smaa.search",
     width: 64,
@@ -73,34 +65,6 @@ const SEARCH_TEXTURE: LookupTexture = LookupTexture {
     format: TextureFormat::R8Unorm,
     bytes: include_bytes!("smaa/search.bin"),
 };
-
-impl LookupTexture {
-    /// The texture on the GPU, its data copied.
-    fn upload(&self, device: &Device, queue: &Queue) -> TextureView {
-        device
-            .create_texture_with_data(
-                queue,
-                &TextureDescriptor {
-                    label: Some(self.label),
-                    size: Extent3d {
-                        width: self.width,
-                        height: self.height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D2,
-                    format: self.format,
-                    usage: TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                },
-                TextureDataOrder::LayerMajor,
-                self.bytes,
-            )
-            .create_view(&TextureViewDescriptor::default())
-    }
-}
 
 /// A pass of SMAA: its pipeline and what its shader reads.
 struct Step {
@@ -262,13 +226,7 @@ mod tests {
     #[test]
     fn the_lookup_textures_hold_every_texel() {
         for texture in [AREA_TEXTURE, SEARCH_TEXTURE] {
-            let texel = texture.format.block_copy_size(None).expect("one aspect");
-            assert_eq!(
-                texture.bytes.len(),
-                (texture.width * texture.height * texel) as usize,
-                "{}",
-                texture.label
-            );
+            texture.assert_holds_every_texel();
         }
     }
 

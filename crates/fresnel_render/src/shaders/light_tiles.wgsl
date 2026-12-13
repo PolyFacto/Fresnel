@@ -1,4 +1,4 @@
-// The frame's point and spot lights and the tiles of the screen listing them (`gpu_lights.rs`, ADR 0044, ADR 0079),
+// The frame's point, spot and area lights and the tiles of the screen listing them (`gpu_lights.rs`, ADR 0044, ADR 0079),
 // shared by the light culling, the lighting and the output. The shader including it declares `lighting`, a `Lighting` uniform,
 // and `tile_lights`, an `array<u32>` in storage.
 //
@@ -13,26 +13,29 @@ struct Light {
     position: vec3<f32>,
     // Meters beyond which it lights nothing.
     range_m: f32,
-    // Luminous intensity, candelas, per color component: a spot's before its cone masks it.
+    // Luminous intensity, candelas, per color component: a spot's before its cone masks it, an area light's along
+    // its normal.
     intensity_cd: vec3<f32>,
-    // Its kind (`LIGHT_POINT`, `LIGHT_SPOT`) in the high half; in the low half, the channel of the shadow mask
+    // Its kind (`LIGHT_POINT`, `LIGHT_SPOT`, `LIGHT_AREA`) in the high half; in the low half, the channel of the shadow mask
     // holding its shadows this frame, all set for none: read through `light_kind` and `light_shadow_channel`.
     channel_and_kind: u32,
 }
 
-// A spot's shape (`GpuLightShape` in `light_list.rs`): 32 bytes.
+// A spot's or an area light's shape (`GpuLightShape` in `light_list.rs`): 32 bytes.
+//
+// A spot's: in `first`, the way it shines (a unit vector, its cone's axis) and the cosine of its cone's half angle,
+// where its edge ends; in `second.x`, one over its edge's width, in the cosine of the angle from the axis.
+// An area light's: half its width and half its height, vectors of the world from its center, in `first.xyz` and
+// `second.xyz`; their cross product faces its lit side.
 struct LightShape {
-    // The way it shines, a unit vector: its cone's axis.
-    axis: vec3<f32>,
-    // The cosine of its cone's half angle, where its edge ends.
-    cos_half_angle: f32,
-    // One over its edge's width, in the cosine of the angle from the axis.
-    edge_scale: f32,
+    first: vec4<f32>,
+    second: vec4<f32>,
 }
 
 // The kinds of lights (`LightKind` in `light_list.rs`).
 const LIGHT_POINT: u32 = 0u;
 const LIGHT_SPOT: u32 = 1u;
+const LIGHT_AREA: u32 = 2u;
 // Bits of `Light::channel_and_kind` holding the shadow channel (`CHANNEL_BITS` in `light_list.rs`).
 const CHANNEL_BITS: u32 = 16u;
 const CHANNEL_MASK: u32 = (1u << CHANNEL_BITS) - 1u;

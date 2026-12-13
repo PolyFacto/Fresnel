@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::animated_sprite::AnimatedSprite;
 use crate::color::Color;
-use crate::light::{AmbientLight, DirectionalLight, PointLight, SpotLight};
+use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotLight};
 use crate::shows_through::ShowsThrough;
 use crate::sprite::{Sprite, TextureRegion};
 
@@ -28,7 +28,7 @@ const ANGLE_STEPS_PER_DEG: f32 = 1_000.0;
 static ANIMATION_NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
 /// Makes the engine's components known to scene files: `Position`, `Turn`, `Sprite`, `AnimatedSprite`,
-/// `ShowsThrough`, `PointLight`, `SpotLight`, `DirectionalLight` and `AmbientLight`.
+/// `ShowsThrough`, `PointLight`, `SpotLight`, `AreaLight`, `DirectionalLight` and `AmbientLight`.
 pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
     registry
         .register::<Position>()
@@ -38,6 +38,7 @@ pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
         .register::<ShowsThrough>()
         .register::<PointLight>()
         .register::<SpotLight>()
+        .register::<AreaLight>()
         .register::<DirectionalLight>()
         .register::<AmbientLight>();
 }
@@ -318,6 +319,33 @@ mod tests {
                 range_m: 8.0,
                 cone_angle_deg: 45.0,
                 cone_blend: 0.15,
+                aim_heading_deg: 0.0,
+                aim_elevation_deg: -90.0,
+            ),
+        ),
+        10: (
+            AreaLight: (
+                color: (
+                    red: 0.8,
+                    green: 0.9,
+                    blue: 1.0,
+                ),
+                intensity_lm: 5000.0,
+                range_m: 8.0,
+                width_m: 1.0,
+                height_m: 1.5,
+                aim_heading_deg: 90.0,
+                aim_elevation_deg: 0.0,
+                casts_shadows: true,
+            ),
+            Position: (1.0, 0.0, 1.5),
+        ),
+        11: (
+            AreaLight: (
+                intensity_lm: 2000.0,
+                range_m: 6.0,
+                width_m: 1.0,
+                height_m: 0.5,
                 aim_heading_deg: 0.0,
                 aim_elevation_deg: -90.0,
             ),

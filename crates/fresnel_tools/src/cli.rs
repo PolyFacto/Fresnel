@@ -30,6 +30,9 @@ pub(crate) const USAGE: &str = "usage:
       Renders in Blender what the light test demo captured (each subdirectory holding a `shot.json`), with
       the models' Blender files of the directory `--models` names (`<model>.blend`), and compares each
       render with the demo's frame.
+  fresnel_tools ltc-fit <directory>
+      Fits the tables through which area lights light polished surfaces to the lighting's BRDF, and writes them
+      into the directory: `crates/fresnel_render/src/ltc` of the engine's repository, whenever the BRDF changes.
   fresnel_tools help
       Shows this text.
 
@@ -58,6 +61,8 @@ pub(crate) enum Command {
     },
     /// Render the light test's captures in Blender, and compare them with the demo's frames.
     LightReference(LightReferenceRequest),
+    /// Fit the area lights' tables, and write them into this directory.
+    LtcFit(PathBuf),
     /// Show the usage.
     Help,
 }
@@ -148,6 +153,7 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Com
                 blender,
             }))
         }
+        Some("ltc-fit") => Ok(Command::LtcFit(arguments.finish("<directory>")?)),
         Some("help" | "--help" | "-h") => Ok(Command::Help),
         _ => Err(usage(format!("unknown command `{}`", command.display()))),
     }
@@ -338,6 +344,15 @@ mod tests {
             usage_problem("light-reference target/light_test"),
             "`light-reference` needs `--models <directory>`"
         );
+    }
+
+    #[test]
+    fn ltc_fit_reads_its_directory() {
+        assert_eq!(
+            parse_line("ltc-fit crates/fresnel_render/src/ltc").expect("the line is valid"),
+            Command::LtcFit("crates/fresnel_render/src/ltc".into())
+        );
+        assert_eq!(usage_problem("ltc-fit"), "<directory> is missing");
     }
 
     #[test]

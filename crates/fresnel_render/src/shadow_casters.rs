@@ -1,6 +1,7 @@
 //! Which lights cast shadows this frame (ADR 0053): at most [`ShadowQuality::max_lights`](crate::ShadowQuality),
-//! each in a channel of the shadow pass's images, chosen among the directional light and the point and spot lights
-//! in view that cast shadows by how much they light where the camera looks. A spot light casts as a point light
+//! each in a channel of the shadow pass's images, chosen among the directional light and the point, spot and area
+//! lights in view that cast shadows by how much they light where the camera looks. A spot light, or an area light
+//! from its center, casts as a point light
 //! does, through a cube around it.
 //!
 //! A light keeps its channel from frame to frame while it stays a candidate, so that the shadows' history in that
@@ -21,7 +22,7 @@ pub(crate) const SHADOW_CHANNELS: usize = MAX_SHADOWED_LIGHTS as usize;
 /// take its channel.
 const TAKEOVER_RATIO: f32 = 2.0;
 
-/// Squared meters below which a point or spot light is taken as this near where the camera looks: 1 m, so that a light
+/// Squared meters below which a light at a place is taken as this near where the camera looks: 1 m, so that a light
 /// passing through it does not outweigh every other.
 const MIN_DISTANCE_SQUARED_M2: f32 = 1.0;
 
@@ -35,7 +36,7 @@ pub(crate) enum ShadowLight {
     /// The directional light, towards `direction`, a unit vector.
     Sun { direction: Vec3 },
     /// A light at a point, `position`, casting through a cube around it, reaching `range_m` meters, `index`-th of
-    /// the frame's lights in view: a point light or a spot light.
+    /// the frame's lights in view: a point, spot or area light.
     Point {
         position: Vec3,
         range_m: f32,
@@ -47,7 +48,7 @@ pub(crate) enum ShadowLight {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Owner {
     Sun,
-    /// A point or spot light.
+    /// A point, spot or area light.
     Light(LightId),
 }
 
@@ -71,14 +72,14 @@ impl Candidate {
     }
 
     /// `entry`, `index`-th of the frame's lights in view, seen from `target`, where the camera looks: a spot light
-    /// weighs what its cone lets out towards it.
+    /// weighs what its cone lets out towards it, an area light its intensity towards it from its center.
     pub(crate) fn point(entry: &LightEntry, index: usize, target: Vec3) -> Self {
         let light = &entry.light;
         let position = light.position;
         let distance_squared = position
             .distance_squared(target)
             .max(MIN_DISTANCE_SQUARED_M2);
-        let cone_mask = entry.cone_mask((target - position).normalize_or_zero());
+        let share = entry.share_towards((target - position).normalize_or_zero());
         Self {
             owner: Owner::Light(entry.id),
             light: ShadowLight::Point {
@@ -86,7 +87,7 @@ impl Candidate {
                 range_m: light.range_m,
                 index,
             },
-            weight: luminance(light.intensity_cd) * cone_mask / distance_squared,
+            weight: luminance(light.intensity_cd) * share / distance_squared,
         }
     }
 }
@@ -245,7 +246,7 @@ mod tests {
 
     use super::*;
     use crate::color::Color;
-    use crate::light::{PointLight, SpotLight};
+    use crate::light::{AreaLight, PointLight, SpotLight};
 
     /// A point light of entity index `entity` lighting `weight` lux where the camera looks, from within a meter.
     fn point(entity: u32, weight: f32) -> Candidate {
@@ -438,5 +439,23 @@ mod tests {
         let bulb = Candidate::point(&light(2, above, 10.0), 1, target);
         assert!((spot(SpotLight::STRAIGHT_DOWN).weight - bulb.weight).abs() < 1e-4);
         assert!(spot(0.0).weight.abs() < f32::EPSILON, "aimed away");
+    }
+
+    #[test]
+    fn an_area_light_weighs_its_intensity_towards_where_the_camera_looks() {
+        let target = Vec3::ZERO;
+        let above = Vec3::Z * 2.0;
+        // Φ / π candelas along its normal, falling with the cosine: as bright straight below as a bulb of 4 Φ.
+        let panel = |aim_heading, aim_elevation| {
+            let light = AreaLight::new(Color::WHITE, lumens(10.0), 5.0, 1.0, 1.0)
+                .aimed(aim_heading, aim_elevation);
+            Candidate::point(&LightEntry::area(1, &light, above), 0, target)
+        };
+        let bulb = Candidate::point(&light(2, above, 40.0), 1, target);
+        let facing = panel(0.0, -std::f32::consts::FRAC_PI_2).weight;
+        assert!((facing - bulb.weight).abs() < 1e-4 * bulb.weight);
+        let slanted = panel(0.0, -std::f32::consts::FRAC_PI_4).weight;
+        assert!((slanted / facing - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4);
+        assert!(panel(0.0, 0.0).weight.abs() < f32::EPSILON, "seen edge-on");
     }
 }

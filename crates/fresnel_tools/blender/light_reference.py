@@ -13,7 +13,9 @@ Each capture is a directory the light test demo wrote: `shot.json` describes the
 Units (ADR 0078): Blender's watts are taken at 683 lumens each, the luminous efficacy of the light the eye sees best,
 which Blender's documentation uses. A point light of `lm` lumens has `lm / 683` W, a spot light too (ADR 0079: its
 cone masks the light of the bulb, as Blender's, its *Spot Size* and *Blend* Fresnel's `cone_angle` and
-`cone_blend`); a directional light of `lux` a
+`cone_blend`); an area light of `lm` a rectangle of `lm / 683` W, *Normalize* on (ADR 0079: its power is the
+whole rectangle's, its luminance `lm / (π × width × height)`), *Spread* 180°, unseen by the camera, its width along
+Fresnel's `right` and lit along its `aim`; a directional light of `lux` a
 strength of `lux / 683` W/m²; the ambient light's sky (and ground) a radiance of `lux / (π × 683)` times its color,
 the radiance of a uniform hemisphere lighting a surface facing it with `lux`; emission of `nits` cd/m² a strength of
 `nits / 683` times what the model's materials set. A pixel's value in Blender, times 683, is then Fresnel's luminance
@@ -23,7 +25,8 @@ As in Fresnel: point and spot lights are points (no radius, no soft falloff), no
 illumination), the model's own `Collision` collection is not rendered, and the floor hides neither the world's ground
 from what stands on it nor any light from itself (`FLOOR_MODELS`). Unlike Fresnel, by design: what glows lights what
 is around it, the sky is hidden by what stands around a surface, not only by the model's own ambient occlusion, and
-every surface is seen as it is, not as a sprite rendered from one of a few directions.
+every surface is seen as it is, not as a sprite rendered from one of a few directions; an area light's shadows
+soften away from what casts them, where Fresnel casts them from its center.
 """
 
 import json
@@ -32,7 +35,7 @@ import os
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 # The Blender release the script is tested on, as the render script's.
 SUPPORTED_BLENDER = (4, 5)
@@ -178,7 +181,7 @@ def place_camera(scene, shot):
 
 
 def light(scene, shot):
-    """The world as the ambient light, the directional light, the point and the spot lights, in Blender's units."""
+    """The world as the ambient light, the directional light, the point, spot and area lights, in Blender's units."""
     world(scene, shot["ambient"])
     sun = shot["sun"]
     if sun is not None:
@@ -197,6 +200,8 @@ def light(scene, shot):
         obj.data.spot_blend = spot["cone_blend"]
         # A spot shines along its -Z.
         obj.rotation_euler = Vector(spot["aim"]).to_track_quat("-Z", "Y").to_euler()
+    for index, area in enumerate(shot.get("areas", [])):
+        panel(scene, f"area_{index}", area)
 
 
 def bulb(scene, name, kind, light):
@@ -209,6 +214,28 @@ def bulb(scene, name, kind, light):
     data.use_soft_falloff = False
     obj = bpy.data.objects.new(name, data)
     obj.location = light["position"]
+    scene.collection.objects.link(obj)
+    return obj
+
+
+def panel(scene, name, light):
+    """A rectangle lit on one side, of Fresnel's area `light`, linked to `scene`: its object."""
+    # Cycles' lights have no range: what Fresnel fades out at `range_m`, Blender lights.
+    data = bpy.data.lights.new(name, "AREA")
+    data.energy = light["intensity_lm"] / LUMENS_PER_WATT
+    data.color = light["color"]
+    data.normalize = True
+    data.spread = math.pi
+    data.shape = "RECTANGLE"
+    data.size = light["width_m"]
+    data.size_y = light["height_m"]
+    obj = bpy.data.objects.new(name, data)
+    obj.location = light["position"]
+    # An area light shines along its -Z, its width along its X.
+    right = Vector(light["right"])
+    z = -Vector(light["aim"])
+    obj.rotation_euler = Matrix((right, z.cross(right), z)).transposed().to_euler()
+    obj.visible_camera = False
     scene.collection.objects.link(obj)
     return obj
 

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{saved_degrees, white};
 use crate::color::Color;
-use crate::light::{AmbientLight, DirectionalLight, PointLight, SpotLight};
+use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotLight};
 
 /// A [`PointLight`] as scene files write it: `PointLight: (intensity_lm: 800.0, range_m: 8.0)`, with `color` when
 /// it is not white and `casts_shadows: true` when it casts shadows.
@@ -82,6 +82,59 @@ impl SceneComponent for SpotLight {
             range_m: self.range_m,
             cone_angle_deg: saved_degrees(self.cone_angle),
             cone_blend: self.cone_blend,
+            aim_heading_deg: saved_degrees(self.aim_heading),
+            aim_elevation_deg: saved_degrees(self.aim_elevation),
+            casts_shadows: self.casts_shadows,
+        })
+    }
+}
+
+/// An [`AreaLight`] as scene files write it: `AreaLight: (intensity_lm: 2000.0, range_m: 6.0, width_m: 1.0,
+/// height_m: 0.5, aim_heading_deg: 90.0, aim_elevation_deg: 0.0)`, with `color` when it is not white and
+/// `casts_shadows: true` when it casts shadows.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedAreaLight {
+    #[serde(default = "white")]
+    color: Color,
+    intensity_lm: f32,
+    range_m: f32,
+    width_m: f32,
+    height_m: f32,
+    aim_heading_deg: f32,
+    aim_elevation_deg: f32,
+    #[serde(default)]
+    casts_shadows: bool,
+}
+
+impl SceneComponent for AreaLight {
+    const NAME: &'static str = "AreaLight";
+    type Saved = SavedAreaLight;
+
+    fn from_saved(saved: SavedAreaLight, _context: &mut SceneLoadContext<'_>) -> Self {
+        Self {
+            casts_shadows: saved.casts_shadows,
+            ..Self::new(
+                saved.color,
+                saved.intensity_lm,
+                saved.range_m,
+                saved.width_m,
+                saved.height_m,
+            )
+            .aimed(
+                saved.aim_heading_deg.to_radians(),
+                saved.aim_elevation_deg.to_radians(),
+            )
+        }
+    }
+
+    fn to_saved(&self, _context: &SceneSaveContext<'_>) -> Result<SavedAreaLight, SaveProblem> {
+        Ok(SavedAreaLight {
+            color: self.color,
+            intensity_lm: self.intensity_lm,
+            range_m: self.range_m,
+            width_m: self.width_m,
+            height_m: self.height_m,
             aim_heading_deg: saved_degrees(self.aim_heading),
             aim_elevation_deg: saved_degrees(self.aim_elevation),
             casts_shadows: self.casts_shadows,

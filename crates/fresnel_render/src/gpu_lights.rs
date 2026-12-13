@@ -1,6 +1,7 @@
-//! The frame's lights on the GPU (ADR 0043, ADR 0044, ADR 0079): the lighting's settings, the point and spot lights
-//! in view (their bounding spheres, what the lighting reads of each, their shapes), and the lists of the lights each tile of the screen is touched by, which the light culling fills, the lighting and the
-//! output read (`shaders/light_tiles.wgsl`).
+//! The frame's lights on the GPU (ADR 0043, ADR 0044, ADR 0079): the lighting's settings, the point, spot and area
+//! lights in view (their bounding spheres, what the lighting reads of each, their shapes), and the lists of the
+//! lights each tile of the screen is touched by, which the light culling fills, the lighting and the output read
+//! (`shaders/light_tiles.wgsl`).
 
 use std::mem::size_of;
 use std::num::NonZeroU64;
@@ -21,7 +22,7 @@ use crate::color::{Color, luminance};
 use crate::exposure::Exposure;
 use crate::light::AmbientLight;
 use crate::light_culling::LightCulling;
-use crate::light_list::{GpuLight, GpuLightShape, LightEntry, LightList, NO_SHADOW};
+use crate::light_list::{GpuLight, GpuLightShape, LightEntry, LightKind, LightList, NO_SHADOW};
 use crate::shadow_casters::{Candidate, ShadowCasters, ShadowLight};
 
 /// Pixels along each side of a tile of the light culling, a multiple of the 16 invocations along each side of its
@@ -61,7 +62,7 @@ struct GpuLighting {
 }
 
 impl GpuLighting {
-    /// The frame's `lights` under `exposure`, with `clear_color` where nothing was drawn; no point or spot light.
+    /// The frame's `lights` under `exposure`, with `clear_color` where nothing was drawn; no light at a place.
     fn new(lights: &LightList, exposure: Exposure, clear_color: ClearColor) -> Self {
         let (sun_direction, sun_illuminance) = lights.sun().map_or((Vec3::Z, Vec3::ZERO), |sun| {
             (sun.direction(), illuminance(sun.color, sun.illuminance_lux))
@@ -182,7 +183,7 @@ impl Records {
 
     /// Adds `entry`'s records.
     fn push(&mut self, entry: &LightEntry) {
-        self.spheres.push(entry.sphere);
+        self.spheres.push(entry.culled_sphere());
         self.lights.push(entry.light);
         self.shapes.push(entry.shape);
     }
@@ -202,7 +203,7 @@ impl Records {
     }
 }
 
-/// The frame's lights on the GPU: the lighting's settings, the point and spot lights in view, the tiles' lists.
+/// The frame's lights on the GPU: the lighting's settings, the point, spot and area lights in view, the tiles' lists.
 pub(crate) struct GpuLights {
     lighting: Buffer,
     records: RecordBuffers,
@@ -214,6 +215,8 @@ pub(crate) struct GpuLights {
     in_view: Records,
     /// Whether base colors are taken as white and emission left out.
     shows_light_alone: bool,
+    /// Whether an area light is among [`in_view`](Self::in_view).
+    has_area_lights: bool,
     /// The lights casting shadows, each in a channel of the shadow pass's images.
     casters: ShadowCasters,
 }
@@ -236,6 +239,7 @@ impl GpuLights {
             grid,
             in_view: Records::default(),
             shows_light_alone: false,
+            has_area_lights: false,
             casters: ShadowCasters::default(),
         }
     }
@@ -297,7 +301,7 @@ impl GpuLights {
         is_remade
     }
 
-    /// Keeps the point and spot lights of the frame's lights that its camera may show (what they light, against
+    /// Keeps the point, spot and area lights of the frame's lights that its camera may show (what they light, against
     /// the view's box), the brightest first, as many as the buffer holds, and warns when there are more; chooses
     /// those casting shadows among them and the directional light.
     fn gather_in_view(&mut self, frame: &LightFrame<'_>) {
@@ -327,6 +331,11 @@ impl GpuLights {
                 }
             }
         }
+        self.has_area_lights = self
+            .in_view
+            .lights
+            .iter()
+            .any(|light| light.kind() == LightKind::Area);
         self.casters
             .choose(frame.max_shadowed_lights, frame.shadow_fade);
         for (channel, light) in self.casters.channels().iter().enumerate() {
@@ -343,6 +352,11 @@ impl GpuLights {
                 self.in_view.len()
             );
         }
+    }
+
+    /// Whether an area light is in view this frame: the lighting needs its code.
+    pub(crate) fn has_area_lights(&self) -> bool {
+        self.has_area_lights
     }
 
     /// Tiles along a row and a column of the screen: the culling's workgroups.
@@ -414,7 +428,8 @@ pub(crate) enum LightBuffer {
     Spheres,
     /// What the lighting reads of each light in view (`Light`).
     Lights,
-    /// The shape of each light in view (`LightShape`), which the lighting reads for spots.
+    /// The shape of each light in view (`LightShape`), which the lighting reads for spots and area lights, and the
+    /// culling for area lights.
     Shapes,
     /// The tiles' lists, which the culling writes and the others read.
     Tiles { is_written: bool },
@@ -534,7 +549,7 @@ mod tests {
         assert_eq!(SPHERE_SIZE, 16);
         // A `vec3<f32>` and an `f32`, then a `vec3<f32>` and a `u32`.
         assert_eq!(LIGHT_SIZE, 32);
-        // A `vec3<f32>`, two `f32`, rounded up to 16 bytes.
+        // Two `vec4<f32>`.
         assert_eq!(SHAPE_SIZE, 32);
     }
 

@@ -909,3 +909,45 @@ What it means for the games:
   spots tend to cost less on screen.
 - **A spot costs twice a point light to gather on the CPU** (its aim, cone and bounding sphere each frame): 0.3 ms
   for 4,096 spots on one core, beyond what a game lights with spots.
+
+### Area lights ([#183](https://github.com/PolyFacto/Fresnel/issues/183), December 2026)
+
+Same machine and demo as for spot lights; with `--areas`, its sparks are area lights of the same lumens and range,
+squares of 30 cm lit underneath. Point lights measured on `main` before area lights and on this branch, two runs each,
+alternated (their means here); area lights once.
+
+Point lights, `render.light_culling` + `render.lighting` (GPU), culled, then the lighting unculled:
+
+| Lights | Before area lights | Area lights' code in the one shader | **Two entry points (kept)** |
+|---|---|---|---|
+| 1,024 | 0.012 + 0.057 ms; 1.195 ms | 0.012 + 0.069 ms; 1.473 ms | **0.012 + 0.056 ms; 1.143 ms** |
+| 4,096 | 0.029 + 0.190 ms; 5.25 ms | 0.030 + 0.236 ms; 7.43 ms | **0.030 + 0.188 ms; 5.30 ms** |
+| 16,384 | 0.102 + 0.728 ms | 0.104 + 0.914 ms | **0.104 + 0.718 ms** |
+| 65,536 | 0.439 + 1.687 ms | 0.424 + 2.162 ms | **0.449 + 1.661 ms** |
+
+Area lights (two entry points, frames with area lights), against the point lights of the kept column:
+
+| Lights | Culling + lighting | Unculled lighting | Most lights in a tile | Gathering, CPU |
+|---|---|---|---|---|
+| 256 | 0.008 + 0.092 ms | 0.674 ms (points 0.296) | 31 (points 25) | 0.019 ms (points 0.009) |
+| 1,024 | 0.013 + 0.249 ms | 3.428 ms (points 1.143) | 102 (points 82) | 0.088 ms (points 0.037) |
+| 4,096 | 0.034 + 0.987 ms | 14.55 ms (points 5.30) | 431 (points 333) | 0.304 ms (points 0.155) |
+| 16,384 | 0.120 + 3.820 ms | — | 1,722 (points 1,292) | 1.080 ms (points 0.583) |
+
+What it means for the games:
+
+- **An area light costs three point lights per pixel it reaches** (unculled, 3.43 against 1.14 ms for 1,024 lights at
+  every pixel): two texture reads and two integrals of four or five edges. One lighting the whole screen at 1080p
+  costs about 7 µs: the dozen windows and panels a scene is built around cost a tenth of a millisecond.
+- **Area lights reach a few more tiles than point lights of the same range** (a quarter more here): their sphere
+  grows by half the diagonal; the tiles behind their lit side are left out. Culled, 1,024 small panels cost 0.26 ms
+  against 0.07 ms for point lights: area lights are for what a scene is built around, not for sparks.
+- **Point lights cost what they did, in frames without area lights.** With the area lights' code in the one shader,
+  never run, point lights lit 15 to 40 % slower: the GPU keeps fewer pixels in flight for the registers that code
+  needs. The lighting therefore has two entry points, compiled apart, and takes the one for frames without area
+  lights when none is in view. **A frame with an area light in view lights all its lights through the other**: its
+  point lights pay those 15 to 40 %, a few hundredths of a millisecond for a scene's few dozen lights.
+- **The culling reads an area light's shape only for area lights** (its sphere's radius negative): point lights' culling
+  costs what it did.
+- **Gathering an area light costs twice a point light on the CPU** (its sides and bounding sphere each frame), as a
+  spot does.
