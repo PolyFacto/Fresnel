@@ -1,6 +1,6 @@
 # 0079 — Spot and area lights: Blender's units and cone, rectangles lit through our own LTC tables, one list of lights
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-13
 
 ## Context
