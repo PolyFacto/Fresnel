@@ -12,6 +12,8 @@ use fresnel_assets::{
 use fresnel_core::{error, info};
 use fresnel_ecs::World;
 
+use crate::references::Move;
+
 /// How scene files end (ADR 0040).
 pub(crate) const SCENE_EXTENSION: &str = ".scene.ron";
 /// How prefab files end (ADR 0069).
@@ -80,6 +82,18 @@ impl Document {
         self.open = Some(OpenScene { scene, path });
     }
 
+    /// Follows `moves` of entries of the content, made in order: the open scene, moved, is edited at its new path.
+    pub(crate) fn follow_moves(&mut self, moves: &[Move]) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        for (from, to) in moves {
+            if let Some(moved) = open.path.moved(from, to) {
+                open.path = moved;
+            }
+        }
+    }
+
     /// Writes the open scene's entities, as they are in `world`, to its file, in the layer of the content it was
     /// read from; returns where. Nothing happens without an open scene.
     ///
@@ -118,8 +132,18 @@ pub(crate) fn scene_paths(files: &VirtualFileSystem) -> Vec<VirtualPath> {
 
 /// Every file of the content `files` whose path ends with `suffix`, by path.
 pub(crate) fn files_ending_with(files: &VirtualFileSystem, suffix: &str) -> Vec<VirtualPath> {
+    files_inside(files, &VirtualPath::ROOT, suffix)
+}
+
+/// Every file inside the directory at `directory` of the content `files`, at any depth, whose path ends with
+/// `suffix`, by path.
+pub(crate) fn files_inside(
+    files: &VirtualFileSystem,
+    directory: &VirtualPath,
+    suffix: &str,
+) -> Vec<VirtualPath> {
     let mut found = Vec::new();
-    let mut directories = vec![VirtualPath::ROOT];
+    let mut directories = vec![directory.clone()];
     while let Some(directory) = directories.pop() {
         let Ok(entries) = files.list(&directory) else {
             continue;
@@ -138,24 +162,12 @@ pub(crate) fn files_ending_with(files: &VirtualFileSystem, suffix: &str) -> Vec<
     found
 }
 
-/// Whether the file at `path` is a scene.
-pub(crate) fn is_scene(path: &VirtualPath) -> bool {
-    path.as_str().ends_with(SCENE_EXTENSION)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn path(text: &str) -> VirtualPath {
         VirtualPath::new(text).expect("a valid test path")
-    }
-
-    #[test]
-    fn scenes_are_known_by_their_extension() {
-        assert!(is_scene(&path("scenes/course.scene.ron")));
-        assert!(!is_scene(&path("audio/mixer.ron")));
-        assert!(!is_scene(&path("scenes/notes.scene.txt")));
     }
 
     #[test]

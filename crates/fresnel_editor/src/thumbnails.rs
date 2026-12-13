@@ -1,5 +1,5 @@
 //! Thumbnails of the content's packed sprites, and of the prefabs showing one: the albedo of the frame a piece
-//! not turned shows, cut from its atlas page, drawn by the renderer as the scene's sprites read it. The asset
+//! not turned shows, cut from its atlas page, drawn by the renderer as the scene's sprites read it. The content
 //! browser asks for them as it shows them; they load in the background, like the scene's assets.
 
 use std::collections::HashMap;
@@ -78,6 +78,13 @@ impl Thumbnails {
                 None
             }
         }
+    }
+
+    /// Forgets every thumbnail known: the content changed, its paths with it. Those shown again are asked for
+    /// again; their sprites, loaded already, are found at once.
+    pub(crate) fn forget(&mut self) {
+        self.sprites.clear();
+        self.prefabs.clear();
     }
 
     fn want(&mut self, path: &VirtualPath) {

@@ -15,7 +15,8 @@ workspace = true
 # Never a dependency of a game's own binary: each game builds a separate editor binary on it (ADR 0065). Always a
 # development build: hot reload of the content and the renderer's debug views (`dev`).
 [dependencies]
-egui.workspace = true
+# Monochrome emoji fonts: the content browser's glyphs (folders, scenes, scripts), the editor's alone, never a game's.
+egui = { workspace = true, features = ["monochrome_emoji_fonts"] }
 egui-winit.workspace = true
 fresnel_app.workspace = true
 fresnel_assets.workspace = true

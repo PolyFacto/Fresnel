@@ -36,10 +36,12 @@ pub(super) fn show(ui: &mut Ui, scene_view: &mut SceneView) {
         ui.add(DragValue::new(&mut grid.plane_m).speed(speed).suffix(" m"));
         if let Some(placement) = scene_view.placement() {
             ui.separator();
-            ui.label(format!(
-                "Placing {}: a click places it, R turns it, Escape or a right click stops",
-                placement.name
-            ));
+            let how = if placement.is_dragged {
+                "dropped in the view, it is placed there; R turns it, Escape cancels"
+            } else {
+                "a click places it, R turns it, Escape or a right click stops"
+            };
+            ui.label(format!("Placing {}: {how}", placement.name));
         }
     });
 }

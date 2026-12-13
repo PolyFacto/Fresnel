@@ -1,12 +1,12 @@
-//! The menu bar: File (a new scene, open a scene of the content, save it, the project settings, quit), Edit (undo, redo; a new entity;
-//! copy, duplicate, delete the selection, make a prefab of it) and View (frame the scene or the selection, the overlays and
+//! The menu bar: File (a new scene in the content browser's folder, open a scene of the content, save it, the project settings, quit), Edit (undo, redo; a new entity;
+//! copy, duplicate, delete the selection, make a prefab of it in the content browser's folder) and View (frame the scene or the selection, the overlays and
 //! the grid, the debug views), then the play bar. Opening, saving and editing wait for the game to stop.
 
 use egui::{MenuBar, Ui};
-use fresnel_assets::VirtualFileSystem;
+use fresnel_assets::{VirtualFileSystem, VirtualPath};
 use fresnel_render::DebugView;
 
-use super::{Action, Naming, PanelState, play_bar};
+use super::{Action, NameFor, Naming, PanelState, play_bar};
 use crate::document::scene_paths;
 use crate::new_files::NewFile;
 use crate::play::PlayControls;
@@ -22,17 +22,18 @@ type Menus<'a> = (
     &'a mut Option<Naming>,
 );
 
-/// Shows the menu bar in `ui`, the play bar after the menus.
+/// Shows the menu bar in `ui`, the play bar after the menus; new files go into `folder`, the content browser's.
 pub(super) fn show(
     ui: &mut Ui,
     state: &PanelState<'_>,
     (selection, scene_view, controls, naming): Menus<'_>,
+    folder: &VirtualPath,
     actions: &mut Vec<Action>,
 ) {
     MenuBar::new().ui(ui, |ui| {
-        ui.menu_button("File", |ui| file_menu(ui, state, naming, actions));
+        ui.menu_button("File", |ui| file_menu(ui, state, (naming, folder), actions));
         ui.menu_button("Edit", |ui| {
-            edit_menu(ui, state, (selection, naming), actions);
+            edit_menu(ui, state, (selection, naming, folder), actions);
         });
         ui.menu_button("View", |ui| {
             view_menu(ui, state, (selection, scene_view), actions);
@@ -45,13 +46,16 @@ pub(super) fn show(
 fn file_menu(
     ui: &mut Ui,
     state: &PanelState<'_>,
-    naming: &mut Option<Naming>,
+    (naming, folder): (&mut Option<Naming>, &VirtualPath),
     actions: &mut Vec<Action>,
 ) {
     let is_editing = !state.is_playing();
     ui.add_enabled_ui(is_editing, |ui| {
         if ui.button("New scene…").clicked() {
-            *naming = Some(Naming::new(NewFile::Scene));
+            *naming = Some(Naming::new(NameFor::NewFile(
+                NewFile::Scene,
+                folder.clone(),
+            )));
         }
         scene_items(ui, state, actions);
         ui.separator();
@@ -103,7 +107,7 @@ fn scene_items(ui: &mut Ui, state: &PanelState<'_>, actions: &mut Vec<Action>) {
 fn edit_menu(
     ui: &mut Ui,
     state: &PanelState<'_>,
-    (selection, naming): (&Selection, &mut Option<Naming>),
+    (selection, naming, folder): (&Selection, &mut Option<Naming>, &VirtualPath),
     actions: &mut Vec<Action>,
 ) {
     let history = state.history;
@@ -154,7 +158,10 @@ fn edit_menu(
         .add_enabled(has_selection, egui::Button::new("Make prefab…"))
         .clicked()
     {
-        *naming = Some(Naming::new(NewFile::Prefab));
+        *naming = Some(Naming::new(NameFor::NewFile(
+            NewFile::Prefab,
+            folder.clone(),
+        )));
     }
 }
 

@@ -81,6 +81,8 @@ pub struct Assets<T: Asset> {
     batch: LoadBatch,
     /// How many of the virtual file system's changes were already seen, and their assets reloaded.
     changes_seen: usize,
+    /// How many of the virtual file system's moves were already seen, and their assets given their new paths.
+    moves_seen: usize,
     /// The assets whose content was replaced by a reload, in order, repeated each time.
     reloaded: Vec<Handle<T>>,
     /// Cloned into each load, which sends its result back through it.
@@ -121,6 +123,7 @@ impl<T: Asset> Default for Assets<T> {
             in_flight: 0,
             batch: LoadBatch::default(),
             changes_seen: 0,
+            moves_seen: 0,
             reloaded: Vec::new(),
             sender,
             receiver: Mutex::new(receiver),
@@ -243,14 +246,15 @@ impl<T: Asset> Assets<T> {
         &self.reloaded
     }
 
-    /// Collects the loads finished in the background, making their assets ready or failed; reloads the assets
-    /// whose file changed in `files` since the previous update; and starts waiting loads on `jobs`. Called once
-    /// per frame by [`update_assets`].
+    /// Collects the loads finished in the background, making their assets ready or failed; gives the assets whose
+    /// file moved in `files` since the previous update their new paths, under the same handles, and reloads the
+    /// assets whose file changed; and starts waiting loads on `jobs`. Called once per frame by [`update_assets`].
     ///
     /// For each type of asset, at most one load per two workers runs at a time; the others wait their turn, so
     /// that loading never takes every worker from the frame's work.
     pub fn update(&mut self, files: &VirtualFileSystem, jobs: &JobSystem) {
         self.collect_finished();
+        self.follow_moves(files);
         self.reload_changed(files);
         let max_in_flight = (jobs.worker_count() / WORKERS_PER_LOAD).max(1);
         while self.in_flight < max_in_flight {
@@ -299,6 +303,27 @@ impl<T: Asset> Assets<T> {
                         slot.state = SlotState::Failed;
                     }
                 }
+            }
+        }
+    }
+
+    /// Gives the assets loaded from inside the entries moved in `files` since the previous call their new paths,
+    /// under the same handles: what names them by handle (a scene's entities) names the new paths when saved. An
+    /// asset already loaded from the new path keeps its handle, but the path names the moved one from then on.
+    fn follow_moves(&mut self, files: &VirtualFileSystem) {
+        let moves = files.moves();
+        let unseen = moves.get(self.moves_seen..).unwrap_or_default();
+        self.moves_seen = moves.len();
+        for (from, to) in unseen {
+            let moved: Vec<(VirtualPath, VirtualPath, Handle<T>)> = self
+                .by_path
+                .iter()
+                .filter_map(|(path, &handle)| Some((path.clone(), path.moved(from, to)?, handle)))
+                .collect();
+            for (old, new, handle) in moved {
+                self.by_path.remove(&old);
+                self.slots[handle.index() as usize].path = Some(new.clone());
+                self.by_path.insert(new, handle);
             }
         }
     }

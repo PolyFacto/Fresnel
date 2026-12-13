@@ -1,6 +1,9 @@
 //! The virtual file system: layers mounted in order, read as one tree.
 
 #[cfg(feature = "dev")]
+mod edit;
+
+#[cfg(feature = "dev")]
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -50,6 +53,11 @@ pub struct VirtualFileSystem {
     ///
     /// [`Assets`]: crate::Assets
     changes: Vec<VirtualPath>,
+    /// The entries moved since the layers were mounted, from where to where, in order: each [`Assets`] gives its
+    /// assets loaded from inside one their new paths. Always empty without the `dev` feature.
+    ///
+    /// [`Assets`]: crate::Assets
+    moves: Vec<(VirtualPath, VirtualPath)>,
 }
 
 impl Resource for VirtualFileSystem {}
@@ -135,6 +143,11 @@ impl VirtualFileSystem {
     /// changed again.
     pub(crate) fn changes(&self) -> &[VirtualPath] {
         &self.changes
+    }
+
+    /// Every entry moved since the layers were mounted, from where to where, in order.
+    pub(crate) fn moves(&self) -> &[(VirtualPath, VirtualPath)] {
+        &self.moves
     }
 
     /// The directory on disk of each layer, in mount order: the last one is on top. Tools writing new content (the

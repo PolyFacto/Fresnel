@@ -4,6 +4,8 @@
 
 mod common;
 #[cfg(feature = "dev")]
+mod content_edits;
+#[cfg(feature = "dev")]
 mod hot_reload;
 mod loading;
 mod pack_settings;

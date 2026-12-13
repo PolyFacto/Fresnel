@@ -1,6 +1,9 @@
-//! What the editor's tests share: a scene component, and a world holding a spawned scene.
+//! What the editor's tests share: a scene component, a world holding a spawned scene, and content in a real
+//! directory.
 
+use std::fs;
 use std::num::NonZeroUsize;
+use std::path::PathBuf;
 
 use fresnel_assets::{
     Asset, Assets, Handle, SaveProblem, Scene, SceneComponent, SceneLoadContext, SceneRegistry,
@@ -54,4 +57,40 @@ pub(crate) fn scene_world(
         .run(&mut world, &jobs)
         .expect("the scene's resources are there");
     (world, scene)
+}
+
+/// Content in a directory of its own under the system's temporary directory, emptied when made.
+pub(crate) struct TestContent {
+    pub(crate) root: PathBuf,
+}
+
+impl TestContent {
+    /// The content of the test `test`: each test its own, so that tests run in parallel.
+    pub(crate) fn new(test: &str) -> Self {
+        let root = std::env::temp_dir().join("fresnel_editor_tests").join(test);
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("a temporary directory");
+        Self { root }
+    }
+
+    /// Writes `text` to the file at `path`, `/`-separated, making its directories.
+    pub(crate) fn file(&self, path: &str, text: &str) -> &Self {
+        let physical = self.root.join(path);
+        let directory = physical.parent().expect("a file lies in a directory");
+        fs::create_dir_all(directory).expect("a temporary directory");
+        fs::write(physical, text).expect("written");
+        self
+    }
+
+    /// The text of the file at `path`, `/`-separated.
+    pub(crate) fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.root.join(path)).expect("a file of the test")
+    }
+
+    /// The content mounted as the only layer of a virtual file system.
+    pub(crate) fn mount(&self) -> VirtualFileSystem {
+        let mut files = VirtualFileSystem::new();
+        files.mount_directory("test", &self.root).expect("mounted");
+        files
+    }
 }

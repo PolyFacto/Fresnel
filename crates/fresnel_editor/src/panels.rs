@@ -1,14 +1,15 @@
 //! The editor's panels around the scene view, laid out once per frame: the menu bar and its play bar, the tool bar
-//! (the grid, what is being placed), the status bar, the entity list, the inspector and the asset browser; the
-//! editor's shortcuts; the question asked before unsaved changes are lost, the one naming a new file, the
-//! project settings and a sprite's pack settings. Panels read the world; what changes it comes back as
+//! (the grid, what is being placed), the status bar, the entity list, the inspector and the content browser; the
+//! editor's shortcuts; the question asked before unsaved changes are lost, the one naming an entry of the content,
+//! the one confirming a deletion, the project settings and a sprite's pack settings. Panels read the world; what changes it comes back as
 //! [`Action`]s, applied once the frame's interface is laid out. The selection and the play controls, the editor's and not the world's, they
 //! change directly.
 //!
 //! While the game plays, the panels show the game's world: the played scene's entities, their values live. Nothing
-//! is edited then: the inspector and the asset browser are read-only, and the menus' edits off.
+//! is edited then: the inspector and the content browser are read-only, and the menus' edits off.
 
-mod asset_browser;
+mod content_browser;
+mod delete_dialog;
 mod entity_list;
 mod inspector;
 mod menu_bar;
@@ -24,6 +25,7 @@ use fresnel_assets::{Handle, PackedSprite, VirtualPath};
 use fresnel_ecs::World;
 use fresnel_render::DebugView;
 
+use crate::content_ops::ContentOp;
 use crate::document::Document;
 use crate::hints::InspectorHints;
 use crate::history::{Edit, History};
@@ -34,13 +36,14 @@ use crate::scene_view::SceneView;
 use crate::selection::Selection;
 use crate::settings_edit::{PackEdit, ProjectEdit};
 use crate::thumbnails::Thumbnails;
-pub(crate) use name_dialog::Naming;
+pub(crate) use content_browser::{ContentBrowser, ContentDrag};
+pub(crate) use name_dialog::{NameFor, Naming};
 pub(crate) use status_bar::{FrameRate, UNSAVED_MARK};
 
 /// Width of the side panels at first, in points.
 const SIDE_PANEL_WIDTH: f32 = 240.0;
-/// Height of the asset browser at first, in points.
-const ASSET_BROWSER_HEIGHT: f32 = 180.0;
+/// Height of the content browser at first, in points.
+const CONTENT_BROWSER_HEIGHT: f32 = 220.0;
 /// Saves the open scene.
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 /// Undoes the last edit.
@@ -70,7 +73,8 @@ pub(crate) enum Action {
     SaveScene,
     /// Changes the open scene's entities, and records it in the history.
     Edit(Edit),
-    /// Starts placing the prefab, or the packed sprite, described at this path of the content.
+    /// Starts placing the prefab, or the packed sprite, described at this path of the content, dragged out of the
+    /// content browser: it is placed where it is dropped in the scene view.
     StartPlacing(VirtualPath),
     /// Places what is being placed where it stands.
     Place,
@@ -85,11 +89,17 @@ pub(crate) enum Action {
     /// Makes a new entity in the open scene, holding only a position at the center of the scene view, and selects
     /// it.
     NewEntity,
-    /// Adds a file of this kind, named so, to the content: a scene, opened then, or a prefab of the selected
+    /// Adds a file of this kind at this path of the content: a scene, opened then, or a prefab of the selected
     /// entities.
-    NewFile(NewFile, String),
+    NewFile(NewFile, VirtualPath),
+    /// Changes the content: a folder made, entries moved, renamed, duplicated or deleted.
+    Content(ContentOp),
+    /// Asks the developer to confirm deleting these entries of the content.
+    AskDelete(Vec<VirtualPath>),
     /// Opens this file of the content in the system's application for it: a script in a text editor.
     OpenInSystem(VirtualPath),
+    /// Shows this entry of the content in the system's file manager.
+    ShowInSystem(VirtualPath),
     /// Undoes the last edit.
     Undo,
     /// Redoes the last edit undone.
@@ -167,12 +177,13 @@ pub(crate) enum PlayState {
 }
 
 /// What the panels change in a frame, besides the world: the selection, the scene view, the play controls, the
-/// thumbnails asked for, the new file being named, the project settings or a sprite's pack settings edited, and
-/// what the developer asked for.
+/// content browser and the thumbnails it asks for, the entry being named, the project settings or a sprite's pack
+/// settings edited, and what the developer asked for.
 pub(crate) struct PanelChanges<'a> {
     pub(crate) selection: &'a mut Selection,
     pub(crate) scene_view: &'a mut SceneView,
     pub(crate) controls: &'a mut PlayControls,
+    pub(crate) browser: &'a mut ContentBrowser,
     pub(crate) thumbnails: &'a mut Thumbnails,
     pub(crate) naming: &'a mut Option<Naming>,
     pub(crate) project: &'a mut Option<ProjectEdit>,
@@ -187,6 +198,7 @@ pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_
         selection,
         scene_view,
         controls,
+        browser,
         thumbnails,
         naming,
         project,
@@ -195,25 +207,27 @@ pub(crate) fn show(ui: &mut Ui, state: &PanelState<'_>, changes: PanelChanges<'_
     } = changes;
     play_bar::shortcuts(ui, state, controls, actions);
     if !state.is_playing() {
-        shortcuts(ui, scene_view, actions);
+        shortcuts(ui, scene_view, browser.is_hovered(), actions);
     }
     if let Some(waiting) = state.waiting {
         unsaved_dialog::show(ui, state.document, waiting, actions);
     }
     name_dialog::show(ui, state.world, naming, actions);
+    delete_dialog::show(ui, browser.deleting_mut(), actions);
     settings_dialog::show_project(ui, project, actions);
     settings_dialog::show_pack(ui, pack, actions);
     // Outer panels first: each takes its side of what is left.
     Panel::top("editor.menu_bar").show(ui, |ui| {
         let menus = (&*selection, &mut *scene_view, &mut *controls, &mut *naming);
-        menu_bar::show(ui, state, menus, actions);
+        menu_bar::show(ui, state, menus, browser.folder(), actions);
     });
     if !state.is_playing() {
         Panel::top("editor.tool_bar").show(ui, |ui| tool_bar::show(ui, scene_view));
     }
     Panel::bottom("editor.status_bar").show(ui, |ui| status_bar::show(ui, state, controls));
     if !(state.is_playing() && controls.is_maximized) {
-        side_panels(ui, state, (selection, scene_view, thumbnails), actions);
+        let browsing = (&mut *browser, &mut *thumbnails, &mut *naming);
+        side_panels(ui, state, (selection, scene_view), browsing, actions);
     }
     CentralPanel::default()
         .frame(Frame::NONE)
@@ -227,12 +241,13 @@ impl PanelState<'_> {
     }
 }
 
-/// Lays out the entity list, the inspector and the asset browser in `ui`; the last two are read-only while the
+/// Lays out the entity list, the inspector and the content browser in `ui`; the last two are read-only while the
 /// game plays.
 fn side_panels(
     ui: &mut Ui,
     state: &PanelState<'_>,
-    (selection, scene_view, thumbnails): (&mut Selection, &mut SceneView, &mut Thumbnails),
+    (selection, scene_view): (&mut Selection, &mut SceneView),
+    browsing: content_browser::BrowserChanges<'_>,
     actions: &mut Vec<Action>,
 ) {
     let is_editing = !state.is_playing();
@@ -252,22 +267,23 @@ fn side_panels(
                 });
             });
         });
-    Panel::bottom("editor.assets")
+    let has_entities_selected = !selection.is_empty();
+    // The browser scrolls its tree and its tiles apart.
+    Panel::bottom("editor.content")
         .resizable(true)
-        .default_size(ASSET_BROWSER_HEIGHT)
+        .default_size(CONTENT_BROWSER_HEIGHT)
         .show(ui, |ui| {
-            filled(ui, |ui| {
-                ui.add_enabled_ui(is_editing, |ui| {
-                    asset_browser::show(ui, state, thumbnails, actions);
-                });
+            ui.add_enabled_ui(is_editing, |ui| {
+                content_browser::show(ui, state, browsing, has_entities_selected, actions);
             });
         });
 }
 
 /// Answers the editing shortcuts: Ctrl+S saves; unless a text field is being typed in, which has its own, Ctrl+Z
 /// undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, Ctrl+C copies the selection, Ctrl+V pastes, Ctrl+D duplicates, Delete
-/// deletes, Ctrl+Shift+N makes a new entity, G turns the grid's snapping of `scene_view` on or off.
-fn shortcuts(ui: &Ui, scene_view: &mut SceneView, actions: &mut Vec<Action>) {
+/// deletes (unless `is_browsing`: the pointer over the content browser, whose items it deletes), Ctrl+Shift+N makes
+/// a new entity, G turns the grid's snapping of `scene_view` on or off.
+fn shortcuts(ui: &Ui, scene_view: &mut SceneView, is_browsing: bool, actions: &mut Vec<Action>) {
     if ui.input_mut(|input| input.consume_shortcut(&SAVE)) {
         actions.push(Action::SaveScene);
     }
@@ -282,7 +298,7 @@ fn shortcuts(ui: &Ui, scene_view: &mut SceneView, actions: &mut Vec<Action>) {
             Some(Action::Undo)
         } else if input.consume_shortcut(&DUPLICATE) {
             Some(Action::Duplicate)
-        } else if input.consume_shortcut(&DELETE) {
+        } else if !is_browsing && input.consume_shortcut(&DELETE) {
             Some(Action::Delete)
         } else if input.consume_shortcut(&NEW_ENTITY) {
             Some(Action::NewEntity)
@@ -358,12 +374,14 @@ mod tests {
         let (mut selection, mut actions) = (Selection::default(), Vec::new());
         let mut controls = PlayControls::default();
         let (mut thumbnails, mut naming) = (Thumbnails::default(), None);
+        let mut browser = ContentBrowser::default();
         let (mut project, mut pack) = (None, None);
         let mut output = context.run_ui(input, |ui| {
             let changes = PanelChanges {
                 selection: &mut selection,
                 scene_view: &mut *scene_view,
                 controls: &mut controls,
+                browser: &mut browser,
                 thumbnails: &mut thumbnails,
                 naming: &mut naming,
                 project: &mut project,

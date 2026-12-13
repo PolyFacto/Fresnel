@@ -142,6 +142,27 @@ impl VirtualPath {
         )
     }
 
+    /// Whether this path is `ancestor`, or lies inside it, at any depth: every path lies inside the root.
+    #[must_use]
+    pub fn is_within(&self, ancestor: &Self) -> bool {
+        self == ancestor || self.0.starts_with(&ancestor.descendant_prefix())
+    }
+
+    /// This path once the entry at `from` moved to `to`: `to` itself, or the same place inside `to` for a path
+    /// inside `from` (`sprites/pieces/cup/sprite.ron` for `sprites/cup/sprite.ron`, `sprites/cup` having moved to
+    /// `sprites/pieces/cup`); `None` for a path the move leaves where it is. The root never moves.
+    #[must_use]
+    pub fn moved(&self, from: &Self, to: &Self) -> Option<Self> {
+        if from.is_root() {
+            return None;
+        }
+        if self == from {
+            return Some(to.clone());
+        }
+        let rest = self.0.strip_prefix(&from.descendant_prefix())?;
+        Some(Self(format!("{}{rest}", to.descendant_prefix())))
+    }
+
     /// The names of the path, from the root down; none for the root.
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         // A valid path never ends with `/`, and the root yields no name.
@@ -261,6 +282,38 @@ mod tests {
         ] {
             assert_eq!(VirtualPath::new(path).unwrap().as_str(), path);
         }
+    }
+
+    #[test]
+    fn a_path_moves_with_the_entry_holding_it() {
+        let path = |text: &str| VirtualPath::new(text).unwrap();
+        let (from, to) = (path("sprites/cup"), path("sprites/pieces/cup"));
+        assert_eq!(path("sprites/cup").moved(&from, &to), Some(to.clone()));
+        assert_eq!(
+            path("sprites/cup/sprite.ron").moved(&from, &to),
+            Some(path("sprites/pieces/cup/sprite.ron"))
+        );
+        assert_eq!(path("sprites/cup_2/sprite.ron").moved(&from, &to), None);
+        assert_eq!(path("sprites").moved(&from, &to), None);
+        assert_eq!(
+            path("scenes/a.scene.ron").moved(&path("scenes"), &path("levels")),
+            Some(path("levels/a.scene.ron"))
+        );
+        assert_eq!(path("a").moved(&VirtualPath::ROOT, &path("b")), None);
+        assert_eq!(
+            path("top.txt").moved(&path("top.txt"), &path("dir/top.txt")),
+            Some(path("dir/top.txt"))
+        );
+    }
+
+    #[test]
+    fn paths_lie_within_themselves_and_their_ancestors() {
+        let path = |text: &str| VirtualPath::new(text).unwrap();
+        assert!(path("sprites/cup").is_within(&path("sprites/cup")));
+        assert!(path("sprites/cup/sprite.ron").is_within(&path("sprites")));
+        assert!(path("sprites").is_within(&VirtualPath::ROOT));
+        assert!(!path("sprites/cup_2").is_within(&path("sprites/cup")));
+        assert!(!path("sprites").is_within(&path("sprites/cup")));
     }
 
     #[test]

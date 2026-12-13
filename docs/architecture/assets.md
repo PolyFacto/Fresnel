@@ -263,6 +263,24 @@ Release builds compile no file watching ([ADR 0032](../decisions/0032-image-deco
 
 A file read while being written fails to decode: the previous version stays, and the end of the write reloads it.
 
+### Changing the content from a tool
+
+Tools of development builds (the editor's [content browser](../editor.md#content-browser)) change the content
+through the virtual file system, which scans the layers again at once and records what moved
+([ADR 0074](../decisions/0074-content-browser.md)):
+
+- **`create_file`, `create_directory`**: a new entry goes into the top layer holding its directory (or the nearest
+  of its ancestors). An entry already there, or one whose name differs only by case, is refused.
+- **`move_entry`, `copy_entry`, `remove_entry`**: an entry is changed in **every layer holding it**, never carried
+  from one layer to another: an override moves with the file it overrides, and nothing is left behind in a lower
+  layer to show again at the old path. A move failing in one layer is undone in the others. Moving or copying an
+  entry into itself is refused.
+- **Assets follow moves**: each `Assets<T>` gives the assets loaded from inside a moved entry their new paths, under
+  the **same handles**, at its next update. What names them by handle (a scene's entities) names the new paths when
+  saved; nothing loads twice. `VirtualPath::moved` gives a path's place after a move, `is_within` whether it lies
+  inside another.
+- `physical_paths` gives where an entry lies on disk, in each layer holding it.
+
 ## Profiling
 
 | Name | Kind | Measures |

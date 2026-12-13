@@ -3,7 +3,10 @@
 //! are made here, and recorded in the open scene's history (ADR 0067): components changed, entities placed,
 //! pasted, duplicated, made new, deleted (ADR 0069). The project settings are edited apart, saved to their own file (ADR
 //! 0071). Play puts the game's app in place of the edited one, and the game hears
-//! the pointer over the scene view (ADR 0068).
+//! the pointer over the scene view (ADR 0068). The content browser's changes to the content are made in
+//! `host/content.rs` (ADR 0074).
+
+mod content;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -31,11 +34,12 @@ use crate::history::{Components, Edit, History, make};
 use crate::new_files::{self, NewFile};
 use crate::paint::fill_frame;
 use crate::panels::{
-    self, Action, AfterSaving, FrameRate, Naming, PanelChanges, PanelState, PlayState,
-    UNSAVED_MARK, UnsavedAnswer,
+    self, Action, AfterSaving, ContentBrowser, FrameRate, Naming, PanelChanges, PanelState,
+    PlayState, UNSAVED_MARK, UnsavedAnswer,
 };
 use crate::play::{MakeGame, PlayControls, Playing, apply_volume};
 use crate::preview::Preview;
+use crate::references::Move;
 use crate::scene_edits;
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::{FrameRequest, Placement, SceneView};
@@ -82,10 +86,15 @@ pub(crate) struct EditorHost {
     controls: PlayControls,
     /// Where the cursor is in the window, in physical pixels, while it is in.
     cursor: Option<Vec2>,
-    /// The thumbnails the asset browser shows.
+    /// The content browser, the bottom panel.
+    browser: ContentBrowser,
+    /// The thumbnails the content browser shows.
     thumbnails: Thumbnails,
-    /// The new file being named, if any.
+    /// The entry of the content being named, if any.
     naming: Option<Naming>,
+    /// The moves of entries of the content the open scene's entities follow at the next frame, once the assets
+    /// followed them.
+    moves_to_follow: Vec<Move>,
     /// The entities showing what is being placed.
     preview: Preview,
     /// The game's project settings file, if the game's editor binary gives it.
@@ -128,8 +137,10 @@ impl EditorHost {
             playing: None,
             controls: PlayControls::default(),
             cursor: None,
+            browser: ContentBrowser::default(),
             thumbnails: Thumbnails::default(),
             naming: None,
+            moves_to_follow: Vec::new(),
             preview: Preview::default(),
             project_file,
             project: None,
@@ -230,7 +241,8 @@ impl EditorHost {
             &mut self.controls,
             &mut self.actions,
         );
-        let (thumbnails, naming, project, pack) = (
+        let (browser, thumbnails, naming, project, pack) = (
+            &mut self.browser,
             &mut self.thumbnails,
             &mut self.naming,
             &mut self.project,
@@ -241,6 +253,7 @@ impl EditorHost {
                 selection: &mut *selection,
                 scene_view: &mut *scene_view,
                 controls: &mut *controls,
+                browser: &mut *browser,
                 thumbnails: &mut *thumbnails,
                 naming: &mut *naming,
                 project: &mut *project,
@@ -284,9 +297,16 @@ impl EditorHost {
                 Action::Duplicate => self.duplicate(world),
                 Action::Delete => self.delete(world),
                 Action::NewEntity => self.new_entity(world),
-                Action::NewFile(kind, name) => flow = self.new_file(world, *kind, name),
+                Action::NewFile(kind, path) => flow = self.new_file(world, *kind, path),
+                Action::Content(op) => self.change_content(world, op),
+                Action::AskDelete(paths) => self.ask_delete(world, paths.clone()),
                 Action::OpenInSystem(path) => {
                     if let Err(problem) = new_files::open_in_system(world, path) {
+                        error!("{problem}");
+                    }
+                }
+                Action::ShowInSystem(path) => {
+                    if let Err(problem) = new_files::show_in_system(world, path) {
                         error!("{problem}");
                     }
                 }
@@ -491,7 +511,11 @@ impl EditorHost {
             self.sprite_group(world, path)
         };
         match group {
-            Ok(group) => self.place_group(world, group, path.to_string()),
+            Ok(group) => {
+                self.preview.clear(world);
+                let placement = Placement::dragged(group, path.to_string());
+                self.scene_view.start_placing(placement);
+            }
             Err(problem) => error!("cannot place `{path}`: {problem}"),
         }
     }
@@ -539,18 +563,22 @@ impl EditorHost {
         self.preview.clear(world);
     }
 
-    /// Places what is being placed where it stands, in the open scene of `world`; selects what was placed.
+    /// Places what is being placed where it stands, in the open scene of `world`; selects what was placed. What
+    /// was dragged out of the content browser is placed once.
     fn place(&mut self, world: &mut World) {
         let (Some((scene, _)), Some(placement)) =
             (self.document.scene(), self.scene_view.placement())
         else {
             return;
         };
-        let Some((edit, numbers)) = scene_edits::place(world, scene, placement) else {
-            return;
-        };
-        self.edit(world, &edit);
-        self.selection.apply(SelectMode::Replace, numbers);
+        let is_dragged = placement.is_dragged;
+        if let Some((edit, numbers)) = scene_edits::place(world, scene, placement) {
+            self.edit(world, &edit);
+            self.selection.apply(SelectMode::Replace, numbers);
+        }
+        if is_dragged {
+            self.stop_placing(world);
+        }
     }
 
     /// The group of the selected entities of `world`, if any; a problem is logged.
@@ -633,9 +661,9 @@ impl EditorHost {
         }
     }
 
-    /// Adds a file of `kind` called `name` to the content of `world`: a new scene, then opened, or a prefab of the
+    /// Adds a file of `kind` at `path` of the content of `world`: a new scene, then opened, or a prefab of the
     /// selected entities.
-    fn new_file(&mut self, world: &mut World, kind: NewFile, name: &str) -> HostFlow {
+    fn new_file(&mut self, world: &mut World, kind: NewFile, path: &VirtualPath) -> HostFlow {
         let text = match kind {
             NewFile::Scene => Ok(Vec::new()),
             NewFile::Prefab => self
@@ -651,23 +679,20 @@ impl EditorHost {
                 .write_entities(&entities)
                 .map_err(|problem| problem.to_string())
         });
-        let beside = self.document.scene().map(|(_, path)| path.clone());
-        let written = kind.path(name).and_then(|path| {
-            let text = text?;
-            new_files::write(world, beside.as_ref(), &path, &text).map(|physical| (path, physical))
-        });
+        let written = text.and_then(|text| new_files::write(world, path, &text));
         match written {
-            Ok((path, physical)) => {
+            Ok(physical) => {
                 info!(
                     "{} `{path}` written to `{}`",
                     kind.label(),
                     physical.display()
                 );
+                self.thumbnails.forget();
                 if kind == NewFile::Scene {
-                    return self.unless_unsaved(world, AfterSaving::Open(path));
+                    return self.unless_unsaved(world, AfterSaving::Open(path.clone()));
                 }
             }
-            Err(problem) => error!("cannot make the {} `{name}`: {problem}", kind.label()),
+            Err(problem) => error!("cannot make the {} `{path}`: {problem}", kind.label()),
         }
         HostFlow::Continue
     }
@@ -803,6 +828,7 @@ impl Host for EditorHost {
         if is_playing {
             apply_volume(app.world_mut(), &self.controls);
         } else {
+            self.follow_moves_in_world(app.world_mut());
             self.follow_reloads(app.world_mut());
             self.thumbnails.update(app.world_mut());
         }
