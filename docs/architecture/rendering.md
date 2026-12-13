@@ -299,7 +299,9 @@ hidden behind nearer sprites by [issue #108](https://github.com/PolyFacto/Fresne
 [ADR 0054](../decisions/0054-shadows-of-hidden-casters.md); meshes casting through shadow maps by
 [issue #126](https://github.com/PolyFacto/Fresnel/issues/126), [ADR 0061](../decisions/0061-shadow-meshes.md);
 chosen per model by [issue #134](https://github.com/PolyFacto/Fresnel/issues/134),
-[ADR 0073](../decisions/0073-shadow-casting-setting.md)). Two ways, per object of a model, decided by its Blender
+[ADR 0073](../decisions/0073-shadow-casting-setting.md); spot and area lights' maps by
+[issue #184](https://github.com/PolyFacto/Fresnel/issues/184), [ADR 0079](../decisions/0079-spot-and-area-lights.md)).
+Two ways, per object of a model, decided by its Blender
 collections and its pack settings' `shadow`:
 
 - What a **static** model renders and collides (`object`, the default), or its collision standing for all of it
@@ -318,9 +320,12 @@ screen's by default), in six steps, after the shadow maps that changed:
    mesh, placed and turned as its sprite shows it, into one list of world-space triangles (`mesh_casters.rs`),
    again only when one appears, moves, turns, goes or reloads. Each light holding a channel draws them, depth only
    and both sides, into its maps: the directional light into one orthographic map over the box holding every
-   caster, a point or spot light (an area light from its center) into the six faces of a cube around it. A map is drawn again only when its casters or its
-   light changed: still torches cost nothing after their first frame, the moving ball draws its six faces each
-   frame.
+   caster; a point light into the six faces of a cube around it; a spot light into one perspective frustum over its
+   cone, in the first layer of its channel's cube, unless its cone is wider than 120°; an area light, and a spot
+   wider than 120°, from its center into a cube whose faces wholly behind the way it shines are left blank (cleared,
+   not drawn: it lights nothing there), its cube reaching its range plus half its diagonal. A map is drawn again
+   only when its casters or its light changed (moved, turned, its cone resized): still torches cost nothing after
+   their first frame, the moving ball draws its six faces each frame, a moving spot its one.
 1. **Depth** (`shaders/shadow_depth.wgsl`): for each pixel of the shadows, the front and the back of what its
    screen pixels show, in one texture: the front, the nearest; the back, the nearest's, extended by the others
    whose interval overlaps it (never the farthest of all, which would join a leg to the floor behind it into a
@@ -356,10 +361,10 @@ Each frame they go to the lights bringing the most light where the camera looks:
 illuminance, a point light by its intensity over the square of its distance to the camera's target, a spot light
 the same times what its cone lets out towards the target (a spot aimed away from it brings nothing there), an area
 light by its intensity towards the target from its center (Φ / π times the cosine from its normal, over the square of
-the distance). A spot light casts as a point light does, through the six faces of a cube around it, whatever its
-cone, and an area light from its center, its shadows as sharp as a point light's whatever its size, until
-[#184](https://github.com/PolyFacto/Fresnel/issues/184) gives a spot one frustum over its cone and an area light
-the faces in front of its lit side only. A faint moon leaves its
+the distance). A spot light casts from its position, an area light from its center, and their screen's march is a
+point light's. **An area light's size does not widen its penumbra**: its shadows are as evenly soft as a point
+light's, where Cycles' soften away from what casts them ([Light test](#light-test) measures by how much). A faint
+moon leaves its
 channel to the torches of a cave; the sun outdoors keeps one. A light keeps its channel until another brings twice
 as much; a light giving its channel up while still in view fades its shadows out (0.25 s), then the next fades
 its own in. Lights without a channel light without shadows: give `with_shadows` to the lights that hold the scene
@@ -402,7 +407,7 @@ The shadow maps, `Depth32Float`, while a mesh casts (a texel of each otherwise, 
 | `ShadowQuality` (the player's) | Low | Medium | High | Ultra |
 |---|---|---|---|---|
 | `sun_map_px`: the directional light's map, a side | 1,024 (4 MB) | 2,048 (16 MB) | 2,048 (16 MB) | 4,096 (64 MB) |
-| `point_map_px`: each face of a point light's cube, a side; 24 faces | 256 (6 MB) | 256 (6 MB) | 512 (25 MB) | 512 (25 MB) |
+| `point_map_px`: each face of a point light's cube, a side; 24 faces (a spot's frustum takes one of its channel's six) | 256 (6 MB) | 256 (6 MB) | 512 (25 MB) | 512 (25 MB) |
 
 | Debug | Shows |
 |---|---|
@@ -596,8 +601,9 @@ render of the same scene, light by light, measured. The scene is reused as light
   floor, the test model standing still; an ambient light (a blue sky, a brown ground, 20 lux), three suns (a low
   sun, 1,000 lux 12° up; the noon sun, 100,000 lux 70° up; the moon, 0.3 lux 35° up), three point lights (800 lm
   near the wall, casting shadows; 1,500 lm warm, high, casting shadows; 400 lm blue, of a 2.5 m range, near the
-  floor), a spot light (1,500 lm, warm, 3.2 m up behind the camera's left, aimed at the foot of the wall in a cone
-  of 50° blended over 0.2, casting shadows: its pool slants across the floor and climbs the wall), an area light
+  floor), a spot light (1,500 lm, warm, of a 20 m range, 3 m up on the left beyond the test model, aimed past it at
+  the ball in a cone of 50° blended over 0.2, casting shadows: its pool slants across the floor, the test model, the
+  ball on its pedestal, the barrel and the pillar casting long shadows towards the camera's right), an area light
   (3,000 lm, cool white, of a 12 m range, a 1.2 × 0.6 m panel 2.6 m up on the camera's side, tilted 45° down towards the polished
   ball, casting shadows: soft light on the rough floor and the wall, its rectangle mirrored in the ball), and the
   brazier's and the test model's eyes' emission (400 and 100 cd/m²).
@@ -651,35 +657,43 @@ color 1 it sends 1, at 1 m from a point of 1 W it sends 1/(4π²) within 1 %: th
 | Ambient | +2.5 | 7.5 | 27 % |
 | Low sun | +1.6 | 4.0 | 9 % |
 | Noon sun | +2.3 | 3.1 | 6 % |
-| Moon | +2.0 | 3.7 | 8 % |
-| Point light near the wall | −1.0 | 2.5 | 6 % |
+| Moon | +1.9 | 3.7 | 8 % |
+| Point light near the wall | −0.9 | 2.5 | 6 % |
 | Point light, high and bright | −0.6 | 3.9 | 9 % |
-| Point light of short range | −1.0 | 1.0 | 1 % |
-| Spot light | −0.7 | 0.8 | 3 % |
+| Point light of short range | −1.0 | 1.1 | 1 % |
+| Spot light | +1.0 | 2.1 | 4 % |
 | Area light | −0.8 | 3.8 | 10 % |
-| Emission | −1.6 | 1.7 | 6 % |
-| Everything, low sun | +0.9 | 3.6 | 9 % |
+| Emission | −1.7 | 1.8 | 6 % |
+| Everything, low sun | +1.0 | 3.6 | 9 % |
 | Everything, noon sun | +2.3 | 3.1 | 6 % |
-| Everything, moon | −0.5 | 3.4 | 9 % |
+| Everything, moon | −0.4 | 3.4 | 9 % |
+
+The spot light moved in [#184](https://github.com/PolyFacto/Fresnel/issues/184) to cast its shadows in view (−0.7,
+0.8, 3 % where it stood behind the camera, its shadows hidden behind what cast them).
 
 **What matches**: the units (lit surfaces within 1 to 3 %, the floor and the pedestal within 2 levels under every
 sun); the falloff of point lights (the same gradient over the wall); spot lights' cones (the edge in the same
 place, as soft, the light inside within 1 level); area lights (the soft light over the floor and the wall, and the
-panel's rectangle mirrored in the polished ball, of the same size and brightness); the lights' colors (within 2 levels per channel); the exposure and AgX; the shadows of static models, through their shadow meshes, in shape and place.
+panel's rectangle mirrored in the polished ball, of the same size and brightness); the lights' colors (within 2 levels per channel); the exposure and AgX; the shadows of static models, through their shadow meshes, in shape and place, under the spot light too (the pillar's, the ball's on its pedestal, the barrel's).
 
 **What differs, by design**:
 
 - **Point lights stop at their range**, fading before it (`(1 − (d/r)⁴)²`); Cycles' do not. The short-ranged light
   leaves the wall black, where Cycles lights it faintly, and the test model, nearly 80 % of its range away, shows
   less than half as bright as in Cycles. Give a light the range of what it must reach: the test's area light reaches
-  12 m, the floor in view; at 8 m, the far floor was 6 levels darker than Cycles'. The short-ranged light and the
+  12 m, the floor in view; at 8 m, the far floor was 6 levels darker than Cycles'. The spot reaches 20 m: at 8 m,
+  its pool faded out 7 m away, beyond the pillar, where Cycles' lights the floor. The short-ranged light and the
   emission, which bring nothing to the light meter's target, are exposed as every light together; adding the area
   light darkened them by one step in #183.
 - **Emission lights nothing**: in Cycles the brazier lights the wall and the test model's eyes light its face.
   Give a fire a `PointLight`.
-- **Area lights' shadows are a point light's**, sharp, cast from the panel's center, where Cycles' soften away from
-  what casts them (around the test model's feet and the barrel), until
-  [#184](https://github.com/PolyFacto/Fresnel/issues/184).
+- **Area lights' shadows are a point light's**, cast from the panel's center, evenly soft, where Cycles' soften away
+  from what casts them ([ADR 0079](../decisions/0079-spot-and-area-lights.md)): at the end of the barrel's shadow,
+  0.9 m from its foot, Cycles' penumbra spans 55 pixels (43 cm) and the engine's 10 (8 cm); the engine's shadow is
+  black to its end where Cycles' lightens over its last half; the brazier's legs, sharp in the engine, blur away in
+  Cycles. A 1.2 × 0.6 m panel 2.6 m up shows it plainly; a small panel, or one far from what it lights, much less.
+  To widen the penumbra by the panel's size when a game needs it (a blocker search, as percentage-closer soft
+  shadows).
 - **Ambient occlusion is each sprite's own**: what stands near others is not darkened by them (the floor around a
   barrel's foot, the wall beside the pillar, up to 20 levels brighter in the engine). The floor's joints, darkened
   by the tile's own occlusion, are a little darker in the engine than in the reference, whose floor hides nothing.
@@ -1334,8 +1348,8 @@ demos, whose ball shows through the tree and the rails (`examples/minigolf_hole`
 - Lighting: tiles over silhouettes list every
   light between the prop and what lies behind it: splitting their depth (2.5D culling) would help if games show
   it matters.
-  Emission lights nothing around it. Area lights are rectangles only (no disc), their shadows cast from their center
-  until [#184](https://github.com/PolyFacto/Fresnel/issues/184); their reflection is 10 % off the exact integral at a
+  Emission lights nothing around it. Area lights are rectangles only (no disc), their shadows cast from their center,
+  their penumbra not widened by their size ([Light test](#light-test)); their reflection is 10 % off the exact integral at a
   roughness of 0.6, less below ([ADR 0079](../decisions/0079-spot-and-area-lights.md)).
 - Bloom: a highlight of a pixel or two on polished metal glows about as much as a white pixel however bright it is,
   so that it never flickers ([ADR 0046](../decisions/0046-physically-based-bloom.md)); specular anti-aliasing,

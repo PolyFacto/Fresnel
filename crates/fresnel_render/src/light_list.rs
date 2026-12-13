@@ -17,6 +17,7 @@ use fresnel_core::math::{Vec3, Vec4};
 use fresnel_ecs::{Component, Entity, Query, Res, ResMut, Resource};
 
 use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotCone, SpotLight};
+use crate::shadow_maps::PointMaps;
 
 /// Interval between two warnings about the frame's lights, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
@@ -274,6 +275,28 @@ impl LightEntry {
                 cone.mask(axis.dot(direction))
             }
             LightKind::Area => self.shape.area_normal().dot(direction).max(0.0),
+        }
+    }
+
+    /// How it casts shadows from its position: the maps it casts through, and the meters from its position they
+    /// reach, as far as it lights: an area light's range from its rectangle, plus half its diagonal.
+    pub(crate) fn shadow_maps(&self) -> (PointMaps, f32) {
+        match self.id.kind {
+            LightKind::Point => (PointMaps::Cube { front: None }, self.light.range_m),
+            LightKind::Spot => {
+                let (axis, cone) = self.shape.spot_cone();
+                (
+                    PointMaps::spot(axis, cone.cos_half_angle),
+                    self.light.range_m,
+                )
+            }
+            // Its sphere is centered on it, its range plus half its diagonal across.
+            LightKind::Area => (
+                PointMaps::Cube {
+                    front: Some(self.shape.area_normal()),
+                },
+                self.sphere.w,
+            ),
         }
     }
 

@@ -910,6 +910,30 @@ What it means for the games:
 - **A spot costs twice a point light to gather on the CPU** (its aim, cone and bounding sphere each frame): 0.3 ms
   for 4,096 spots on one core, beyond what a game lights with spots.
 
+### Spot and area light shadows ([#184](https://github.com/PolyFacto/Fresnel/issues/184), December 2026)
+
+Same machine as for spot lights. The light test demo (`light_test`, about 100 sprites, the wall, pillar, pedestal,
+barrel and brazier casting through their meshes) at 1280×720, High (maps 2,048/512), the light alone, read from the
+profiling overlay (one run each, its averages over the last second). A temporary change, not kept, turned the light
+by a ten-thousandth of a radian each frame, so that its maps were drawn each frame; then the spot forced through a
+cube and the panel's faces never left blank, to compare.
+
+| | `render.shadow_maps` | Draw calls | GPU frame |
+|---|---|---|---|
+| Spot, one frustum (kept) | 0.017 ms | 25 | 0.310 ms |
+| Spot, a cube | 0.032 ms | 30 | 0.375 ms |
+| Area light, slanted both ways: no face blank | 0.032 ms | 30 | 0.429 ms |
+
+What it means for the games:
+
+- **A turning or moving spot draws one map, not six**: about half the cost here, where each map's fixed cost
+  outweighs a few hundred triangles; near a sixth with many casters, the triangles drawn once instead of six times.
+- **A still spot or panel costs what a point light does**: one read of a map per pixel, nothing drawn after its
+  first frame.
+- **A panel's blank faces save a sixth to a third of its drawing** only when it faces along the world's axes (a
+  ceiling panel facing down, a window in a wall along an axis); slanted both ways, as the test's, it draws a point
+  light's six faces.
+
 ### Area lights ([#183](https://github.com/PolyFacto/Fresnel/issues/183), December 2026)
 
 Same machine and demo as for spot lights; with `--areas`, its sparks are area lights of the same lumens and range,
