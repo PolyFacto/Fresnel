@@ -43,6 +43,26 @@ pub enum Error {
         /// The path of the file.
         path: VirtualPath,
     },
+    /// A file or a directory lies at this path already, or one whose name differs only by case (which Windows
+    /// cannot hold side by side).
+    Exists {
+        /// The path asked for.
+        path: VirtualPath,
+    },
+    /// An entry cannot be moved or copied into itself.
+    IntoItself {
+        /// The entry moved or copied.
+        from: VirtualPath,
+        /// Where it was asked to go: inside it.
+        to: VirtualPath,
+    },
+    /// A file or a directory of a layer could not be moved, copied, removed or made on disk.
+    Change {
+        /// The entry on disk.
+        path: PathBuf,
+        /// Underlying I/O error.
+        source: io::Error,
+    },
     /// A file could not be read from the layer that provides it.
     Read {
         /// The path of the file.
@@ -112,6 +132,13 @@ impl fmt::Display for Error {
             Self::NotFound { path } => write!(f, "`{path}` not found in any layer"),
             Self::NotAFile { path } => write!(f, "`{path}` is a directory, not a file"),
             Self::NotADirectory { path } => write!(f, "`{path}` is a file, not a directory"),
+            Self::Exists { path } => write!(f, "`{path}` exists already"),
+            Self::IntoItself { from, to } => {
+                write!(f, "cannot put `{from}` into itself, at `{to}`")
+            }
+            Self::Change { path, source } => {
+                write!(f, "cannot change `{}` on disk: {source}", path.display())
+            }
             Self::Read {
                 path,
                 layer,
@@ -156,7 +183,8 @@ impl std::error::Error for Error {
             Self::Mount { source, .. }
             | Self::Read { source, .. }
             | Self::ReadSettings { source, .. }
-            | Self::WriteSettings { source, .. } => Some(source),
+            | Self::WriteSettings { source, .. }
+            | Self::Change { source, .. } => Some(source),
             Self::SaveScene { problem, .. } => Some(problem),
             Self::InvalidPath { .. }
             | Self::InvalidProjectSettings { .. }
@@ -164,7 +192,9 @@ impl std::error::Error for Error {
             | Self::SceneNotSpawned { .. }
             | Self::NotFound { .. }
             | Self::NotAFile { .. }
-            | Self::NotADirectory { .. } => None,
+            | Self::NotADirectory { .. }
+            | Self::Exists { .. }
+            | Self::IntoItself { .. } => None,
         }
     }
 }

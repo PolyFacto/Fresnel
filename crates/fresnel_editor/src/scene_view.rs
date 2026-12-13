@@ -1,7 +1,7 @@
 //! The scene view: the central panel, showing the scene through the editor's own camera, which the developer pans
 //! (dragging with the middle button), zooms (the wheel, towards the cursor) and frames (F, or the View menu); where
-//! the developer selects what to edit (`scene_view/selecting.rs`), places prefabs and copies on the grid
-//! (`scene_view/placing.rs`, `scene_view/grid.rs`), and moves, turns and sizes the selection with gizmos
+//! the developer selects what to edit (`scene_view/selecting.rs`), places prefabs and sprites dragged out of the
+//! content browser, and copies, on the grid (`scene_view/placing.rs`, `scene_view/grid.rs`), and moves, turns and sizes the selection with gizmos
 //! (`scene_view/gizmos.rs`). Overlays show what the scene holds beyond its picture: its collision, its trigger
 //! zones, its lights' reaches (`scene_view/overlays.rs`). While playing, it shows the game through the game's
 //! camera, framed in the accent color, with the overlays, and the game hears the pointer over it (ADR 0068).
@@ -12,7 +12,10 @@ mod overlays;
 mod placing;
 mod selecting;
 
-use egui::{Color32, Key, LayerId, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2};
+use egui::{
+    Color32, DragAndDrop, Key, LayerId, PointerButton, Pos2, Rect, Response, Sense, Stroke,
+    StrokeKind, Ui, pos2,
+};
 use fresnel_app::Position;
 use fresnel_assets::SceneSpawner;
 use fresnel_core::math::{UVec2, Vec2, Vec3};
@@ -22,7 +25,7 @@ use fresnel_render::{Camera, CameraView, PickArea, ScenePanel};
 
 use crate::editor_camera::EditorCamera;
 use crate::paint::SCENE_TEXTURE;
-use crate::panels::{Action, PanelState};
+use crate::panels::{Action, ContentDrag, PanelState};
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
 use gizmos::{Gizmos, Sight};
@@ -69,6 +72,8 @@ pub(crate) struct SceneView {
     grid: Grid,
     /// What is being placed, if anything.
     placement: Option<Placement>,
+    /// Whether what is dragged out of the content browser was asked to be placed already: once per drag.
+    is_drag_placed: bool,
     gizmos: Gizmos,
     overlays: Overlays,
 }
@@ -85,6 +90,7 @@ impl SceneView {
             selecting: Selecting::default(),
             grid: Grid::new(grid),
             placement: None,
+            is_drag_placed: false,
             gizmos: Gizmos::default(),
             overlays: Overlays::default(),
         }
@@ -229,6 +235,7 @@ impl SceneView {
         let camera = self.camera.camera();
         let view = camera.view(size);
         let place = (&view, rect, pixels_per_point);
+        self.follow_drag(ui, &response, actions);
         // Placing this frame, even if this frame stops it: the key or the click stopping it selects nothing.
         let is_placing = self.placement.is_some();
         let scene = (state.world, state.entities);
@@ -271,6 +278,21 @@ impl SceneView {
             camera: self.camera.camera(),
             size,
         });
+    }
+
+    /// Asks, once per drag, to place the prefab or the sprite dragged out of the content browser as soon as it enters
+    /// the view's `response`.
+    fn follow_drag(&mut self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
+        let placeable =
+            DragAndDrop::payload::<ContentDrag>(ui.ctx()).and_then(|drag| drag.placeable.clone());
+        let Some(path) = placeable else {
+            self.is_drag_placed = false;
+            return;
+        };
+        if response.contains_pointer() && !self.is_drag_placed {
+            self.is_drag_placed = true;
+            actions.push(Action::StartPlacing(path));
+        }
     }
 
     /// Shows the game of `state` in `rect`, of `size` pixels, `pixels_per_point`, through its camera, with the

@@ -30,8 +30,8 @@
 //!   world's collision colored by surface, the trigger zones, the point lights' reaches, the grid. A click selects what the cursor shows, through the sprites' transparency (Ctrl toggles, Shift
 //!   adds), a drag with the left button selects what shows within a box, Escape selects nothing; the selection is
 //!   outlined. Entities that draw nothing (lights, trigger zones, points) have icons, picked as sprites are. A
-//!   prefab or a sprite of the asset browser follows the cursor on the ground, on a grid, and a click places it
-//!   (R turns it); a handle over the selection raises it (ADR 0069).
+//!   prefab or a sprite dragged out of the content browser follows the cursor on the ground, on a grid, and is
+//!   placed where it is dropped (R turns it); a handle over the selection raises it (ADR 0069).
 //! - **The menu bar**: File makes a new scene, opens a scene of the content, saves it back to its file (Ctrl+S),
 //!   edits the game's project settings ([`EditorSettings::project_file`]) and quits; Edit undoes (Ctrl+Z) and redoes (Ctrl+Y) the edits, makes a new entity (Ctrl+Shift+N), copies (Ctrl+C), duplicates (Ctrl+D) and
 //!   deletes the selected entities, and makes a prefab of them; Ctrl+V pastes entities copied in any scene. View
@@ -46,8 +46,9 @@
 //! - **The entity list** (each entity by number, what it is and its tags, filtered by text; it shares the scene
 //!   view's selection, and a double click frames an entity), the **inspector** (the selected entities' components,
 //!   each field edited with a widget picked from its value and refined by [`InspectorHints`]; components added and
-//!   removed) and the **asset browser** (prefabs and sprites as thumbnails, scenes, scripts opened in the system's
-//!   text editor, and the content as one tree), each panel
+//!   removed) and the **content browser** (the content's folders as a tree, the open folder's items as tiles with
+//!   thumbnails, searched and filtered by kind; folders made, items renamed, moved by dragging, duplicated and
+//!   deleted in every layer holding them, the scenes and prefabs naming a moved path rewritten, ADR 0074), each panel
 //!   resizable; the layout is saved when the editor closes and read back when it opens.
 //! - **The project settings**: the game's `project.ron` edited in a panel, each setting checked as loading checks
 //!   it, saved as the file is written by hand. Any change warns that every sprite must be rendered again: the
@@ -64,6 +65,7 @@
 
 #![forbid(unsafe_code)]
 
+mod content_ops;
 mod document;
 mod editor_camera;
 mod entity_summary;
@@ -78,6 +80,7 @@ mod paint;
 mod panels;
 mod play;
 mod preview;
+mod references;
 mod saved_values;
 mod scene_edits;
 mod scene_entities;

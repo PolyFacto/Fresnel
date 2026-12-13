@@ -10,6 +10,8 @@ use fresnel_assets::{
 use fresnel_core::warn;
 use fresnel_ecs::{Entity, World};
 
+use crate::references::{Move, rewrite_value};
+
 /// A component of an entity changed by an edit: its saved form's value before and after, `None` where the entity
 /// did not hold it.
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +174,25 @@ impl History {
         make(world, scene, &self.steps[self.done]);
         self.done += 1;
         true
+    }
+
+    /// Follows `moves` of entries of the content, made in order: each value of every step naming a path moved, or a
+    /// path inside one, names where it went, so that undoing and redoing give the new paths.
+    pub(crate) fn follow_moves(&mut self, moves: &[Move]) {
+        for step in &mut self.steps {
+            for change in &mut step.changes {
+                for value in change.before.iter_mut().chain(change.after.iter_mut()) {
+                    rewrite_value(value, moves);
+                }
+            }
+            for change in &mut step.entities {
+                for components in change.before.iter_mut().chain(change.after.iter_mut()) {
+                    for (_, value) in components {
+                        rewrite_value(value, moves);
+                    }
+                }
+            }
+        }
     }
 
     /// Makes the edits not saved again, in `world`, to the entities of `scene`: its file just reloaded, as it was
@@ -516,6 +537,26 @@ mod tests {
             Some(3),
             "2 is never given again"
         );
+    }
+
+    #[test]
+    fn values_of_the_history_follow_the_content_s_moves() {
+        let text = |path: &str| Some(SceneValue::String(path.to_owned()));
+        let mut history = History::default();
+        history.record(Edit::components(
+            vec![ComponentChange {
+                number: 1,
+                component: "Script",
+                before: text("scripts/old.luau"),
+                after: text("scripts/rules.luau"),
+            }],
+            None,
+        ));
+        let path = |text: &str| fresnel_assets::VirtualPath::new(text).expect("a path");
+        history.follow_moves(&[(path("scripts"), path("game/scripts"))]);
+        let change = &history.steps[0].changes[0];
+        assert_eq!(change.before, text("game/scripts/old.luau"));
+        assert_eq!(change.after, text("game/scripts/rules.luau"));
     }
 
     #[test]

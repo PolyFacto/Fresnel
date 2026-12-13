@@ -45,8 +45,8 @@ The engine's own editor opens the test kit's hole: build, render and pack the ki
   Duplicate, Delete, Make prefab… ([Placement](#placement)); View › Frame scene, and the debug view shown
   ([rendering.md](architecture/rendering.md#debug-view)); then the play bar ([Play mode](#play-mode)).
 - **Tool bar**, under the menus while editing: the grid and what is being placed ([Placement](#placement)).
-- **Entities** (left: see [Selection](#selection)), **Inspector** (right), **Assets** (bottom: see
-  [Assets panel](#assets-panel)), **status bar** (the scene open, marked `•` while it has unsaved changes, and the
+- **Entities** (left: see [Selection](#selection)), **Inspector** (right), **Content** (bottom: see
+  [Content browser](#content-browser)), **status bar** (the scene open, marked `•` while it has unsaved changes, and the
   frame time). Panels are resized by their edges; their sizes are kept between sessions in the settings' layout
   file.
 - **Edit mode runs no game**: no game system ticks, no rules script runs; the scene shows what its file says, and
@@ -159,17 +159,49 @@ scripts, its camera, its input, its sounds ([ADR 0068](decisions/0068-play-mode-
 - Not yet: the entities the game spawns in code (the hole's ball, its aim) are not in the entity list
   ([issue #153](https://github.com/PolyFacto/Fresnel/issues/153)).
 
-## Assets panel
+## Content browser
 
-The bottom panel shows the game's content by kind, every layer merged:
+The bottom panel is the game's content, every layer merged, organized as the developer wants: no folder is imposed
+([issue #148](https://github.com/PolyFacto/Fresnel/issues/148), [ADR 0074](decisions/0074-content-browser.md)).
+Its layout follows Unreal's content browser.
 
-- **Prefabs** (`.prefab.ron`) and **Sprites** (packed sprites, their `sprite.ron`): tiles with a thumbnail, the
-  sprite's first frame facing the camera (a prefab's: its first sprite's). A click starts placing it.
-- **Scenes**: a double click opens one. **Scripts** (`.luau`): a double click opens one in the system's text editor.
-- **All files**: the content's tree; a double click opens a scene, or a script in the system's editor.
+- **The tree of folders** on the left: a click opens one. A packed sprite (a folder holding `sprite.ron` and its
+  pages) is one item, never a folder: the tools write it.
+- **The bar**: **+ Add** (New folder…, New scene…, Make prefab… of the selected entities, each in the folder open),
+  the open folder's path (a click on a folder opens it), the **search**, the **filters** by kind (Prefabs, Sprites,
+  Scenes, Scripts, Other), the **size** of the tiles (kept between sessions). A search or a filter shows the items of
+  the open folder's whole tree.
+- **The tiles**: folders first, then the items, each with its thumbnail (a sprite's first frame facing the camera,
+  a prefab's first sprite's) or a glyph, a strip of its kind's color under it (prefabs blue, sprites green, scenes
+  orange, scripts purple, other files grey), its name; the open scene's name brighter. Hovering one shows its path.
+- **A click** selects an item, **Ctrl** toggles one, **Shift** adds one. **A double click** opens it: a folder in the
+  browser, a scene in the editor (asking first about unsaved changes), a script, a prefab or another file in the
+  system's application for it. A sprite does nothing.
+- **A right click**: Open, Show in the file manager, Rename… (**F2**), Duplicate…, Delete… (**Delete**); the keys
+  answer while the pointer is over the browser (elsewhere, Delete deletes entities).
+- **Dragging** items onto a folder (a tile, a folder of the tree, a folder of the path) moves them into it. Dragging a
+  prefab or a sprite into the scene view places it ([Placement](#placement)).
+- **What a change did** shows above the tiles until closed, and in the log.
 
-An explorer that moves and renames files, their references following, comes with
-[issue #148](https://github.com/PolyFacto/Fresnel/issues/148).
+Every change goes through the file system, as another tool's would: hot reload sees it.
+
+- **In every layer**: an entry is moved, renamed, duplicated or deleted in every layer of the content holding it
+  (the test kit's hole reads four: the packed sprites in `target/`, the sounds, the kit's content, the hole's), never
+  carried from one to another. A new folder goes into the top layer holding the folder it is made in.
+- **References follow moves.** Moving or renaming a file or a folder rewrites the paths that name it, or a file
+  inside it, in every scene and prefab of the content, as text: only those strings change, the rest of the file
+  stays byte for byte (comments, layout), and the git diff shows those lines only.
+- **The open scene** is updated in place, unsaved changes included: it keeps being edited where it went (the title
+  says so), its entities and its history name the new paths, its selection stays.
+- **Scripts are pointed at, not rewritten**: the lines of Luau scripts and other RON files naming a moved path are
+  listed (`scripts/rules.luau:12: …`), to change by hand. Code naming a path (the hole's demo opens
+  `scenes/course.scene.ron`) is not seen either.
+- **Packed sprites**: a moved sprite says where its next `fresnel_tools pack` must write (`--output <its directory
+  now>`), or packing writes it at its old place again. Its pack settings, next to its model, need nothing
+  ([ADR 0072](decisions/0072-per-asset-pack-settings.md)).
+- **Deleting** asks first, listing what is deleted and what still names it; it is for good (git brings back what was
+  committed). The open scene, or a folder holding it, is not deleted: open another scene first.
+- No undo for changes to files; nothing changes while playing.
 
 ## Placement
 
@@ -183,15 +215,17 @@ changing the prefab's file later does not change them. The test kit's prefabs ar
 In isometric, one screen point maps to a whole line in depth: what is placed lands **on a horizontal plane**, and the
 gizmos' vertical arrow moves it up and down ([Gizmos](#gizmos)).
 
-- **Placing**: a click on a prefab or a sprite of the assets panel; it follows the cursor on the plane, **R** turns
-  it a quarter turn (as the [rotation gizmo](#gizmos) turns entities), a click places it (and placing goes on), **Escape** or a right click stops. What was placed is
+- **Placing**: a prefab or a sprite dragged out of the [content browser](#content-browser) into the scene view
+  follows the cursor on the plane, **R** turns it a quarter turn (as the [rotation gizmo](#gizmos) turns entities),
+  and it is placed where it is dropped; dropped outside the view, or **Escape**, places nothing. What was placed is
   selected; new entities take numbers no entity of the scene ever had.
 - **Grid**: shown while placing (or always, from the tool bar), with the cell under the cursor outlined. **Snap**
   (**G**, or the tool bar) puts what is placed at the center of a cell; the **cell** and the **height step** are set
   in the tool bar, and come from the game's editor binary (`EditorSettings::grid`: the mini golf's 1 m tiles, 10 cm
   steps). The **plane height** is set in the tool bar too. The grid is an editing aid, not a game constraint.
 - **Copy** (Ctrl+C), **paste** (Ctrl+V): the selected entities go to the system's clipboard as a prefab's text;
-  pasting places them as a prefab, in this scene or another one (or another editor). **Duplicate** (Ctrl+D) places a
+  pasting places them as a prefab, in this scene or another one (or another editor): they follow the cursor, a
+  click places them and placing goes on, **Escape** or a right click stops. **Duplicate** (Ctrl+D) places a
   copy of the selection, from its height. **Delete** (Delete) removes the selected entities.
 - **New entity** (Ctrl+Shift+N): an entity holding only a `Position`, at the center of the view on the plane (snapped
   to a cell's center when the grid snaps), selected for the inspector's **Add component** to fill it (a trigger zone,
@@ -202,9 +236,10 @@ gizmos' vertical arrow moves it up and down ([Gizmos](#gizmos)).
 
 ## New files
 
-File › New scene… and Edit › Make prefab… ask for a name, then write `scenes/<name>.scene.ron` (an empty scene,
-then opened) or `prefabs/<name>.prefab.ron` (the selected entities, around the first one's position) in the content
-directory of the open scene, never replacing a file. The hole's demo plays another scene with `--scene=`:
+File › New scene… and Edit › Make prefab… (or the content browser's + Add) ask for a name, then write
+`<name>.scene.ron` (an empty scene, then opened) or `<name>.prefab.ron` (the selected entities, around the first
+one's position) into the folder the [content browser](#content-browser) shows, never replacing a file. Prefabs are
+found wherever they lie. The hole's demo plays another scene with `--scene=`:
 `cargo run -p fresnel_platform --example minigolf_hole --release --features dev -- --scene=scenes/<name>.scene.ron`.
 
 ## Gizmos

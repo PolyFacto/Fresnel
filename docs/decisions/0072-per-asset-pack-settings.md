@@ -56,7 +56,7 @@ Three questions:
 - `pack` needs the project settings, as `render` does: the commands of the demos pass `--project`.
 - A sprite packed before this change does not name its model: its settings are edited once it is rendered and packed
   again.
-- Moving a packed sprite in the content (the asset explorer, [issue #148](https://github.com/PolyFacto/Fresnel/issues/148))
+- Moving a packed sprite in the content (the content browser, [ADR 0074](0074-content-browser.md))
   does not lose its settings, which the sprite finds through its model; the next `pack` must still be given the new
   output directory.
 - The editor gives the commands to run; running the tools from the editor is left for later.

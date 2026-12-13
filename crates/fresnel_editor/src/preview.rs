@@ -18,13 +18,14 @@ pub(crate) struct Preview {
 
 impl Preview {
     /// Shows `placement` in `world`, if any: its entities appear once it stands somewhere, and follow it; they go
-    /// once it is gone.
+    /// once it is gone, or stands nowhere (dragged out of the view).
     pub(crate) fn follow(&mut self, world: &mut World, placement: Option<&Placement>) {
         let Some(placement) = placement else {
             self.clear(world);
             return;
         };
         let Some(at) = placement.at else {
+            self.clear(world);
             return;
         };
         let shown = Some((at, placement.turn));
