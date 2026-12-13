@@ -5,13 +5,13 @@
 use fresnel_core::math::UVec2;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingResource, BindingType, BlendState, CommandEncoder, Device, LoadOp,
-    Operations, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, ShaderStages,
-    StoreOp, TextureFormat, TextureSampleType, TextureView, TextureViewDimension,
+    BindGroupLayoutEntry, BindingResource, BindingType, BlendState, CommandEncoder, Device,
+    RenderPipeline, ShaderStages, TextureFormat, TextureSampleType, TextureView,
+    TextureViewDimension,
 };
 
 use crate::gpu_timer::GpuTimer;
-use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
+use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, begin_overlay_pass, draw_screen_triangle};
 
 /// Where the shaders read the mask, in group 0.
 const MASK_BINDING: u32 = 0;
@@ -102,20 +102,7 @@ impl MaskOverlay {
         let Some((group, _)) = &self.bound else {
             return 0;
         };
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some(self.label),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: image,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Load,
-                    store: StoreOp::Store,
-                },
-            })],
-            timestamp_writes: timer.pass(self.label),
-            ..RenderPassDescriptor::default()
-        });
+        let mut pass = begin_overlay_pass(encoder, self.label, image, timer.pass(self.label));
         if let Some(OverlayArea { min, max }) = area {
             let size = max - min;
             pass.set_scissor_rect(min.x, min.y, size.x, size.y);

@@ -100,6 +100,7 @@ mod gbuffer;
 mod gpu;
 mod gpu_pages;
 mod gpu_textures;
+mod grid_pass;
 // The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.
 mod gpu_lights;
 #[cfg(feature = "profiling")]
@@ -168,6 +169,7 @@ pub use color::Color;
 pub use debug_lines::DebugLines;
 pub use error::Error;
 pub use exposure::Exposure;
+pub use grid_pass::SceneGrid;
 pub use light::{AmbientLight, DirectionalLight, PointLight};
 pub use light_culling::LightCulling;
 pub use mipmap_bias::MipmapBias;

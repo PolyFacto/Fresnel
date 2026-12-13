@@ -89,6 +89,31 @@ pub(crate) fn begin_screen_pass<'encoder>(
     target: &TextureView,
     timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
 ) -> RenderPass<'encoder> {
+    begin_pass(
+        encoder,
+        (label, target, timestamp_writes),
+        LoadOp::Clear(wgpu::Color::BLACK),
+    )
+}
+
+/// Begins, in `encoder`, the render pass `label` drawing over what `target` holds, timed by `timestamp_writes`:
+/// the passes blending marks over the frame's image.
+pub(crate) fn begin_overlay_pass<'encoder>(
+    encoder: &'encoder mut CommandEncoder,
+    label: &str,
+    target: &TextureView,
+    timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
+) -> RenderPass<'encoder> {
+    begin_pass(encoder, (label, target, timestamp_writes), LoadOp::Load)
+}
+
+/// Begins, in `encoder`, the render pass `label` drawing into `target`, timed by `timestamp_writes`, starting from
+/// what `load` says.
+fn begin_pass<'encoder>(
+    encoder: &'encoder mut CommandEncoder,
+    (label, target, timestamp_writes): (&str, &TextureView, Option<RenderPassTimestampWrites<'_>>),
+    load: LoadOp<wgpu::Color>,
+) -> RenderPass<'encoder> {
     encoder.begin_render_pass(&RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -96,7 +121,7 @@ pub(crate) fn begin_screen_pass<'encoder>(
             depth_slice: None,
             resolve_target: None,
             ops: Operations {
-                load: LoadOp::Clear(wgpu::Color::BLACK),
+                load,
                 store: StoreOp::Store,
             },
         })],

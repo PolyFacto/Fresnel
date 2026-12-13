@@ -50,7 +50,7 @@ impl Placement {
 }
 
 /// Follows the developer placing `placement` in the view's `response`, at `place`, on `grid`'s plane: moves it
-/// under the cursor, turns it, asks for it to be placed; paints the grid around it. Returns whether placing goes
+/// under the cursor, turns it, asks for it to be placed; outlines the cell it is placed in. Returns whether placing goes
 /// on: a dragged placement goes on until placed, which stops it.
 pub(super) fn show(
     ui: &Ui,
@@ -84,10 +84,10 @@ pub(super) fn show(
         placement.turn = (placement.turn + 1) % QUARTERS;
     }
     if let Some(at) = placement.at {
-        grid.paint(
+        grid.paint_cell(
             &ui.painter_at(rect),
             place,
-            (at, Some(at)),
+            at,
             ui.visuals().selection.bg_fill,
         );
         if !placement.is_dragged && response.clicked_by(PointerButton::Primary) {

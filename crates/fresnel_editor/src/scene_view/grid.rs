@@ -1,18 +1,12 @@
 //! The grid of the scene view: an editing aid, not a constraint of the game. Things are placed on a horizontal
 //! plane, at a height of its own; with snapping, their origin lands on the centers of the grid's cells (pieces of a
-//! kit, one cell each, then meet edge to edge) and heights change by steps.
+//! kit, one cell each, then meet edge to edge) and heights change by steps. The renderer draws its lines and the
+//! world's axes on the scene ([`SceneGrid`], ADR 0077); the editor outlines the cell things are placed in.
 
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, vec2};
+use egui::{Color32, Painter, Rect, Shape, Stroke, vec2};
 use fresnel_core::math::{Vec2, Vec3};
-use fresnel_render::CameraView;
+use fresnel_render::{CameraView, SceneGrid};
 
-/// How many cells the grid reaches from its center, along each axis: a neighbourhood, not the whole world.
-const REACH_CELLS: i32 = 8;
-/// The grid's lines: a faint white over the scene.
-const LINE: Stroke = Stroke {
-    width: 1.0,
-    color: Color32::from_rgba_premultiplied(70, 70, 70, 70),
-};
 /// The width of the outline of the cell things are placed in, in points.
 const CELL_WIDTH: f32 = 2.0;
 
@@ -38,7 +32,7 @@ impl Default for GridSettings {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Grid {
     pub(crate) settings: GridSettings,
-    /// Whether the grid shows while nothing is placed.
+    /// Whether the grid shows while nothing is placed: at first, it does.
     pub(crate) is_shown: bool,
     /// Whether places and heights snap to the grid.
     pub(crate) snaps: bool,
@@ -50,7 +44,7 @@ impl Grid {
     pub(crate) fn new(settings: GridSettings) -> Self {
         Self {
             settings,
-            is_shown: false,
+            is_shown: true,
             snaps: true,
             plane_m: 0.0,
         }
@@ -96,47 +90,34 @@ impl Grid {
         ground.extend(self.snap_length(offset.z))
     }
 
-    /// Paints the grid's lines around `center`, on the plane, with `painter`, over the view `rect`, in points,
-    /// seen through `view`, of `pixels_per_point`; outlines the cell of `cell`, if given, in `color`.
-    pub(crate) fn paint(
+    /// What the renderer draws of the grid: its lines on the plane.
+    pub(crate) fn lines(&self) -> SceneGrid {
+        SceneGrid {
+            plane_m: self.plane_m,
+            step_m: self.settings.step_m,
+        }
+    }
+
+    /// Outlines the cell of `cell`, on the plane, in `color`, with `painter`, over the view `rect`, in points, seen
+    /// through `view`, of `pixels_per_point`.
+    pub(crate) fn paint_cell(
         &self,
         painter: &Painter,
         (view, rect, pixels_per_point): (&CameraView, Rect, f32),
-        (center, cell): (Vec3, Option<Vec3>),
+        cell: Vec3,
         color: Color32,
     ) {
-        let step = self.settings.step_m;
-        if step <= 0.0 {
+        let half = self.settings.step_m / 2.0;
+        if half <= 0.0 {
             return;
         }
-        let to_screen = |point: Vec3| -> Pos2 {
-            let pixel = view.world_to_screen(point) / pixels_per_point;
-            rect.min + vec2(pixel.x, pixel.y)
-        };
-        let center = self.snap_to_cells(center);
-        let reach = (REACH_CELLS as f32 + 0.5) * step;
-        for line in -REACH_CELLS..=REACH_CELLS + 1 {
-            let offset = (line as f32 - 0.5) * step;
-            for (from, to) in [
-                (
-                    Vec3::new(offset, -reach, 0.0),
-                    Vec3::new(offset, reach, 0.0),
-                ),
-                (
-                    Vec3::new(-reach, offset, 0.0),
-                    Vec3::new(reach, offset, 0.0),
-                ),
-            ] {
-                painter.line_segment([to_screen(center + from), to_screen(center + to)], LINE);
-            }
-        }
-        if let Some(cell) = cell {
-            let half = step / 2.0;
-            let corners = [(-half, -half), (half, -half), (half, half), (-half, half)]
-                .map(|(x, y)| to_screen(cell + Vec3::new(x, y, 0.0)))
-                .to_vec();
-            painter.add(Shape::closed_line(corners, Stroke::new(CELL_WIDTH, color)));
-        }
+        let corners = [(-half, -half), (half, -half), (half, half), (-half, half)]
+            .map(|(x, y)| {
+                let pixel = view.world_to_screen(cell + Vec3::new(x, y, 0.0)) / pixels_per_point;
+                rect.min + vec2(pixel.x, pixel.y)
+            })
+            .to_vec();
+        painter.add(Shape::closed_line(corners, Stroke::new(CELL_WIDTH, color)));
     }
 
     /// The center of the cell holding `point`, on the plane; `point` on the plane without a step.
