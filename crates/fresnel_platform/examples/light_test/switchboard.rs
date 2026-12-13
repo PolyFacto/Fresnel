@@ -474,8 +474,9 @@ pub fn control(
     }
     let pan =
         i32::from(actions.just_pressed(PAN_RIGHT)) - i32::from(actions.just_pressed(PAN_LEFT));
-    if pan != 0 {
-        board.pan_steps = (board.pan_steps + pan).clamp(-PAN_STEPS, PAN_STEPS);
+    let pan_steps = (board.pan_steps + pan).clamp(-PAN_STEPS, PAN_STEPS);
+    if pan_steps != board.pan_steps {
+        board.pan_steps = pan_steps;
         info!("camera panned {:+} m", board.pan_m());
     }
     let right = camera.angle.ground_direction(Vec2::X).extend(0.0);

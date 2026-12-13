@@ -291,10 +291,10 @@ impl Renderer {
 
     /// Draws a frame of `world` and presents it: fills the G-buffer with the sprites the presentation prepared
     /// (see [`add_render_systems`](crate::add_render_systems)), lists the lights reaching each tile of the screen
-    /// within the limits of the [`RenderQuality`], lights it with them under the [`Exposure`], the [`ClearColor`]
-    /// where nothing was drawn, blends it with the previous frames if its [`AntiAliasing`] says to, blooms it as
-    /// [`Bloom`] and the quality say, makes the image from it through the [`Tonemapping`], smooths its edges as the
-    /// anti-aliasing says, then draws the [`DebugLines`] over it, through the [`Camera`], then the [`ScreenText`]
+    /// within the limits of the [`RenderQuality`], lights it with them under the [`FramePostProcess`]' exposure,
+    /// the [`ClearColor`] where nothing was drawn, blends it with the previous frames if its [`AntiAliasing`] says
+    /// to, blooms it as [`Bloom`], the frame and the quality say, grades it as the frame says, makes the image from it
+    /// through the [`Tonemapping`], grains it, smooths its edges as the anti-aliasing says, then draws the [`DebugLines`] over it, through the [`Camera`], then the [`ScreenText`]
     /// (each resource's default when the world lacks it).
     /// With VSync on, waits for the display when frames come faster than it shows them.
     ///
