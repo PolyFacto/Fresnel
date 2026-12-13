@@ -49,13 +49,13 @@ impl QualityPreset {
     /// What the preset sets each effect to. Choices and costs: `docs/architecture/rendering.md#quality-presets`.
     #[must_use]
     pub const fn quality(self) -> RenderQuality {
-        let (anti_aliasing, bloom, max_point_lights, max_lights_per_tile) = match self {
+        let (anti_aliasing, bloom, max_lights, max_lights_per_tile) = match self {
             Self::Low => (AntiAliasing::Fxaa, BloomResolution::Quarter, 1_024, 64),
             Self::Medium => (AntiAliasing::Smaa, BloomResolution::Half, 2_048, 128),
             Self::High => (
                 AntiAliasing::Taa,
                 BloomResolution::Half,
-                LightCulling::DEFAULT_MAX_POINT_LIGHTS,
+                LightCulling::DEFAULT_MAX_LIGHTS,
                 LightCulling::DEFAULT_MAX_LIGHTS_PER_TILE,
             ),
             Self::Ultra => (AntiAliasing::Taa, BloomResolution::Half, 8_192, 512),
@@ -83,7 +83,7 @@ impl QualityPreset {
             anti_aliasing,
             bloom: Some(bloom),
             light_culling: LightCulling {
-                max_point_lights,
+                max_lights,
                 max_lights_per_tile,
                 is_enabled: true,
             },
@@ -189,7 +189,7 @@ impl fmt::Display for RenderQuality {
             formatter,
             " ({}, bloom {bloom}, lights {}/{}{})",
             self.anti_aliasing,
-            culling.max_point_lights,
+            culling.max_lights,
             culling.max_lights_per_tile,
             if culling.is_enabled { "" } else { " unculled" },
         )
@@ -222,7 +222,7 @@ mod tests {
         let lights = |preset: QualityPreset| preset.quality().light_culling;
         for pair in QualityPreset::ALL.windows(2) {
             let (cheaper, finer) = (lights(pair[0]), lights(pair[1]));
-            assert!(cheaper.max_point_lights <= finer.max_point_lights);
+            assert!(cheaper.max_lights <= finer.max_lights);
             assert!(cheaper.max_lights_per_tile <= finer.max_lights_per_tile);
             let shadows = |preset: QualityPreset| {
                 preset

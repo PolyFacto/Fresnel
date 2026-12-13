@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{saved_degrees, white};
 use crate::color::Color;
-use crate::light::{AmbientLight, DirectionalLight, PointLight};
+use crate::light::{AmbientLight, DirectionalLight, PointLight, SpotLight};
 
 /// A [`PointLight`] as scene files write it: `PointLight: (intensity_lm: 800.0, range_m: 8.0)`, with `color` when
 /// it is not white and `casts_shadows: true` when it casts shadows.
@@ -36,6 +36,54 @@ impl SceneComponent for PointLight {
             color: self.color,
             intensity_lm: self.intensity_lm,
             range_m: self.range_m,
+            casts_shadows: self.casts_shadows,
+        })
+    }
+}
+
+/// A [`SpotLight`] as scene files write it: `SpotLight: (intensity_lm: 800.0, range_m: 8.0, cone_angle_deg: 45.0,
+/// cone_blend: 0.15, aim_heading_deg: 0.0, aim_elevation_deg: -90.0)`, with `color` when it is not white and
+/// `casts_shadows: true` when it casts shadows.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedSpotLight {
+    #[serde(default = "white")]
+    color: Color,
+    intensity_lm: f32,
+    range_m: f32,
+    cone_angle_deg: f32,
+    cone_blend: f32,
+    aim_heading_deg: f32,
+    aim_elevation_deg: f32,
+    #[serde(default)]
+    casts_shadows: bool,
+}
+
+impl SceneComponent for SpotLight {
+    const NAME: &'static str = "SpotLight";
+    type Saved = SavedSpotLight;
+
+    fn from_saved(saved: SavedSpotLight, _context: &mut SceneLoadContext<'_>) -> Self {
+        Self {
+            casts_shadows: saved.casts_shadows,
+            ..Self::new(saved.color, saved.intensity_lm, saved.range_m)
+                .with_cone(saved.cone_angle_deg.to_radians(), saved.cone_blend)
+                .aimed(
+                    saved.aim_heading_deg.to_radians(),
+                    saved.aim_elevation_deg.to_radians(),
+                )
+        }
+    }
+
+    fn to_saved(&self, _context: &SceneSaveContext<'_>) -> Result<SavedSpotLight, SaveProblem> {
+        Ok(SavedSpotLight {
+            color: self.color,
+            intensity_lm: self.intensity_lm,
+            range_m: self.range_m,
+            cone_angle_deg: saved_degrees(self.cone_angle),
+            cone_blend: self.cone_blend,
+            aim_heading_deg: saved_degrees(self.aim_heading),
+            aim_elevation_deg: saved_degrees(self.aim_elevation),
             casts_shadows: self.casts_shadows,
         })
     }

@@ -82,7 +82,8 @@ Scene files end with **`.scene.ron`**: the type reads in the name, and every too
 | `Sprite` | `texture` (path), `region` (`(min: (x, y), max: (x, y))`, fractions of the texture), `size` (meters), `anchor` (fractions of the image), `tint` (`(red: 1.0, green: 1.0, blue: 1.0)`, linear), `emission_nits` (the glow's brightness, cd/m²) | Whole texture, bottom center, white, 0 |
 | `AnimatedSprite` | `sprite` (path of the packed sprite's description), `animation`, `heading_deg` (compass, 0 faces +Y, 90 faces +X), `tint`, `emission_nits` (the emission's brightness, cd/m²) | Heading 0, white, 100 |
 | `ShowsThrough` | `color` of the silhouette its sprite shows as where something hides it ([rendering.md](rendering.md#showing-through)): `ShowsThrough: ()` | White |
-| `PointLight` | `color`, `intensity_lm` (lumens), `range_m` | White |
+| `PointLight` | `color`, `intensity_lm` (lumens), `range_m`, `casts_shadows` | White, no shadows |
+| `SpotLight` | `color`, `intensity_lm` (lumens of the bulb its cone masks), `range_m`, `cone_angle_deg` (the cone's full angle, Blender's *Spot Size*), `cone_blend` (0 to 1, Blender's *Blend*), `aim_heading_deg` (where it shines, compass), `aim_elevation_deg` (from the horizon, −90 straight down), `casts_shadows`: `SpotLight: (intensity_lm: 800.0, range_m: 8.0, cone_angle_deg: 45.0, cone_blend: 0.15, aim_heading_deg: 0.0, aim_elevation_deg: -90.0)` | White, no shadows |
 | `DirectionalLight` | `color`, `illuminance_lux`, `heading_deg` (where it stands, compass), `elevation_deg` (above the horizon) | White |
 | `AmbientLight` | `sky`, `ground` (colors), `illuminance_lux` (of a surface facing up) | |
 | `Turn` | Quarter turns counterclockwise seen from above, 0 to 3: `Turn: 1` | |

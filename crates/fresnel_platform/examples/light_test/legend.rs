@@ -10,7 +10,7 @@ use fresnel_render::{
 };
 
 use crate::capture::Captures;
-use crate::switchboard::Switchboard;
+use crate::switchboard::{FIRST_LIGHT_KEY, Switchboard};
 
 /// The legend's place: the window's top-left corner, small.
 const PLACEMENT: TextPlacement = TextPlacement {
@@ -66,15 +66,30 @@ pub fn write(
         );
     }
     let _ = writeln!(legend, "3 emission    {}", on(switches.emission));
-    for (index, (point, is_on)) in board.points().zip(&switches.points).enumerate() {
+    let points = board.points().zip(&switches.points).enumerate();
+    for (index, (point, is_on)) in points {
         let _ = writeln!(
             legend,
             "{} point {}     {}  {} lm, range {} m",
-            index + 4,
+            FIRST_LIGHT_KEY + index,
             index + 1,
             on(*is_on),
             point.intensity_lm,
             point.range_m
+        );
+    }
+    let first_spot_key = FIRST_LIGHT_KEY + switches.points.len();
+    for (index, (spot, is_on)) in board.spots().zip(&switches.spots).enumerate() {
+        let _ = writeln!(
+            legend,
+            "{} spot {}      {}  {} lm, range {} m, cone {:.0} deg, blend {}",
+            first_spot_key + index,
+            index + 1,
+            on(*is_on),
+            spot.intensity_lm,
+            spot.range_m,
+            spot.cone_angle.to_degrees(),
+            spot.cone_blend
         );
     }
     let preset = quality

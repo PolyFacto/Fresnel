@@ -11,13 +11,15 @@ Each capture is a directory the light test demo wrote: `shot.json` describes the
 `<models directory>/ball.blend`, the one its sprite was rendered from.
 
 Units (ADR 0078): Blender's watts are taken at 683 lumens each, the luminous efficacy of the light the eye sees best,
-which Blender's documentation uses. A point light of `lm` lumens has `lm / 683` W; a directional light of `lux` a
+which Blender's documentation uses. A point light of `lm` lumens has `lm / 683` W, a spot light too (ADR 0079: its
+cone masks the light of the bulb, as Blender's, its *Spot Size* and *Blend* Fresnel's `cone_angle` and
+`cone_blend`); a directional light of `lux` a
 strength of `lux / 683` W/m²; the ambient light's sky (and ground) a radiance of `lux / (π × 683)` times its color,
 the radiance of a uniform hemisphere lighting a surface facing it with `lux`; emission of `nits` cd/m² a strength of
 `nits / 683` times what the model's materials set. A pixel's value in Blender, times 683, is then Fresnel's luminance
 in cd/m², and Fresnel's exposure `1 / (1.2 × 2^EV100)` is Blender's `log2(683 / 1.2) - EV100`.
 
-As in Fresnel: point lights are points (no radius, no soft falloff), no light bounces (Fresnel has no global
+As in Fresnel: point and spot lights are points (no radius, no soft falloff), no light bounces (Fresnel has no global
 illumination), the model's own `Collision` collection is not rendered, and the floor hides neither the world's ground
 from what stands on it nor any light from itself (`FLOOR_MODELS`). Unlike Fresnel, by design: what glows lights what
 is around it, the sky is hidden by what stands around a surface, not only by the model's own ambient occlusion, and
@@ -176,7 +178,7 @@ def place_camera(scene, shot):
 
 
 def light(scene, shot):
-    """The world as the ambient light, the directional light and the point lights, in Blender's units."""
+    """The world as the ambient light, the directional light, the point and the spot lights, in Blender's units."""
     world(scene, shot["ambient"])
     sun = shot["sun"]
     if sun is not None:
@@ -188,15 +190,27 @@ def light(scene, shot):
         obj.rotation_euler = Vector(sun["direction"]).to_track_quat("Z", "Y").to_euler()
         scene.collection.objects.link(obj)
     for index, point in enumerate(shot["points"]):
-        # Cycles' lights have no range: what Fresnel fades out at `range_m`, Blender lights.
-        data = bpy.data.lights.new(f"point_{index}", "POINT")
-        data.energy = point["intensity_lm"] / LUMENS_PER_WATT
-        data.color = point["color"]
-        data.shadow_soft_size = 0.0
-        data.use_soft_falloff = False
-        obj = bpy.data.objects.new(f"point_{index}", data)
-        obj.location = point["position"]
-        scene.collection.objects.link(obj)
+        bulb(scene, f"point_{index}", "POINT", point)
+    for index, spot in enumerate(shot.get("spots", [])):
+        obj = bulb(scene, f"spot_{index}", "SPOT", spot)
+        obj.data.spot_size = spot["cone_angle_rad"]
+        obj.data.spot_blend = spot["cone_blend"]
+        # A spot shines along its -Z.
+        obj.rotation_euler = Vector(spot["aim"]).to_track_quat("-Z", "Y").to_euler()
+
+
+def bulb(scene, name, kind, light):
+    """A light of `kind` ("POINT" or "SPOT") at a point, of Fresnel's `light`, linked to `scene`: its object."""
+    # Cycles' lights have no range: what Fresnel fades out at `range_m`, Blender lights.
+    data = bpy.data.lights.new(name, kind)
+    data.energy = light["intensity_lm"] / LUMENS_PER_WATT
+    data.color = light["color"]
+    data.shadow_soft_size = 0.0
+    data.use_soft_falloff = False
+    obj = bpy.data.objects.new(name, data)
+    obj.location = light["position"]
+    scene.collection.objects.link(obj)
+    return obj
 
 
 def world(scene, ambient):

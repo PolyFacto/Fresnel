@@ -80,7 +80,7 @@ fn next_light_limits(culling: LightCulling) -> LightCulling {
     let limits = QualityPreset::ALL.map(|preset| preset.quality().light_culling);
     let next = limits
         .iter()
-        .position(|limit| limit.max_point_lights > culling.max_point_lights)
+        .position(|limit| limit.max_lights > culling.max_lights)
         .unwrap_or(0);
     limits[next]
 }

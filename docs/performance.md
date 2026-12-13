@@ -868,3 +868,44 @@ What it means for the games:
 - **The mask grows with the sprites on screen**, whose quads it draws all again (the others collapsed to a point),
   and the silhouettes with the screen area of what shows through: a character filling the screen would cost as much as
   the whole screen did.
+
+### Spot lights ([#182](https://github.com/PolyFacto/Fresnel/issues/182), December 2026)
+
+Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, driver 616.92, Windows 11, rustc
+1.100.1, release profile with `profiling` and `dev`). The light stress demo at 1280×720, `cargo run -p
+fresnel_platform --example light_stress --release --features profiling,dev -- --measure`, Half bloom and SMAA; with
+`--spots`, its sparks are spot lights of a 120° cone aimed down instead of point lights. One run each: `main` before
+spots, then the three layouts of the GPU's lights tried (ADR 0079).
+
+Point lights, culled, `render.light_culling` + `render.lighting` (GPU), then `render.lights` (gathering, CPU):
+
+| Lights | Before spots (32 bytes) | One 64-byte record | One 32-byte record, spots' shapes apart | **Three records (kept)** |
+|---|---|---|---|---|
+| 1,024 | 0.012 + 0.058, 0.037 ms | 0.018 + 0.063, 0.063 ms | 0.013 + 0.057, 0.036 ms | **0.012 + 0.057, 0.044 ms** |
+| 4,096 | 0.030 + 0.193, 0.151 ms | 0.052 + 0.216, 0.229 ms | 0.033 + 0.190, 0.146 ms | **0.029 + 0.190, 0.165 ms** |
+| 16,384 | 0.113 + 0.750, 0.582 ms | 0.189 + 0.819, 1.005 ms | 0.125 + 0.729, 0.565 ms | **0.102 + 0.728, 0.604 ms** |
+| 65,536 | 0.453 + 1.698, 2.713 ms | 0.749 + 1.960, 4.693 ms | 0.499 + 1.666, 2.481 ms | **0.413 + 1.705, 2.711 ms** |
+
+Without culling, `render.lighting` at 4,096 point lights: 5.18 ms before spots, 6.45 ms with 64-byte records, 5.28 ms
+with three records. The "64-byte" column also sorted whole entries; the next two sort small keys, which brought the
+gathering back to its earlier cost (0.24 ms at 4,096 lights with whole entries sorted).
+
+Spot lights in the kept layout, against point lights of the same range:
+
+| Lights | Culling + lighting | Unculled lighting | Most lights in a tile | Gathering, CPU |
+|---|---|---|---|---|
+| 1,024 | 0.012 + 0.056 ms | 1.199 ms (points 1.190) | 66 (points 82) | 0.095 ms (points 0.044) |
+| 4,096 | 0.029 + 0.185 ms | 5.295 ms (points 5.280) | 261 (points 333) | 0.297 ms (points 0.165) |
+| 16,384 | 0.103 + 0.724 ms | — | 1,020 (points 1,292) | 1.120 ms (points 0.604) |
+
+What it means for the games:
+
+- **Point lights cost what they did before spots**, on the GPU and the CPU: the three records keep the culling
+  reading 16 bytes a light, and the lighting 32, as before.
+- **The culling must not branch to find a light's sphere**: one 32-byte record pointing to a spot's shape cost the
+  culling 10 to 25 % more, though it read fewer bytes. Spheres computed on the CPU and read alone are the fastest.
+- **A spot costs a point light on the GPU**: the cone's mask is a dot product and a smoothstep, lost in the rest of
+  the lighting. A cone lights fewer tiles than a point light's sphere (a fifth fewer at 120°, far fewer narrower), so
+  spots tend to cost less on screen.
+- **A spot costs twice a point light to gather on the CPU** (its aim, cone and bounding sphere each frame): 0.3 ms
+  for 4,096 spots on one core, beyond what a game lights with spots.

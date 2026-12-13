@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::animated_sprite::AnimatedSprite;
 use crate::color::Color;
-use crate::light::{AmbientLight, DirectionalLight, PointLight};
+use crate::light::{AmbientLight, DirectionalLight, PointLight, SpotLight};
 use crate::shows_through::ShowsThrough;
 use crate::sprite::{Sprite, TextureRegion};
 
@@ -28,7 +28,7 @@ const ANGLE_STEPS_PER_DEG: f32 = 1_000.0;
 static ANIMATION_NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
 /// Makes the engine's components known to scene files: `Position`, `Turn`, `Sprite`, `AnimatedSprite`,
-/// `ShowsThrough`, `PointLight`, `DirectionalLight` and `AmbientLight`.
+/// `ShowsThrough`, `PointLight`, `SpotLight`, `DirectionalLight` and `AmbientLight`.
 pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
     registry
         .register::<Position>()
@@ -37,6 +37,7 @@ pub(crate) fn register_scene_components(registry: &mut SceneRegistry) {
         .register::<AnimatedSprite>()
         .register::<ShowsThrough>()
         .register::<PointLight>()
+        .register::<SpotLight>()
         .register::<DirectionalLight>()
         .register::<AmbientLight>();
 }
@@ -292,6 +293,33 @@ mod tests {
                 illuminance_lux: 0.3,
                 heading_deg: 7.5,
                 elevation_deg: 35.0,
+            ),
+        ),
+        8: (
+            Position: (0.0, 2.0, 3.0),
+            SpotLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.8,
+                    blue: 0.6,
+                ),
+                intensity_lm: 1500.0,
+                range_m: 6.0,
+                cone_angle_deg: 60.0,
+                cone_blend: 0.3,
+                aim_heading_deg: 7.5,
+                aim_elevation_deg: -70.0,
+                casts_shadows: true,
+            ),
+        ),
+        9: (
+            SpotLight: (
+                intensity_lm: 800.0,
+                range_m: 8.0,
+                cone_angle_deg: 45.0,
+                cone_blend: 0.15,
+                aim_heading_deg: 0.0,
+                aim_elevation_deg: -90.0,
             ),
         ),
     },

@@ -19,7 +19,7 @@ use wgpu::{
 
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_lights::{
-    GpuLights, LIGHT_TILE_SIZE, buffer_entry, lights_entries, lights_layout_entries,
+    GpuLights, LIGHT_TILE_SIZE, LightBuffer, buffer_entry, lights_entries, lights_layout_entries,
 };
 use crate::gpu_timer::GpuTimer;
 use crate::lighting_pass::LIGHTS_GROUP;
@@ -153,16 +153,23 @@ impl LightCullingPass {
     }
 }
 
+/// The frame's lights the culling shader reads and writes, from binding 0 on (`shaders/light_culling.wgsl`): the
+/// lights' bounding spheres, and the tiles' lists it writes.
+const LIGHT_BUFFERS: [LightBuffer; 3] = [
+    LightBuffer::Lighting,
+    LightBuffer::Spheres,
+    LightBuffer::Tiles { is_written: true },
+];
+
 /// How the culling shader declares the frame's lights, the tiles' lists written, and its results.
 fn create_layout(device: &Device) -> BindGroupLayout {
     let read_write = BufferBindingType::Storage { read_only: false };
-    let [lighting, point_lights, tiles] =
-        lights_layout_entries(0, ShaderStages::COMPUTE, read_write);
+    let [lighting, spheres, tiles] = lights_layout_entries(0, ShaderStages::COMPUTE, LIGHT_BUFFERS);
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some(CULLING_PASS),
         entries: &[
             lighting,
-            point_lights,
+            spheres,
             tiles,
             buffer_entry(STATS_BINDING, ShaderStages::COMPUTE, read_write, STATS_SIZE),
         ],
@@ -176,13 +183,13 @@ fn create_bind_group(
     lights: &GpuLights,
     stats: &Buffer,
 ) -> BindGroup {
-    let [lighting, point_lights, tiles] = lights_entries(0, lights);
+    let [lighting, spheres, tiles] = lights_entries(0, lights, LIGHT_BUFFERS);
     device.create_bind_group(&BindGroupDescriptor {
         label: Some(CULLING_PASS),
         layout,
         entries: &[
             lighting,
-            point_lights,
+            spheres,
             tiles,
             BindGroupEntry {
                 binding: STATS_BINDING,

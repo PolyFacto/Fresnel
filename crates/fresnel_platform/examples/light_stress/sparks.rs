@@ -1,14 +1,15 @@
 //! The sparks: colored point lights flying through the hall in straight lines, bouncing off its floor, its sides
-//! and a ceiling, like embers or a volley of spells. Simulation: they move at each tick, and are replaced when
-//! the player orders another number of them ([`SpawnSparks`]).
+//! and a ceiling, like embers or a volley of spells; or, with `--spots`, spot lights of the same lumens shining down
+//! ([`SparkLights`]), to measure what spots cost next to point lights. Simulation: they move at each tick, and are
+//! replaced when the player orders another number of them ([`SpawnSparks`]).
 
 use std::f32::consts::TAU;
 
 use fresnel_app::{App, InputCommands, Position, RngStream, RngStreamName, SimulationTime};
 use fresnel_core::Rng;
 use fresnel_core::math::Vec3;
-use fresnel_ecs::{Commands, Component, Entity, Query, Res, With, World};
-use fresnel_render::{Color, PointLight};
+use fresnel_ecs::{Commands, Component, Entity, Query, Res, Resource, With, World};
+use fresnel_render::{Color, PointLight, SpotLight};
 
 use crate::hall::HALF_SIDE_M;
 
@@ -33,6 +34,20 @@ const COLORS: [Color; 6] = [
     Color::new(0.4, 1.0, 0.3),
     Color::new(1.0, 0.15, 0.2),
 ];
+
+/// The full angle of the spot lights' cones, degrees: wide, so that each lights a pool around itself as a point
+/// light lights a sphere.
+const SPOT_CONE_DEG: f32 = 120.0;
+
+/// The kind of light the sparks are, a resource of the demo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SparkLights {
+    #[default]
+    Point,
+    /// Spot lights shining straight down, in cones of [`SPOT_CONE_DEG`].
+    Spot,
+}
+impl Resource for SparkLights {}
 
 /// Randomness of the sparks' starts, directions, speeds, colors and brightness.
 struct SparkRng;
@@ -82,9 +97,18 @@ fn spawn_sparks(world: &mut World, count: u32) {
     let mut rng = world
         .remove_resource::<RngStream<SparkRng>>()
         .expect("added with the systems");
+    let lights = world.resource::<SparkLights>().copied().unwrap_or_default();
     let share_lm = TOTAL_LUMENS / count.max(1) as f32;
     for _ in 0..count {
-        world.spawn(spark(&mut rng, share_lm));
+        let (position, spark, light) = spark(&mut rng, share_lm);
+        match lights {
+            SparkLights::Point => world.spawn((position, spark, light)),
+            SparkLights::Spot => {
+                let spot = SpotLight::new(light.color, light.intensity_lm, light.range_m)
+                    .with_cone(SPOT_CONE_DEG.to_radians(), SpotLight::DEFAULT_CONE_BLEND);
+                world.spawn((position, spark, spot))
+            }
+        };
     }
     world.insert_resource(rng);
 }

@@ -1,11 +1,12 @@
 //! Light stress demo: thousands of colored point lights, the sparks, flying through the hall of the test scene at
 //! night, to show and measure tiled light culling (docs/architecture/rendering.md#light-culling). Each pixel pays
-//! only for the sparks whose light reaches it.
+//! only for the sparks whose light reaches it. With `--spots`, the sparks are spot lights shining down, in cones of
+//! 120°: what spots cost next to point lights.
 //!
 //! Render and pack the test scene's props first, as `examples/test_scene/main.rs` explains. Then run
 //! `cargo run -p fresnel_platform --example light_stress --release --features profiling,dev [-- <content
-//! directory>] [--sparks=<count>] [--size=<width>x<height>] [--measure]`: 1,024 sparks by default, in a 1280×720
-//! window (logical pixels); `--measure` starts the measurement series at once.
+//! directory>] [--sparks=<count>] [--size=<width>x<height>] [--spots] [--measure]`: 1,024 sparks by default, in a
+//! 1280×720 window (logical pixels); `--measure` starts the measurement series at once.
 //!
 //! | Key | Does |
 //! |---|---|
@@ -46,6 +47,7 @@ use fresnel_render::{AmbientLight, Bloom, Camera, ClearColor, Color, Exposure, R
 
 use controls::SparkOrder;
 use measure::Series;
+use sparks::SparkLights;
 
 /// Seed of the sparks: the same at every run, so that runs compare.
 const SEED: u64 = 0x5EED;
@@ -60,6 +62,7 @@ const DEFAULT_SPARKS: u32 = 1_024;
 const SPARKS_FLAG: &str = "--sparks=";
 const SIZE_FLAG: &str = "--size=";
 const MEASURE_FLAG: &str = "--measure";
+const SPOTS_FLAG: &str = "--spots";
 /// A moonless night: a faint blue sky, so that the sparks light the hall.
 const NIGHT: AmbientLight = AmbientLight {
     sky: Color::new(0.3, 0.4, 0.7),
@@ -80,6 +83,7 @@ struct Options {
     /// The window's size, logical pixels.
     size: (u32, u32),
     is_measuring: bool,
+    lights: SparkLights,
 }
 
 impl Options {
@@ -91,6 +95,7 @@ impl Options {
                 WindowSettings::DEFAULT_HEIGHT,
             ),
             is_measuring: false,
+            lights: SparkLights::Point,
         };
         for arg in std::env::args().skip(1) {
             if let Some(count) = arg.strip_prefix(SPARKS_FLAG) {
@@ -100,6 +105,8 @@ impl Options {
                 options.size = (width.parse()?, height.parse()?);
             } else if arg == MEASURE_FLAG {
                 options.is_measuring = true;
+            } else if arg == SPOTS_FLAG {
+                options.lights = SparkLights::Spot;
             }
         }
         Ok(options)
@@ -133,6 +140,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     fresnel_input::add_actions(&mut app, controls::bindings());
     add_systems(&mut app);
     let world = app.world_mut();
+    world.insert_resource(options.lights);
     world.spawn((NIGHT,));
     world.insert_resource(Exposure { ev100: NIGHT_EV100 });
     world.insert_resource(Camera {
@@ -153,8 +161,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(settings);
 
     info!(
-        "{} sparks over the test scene's hall, {UNPACED}",
-        options.sparks
+        "{} sparks ({:?} lights) over the test scene's hall, {UNPACED}",
+        options.sparks, options.lights
     );
     let window = WindowSettings {
         width: options.size.0,

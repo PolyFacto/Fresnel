@@ -144,7 +144,7 @@ impl Series {
                     anti_aliasing,
                     bloom,
                     light_culling: LightCulling {
-                        max_point_lights: sparks,
+                        max_lights: sparks,
                         max_lights_per_tile: MEASURED_LIGHTS_PER_TILE,
                         is_enabled: is_culled,
                     },

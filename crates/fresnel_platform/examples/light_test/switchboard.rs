@@ -2,7 +2,7 @@
 //! lights that are on (docs/architecture/rendering.md#light-test).
 //!
 //! The scene's lights are taken stock of once its entities are spawned: its ambient light, its directional lights
-//! (one at a time is on: the renderer uses a single one), its point lights, and what glows (every animated sprite's
+//! (one at a time is on: the renderer uses a single one), its point lights, its spot lights, and what glows (every animated sprite's
 //! emission). A light switched off loses its component, kept here until it is switched on again; the ambient light
 //! goes dark instead, the renderer lighting a world without one with a white one.
 
@@ -15,7 +15,7 @@ use fresnel_ecs::{Commands, Entity, Query, Res, ResMut, Resource};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_render::{
     AmbientLight, AnimatedSprite, Bloom, Camera, Color, DirectionalLight, Exposure, PointLight,
-    QualityPreset, RenderQuality, Tonemapping,
+    QualityPreset, RenderQuality, SpotLight, Tonemapping,
 };
 
 /// Steps of the exposure keys, in exposure values.
@@ -40,16 +40,18 @@ const DARKER: ButtonAction = ButtonAction::new("demo.darker");
 const NEXT_PRESET: ButtonAction = ButtonAction::new("demo.next_preset");
 const NEXT_TONEMAPPING: ButtonAction = ButtonAction::new("demo.next_tonemapping");
 const SWITCH_BLOOM: ButtonAction = ButtonAction::new("demo.switch_bloom");
-/// The point lights' switches, in the scene's order: as many as keys 4 to 9.
-const SWITCH_POINTS: [ButtonAction; 6] = [
-    ButtonAction::new("demo.switch_point_1"),
-    ButtonAction::new("demo.switch_point_2"),
-    ButtonAction::new("demo.switch_point_3"),
-    ButtonAction::new("demo.switch_point_4"),
-    ButtonAction::new("demo.switch_point_5"),
-    ButtonAction::new("demo.switch_point_6"),
+/// The switches of the lights at a point, the point lights then the spot lights, each in the scene's order: as many
+/// as keys 4 to 9.
+const SWITCH_LIGHTS: [ButtonAction; 6] = [
+    ButtonAction::new("demo.switch_light_1"),
+    ButtonAction::new("demo.switch_light_2"),
+    ButtonAction::new("demo.switch_light_3"),
+    ButtonAction::new("demo.switch_light_4"),
+    ButtonAction::new("demo.switch_light_5"),
+    ButtonAction::new("demo.switch_light_6"),
 ];
-const POINT_KEYS: [KeyCode; 6] = [
+/// The keys of [`SWITCH_LIGHTS`], from [`FIRST_LIGHT_KEY`] on.
+const LIGHT_KEYS: [KeyCode; 6] = [
     KeyCode::Digit4,
     KeyCode::Digit5,
     KeyCode::Digit6,
@@ -57,6 +59,9 @@ const POINT_KEYS: [KeyCode; 6] = [
     KeyCode::Digit8,
     KeyCode::Digit9,
 ];
+
+/// The digit of the first of the keys switching the lights at a point, the legend says.
+pub const FIRST_LIGHT_KEY: usize = 4;
 
 /// Binds the keys, by their place on the keyboard (the digits' row, and letters at the same place on QWERTY and
 /// AZERTY keyboards): Space, 1 to 9, S, P, T, B and the up and down arrows.
@@ -75,7 +80,7 @@ pub fn bind(bindings: &mut Bindings) {
     ] {
         bindings.bind_button(action, ButtonInput::Key(key));
     }
-    for (action, key) in SWITCH_POINTS.into_iter().zip(POINT_KEYS) {
+    for (action, key) in SWITCH_LIGHTS.into_iter().zip(LIGHT_KEYS) {
         bindings.bind_button(action, ButtonInput::Key(key));
     }
 }
@@ -89,6 +94,8 @@ pub enum Shot {
     Sun(usize),
     /// The point light of this index, in the scene's order.
     Point(usize),
+    /// The spot light of this index, in the scene's order.
+    Spot(usize),
     Emission,
     /// Every light, under the directional light of this index.
     All(usize),
@@ -99,6 +106,7 @@ struct Inventory {
     ambient: Option<(Entity, AmbientLight)>,
     suns: Vec<(Entity, DirectionalLight)>,
     points: Vec<(Entity, PointLight)>,
+    spots: Vec<(Entity, SpotLight)>,
     /// Every animated sprite that may glow (its emission layer says where), and how bright.
     emitters: Vec<(Entity, f32)>,
 }
@@ -111,13 +119,14 @@ pub struct Switches {
     /// The directional light used when the sun is on, by its index in the scene's order.
     pub sun_index: usize,
     pub points: Vec<bool>,
+    pub spots: Vec<bool>,
     pub emission: bool,
     /// Exposure values added to the meter's: the arrows' steps.
     pub compensation_ev: f32,
 }
 
 impl Switches {
-    /// What is on, as a name for a file: `ambient+sun2+point1+emission`, `dark` when nothing is.
+    /// What is on, as a name for a file: `ambient+sun2+point1+spot1+emission`, `dark` when nothing is.
     pub fn slug(&self) -> String {
         let mut parts = Vec::new();
         if self.ambient {
@@ -126,8 +135,10 @@ impl Switches {
         if self.sun {
             parts.push(format!("sun{}", self.sun_index + 1));
         }
-        for (index, _) in self.points.iter().enumerate().filter(|(_, on)| **on) {
-            parts.push(format!("point{}", index + 1));
+        for (kind, lights) in [("point", &self.points), ("spot", &self.spots)] {
+            for (index, _) in lights.iter().enumerate().filter(|(_, on)| **on) {
+                parts.push(format!("{kind}{}", index + 1));
+            }
         }
         if self.emission {
             parts.push("emission".to_owned());
@@ -182,6 +193,7 @@ impl Switchboard {
         self.shot = index % self.shots.len();
         let shot = self.shots[self.shot];
         let points = inventory.points.len();
+        let spots = inventory.spots.len();
         self.switches = Switches {
             ambient: matches!(shot, Shot::Ambient | Shot::All(_)),
             sun: matches!(shot, Shot::Sun(_) | Shot::All(_)),
@@ -191,6 +203,9 @@ impl Switchboard {
             },
             points: (0..points)
                 .map(|index| matches!(shot, Shot::All(_)) || shot == Shot::Point(index))
+                .collect(),
+            spots: (0..spots)
+                .map(|index| matches!(shot, Shot::All(_)) || shot == Shot::Spot(index))
                 .collect(),
             emission: matches!(shot, Shot::Emission | Shot::All(_)),
             compensation_ev: 0.0,
@@ -204,6 +219,7 @@ impl Switchboard {
             Shot::Ambient => "the ambient light alone".to_owned(),
             Shot::Sun(sun) => format!("directional light {} alone", sun + 1),
             Shot::Point(point) => format!("point light {} alone", point + 1),
+            Shot::Spot(spot) => format!("spot light {} alone", spot + 1),
             Shot::Emission => "the emission alone".to_owned(),
             Shot::All(sun) => format!("every light, under directional light {}", sun + 1),
         }
@@ -223,6 +239,13 @@ impl Switchboard {
             .flat_map(|inventory| inventory.points.iter().map(|(_, point)| point))
     }
 
+    /// The spot lights of the scene, in its order.
+    pub fn spots(&self) -> impl Iterator<Item = &SpotLight> {
+        self.inventory
+            .iter()
+            .flat_map(|inventory| inventory.spots.iter().map(|(_, spot)| spot))
+    }
+
     /// The ambient light of the scene, if it has one.
     pub fn ambient(&self) -> Option<&AmbientLight> {
         self.inventory
@@ -238,11 +261,13 @@ pub fn take_stock(
     ambients: Query<(Entity, &AmbientLight)>,
     suns: Query<(Entity, &DirectionalLight)>,
     points: Query<(Entity, &PointLight)>,
+    spots: Query<(Entity, &SpotLight)>,
     sprites: Query<(Entity, &AnimatedSprite)>,
 ) {
     let has_lights = ambients.iter().next().is_some()
         || suns.iter().next().is_some()
-        || points.iter().next().is_some();
+        || points.iter().next().is_some()
+        || spots.iter().next().is_some();
     if board.is_ready() || !has_lights {
         return;
     }
@@ -252,6 +277,7 @@ pub fn take_stock(
             .next(),
         suns: sorted(suns.iter().map(|(e, s)| (e, *s))),
         points: sorted(points.iter().map(|(e, p)| (e, *p))),
+        spots: sorted(spots.iter().map(|(e, s)| (e, *s))),
         emitters: sprites
             .iter()
             .filter(|(_, sprite)| sprite.emission_nits > 0.0)
@@ -259,10 +285,12 @@ pub fn take_stock(
             .collect(),
     };
     info!(
-        "light test: {} ambient light, {} directional lights, {} point lights, {} sprites whose emission is switched",
+        "light test: {} ambient light, {} directional lights, {} point lights, {} spot lights, {} sprites whose \
+         emission is switched",
         usize::from(inventory.ambient.is_some()),
         inventory.suns.len(),
         inventory.points.len(),
+        inventory.spots.len(),
         inventory.emitters.len()
     );
     board.shots = shots(&inventory);
@@ -279,6 +307,7 @@ fn shots(inventory: &Inventory) -> Vec<Shot> {
         .map(|_| Shot::Ambient)
         .chain(suns.clone().map(Shot::Sun))
         .chain((0..inventory.points.len()).map(Shot::Point))
+        .chain((0..inventory.spots.len()).map(Shot::Spot))
         .chain((!inventory.emitters.is_empty()).then_some(Shot::Emission))
         .chain(suns.map(Shot::All))
         .collect()
@@ -306,7 +335,8 @@ pub fn control(
     switches.ambient ^= actions.just_pressed(SWITCH_AMBIENT);
     switches.sun ^= actions.just_pressed(SWITCH_SUN);
     switches.emission ^= actions.just_pressed(SWITCH_EMISSION);
-    for (on, action) in switches.points.iter_mut().zip(SWITCH_POINTS) {
+    let lights = switches.points.iter_mut().chain(&mut switches.spots);
+    for (on, action) in lights.zip(SWITCH_LIGHTS) {
         *on ^= actions.just_pressed(action);
     }
     if actions.just_pressed(NEXT_SUN) && suns > 0 {
@@ -378,6 +408,9 @@ pub fn apply(
     for ((entity, point), on) in inventory.points.iter().zip(&switches.points) {
         switch(&mut commands, *entity, *point, *on);
     }
+    for ((entity, spot), on) in inventory.spots.iter().zip(&switches.spots) {
+        switch(&mut commands, *entity, *spot, *on);
+    }
     for (entity, sprite) in sprites.iter_mut() {
         if let Some((_, nits)) = inventory.emitters.iter().find(|(e, _)| *e == entity) {
             sprite.emission_nits = if switches.emission { *nits } else { 0.0 };
@@ -398,6 +431,7 @@ pub fn apply(
             ambient: true,
             sun: true,
             points: vec![true; inventory.points.len()],
+            spots: vec![true; inventory.spots.len()],
             ..switches.clone()
         };
         metered_lux(inventory, &all, camera.target, position)
@@ -448,18 +482,32 @@ fn metered_lux(
         .get(switches.sun_index)
         .filter(|_| switches.sun)
         .map_or(0.0, |(_, sun)| sun.illuminance_lux * brightness(sun.color));
+    // A bulb of `intensity_lm` and `range_m` at `at`: its illuminance at the target, as the lighting fades it.
+    let bulb = |at: Vec3, intensity_lm: f32, range_m: f32| {
+        let distance_squared = at.distance_squared(target);
+        let reach = distance_squared / (range_m * range_m);
+        let fade = (1.0 - reach * reach).clamp(0.0, 1.0);
+        intensity_lm / (4.0 * PI) * fade * fade / distance_squared
+    };
     let points: f32 = inventory
         .points
         .iter()
         .zip(&switches.points)
         .filter(|(_, on)| **on)
         .map(|((entity, point), _)| {
-            let distance_squared = position(*entity).distance_squared(target);
-            let reach = distance_squared / (point.range_m * point.range_m);
-            let fade = (1.0 - reach * reach).clamp(0.0, 1.0);
-            point.intensity_lm / (4.0 * PI) * fade * fade / distance_squared
-                * brightness(point.color)
+            bulb(position(*entity), point.intensity_lm, point.range_m) * brightness(point.color)
         })
         .sum();
-    ambient + sun + points
+    let spots: f32 = inventory
+        .spots
+        .iter()
+        .zip(&switches.spots)
+        .filter(|(_, on)| **on)
+        .map(|((entity, spot), _)| {
+            let at = position(*entity);
+            let cone = spot.cone_mask((target - at).normalize_or_zero());
+            bulb(at, spot.intensity_lm, spot.range_m) * cone * brightness(spot.color)
+        })
+        .sum();
+    ambient + sun + points + spots
 }

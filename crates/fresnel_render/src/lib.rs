@@ -29,14 +29,15 @@
 //! sharing a page are drawn together. Pages have mipmaps, read at the level the sprite's size on screen asks for,
 //! biased by the [`MipmapBias`] resource (ADR 0048), so that their fine detail stays steady as the camera moves.
 //!
-//! Lights are components too, in physical units: a [`PointLight`] at an entity's `Position` (lumens), one
-//! [`DirectionalLight`] for the sun or the moon (lux), one [`AmbientLight`] for the sky and the ground (lux). Every
+//! Lights are components too, in physical units: a [`PointLight`] at an entity's `Position` (lumens), a
+//! [`SpotLight`] shining from it into a cone (lumens, Blender's cone), one [`DirectionalLight`] for the sun or the
+//! moon (lux), one [`AmbientLight`] for the sky and the ground (lux). Every
 //! sprite is lit by them, physically based: its base color, normals, roughness and metallic decide how it
 //! scatters and reflects the light, its ambient occlusion how much of the surroundings it sees. Without any
 //! ambient light, a default one shows base colors as they are.
 //!
-//! Thousands of point lights can light a frame: each pixel pays only for those reaching what its tile of the screen
-//! shows (ADR 0044). The quality's [`LightCulling`] bounds how many the frame and each tile take; beyond, the
+//! Thousands of point and spot lights can light a frame: each pixel pays only for those reaching what its tile of
+//! the screen shows (ADR 0044, ADR 0079). The quality's [`LightCulling`] bounds how many the frame and each tile take; beyond, the
 //! brightest are kept, with a warning.
 //!
 //! The [`Camera`] is orthographic, at the project's [`CameraAngle`]. Its [`CameraView`] converts between the
@@ -172,7 +173,7 @@ pub use debug_lines::DebugLines;
 pub use error::Error;
 pub use exposure::Exposure;
 pub use grid_pass::SceneGrid;
-pub use light::{AmbientLight, DirectionalLight, PointLight};
+pub use light::{AmbientLight, DirectionalLight, PointLight, SpotLight};
 pub use light_culling::LightCulling;
 pub use mipmap_bias::MipmapBias;
 pub use output_pass::DebugView;

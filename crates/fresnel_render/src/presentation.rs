@@ -44,8 +44,8 @@ const PREPARE_STAGE: &str = "render.prepare";
 ///   ([`ShowsThrough`](crate::ShowsThrough)), and sorts them for the renderer.
 /// - `render.mesh_casters` places the shadow meshes of the animated sprites whose model has one, as each sprite
 ///   shows its model, and bakes them into the triangles the shadow maps draw, whenever one of them changed.
-/// - `render.lights` gathers the lights of the world: the [`PointLight`](crate::PointLight)s at their
-///   interpolated position, the [`DirectionalLight`](crate::DirectionalLight) and the
+/// - `render.lights` gathers the lights of the world: the [`PointLight`](crate::PointLight)s and
+///   [`SpotLight`](crate::SpotLight)s at their interpolated position, the [`DirectionalLight`](crate::DirectionalLight) and the
 ///   [`AmbientLight`](crate::AmbientLight).
 ///
 /// Without a [`Camera`], it adds the default one; without the [`ProjectSettings`] resource, the default
@@ -54,7 +54,7 @@ const PREPARE_STAGE: &str = "render.prepare";
 /// It makes the engine's components known to the [`SceneRegistry`] resource (`Position`, `Turn`, [`Sprite`](crate::Sprite),
 /// [`AnimatedSprite`](crate::AnimatedSprite), [`ShowsThrough`](crate::ShowsThrough) and the lights), adding the
 /// registry if the game gave none: a game registers its own components in it. Scripts see the lights and sprites
-/// ([`PointLight`](crate::PointLight), [`Sprite`](crate::Sprite), [`AnimatedSprite`](crate::AnimatedSprite),
+/// ([`PointLight`](crate::PointLight), [`SpotLight`](crate::SpotLight), [`Sprite`](crate::Sprite), [`AnimatedSprite`](crate::AnimatedSprite),
 /// [`ShowsThrough`](crate::ShowsThrough)), on both sides: write them from the presentation's scripts, which a server
 /// does not run (ADR 0060).
 ///
