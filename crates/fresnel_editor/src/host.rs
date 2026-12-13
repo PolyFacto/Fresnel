@@ -878,13 +878,14 @@ impl Host for EditorHost {
         );
         // Handed to the frame: egui checks, in debug builds, that no texture change is dropped unseen.
         output.textures_delta.clear();
-        // The game shows as it plays: nothing outlined.
+        // The game shows as it plays: nothing outlined, no grid.
         let selection = if is_playing {
             SceneSelection::default()
         } else {
             SceneSelection {
                 selected: outlined(&mut self.outlined, &self.selection, &self.entities),
                 pick: self.scene_view.take_pick(),
+                grid: self.scene_view.grid_lines(),
             }
         };
         renderer.render_ui(

@@ -21,7 +21,7 @@ use fresnel_assets::SceneSpawner;
 use fresnel_core::math::{UVec2, Vec2, Vec3};
 use fresnel_ecs::World;
 use fresnel_platform::GameArea;
-use fresnel_render::{Camera, CameraView, PickArea, ScenePanel};
+use fresnel_render::{Camera, CameraView, PickArea, SceneGrid, ScenePanel};
 
 use crate::editor_camera::EditorCamera;
 use crate::paint::SCENE_TEXTURE;
@@ -153,6 +153,11 @@ impl SceneView {
         self.frame_request = Some(request);
     }
 
+    /// The grid the renderer draws on the scene while editing: shown, or something placed.
+    pub(crate) fn grid_lines(&self) -> Option<SceneGrid> {
+        (self.grid.is_shown || self.placement.is_some()).then(|| self.grid.lines())
+    }
+
     /// The panel the scene is drawn into this frame.
     pub(crate) fn panel(&self) -> Option<ScenePanel> {
         self.panel
@@ -260,18 +265,6 @@ impl SceneView {
             && !placing::show(ui, &response, placement, (&self.grid, place), actions)
         {
             self.placement = None;
-        }
-        if self.grid.is_shown && !is_placing {
-            let center = response
-                .hover_pos()
-                .and_then(|point| {
-                    let pixel = to_pixels(point);
-                    self.grid.place_under(&view, pixel)
-                })
-                .unwrap_or(camera.target);
-            let color = ui.visuals().selection.bg_fill;
-            self.grid
-                .paint(&ui.painter_at(rect), place, (center, None), color);
         }
         let has_pointer = !is_placing
             && self
@@ -398,4 +391,29 @@ fn to_vec2(point: Pos2) -> Vec2 {
 
 fn to_pos2(point: Vec2) -> Pos2 {
     pos2(point.x, point.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::Group;
+
+    #[test]
+    fn the_grid_shows_at_first_and_while_placing_even_when_hidden() {
+        let settings = GridSettings::default();
+        let mut view = SceneView::new(Camera::default(), settings);
+        view.grid_mut().plane_m = 0.1;
+        let lines = Some(SceneGrid {
+            plane_m: 0.1,
+            step_m: settings.step_m,
+        });
+        assert_eq!(view.grid_lines(), lines);
+        view.grid_mut().is_shown = false;
+        assert_eq!(view.grid_lines(), None);
+        view.start_placing(Placement::new(
+            Group::from_values(Vec::new()),
+            "nothing".to_owned(),
+        ));
+        assert_eq!(view.grid_lines(), lines);
+    }
 }

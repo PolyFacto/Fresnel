@@ -12,7 +12,8 @@
 > [ADR 0047 (anti-aliasing)](../decisions/0047-anti-aliasing.md),
 > [ADR 0050 (temporal anti-aliasing)](../decisions/0050-temporal-anti-aliasing.md),
 > [ADR 0051 (quality presets)](../decisions/0051-quality-presets.md),
-> [ADR 0076 (silhouettes of what shows through)](../decisions/0076-silhouettes-of-what-shows-through.md).
+> [ADR 0076 (silhouettes of what shows through)](../decisions/0076-silhouettes-of-what-shows-through.md),
+> [ADR 0077 (the editor's grid)](../decisions/0077-editor-grid-drawn-by-the-renderer.md).
 
 ## Principle: sprites that behave like 3D
 
@@ -427,7 +428,8 @@ edge [anti-aliasing](#anti-aliasing) (FXAA, SMAA), the output writes the image s
 instead, and the anti-aliasing dithers what it smooths; the temporal anti-aliasing runs before the bloom, and the
 output dithers into the surface as without anti-aliasing.
 
-The debug lines are drawn over the image, then the silhouettes of what [shows through](#showing-through), then the
+The debug lines are drawn over the image, then an editor's [grid](#editor-ui), then the silhouettes of what
+[shows through](#showing-through), then the
 [screen text](#screen-text), then the profiling overlay: none of them is tonemapped, dithered nor smoothed.
 
 ### Anti-aliasing
@@ -934,6 +936,15 @@ types of its own, so that `fresnel_render` knows nothing of egui. Each frame, th
   the **pick** copies its area into a buffer mapped once the frame is done; `Renderer::take_picked` gives the
   entities found, sorted, a few frames later, once. One pick is on its way at a time. All of it is created on the
   first `render_ui`.
+- **The grid** (`SceneSelection::grid`, a `SceneGrid`: the plane's height and a cell's side,
+  [ADR 0077](../decisions/0077-editor-grid-drawn-by-the-renderer.md)), blended over the scene's image after the debug
+  lines, before the silhouettes and the outline (`render.grid`, `grid_pass.rs`, `grid.wgsl`): one triangle covering
+  the image, each pixel's ray meeting the plane, without the jitter. Lines between the cells (half a cell from their
+  centers), white at 4 %, every 10 cells at 10 %, every 100; each level fading out from 24 pixels apart down to 6;
+  one pixel wide, smoothed from the derivatives of the plane's coordinates. The world's axes, X red and Y green,
+  2 pixels wide. Where the G-buffer's depth shows a surface more than 1 cm in front of the plane, compared where the
+  jittered G-buffer sampled, the grid shows at 30 %. Made on the first frame asking for it; 0.03 ms for a scene view
+  of about 1080p's area.
 
 `render_ui` shares everything else with `render`: profiling zones, timestamp queries, presentation.
 
@@ -965,6 +976,7 @@ they use, joined at compile time (`with_view!`).
 | `debug_lines.wgsl` | `DebugLines`: segments through the camera, flat colored |
 | `picking_ids.wgsl` | The editor's picking layers: the sprites again, without the jitter (`vertex_ids`); the id layer, each pixel the entity shown there (`fragment_ids_plain`, `fragment_ids_packed`); the selection mask (`fragment_mask_plain`, `fragment_mask_packed`) ([Editor UI](#editor-ui)) |
 | `picking_outline.wgsl` | The outline of the editor's selection, blended over the scene's image around the selection mask ([Editor UI](#editor-ui)) |
+| `grid.wgsl` | The editor's grid, blended over the scene's image: the lines between the cells of a plane, by levels, the world's axes, faint behind what stands in front ([Editor UI](#editor-ui)) |
 | `shows_through_mask.wgsl` | The mask of what shows through: the sprites showing through again, without the jitter, each pixel their color and whether it is hidden; the others collapsed (`vertex_mask`, `fragment_mask_plain`, `fragment_mask_packed`) ([Showing through](#showing-through)) |
 | `shows_through.wgsl` | The silhouettes of what shows through, blended over the frame from the mask: the fill over the hidden part, the outline around it ([Showing through](#showing-through)) |
 | `ui.wgsl` | The editor's UI: textured triangles in points, premultiplied, decoded for an sRGB surface (`fragment_main`) or kept encoded (`fragment_encoded`) ([Editor UI](#editor-ui)) |
@@ -1006,7 +1018,7 @@ the coarsest the same share of the screen at every resolution, a quarter resolut
 reaching as far, at least one level and at most what the size allows; the debug views numbered as the shader reads
 them), the lights and the emission's
 brightness in scene files, the depth buffer's units per meter along the view under every angle, textures (pixel order, sizes; PNG decoding of every color type, 16-bit channels, palettes with
-transparency, images too large, invalid and truncated files), the growing buffer's limits, the editor's picking (its shaders valid, the id layer's values, picks kept within the scene, rows read back without their padding, selected entities as bits), the editor's UI (its shader valid, its vertex layout as the shader reads it, clip rectangles to pixels, empty meshes left out, texture changes kept in order, partial updates fitting their texture), and the camera: the target exactly at the center under every
+transparency, images too large, invalid and truncated files), the growing buffer's limits, the editor's grid (its shader valid, its uniform's layout), the editor's picking (its shaders valid, the id layer's values, picks kept within the scene, rows read back without their padding, selected entities as bits), the editor's UI (its shader valid, its vertex layout as the shader reads it, clip rectangles to pixels, empty meshes left out, texture changes kept in order, partial updates fitting their texture), and the camera: the target exactly at the center under every
 angle and window shape, panning by fractions of a pixel, the presets' properties (2:1 squares in dimetric, equal axes in true
 isometric, axis directions in top-down and side views), the round trips screen →
 ground → screen and ground → screen → ground under every angle and window shape (16:9, 16:10, 21:9, 4:3, a

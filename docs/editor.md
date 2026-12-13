@@ -240,7 +240,12 @@ gizmos' vertical arrow moves it up and down ([Gizmos](#gizmos)).
   follows the cursor on the plane, **R** turns it a quarter turn (as the [rotation gizmo](#gizmos) turns entities),
   and it is placed where it is dropped; dropped outside the view, or **Escape**, places nothing. What was placed is
   selected; new entities take numbers no entity of the scene ever had.
-- **Grid**: shown while placing (or always, from the tool bar), with the cell under the cursor outlined. **Snap**
+- **Grid** ([issue #177](https://github.com/PolyFacto/Fresnel/issues/177),
+  [ADR 0077](decisions/0077-editor-grid-drawn-by-the-renderer.md)): shown by default while editing, out to the view's
+  edges, on the plane's height: a faint line between the cells, a brighter one every 10 cells, the lines too dense
+  for the zoom fading away; the world's axes through the origin, X red and Y green. It lies under the sprites,
+  faintly visible through what stands in front of it. The tool bar (or View › Grid) hides it, except while placing,
+  when the cell under what is placed is outlined. **Snap**
   (**G**, or the tool bar) puts what is placed at the center of a cell; the **cell** and the **height step** are set
   in the tool bar, and come from the game's editor binary (`EditorSettings::grid`: the mini golf's 1 m tiles, 10 cm
   steps). The **plane height** is set in the tool bar too. The grid is an editing aid, not a game constraint.
@@ -266,8 +271,7 @@ right-click menu) opens it in the editor, asking first about the open document's
   title and the status bar name it.
 - **Its origin**, the point it is placed at, is the world's (0, 0, 0): its entities' positions are relative to it,
   a torch's light 0.575 m above the post standing on it. Framing the whole prefab (F) shows the origin too: an empty
-  prefab opens on it. The origin is not marked yet: the scene view's grid will show the world's axes
-  ([issue #177](https://github.com/PolyFacto/Fresnel/issues/177)).
+  prefab opens on it, where the [grid](#placement)'s red and green axes cross.
 - **Its light**: a prefab holds no ambient light (the hole's night is an entity of the hole), so the editor lights it,
   as View › Prefab lighting chooses: **Neutral**, the sprites as drawn at the game's exposure, to see what is built;
   **In the dark**, only the prefab's own lights and glows, as a dark scene shows them, to tune a torch or the ball's
@@ -342,7 +346,8 @@ and effects' boxes.
   - **Trigger zones**: each zone's box, as its gizmo draws it.
   - **Light ranges**: each point light's reach (the sphere's outline, its equator, its pool of light on the grid's
     plane), as its gizmo draws it.
-  - **Grid**: the same as the tool bar's, while editing.
+  - **Grid**: the same as the tool bar's, while editing; drawn by the renderer, not with the overlays
+    ([ADR 0077](decisions/0077-editor-grid-drawn-by-the-renderer.md)).
 
   The selection's are drawn brighter, the rest faint; while editing, the selection's zones and lights are left to
   their gizmos. The overlays show over the game while it plays, through its camera: the ball against what it

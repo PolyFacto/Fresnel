@@ -17,6 +17,7 @@ use wgpu::{
 use crate::gpu_pages::GpuPages;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
+use crate::grid_pass::SceneGrid;
 use crate::mask_overlay::{MaskOverlay, OverlayShape};
 use crate::sprite_layer::{LayerShape, SpriteLayer};
 use crate::sprite_list::SpriteList;
@@ -80,6 +81,8 @@ pub struct SceneSelection<'a> {
     /// The area of the panel whose entities to send back, a few frames later
     /// ([`Renderer::take_picked`](crate::Renderer::take_picked)).
     pub pick: Option<PickArea>,
+    /// The grid drawn on the scene, under the silhouettes of what shows through and the outline.
+    pub grid: Option<SceneGrid>,
 }
 
 /// An area of the scene panel, in its pixels from its top-left corner.

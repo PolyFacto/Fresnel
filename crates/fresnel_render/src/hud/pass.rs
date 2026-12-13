@@ -4,14 +4,14 @@
 use fresnel_core::math::UVec2;
 use wgpu::{
     BindGroup, BlendState, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device,
-    FilterMode, LoadOp, Operations, Queue, RenderPassColorAttachment, RenderPassDescriptor,
-    RenderPipeline, StoreOp, TextureFormat, TextureView,
+    FilterMode, Queue, RenderPipeline, TextureFormat, TextureView,
 };
 
 use super::font;
 use crate::frame_buffer::{BufferContents, FrameBuffer};
 use crate::gpu_textures::{GpuTextures, create_sampler, upload_texture};
 use crate::gpu_timer::GpuTimer;
+use crate::screen_pass::begin_overlay_pass;
 use crate::sprite_list::SpriteInstance;
 use crate::sprite_pass::{
     QUAD_CORNERS, SPRITE_SHADER, SpriteOutput, VERTEX_MAIN, create_sprite_pipeline,
@@ -104,20 +104,7 @@ impl HudPass {
         if count == 0 {
             return 0;
         }
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some(self.label),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Load,
-                    store: StoreOp::Store,
-                },
-            })],
-            timestamp_writes: timer.pass(self.label),
-            ..RenderPassDescriptor::default()
-        });
+        let mut pass = begin_overlay_pass(encoder, self.label, target, timer.pass(self.label));
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, self.view.bind_group(), &[]);
         pass.set_bind_group(1, &self.font, &[]);

@@ -35,6 +35,7 @@ use crate::gpu_lights::{GpuLights, LightFrame};
 use crate::gpu_pages::GpuPages;
 use crate::gpu_textures::GpuTextures;
 use crate::gpu_timer::GpuTimer;
+use crate::grid_pass::{GridPass, SceneGrid};
 use crate::light_culling_pass::LightCullingPass;
 use crate::light_list::LightList;
 use crate::lighting_pass::LightingPass;
@@ -111,6 +112,8 @@ pub struct Renderer {
     /// The picking layers, the outline and the picks of an editor's scene view, made when one is first drawn
     /// ([`render_ui`](Self::render_ui)).
     picking: Option<ScenePicking>,
+    /// The grid of an editor's scene view, made when one is first drawn ([`render_ui`](Self::render_ui)).
+    grid: Option<GridPass>,
 }
 
 impl Renderer {
@@ -169,6 +172,7 @@ impl Renderer {
         Ok(Self {
             ui: None,
             picking: None,
+            grid: None,
             instance,
             gpu,
             surface,
@@ -267,14 +271,14 @@ impl Renderer {
                 camera,
                 size: renderer.surface.size(),
             };
-            renderer.draw_scene(world, scene, encoder, target)
+            renderer.draw_scene(world, (scene, None), encoder, target)
         })
     }
 
     /// Draws a frame of an interface and presents it: the scene of `world` first, if the interface shows it,
     /// through the `scene` panel's camera into an image of the panel's size (as [`render`](Self::render) draws
-    /// into the window, but through that camera), with the outline of the entities `selection` selects over it,
-    /// then the triangles of `ui` over the cleared window, which may show that image
+    /// into the window, but through that camera), with the grid `selection` asks for and the outline of the entities
+    /// it selects over it, then the triangles of `ui` over the cleared window, which may show that image
     /// ([`UiTexture::Scene`](crate::UiTexture::Scene)). If `selection` picks an area of the panel, the entities
     /// showing there come back a few frames later ([`take_picked`](Self::take_picked)).
     ///
@@ -311,7 +315,7 @@ impl Renderer {
                 let image = ui_pass
                     .scene_target(&renderer.gpu.device, scene.size)
                     .clone();
-                let draws = renderer.draw_scene(world, scene, encoder, &image);
+                let draws = renderer.draw_scene(world, (scene, selection.grid), encoder, &image);
                 draws
                     + renderer.mark_scene(world, (scene, selection), &mut picking, encoder, &image)
             });
@@ -415,17 +419,17 @@ impl Renderer {
         )
     }
 
-    /// Prepares and records the scene of `world` as the `scene` panel sees it, into `target`, of the panel's size;
-    /// returns the draw calls.
+    /// Prepares and records the scene of `world` as the `scene` panel sees it, into `target`, of the panel's size,
+    /// with `grid` on it if given; returns the draw calls.
     fn draw_scene(
         &mut self,
         world: &World,
-        scene: ScenePanel,
+        (scene, grid): (ScenePanel, Option<SceneGrid>),
         encoder: &mut CommandEncoder,
         target: &TextureView,
     ) -> u32 {
         self.prepare(world, scene);
-        self.record(encoder, target)
+        self.record(encoder, target, grid)
     }
 
     /// Copies what the frame draws from `world` to the GPU: the camera, the new textures and pages, the sprites,
@@ -596,9 +600,15 @@ impl Renderer {
 
     /// Records the scene's GPU work into `encoder`, drawing into `target`: the G-buffer's pass, the mask of what
     /// shows through if anything does, the light culling's, the shadows', the lighting's, the temporal
-    /// anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, the silhouettes of what shows through,
-    /// the screen text's if there is any, then the profiling overlay's if it shows; returns their draw calls.
-    fn record(&mut self, encoder: &mut CommandEncoder, target: &TextureView) -> u32 {
+    /// anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, `grid`'s if given, the silhouettes of
+    /// what shows through, the screen text's if there is any, then the profiling overlay's if it shows; returns
+    /// their draw calls.
+    fn record(
+        &mut self,
+        encoder: &mut CommandEncoder,
+        target: &TextureView,
+        grid: Option<SceneGrid>,
+    ) -> u32 {
         let sprite_draws = self.fill_gbuffer(encoder);
         let mask_draws = self.shows_through.record_mask(
             encoder,
@@ -639,6 +649,7 @@ impl Renderer {
         );
         let bloom_draws = self.bloom.record(encoder, &mut self.timer);
         let output_draws = self.draw_image(encoder, target);
+        let grid_draws = grid.map_or(0, |grid| self.draw_grid(encoder, grid, target));
         let silhouette_draws = self.shows_through.record_silhouettes(
             encoder,
             &mut self.timer,
@@ -653,9 +664,30 @@ impl Renderer {
             + taa_draws
             + bloom_draws
             + output_draws
+            + grid_draws
             + silhouette_draws
             + text_draws
             + overlay_draws
+    }
+
+    /// Records the pass blending `grid` over `target`, made the first time; returns its draw calls.
+    fn draw_grid(
+        &mut self,
+        encoder: &mut CommandEncoder,
+        grid: SceneGrid,
+        target: &TextureView,
+    ) -> u32 {
+        let device = &self.gpu.device;
+        let format = self.surface.format();
+        let pass = self
+            .grid
+            .get_or_insert_with(|| GridPass::new(device, (&self.view, &self.gbuffer), format));
+        pass.record(
+            (encoder, &mut self.timer, &self.gpu.queue),
+            (&self.view, &self.gbuffer),
+            grid,
+            target,
+        )
     }
 
     /// Records the pass filling the G-buffer with the frame's sprites; returns its draw calls.

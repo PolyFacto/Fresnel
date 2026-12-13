@@ -1,6 +1,6 @@
 # 0070 — Editor overlays drawn by the editor over the picture; surface colors from their names
 
-- **Status**: Accepted
+- **Status**: Accepted; the grid's drawing superseded by [ADR 0077](0077-editor-grid-drawn-by-the-renderer.md)
 - **Date**: 2026-12-12
 
 ## Context
