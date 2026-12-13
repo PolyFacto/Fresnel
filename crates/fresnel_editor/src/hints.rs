@@ -33,7 +33,7 @@ pub struct FieldHint {
 }
 
 /// Fields whose values cannot be negative: intensities, sizes, distances.
-const NOT_NEGATIVE: [(&str, &str); 10] = [
+const NOT_NEGATIVE: [(&str, &str); 14] = [
     ("Sprite", "size"),
     ("Sprite", "emission_nits"),
     ("AnimatedSprite", "emission_nits"),
@@ -41,6 +41,10 @@ const NOT_NEGATIVE: [(&str, &str); 10] = [
     ("PointLight", "range_m"),
     ("SpotLight", "intensity_lm"),
     ("SpotLight", "range_m"),
+    ("AreaLight", "intensity_lm"),
+    ("AreaLight", "range_m"),
+    ("AreaLight", "width_m"),
+    ("AreaLight", "height_m"),
     ("DirectionalLight", "illuminance_lux"),
     ("AmbientLight", "illuminance_lux"),
     ("Trigger", "size_m"),
@@ -61,7 +65,8 @@ const NITS_PER_POINT: f64 = 1.0;
 const QUARTER_TURNS: RangeInclusive<f64> = 0.0..=3.0;
 /// How high the sun stands, in degrees: from the horizon to the zenith.
 const ELEVATION_DEG: RangeInclusive<f64> = 0.0..=90.0;
-/// Which way a spot light shines, in degrees from the horizon: from straight down to straight up.
+/// Which way a spot light shines, or an area light's lit side faces, in degrees from the horizon: from straight down
+/// to straight up.
 const AIM_ELEVATION_DEG: RangeInclusive<f64> = -90.0..=90.0;
 /// A spot light's cone, its full angle in degrees: up to a half-space.
 const CONE_ANGLE_DEG: RangeInclusive<f64> = 0.0..=180.0;
@@ -78,7 +83,7 @@ impl Default for InspectorHints {
         for (component, field, suffix) in ASSETS {
             hints.field(component, field).asset(suffix);
         }
-        for component in ["PointLight", "SpotLight"] {
+        for component in ["PointLight", "SpotLight", "AreaLight"] {
             hints
                 .field(component, "intensity_lm")
                 .drag_speed(LUMENS_PER_POINT);
@@ -92,9 +97,11 @@ impl Default for InspectorHints {
                 .range(*range.start(), *range.end())
                 .slider();
         }
-        hints
-            .field("SpotLight", "aim_elevation_deg")
-            .range(*AIM_ELEVATION_DEG.start(), *AIM_ELEVATION_DEG.end());
+        for component in ["SpotLight", "AreaLight"] {
+            hints
+                .field(component, "aim_elevation_deg")
+                .range(*AIM_ELEVATION_DEG.start(), *AIM_ELEVATION_DEG.end());
+        }
         for component in ["Sprite", "AnimatedSprite"] {
             hints
                 .field(component, "emission_nits")
@@ -190,6 +197,11 @@ mod tests {
             hints
                 .get("SpotLight", "cone_blend")
                 .is_some_and(|hint| hint.is_slider && hint.range == Some(0.0..=1.0))
+        );
+        assert!(
+            hints
+                .get("AreaLight", "aim_elevation_deg")
+                .is_some_and(|hint| hint.range == Some(-90.0..=90.0))
         );
         hints.field("Health", "points").range(0.0, 100.0).unit("HP");
         let health = hints.get("Health", "points").expect("added");

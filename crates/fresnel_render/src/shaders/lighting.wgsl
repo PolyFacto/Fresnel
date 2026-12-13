@@ -1,22 +1,28 @@
 // Deferred lighting (`lighting_pass.rs`, ADR 0043): each pixel of the G-buffer lit by the ambient light, the
-// directional light and the point and spot lights its tile lists (ADR 0044, ADR 0079), physically based (metallic
-// and roughness: GGX, Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer, multiplied by
-// the exposure; the directional light and the lights casting shadows are kept off what is hidden from them, as the
-// shadow mask says (`shadow_mask.wgsl`). Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
-// `gbuffer.wgsl`, `light_tiles.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl` and `shadow_mask.wgsl`.
+// directional light and the point, spot and area lights its tile lists (ADR 0044, ADR 0079), physically based
+// (metallic and roughness: GGX, Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer,
+// multiplied by the exposure; the directional light and the lights casting shadows are kept off what is hidden from
+// them, as the shadow mask says (`shadow_mask.wgsl`). Follows `view.wgsl`, `octahedral.wgsl`,
+// `screen_triangle.wgsl`, `gbuffer.wgsl`, `light_tiles.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl` and
+// `shadow_mask.wgsl`; `area_light.wgsl` follows it.
 //
 // Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
+//
+// Two entry points: `fragment_main` for frames without area lights, `fragment_main_with_area_lights` for the others.
+// The GPU compiles each apart: the first, without the area lights' code, keeps the registers of point and spot lights
+// only, and runs as many pixels at once as before area lights (docs/performance.md).
 
 @group(2) @binding(0)
 var<uniform> lighting: Lighting;
 @group(2) @binding(1)
 var<storage, read> lights: array<Light>;
-// Each light's shape, at its index in `lights`: read for spots only.
+// Each light's shape, at its index in `lights`: read for spots and area lights only.
 @group(2) @binding(2)
 var<storage, read> light_shapes: array<LightShape>;
 @group(2) @binding(3)
 var<storage, read> tile_lights: array<u32>;
-// Where the shadows are bound (`shadow_mask.wgsl`), after the frame's lights.
+// The area lights' tables are bound at bindings 4 to 6 (`area_light.wgsl`). Where the shadows are bound
+// (`shadow_mask.wgsl`), after the frame's lights.
 const SHADOW_MASK_GROUP: u32 = 3u;
 
 const PI: f32 = 3.14159265358979;
@@ -129,37 +135,54 @@ fn shadow_visibility(mask: vec4<f32>, channel: u32) -> f32 {
 // The share of its light a spot of `shape` lets out towards `-direction` (from the light, a unit vector): Blender's
 // edge (`SpotCone::mask` in `light.rs`).
 fn spot_cone(shape: LightShape, direction: vec3<f32>) -> f32 {
-    let edge = saturate((dot(shape.axis, -direction) - shape.cos_half_angle) * shape.edge_scale);
+    let edge = saturate((dot(shape.first.xyz, -direction) - shape.first.w) * shape.second.x);
     return edge * edge * (3.0 - 2.0 * edge);
 }
 
+// The fade of a light reaching `range_squared` at `distance_squared` from it: inverse square, faded smoothly to
+// nothing at the range (Karis, "Real Shading in Unreal Engine 4", 2013), squared.
+fn range_fade(distance_squared: f32, range_squared: f32) -> f32 {
+    let reach = distance_squared / range_squared;
+    let fade = saturate(1.0 - reach * reach);
+    return fade * fade;
+}
+
 // Luminance sent to the camera by `surface`, at `position`, under the light of index `index`, `mask` being the
-// pixel's shadow mask: a point light, or a spot light, the point light its cone masks.
-fn light_at(surface: Shading, position: vec3<f32>, index: u32, mask: vec4<f32>) -> vec3<f32> {
+// pixel's shadow mask: a point light, a spot light (the point light its cone masks) or, `has_area_lights`, an area
+// light.
+fn light_at(
+    surface: Shading,
+    position: vec3<f32>,
+    index: u32,
+    mask: vec4<f32>,
+    has_area_lights: bool,
+) -> vec3<f32> {
     let light = lights[index];
+    let kind = light_kind(light);
+    if has_area_lights && kind == LIGHT_AREA {
+        return area_light(surface, position, light, light_shapes[index], mask);
+    }
     let to_light = light.position - position;
     let distance_squared = dot(to_light, to_light);
     let range_squared = light.range_m * light.range_m;
     if distance_squared >= range_squared {
         return vec3<f32>(0.0);
     }
-    // Inverse square, faded smoothly to nothing at the range (Karis, "Real Shading in Unreal Engine 4", 2013).
-    let reach = distance_squared / range_squared;
-    let fade = saturate(1.0 - reach * reach);
     let near_squared = max(distance_squared, MIN_LIGHT_DISTANCE_SQUARED_M2);
     let direction = to_light * inverseSqrt(near_squared);
     if !faces(surface, direction) {
         return vec3<f32>(0.0);
     }
     var cone = 1.0;
-    if light_kind(light) == LIGHT_SPOT {
+    if kind == LIGHT_SPOT {
         cone = spot_cone(light_shapes[index], direction);
         if cone <= 0.0 {
             return vec3<f32>(0.0);
         }
     }
     let visibility = shadow_visibility(mask, light_shadow_channel(light));
-    let illuminance = light.intensity_cd * (fade * fade * cone * visibility) / near_squared;
+    let fade = range_fade(distance_squared, range_squared);
+    let illuminance = light.intensity_cd * (fade * cone * visibility) / near_squared;
     return direct_light(surface, direction, illuminance);
 }
 
@@ -193,8 +216,8 @@ fn ambient_light(surface: Shading, occlusion: f32) -> vec3<f32> {
     return (diffuse + specular) * occlusion;
 }
 
-@fragment
-fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+// The light buffer's value at `position`, a pixel's center; `has_area_lights` if the frame has some.
+fn lit_pixel(position: vec4<f32>, has_area_lights: bool) -> vec4<f32> {
     let pixel = vec2<i32>(position.xy);
     let depth = load_depth(pixel);
     if depth >= FAR_DEPTH {
@@ -216,12 +239,24 @@ fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
         let list = tile_list(vec2<u32>(pixel));
         let count = min(tile_light_count(list), lighting.max_lights_per_tile);
         for (var rank = 0u; rank < count; rank += 1u) {
-            luminance += light_at(shaded, at, tile_light(list, rank), mask);
+            luminance += light_at(shaded, at, tile_light(list, rank), mask, has_area_lights);
         }
     } else {
         for (var index = 0u; index < lighting.light_count; index += 1u) {
-            luminance += light_at(shaded, at, index, mask);
+            luminance += light_at(shaded, at, index, mask, has_area_lights);
         }
     }
     return vec4<f32>(luminance * lighting.exposure, 1.0);
+}
+
+// The lighting of a frame without area lights.
+@fragment
+fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    return lit_pixel(position, false);
+}
+
+// The lighting of a frame with area lights.
+@fragment
+fn fragment_main_with_area_lights(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    return lit_pixel(position, true);
 }

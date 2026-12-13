@@ -1,12 +1,12 @@
 //! Light stress demo: thousands of colored point lights, the sparks, flying through the hall of the test scene at
 //! night, to show and measure tiled light culling (docs/architecture/rendering.md#light-culling). Each pixel pays
 //! only for the sparks whose light reaches it. With `--spots`, the sparks are spot lights shining down, in cones of
-//! 120°: what spots cost next to point lights.
+//! 120°; with `--areas`, area lights of 30 × 30 cm lit underneath: what they cost next to point lights.
 //!
 //! Render and pack the test scene's props first, as `examples/test_scene/main.rs` explains. Then run
 //! `cargo run -p fresnel_platform --example light_stress --release --features profiling,dev [-- <content
-//! directory>] [--sparks=<count>] [--size=<width>x<height>] [--spots] [--measure]`: 1,024 sparks by default, in a
-//! 1280×720 window (logical pixels); `--measure` starts the measurement series at once.
+//! directory>] [--sparks=<count>] [--size=<width>x<height>] [--spots | --areas] [--measure]`: 1,024 sparks by
+//! default, in a 1280×720 window (logical pixels); `--measure` starts the measurement series at once.
 //!
 //! | Key | Does |
 //! |---|---|
@@ -63,6 +63,7 @@ const SPARKS_FLAG: &str = "--sparks=";
 const SIZE_FLAG: &str = "--size=";
 const MEASURE_FLAG: &str = "--measure";
 const SPOTS_FLAG: &str = "--spots";
+const AREAS_FLAG: &str = "--areas";
 /// A moonless night: a faint blue sky, so that the sparks light the hall.
 const NIGHT: AmbientLight = AmbientLight {
     sky: Color::new(0.3, 0.4, 0.7),
@@ -107,6 +108,8 @@ impl Options {
                 options.is_measuring = true;
             } else if arg == SPOTS_FLAG {
                 options.lights = SparkLights::Spot;
+            } else if arg == AREAS_FLAG {
+                options.lights = SparkLights::Area;
             }
         }
         Ok(options)

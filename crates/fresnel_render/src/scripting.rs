@@ -6,21 +6,33 @@ use fresnel_script::{
     ComponentDescription, ScriptComponent, ScriptType, ScriptValue, register_component,
 };
 
-use crate::{AnimatedSprite, Color, PointLight, ShowsThrough, SpotLight, Sprite};
+use crate::{AnimatedSprite, AreaLight, Color, PointLight, ShowsThrough, SpotLight, Sprite};
 
 /// A light a script spawns before giving it its fields: white, and dark until given its intensity.
 const SCRIPTED_LIGHT: PointLight = PointLight::new(Color::WHITE, 0.0, SCRIPTED_LIGHT_RANGE_M);
 /// A spot light a script spawns before giving it its fields: as [`SCRIPTED_LIGHT`], in Blender's default cone,
 /// shining straight down.
 const SCRIPTED_SPOT: SpotLight = SpotLight::new(Color::WHITE, 0.0, SCRIPTED_LIGHT_RANGE_M);
+/// An area light a script spawns before giving it its fields: as [`SCRIPTED_LIGHT`], a square meter shining
+/// straight down.
+const SCRIPTED_AREA: AreaLight = AreaLight::new(
+    Color::WHITE,
+    0.0,
+    SCRIPTED_LIGHT_RANGE_M,
+    SCRIPTED_AREA_SIDE_M,
+    SCRIPTED_AREA_SIDE_M,
+);
+/// The sides of an area light a script spawns, until it gives others, in meters: a ceiling panel's.
+const SCRIPTED_AREA_SIDE_M: f32 = 1.0;
 /// The range of a light a script spawns, until it gives another, in meters: a lamp's.
 const SCRIPTED_LIGHT_RANGE_M: f32 = 5.0;
 
-/// Makes the rendering's components known to scripts: [`PointLight`], [`SpotLight`], [`Sprite`], [`AnimatedSprite`]
-/// and [`ShowsThrough`].
+/// Makes the rendering's components known to scripts: [`PointLight`], [`SpotLight`], [`AreaLight`], [`Sprite`],
+/// [`AnimatedSprite`] and [`ShowsThrough`].
 pub(crate) fn register_script_components(world: &mut World) {
     register_component::<PointLight>(world);
     register_component::<SpotLight>(world);
+    register_component::<AreaLight>(world);
     register_component::<Sprite>(world);
     register_component::<AnimatedSprite>(world);
     register_component::<ShowsThrough>(world);
@@ -119,6 +131,58 @@ impl ScriptComponent for SpotLight {
                 |light, casts_shadows| light.casts_shadows = casts_shadows,
             )
             .constructed_by(|| SCRIPTED_SPOT);
+    }
+}
+
+/// `AreaLight[window].width_m = 2`; `world.spawn({ Position = p, AreaLight = { intensity_lm = 2000 } })` lights a
+/// new one, white, reaching 5 m, of 1 × 1 m, shining straight down, unless given its other fields. Angles in
+/// radians, as `AnimatedSprite.heading`.
+impl ScriptComponent for AreaLight {
+    const NAME: &'static str = "AreaLight";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        description
+            .field(
+                "color",
+                |light| light.color,
+                |light, color| light.color = color,
+            )
+            .field(
+                "intensity_lm",
+                |light| light.intensity_lm,
+                |light, intensity| light.intensity_lm = intensity,
+            )
+            .field(
+                "range_m",
+                |light| light.range_m,
+                |light, range| light.range_m = range,
+            )
+            .field(
+                "width_m",
+                |light| light.width_m,
+                |light, width| light.width_m = width,
+            )
+            .field(
+                "height_m",
+                |light| light.height_m,
+                |light, height| light.height_m = height,
+            )
+            .field(
+                "aim_heading",
+                |light| light.aim_heading,
+                |light, heading| light.aim_heading = heading,
+            )
+            .field(
+                "aim_elevation",
+                |light| light.aim_elevation,
+                |light, elevation| light.aim_elevation = elevation,
+            )
+            .field(
+                "casts_shadows",
+                |light| light.casts_shadows,
+                |light, casts_shadows| light.casts_shadows = casts_shadows,
+            )
+            .constructed_by(|| SCRIPTED_AREA);
     }
 }
 

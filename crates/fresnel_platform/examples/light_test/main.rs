@@ -2,15 +2,16 @@
 //! engine has, to compare, light by light, with Blender's render of the same scene with the same lights
 //! (docs/architecture/rendering.md#light-test).
 //!
-//! The scene is `examples/light_test/content/scenes/light_test.scene.ron`: an ambient light, three directional
-//! lights (a low sun, the noon sun, the moon; one at a time is on), three point lights (near the wall, far from it,
-//! and one of short range near the floor), a spot light from high above aimed at the foot of the wall, the plaster
-//! wall, the stone pillar, the polished ball on its pedestal, a barrel, a glowing brazier, and the test model standing
-//! still. The editor opens it too.
+//! The scene is `examples/light_test/content/scenes/light_test.scene.ron`: an ambient light, three directional lights
+//! (a low sun, the noon sun, the moon; one at a time is on), three point lights (near the wall, far from it, and one of
+//! short range near the floor), a spot light from high above aimed at the foot of the wall, a ceiling panel (an area
+//! light) above the camera's side, tilted towards the polished ball, the plaster wall, the stone pillar, the polished
+//! ball on its pedestal, a barrel, a glowing brazier, and the test model standing still. The editor opens it too.
 //!
 //! **Keys.** Space goes to the next shot: each light alone, the emission alone, then every light under each
 //! directional light; the exposure follows a light meter held at the camera's target. 1 switches the ambient light,
-//! 2 the directional light, 3 the emission, 4 to 9 the point lights then the spot lights; S goes to the next
+//! 2 the directional light, 3 the emission, 4 to 9 the point lights, then the spot lights, then the area lights; S
+//! goes to the next
 //! directional light. The up and down arrows brighten or darken the picture by half an exposure value; P goes to the
 //! next quality preset, T to the other tonemapper; B turns the bloom on (off at first, Blender having none). With the
 //! `dev` feature, F4 shows the debug views (the light alone, the shadows, ...). The text in the corner says what is

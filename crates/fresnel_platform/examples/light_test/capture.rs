@@ -18,8 +18,8 @@ use fresnel_ecs::{Query, Res, ResMut, Resource};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::{Host, HostFlow};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, Bloom, Camera, Color, DirectionalLight, Exposure, PointLight,
-    Renderer, SpotLight, Texture, Tonemapping,
+    AmbientLight, AnimatedSprite, AreaLight, Bloom, Camera, Color, DirectionalLight, Exposure,
+    PointLight, Renderer, SpotLight, Texture, Tonemapping,
 };
 use winit::event::WindowEvent;
 use winit::window::Window;
@@ -123,7 +123,7 @@ pub fn describe(
     view: (Res<Camera>, Res<Exposure>, Res<Tonemapping>, Res<Bloom>),
     models: (Res<ProjectSettings>, Res<Assets<PackedSprite>>),
     sky: (Query<&AmbientLight>, Query<&DirectionalLight>),
-    bulbs: Query<(Option<&PointLight>, Option<&SpotLight>, &Position)>,
+    bulbs: Query<Bulb>,
     sprites: Query<(&AnimatedSprite, &Position)>,
 ) {
     let Step::Settling { name, left_secs } = &mut captures.step else {
@@ -177,13 +177,21 @@ pub fn describe(
     };
 }
 
-/// Writes the lights that are on into `json`: the ambient light, the directional light, the point and spot lights
-/// (`bulbs`).
+/// The lights at a place: an entity's point, spot and area light, if it has them, and its position.
+type Bulb = (
+    Option<&'static PointLight>,
+    Option<&'static SpotLight>,
+    Option<&'static AreaLight>,
+    &'static Position,
+);
+
+/// Writes the lights that are on into `json`: the ambient light, the directional light, the point, spot and area
+/// lights (`bulbs`).
 fn describe_lights(
     json: &mut String,
     ambients: &Query<&AmbientLight>,
     suns: &Query<&DirectionalLight>,
-    bulbs: &Query<(Option<&PointLight>, Option<&SpotLight>, &Position)>,
+    bulbs: &Query<Bulb>,
 ) {
     let ambient = ambients.iter().next().map_or_else(
         || "null".to_owned(),
@@ -211,7 +219,7 @@ fn describe_lights(
     let _ = writeln!(json, "  \"sun\": {sun},");
     let points: Vec<String> = bulbs
         .iter()
-        .filter_map(|(point, _, position)| point.map(|point| (point, position)))
+        .filter_map(|(point, _, _, position)| point.map(|point| (point, position)))
         .map(|(point, position)| {
             format!(
                 "    {{\"color\": {}, \"intensity_lm\": {}, \"range_m\": {}, \"position\": {}}}",
@@ -225,7 +233,7 @@ fn describe_lights(
     let _ = writeln!(json, "  \"points\": [\n{}\n  ],", points.join(",\n"));
     let spots: Vec<String> = bulbs
         .iter()
-        .filter_map(|(_, spot, position)| spot.map(|spot| (spot, position)))
+        .filter_map(|(_, spot, _, position)| spot.map(|spot| (spot, position)))
         .map(|(spot, position)| {
             format!(
                 "    {{\"color\": {}, \"intensity_lm\": {}, \"range_m\": {}, \"position\": {}, \"aim\": {}, \
@@ -241,6 +249,25 @@ fn describe_lights(
         })
         .collect();
     let _ = writeln!(json, "  \"spots\": [\n{}\n  ],", spots.join(",\n"));
+    let areas: Vec<String> = bulbs
+        .iter()
+        .filter_map(|(_, _, area, position)| area.map(|area| (area, position)))
+        .map(|(area, position)| {
+            format!(
+                "    {{\"color\": {}, \"intensity_lm\": {}, \"range_m\": {}, \"position\": {}, \"aim\": {}, \
+                 \"right\": {}, \"width_m\": {}, \"height_m\": {}}}",
+                color(area.color),
+                area.intensity_lm,
+                area.range_m,
+                vector(position.current),
+                vector(area.aim()),
+                vector(area.right()),
+                area.width_m,
+                area.height_m
+            )
+        })
+        .collect();
+    let _ = writeln!(json, "  \"areas\": [\n{}\n  ],", areas.join(",\n"));
 }
 
 /// A vector as JSON: `[x, y, z]`.

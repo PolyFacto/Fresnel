@@ -1,7 +1,7 @@
 //! The sparks: colored point lights flying through the hall in straight lines, bouncing off its floor, its sides
-//! and a ceiling, like embers or a volley of spells; or, with `--spots`, spot lights of the same lumens shining down
-//! ([`SparkLights`]), to measure what spots cost next to point lights. Simulation: they move at each tick, and are
-//! replaced when the player orders another number of them ([`SpawnSparks`]).
+//! and a ceiling, like embers or a volley of spells; or, with `--spots` or `--areas`, spot lights or small area lights
+//! of the same lumens shining down ([`SparkLights`]), to measure what they cost next to point lights. Simulation:
+//! they move at each tick, and are replaced when the player orders another number of them ([`SpawnSparks`]).
 
 use std::f32::consts::TAU;
 
@@ -9,7 +9,7 @@ use fresnel_app::{App, InputCommands, Position, RngStream, RngStreamName, Simula
 use fresnel_core::Rng;
 use fresnel_core::math::Vec3;
 use fresnel_ecs::{Commands, Component, Entity, Query, Res, Resource, With, World};
-use fresnel_render::{Color, PointLight, SpotLight};
+use fresnel_render::{AreaLight, Color, PointLight, SpotLight};
 
 use crate::hall::HALF_SIDE_M;
 
@@ -39,6 +39,9 @@ const COLORS: [Color; 6] = [
 /// light lights a sphere.
 const SPOT_CONE_DEG: f32 = 120.0;
 
+/// The side of the area lights' squares, meters: a small lamp's panel.
+const AREA_SIDE_M: f32 = 0.3;
+
 /// The kind of light the sparks are, a resource of the demo.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SparkLights {
@@ -46,6 +49,8 @@ pub enum SparkLights {
     Point,
     /// Spot lights shining straight down, in cones of [`SPOT_CONE_DEG`].
     Spot,
+    /// Squares of [`AREA_SIDE_M`] lit underneath.
+    Area,
 }
 impl Resource for SparkLights {}
 
@@ -107,6 +112,16 @@ fn spawn_sparks(world: &mut World, count: u32) {
                 let spot = SpotLight::new(light.color, light.intensity_lm, light.range_m)
                     .with_cone(SPOT_CONE_DEG.to_radians(), SpotLight::DEFAULT_CONE_BLEND);
                 world.spawn((position, spark, spot))
+            }
+            SparkLights::Area => {
+                let area = AreaLight::new(
+                    light.color,
+                    light.intensity_lm,
+                    light.range_m,
+                    AREA_SIDE_M,
+                    AREA_SIDE_M,
+                );
+                world.spawn((position, spark, area))
             }
         };
     }

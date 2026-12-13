@@ -132,6 +132,7 @@ fresnel_tools test-model <model.blend> [--blender <executable>]
 fresnel_tools test-scene <directory> [--blender <executable>]
 fresnel_tools test-kit <directory> [--blender <executable>]
 fresnel_tools light-reference <captures directory> --models <directory> [--blender <executable>]
+fresnel_tools ltc-fit <directory>
 ```
 
 - `render` reads the project settings (`project.ron` in the working directory unless `--project` names one) and the
@@ -151,6 +152,9 @@ fresnel_tools light-reference <captures directory> --models <directory> [--blend
 - `light-reference` renders in Blender, with Cycles, what the light test demo captured, and compares each render
   with the demo's frame ([rendering.md](architecture/rendering.md#light-test)); `--models` names the directory of
   the models' Blender files (`<model>.blend`, the test scene's).
+- `ltc-fit` needs no Blender: it fits the area lights' tables to the lighting's BRDF and writes them into the
+  directory, `crates/fresnel_render/src/ltc` of the engine, to commit; run it whenever the lighting's BRDF changes
+  ([rendering.md](architecture/rendering.md#lighting-pass)).
 - **Blender** is the executable `--blender` names, else the one the `FRESNEL_BLENDER` environment variable names,
   else `blender` on the PATH. On Windows, Steam installs it in
   `C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe`.

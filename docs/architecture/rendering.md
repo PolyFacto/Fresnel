@@ -129,8 +129,8 @@ the device requires it, like block-compressed textures ([GPU choice](#gpu-choice
 Implemented ([issue #77](https://github.com/PolyFacto/Fresnel/issues/77),
 [ADR 0043](../decisions/0043-deferred-lighting-and-light-units.md); culling:
 [issue #78](https://github.com/PolyFacto/Fresnel/issues/78), [ADR 0044](../decisions/0044-tiled-light-culling.md);
-spot lights: [issue #182](https://github.com/PolyFacto/Fresnel/issues/182),
-[ADR 0079](../decisions/0079-spot-and-area-lights.md)).
+spot lights: [issue #182](https://github.com/PolyFacto/Fresnel/issues/182); area lights:
+[issue #183](https://github.com/PolyFacto/Fresnel/issues/183), [ADR 0079](../decisions/0079-spot-and-area-lights.md)).
 The world's lights light the G-buffer,
 physically based: each sprite's base color, normals, roughness and metallic decide how it scatters and reflects
 them, its ambient occlusion how much of the surroundings it sees. Lights are in **physical units**, and the
@@ -147,6 +147,9 @@ world.spawn((Position::new(Vec3::new(2.0, 1.0, 1.5)), torch));
 // A lamp over the door, 3 m up, shining down in a cone of 60°.
 let lamp = SpotLight::new(Color::new(1.0, 0.8, 0.6), 1_500.0, 6.0).with_cone(60_f32.to_radians(), 0.3);
 world.spawn((Position::new(Vec3::new(0.0, 4.0, 3.0)), lamp));
+// A window of 1 × 1.5 m in the west wall, its moonlight towards +X.
+let window = AreaLight::new(Color::new(0.6, 0.7, 1.0), 400.0, 8.0, 1.0, 1.5).aimed(90_f32.to_radians(), 0.0);
+world.spawn((Position::new(Vec3::new(-3.0, 2.0, 1.2)), window));
 world.insert_resource(Exposure { ev100: 1.5 });
 ```
 
@@ -154,6 +157,7 @@ world.insert_resource(Exposure { ev100: 1.5 });
 |---|---|---|
 | `PointLight` | `color`, `intensity_lm`, `range_m` | A light at its entity's `Position`, moving smoothly between ticks; luminous power in lumens (a candle 12, a 60 W bulb 800, a 100 W one 1,500); lights nothing beyond its range, fading out smoothly before. `casts_shadows` (`with_shadows()`), off by default: whether it may cast [shadows](#shadows), when it brings enough light where the camera looks to take one of the four channels |
 | `SpotLight` | `color`, `intensity_lm`, `range_m`, `cone_angle`, `cone_blend`, `aim_heading`, `aim_elevation`, `casts_shadows` | A light at its entity's `Position` shining into a cone: a point light of the same lumens, range and shadows whose cone masks its light, as Blender's spot (ADR 0079). Along its axis, a spot of 800 lm lights as a bare bulb of 800 lm, and narrowing the cone darkens nothing inside it: its lumens are the bulb's, not the light it lets out. `cone_angle`, the cone's full angle in radians, up to π (Blender's *Spot Size*, 45° by default); `cone_blend`, from 0 (a hard edge) to 1 (Blender's *Blend*, 0.15 by default): the edge is `smoothstep((cos θ − cos(cone_angle / 2)) / ((1 − cos(cone_angle / 2)) · cone_blend))`, θ the angle from the axis. `aim_heading` and `aim_elevation`, the way it shines, in radians, as the sun's (−π/2 straight down, by default); `aim()` gives the unit vector, `cone_mask(direction)` what the cone lets out that way. `with_cone()`, `aimed()`, `with_shadows()`. Its aim is not interpolated between ticks |
+| `AreaLight` | `color`, `intensity_lm`, `range_m`, `width_m`, `height_m`, `aim_heading`, `aim_elevation`, `casts_shadows` | A rectangle lit on one side, centered on its entity's `Position`: a window, a neon strip, a glowing panel, as Blender's area light with *Normalize* on (ADR 0079). `intensity_lm` is what the whole rectangle sends out: its luminance is Φ / (π · `width_m` · `height_m`), `luminance_nits()`, so that enlarging it spreads the same light, and the sprite drawing it can glow as bright (`emission_nits`). Its width stays horizontal, along `right()`, the right of its aim's heading: a window in a wall stands upright, a panel facing down turns with its heading. `aim_heading` and `aim_elevation`, the way its lit side faces, as a spot's (straight down by default); `aim()` gives the unit vector. Its range is measured from the rectangle's nearest point, faded as a point light's; its shadows are cast from its center. Soft light, and on polished surfaces the long highlight of its shape; three times a point light's cost per pixel ([performance.md](../performance.md#area-lights-183-december-2026)). `aimed()`, `with_shadows()` |
 | `DirectionalLight` | `color`, `illuminance_lux`, `heading`, `elevation` | The sun or the moon: illuminance of a surface facing it, in lux (noon sun 100,000, sunset 400, full moon 0.3); where it stands, in radians, heading like the camera's yaw (0 towards +Y, π/2 towards +X), elevation above the horizon. `direction()` gives the unit vector towards it. It casts [shadows](#shadows) when it brings enough light where the camera looks to take one of the four channels, as the point lights do |
 | `AmbientLight` | `sky`, `ground`, `illuminance_lux` | Light from all around: a surface facing up receives `illuminance_lux` of the sky's color, one facing down of the ground's, one facing sideways half of each; darkened by the sprites' ambient occlusion |
 
@@ -163,7 +167,7 @@ world.insert_resource(Exposure { ev100: 1.5 });
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)): `AgX` or `AcesFilmic` | `AgX` |
 | `Bloom` | How bright light glows around itself ([Bloom](#bloom)): `intensity`, `levels` | 0.08, 6 levels |
 | `Shadows` | How shadows look ([Shadows](#shadows)): `thickness_m`, how far behind their front plain sprites reach; `sun_reach_m`, how long the directional light's shadows may be. What they cost is `RenderQuality::shadows` | 0.5 m, 6 m |
-| `RenderQuality` | The player's settings ([Quality presets](#quality-presets)); for the lights, `light_culling` (a `LightCulling`): `max_lights`, point and spot lights in view lighting the frame, at most; `max_lights_per_tile`, lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`, off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)). `shadows` (an `Option<ShadowQuality>`, `None` off): `resolution` (`Half`, `Full`), `steps`, `max_lights` (1 to 4) ([Shadows](#shadows)) | High: 4,096 lights, 256 per tile, enabled; shadows at half resolution, 16 steps, 4 lights |
+| `RenderQuality` | The player's settings ([Quality presets](#quality-presets)); for the lights, `light_culling` (a `LightCulling`): `max_lights`, point, spot and area lights in view lighting the frame, at most; `max_lights_per_tile`, lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`, off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)). `shadows` (an `Option<ShadowQuality>`, `None` off): `resolution` (`Half`, `Full`), `steps`, `max_lights` (1 to 4) ([Shadows](#shadows)) | High: 4,096 lights, 256 per tile, enabled; shadows at half resolution, 16 steps, 4 lights |
 
 - **One directional light and one ambient light** are used: those of the entity of the smallest index, with a
   warning (every 5 s) if there are several. Without a directional light, there is none (a night inside). Without
@@ -171,7 +175,7 @@ world.insert_resource(Exposure { ev100: 1.5 });
   at the default exposure. A world without lights therefore looks as the sprites were drawn, through the
   tonemapper: middle tones as they are, light ones a little darker. `AmbientLight::neutral(exposure)` is the same
   light for another exposure: the editor shows a prefab under it ([editor.md](../editor.md#editing-a-prefab)).
-- **Point and spot lights**: thousands; each pixel pays only for those reaching what its tile of the screen shows
+- **Point, spot and area lights**: thousands; each pixel pays only for those reaching what its tile of the screen shows
   ([Light culling](#light-culling)). Beyond the limits of the quality's `LightCulling`, the **brightest** are kept
   (the most lumens, whatever their kind, then the entity of the smallest index), with a warning every 5 s. Lights
   out of view cost nothing and never count.
@@ -183,15 +187,17 @@ world.insert_resource(Exposure { ev100: 1.5 });
 - **Scene files** write the lights ([scenes.md](scenes.md#the-engines-components)).
 
 The presentation system `render.lights` (stage `render.prepare`, after `render.sprites`) gathers them each frame:
-point and spot lights at their interpolated position, in **one list** sorted by luminous power (the brightest
-first, then by entity, then the point light before the spot of the same entity), the directional and ambient
+point, spot and area lights at their interpolated position, in **one list** sorted by luminous power (the
+brightest first, then by entity, then the point light, the spot and the area light of the same entity in that
+order), the directional and ambient
 lights in use. The renderer keeps the lights the camera may show (their bounding sphere against the view's box), as
 many as `max_lights`, in that order.
 
 Every light reaches the GPU in **three records**, at the same index of three buffers, whatever its kind: its
 bounding sphere (16 bytes), which only the culling reads; what the lighting reads of every light (32 bytes:
 position and range; intensity in candelas; its kind and shadow channel); its shape (32 bytes: a spot's axis, the
-cosine of its cone's half angle and one over its edge's width), which the lighting reads for spots only. The
+cosine of its cone's half angle and one over its edge's width; an area light's half width and half height, vectors
+from its center), which the lighting reads for spots and area lights only, and the culling for area lights. The
 lighting adds them in their order and branches by kind. One 64-byte record for all, as ADR 0079 first had it, slowed
 point lights down measurably (the culling by 70 %, [performance.md](../performance.md#spot-lights-182-december-2026)),
 and so did one 32-byte record for all pointing to a spot's shape (the culling, branching to find the sphere, by 10 to
@@ -209,8 +215,10 @@ Before the lighting, a compute pass (`light_culling_pass.rs`, `shaders/light_cul
    light reaches the tile when its bounding sphere (plus 1 mm against rounding) touches the box: a point light's
    range around it; a spot's, the smallest sphere holding its cone cut at its range (for a half angle *a* above
    45°, centered *r* cos *a* along its axis, of radius *r* sin *a*; otherwise centered and of radius *r* / (2 cos
-   *a*)), so that a narrow spot lists itself in far fewer tiles than a point light of its range. The test of the
-   sphere is exact.
+   *a*)), so that a narrow spot lists itself in far fewer tiles than a point light of its range; an area light's,
+   its range plus half its diagonal around its center. The test of the sphere is exact. An area light's sphere
+   reaches the culling with a negative radius: the culling then reads its shape and leaves out the tiles whose box
+   lies wholly behind its lit side.
 3. Every light in view is tested, 256 at a time (one per invocation); those touching the tile are listed **in
    their order**, the brightest first, up to `max_lights_per_tile`.
 
@@ -222,7 +230,7 @@ CPU a few frames later, without waiting (`readback.rs`, shared with the GPU timi
 
 | Buffer | Content | Size |
 |---|---|---|
-| Lights | The point and spot lights in view, the brightest first, in three buffers: bounding spheres (culling); position, range, intensity in candelas, kind and shadow channel (lighting); shapes, a spot's cone (lighting, spots only) | 16 + 32 + 32 bytes a light, `max_lights`: 320 KB for 4,096 |
+| Lights | The point, spot and area lights in view, the brightest first, in three buffers: bounding spheres (culling); position, range, intensity in candelas, kind and shadow channel (lighting); shapes, a spot's cone or an area light's sides (lighting, spots and area lights; culling, area lights) | 16 + 32 + 32 bytes a light, `max_lights`: 320 KB for 4,096 |
 | Tiles' lists | For each tile, row by row: how many lights touch it (more than it lists when it overflows), then the indices of those it lists | 4 bytes × (`max_lights_per_tile` + 1) a tile: 2 MB at 1080p, 8 MB at 4K for 256; made again with the window's size and when the limits change |
 
 Tiles over a silhouette (a pillar's edge before the floor far behind) have deep boxes and list the most lights:
@@ -241,14 +249,42 @@ drawn:
 3. **Ambient light**: the hemisphere of sky and ground, scattered according to the normal, and reflected along the
    reflected direction (a sharp horizon on polished surfaces, blurred on rough ones, weighted by Karis's fit of
    the environment's reflection), so that metal never goes black; both times the ambient occlusion.
-4. The **directional light**, then **the point and spot lights its tile lists** ([Light culling](#light-culling)):
-   inverse square of the distance, faded to nothing at the range (`(1 − (d/r)⁴)²`), never closer than 1 cm; a
-   spot's times its cone's edge, a pixel outside the cone going no further; each times how much of it reaches the
-   pixel ([Shadows](#shadows)).
+4. The **directional light**, then **the lights its tile lists** ([Light culling](#light-culling)): inverse square
+   of the distance, faded to nothing at the range (`(1 − (d/r)⁴)²`), never closer than 1 cm; a spot's times its
+   cone's edge, a pixel outside the cone going no further; an **area light** as described below, faded from the
+   rectangle's nearest point; each times how much of it reaches the pixel ([Shadows](#shadows)).
 5. Plus the **emission**, times the **exposure** (`1 / (1.2 × 2^ev100)`), into the light buffer.
 
 Where nothing was drawn, the light buffer holds the `ClearColor`, as it is: not lit, not exposed (the output
 tonemaps it with the rest).
+
+**Area lights** (`shaders/area_light.wgsl`, ADR 0079). A pixel behind the rectangle's lit side, or beyond its range
+from the rectangle's nearest point, gets nothing. Otherwise the rectangle's four corners, seen from the pixel, are
+taken into its tangent frame (X towards the view along the surface, Z the normal):
+
+- the **diffuse** light is the rectangle's exact form factor: the share of a cosine lobe it covers, clipped to the
+  horizon, integrated edge by edge in closed form (`atan2` of each edge's sine and cosine);
+- the **reflection** uses **linearly transformed cosines** (Heitz, Dupuy, Hill and Neubelt, 2016): the corners
+  turned by the inverse of the matrix that shapes a cosine lobe into the BRDF's reflection for this roughness and
+  angle of view, then the same form factor; times the reflection's magnitude, `F₀ (m − f) + f` keeping Schlick's
+  Fresnel (*m* the reflection's albedo, *f* the part Fresnel's rise weighs);
+- both times the luminance, `intensity_cd` (Φ / π, along its normal) over its area.
+
+The matrix and the magnitudes come from **two tables of 64 × 64 cells** (rows by roughness, columns by
+√(1 − cos θ) of the view), filtered between cells by the GPU: `ltc/matrix.bin` (`Rgba16Float`, each inverse matrix
+divided by its middle value, four values left) and `ltc/amplitude.bin` (`Rg16Float`), 48 KB embedded in the engine.
+They are **ours**, fitted to the lighting's own BRDF (GGX, height-correlated Smith, the same 0.045 least roughness),
+written from the paper: `fresnel_tools ltc-fit crates/fresnel_render/src/ltc` fits each cell by a simplex search
+(the error cubed over both densities, sampled from both, Heitz et al.'s measure), a row of roughness per job, in
+6 s on the 16 threads of the reference machine (65 s on one core). **Fit them again whenever the BRDF changes**:
+`fresnel_tools`' test `ltc::accuracy` reads the committed tables as the GPU does (half floats, filtered) and checks a
+1 × 0.5 m panel's reflection over a floor seen from 30° against the exact integral, at roughnesses 0.1, 0.35 and
+0.6: 0.23 %, 3.1 % and 10.5 % of relative RMS error, half floats included (ADR 0079's prototype: 0.2, 3.2 and
+10.5 %); it also checks the clipped form factor against an exact integral.
+
+The lighting shader has **two entry points**, compiled into two pipelines: `fragment_main` without the area lights'
+code, `fragment_main_with_area_lights` with it, which the renderer takes for the frames with an area light in view.
+That code, even never run, slowed point lights down by 15 to 40 % ([performance.md](../performance.md#area-lights-183-december-2026)).
 
 | Target | Format | Content |
 |---|---|---|
@@ -282,7 +318,7 @@ screen's by default), in six steps, after the shadow maps that changed:
    mesh, placed and turned as its sprite shows it, into one list of world-space triangles (`mesh_casters.rs`),
    again only when one appears, moves, turns, goes or reloads. Each light holding a channel draws them, depth only
    and both sides, into its maps: the directional light into one orthographic map over the box holding every
-   caster, a point or spot light into the six faces of a cube around it. A map is drawn again only when its casters or its
+   caster, a point or spot light (an area light from its center) into the six faces of a cube around it. A map is drawn again only when its casters or its
    light changed: still torches cost nothing after their first frame, the moving ball draws its six faces each
    frame.
 1. **Depth** (`shaders/shadow_depth.wgsl`): for each pixel of the shadows, the front and the back of what its
@@ -315,12 +351,15 @@ The lighting, and the shadows' debug view, then bring them to each pixel of the 
 their depth is to the pixel's.
 
 **Which lights.** The four channels of the shadows' images hold one light each, a **pool shared by the directional
-light, the point and the spot lights** whose `casts_shadows` is set (`ShadowQuality::max_lights` of them at most).
+light, the point, spot and area lights** whose `casts_shadows` is set (`ShadowQuality::max_lights` of them at most).
 Each frame they go to the lights bringing the most light where the camera looks: the directional light by its
 illuminance, a point light by its intensity over the square of its distance to the camera's target, a spot light
-the same times what its cone lets out towards the target (a spot aimed away from it brings nothing there). A spot
-light casts as a point light does, through the six faces of a cube around it, whatever its cone, until
-[#184](https://github.com/PolyFacto/Fresnel/issues/184) gives it one frustum over its cone. A faint moon leaves its
+the same times what its cone lets out towards the target (a spot aimed away from it brings nothing there), an area
+light by its intensity towards the target from its center (Φ / π times the cosine from its normal, over the square of
+the distance). A spot light casts as a point light does, through the six faces of a cube around it, whatever its
+cone, and an area light from its center, its shadows as sharp as a point light's whatever its size, until
+[#184](https://github.com/PolyFacto/Fresnel/issues/184) gives a spot one frustum over its cone and an area light
+the faces in front of its lit side only. A faint moon leaves its
 channel to the torches of a cave; the sun outdoors keeps one. A light keeps its channel until another brings twice
 as much; a light giving its channel up while still in view fades its shadows out (0.25 s), then the next fades
 its own in. Lights without a channel light without shadows: give `with_shadows` to the lights that hold the scene
@@ -367,7 +406,7 @@ The shadow maps, `Depth32Float`, while a mesh casts (a texel of each otherwise, 
 
 | Debug | Shows |
 |---|---|
-| `Shadows` | The picture in grey, each channel's shadows tinted with its color (red, green, blue, yellow), and a circle of that color around each point or spot light holding a channel |
+| `Shadows` | The picture in grey, each channel's shadows tinted with its color (red, green, blue, yellow), and a circle of that color around each point, spot or area light holding a channel |
 | `LightAlone` | The picture with white base colors |
 | `Thickness` | The thickness each pixel holds: black none, white 2 m or more, magenta unknown |
 
@@ -533,7 +572,7 @@ from `DebugView::ALL`, each with its `name()`). The view shown is logged (`debug
 |---|---|
 | `Picture` | The lit picture |
 | `LightAlone` | The light: the picture with white base colors and no emission |
-| `Shadows` | The picture in grey, each channel's shadows tinted with its color, a circle of that color around each point or spot light holding a channel ([Shadows](#shadows)) |
+| `Shadows` | The picture in grey, each channel's shadows tinted with its color, a circle of that color around each point, spot or area light holding a channel ([Shadows](#shadows)) |
 | `LightsPerTile` | The heat map of the light culling: the picture in grey under the color of how many lights each tile lists, from blue (one) through green and yellow to red (`max_lights_per_tile`), on a logarithmic scale (with 256: green about 6, yellow about 40); magenta where a tile is touched by more than it lists; the tiles' edges darker; nothing over tiles listing no light |
 | `Albedo` | The base color, unlit |
 | `Normal` | World-space normals: X, Y and Z as red, green and blue, 0.5 for 0 (a floor is lavender) |
@@ -558,11 +597,13 @@ render of the same scene, light by light, measured. The scene is reused as light
   sun, 1,000 lux 12° up; the noon sun, 100,000 lux 70° up; the moon, 0.3 lux 35° up), three point lights (800 lm
   near the wall, casting shadows; 1,500 lm warm, high, casting shadows; 400 lm blue, of a 2.5 m range, near the
   floor), a spot light (1,500 lm, warm, 3.2 m up behind the camera's left, aimed at the foot of the wall in a cone
-  of 50° blended over 0.2, casting shadows: its pool slants across the floor and climbs the wall), and the
+  of 50° blended over 0.2, casting shadows: its pool slants across the floor and climbs the wall), an area light
+  (3,000 lm, cool white, of a 12 m range, a 1.2 × 0.6 m panel 2.6 m up on the camera's side, tilted 45° down towards the polished
+  ball, casting shadows: soft light on the rough floor and the wall, its rectangle mirrored in the ball), and the
   brazier's and the test model's eyes' emission (400 and 100 cd/m²).
 - **The demo**, `cargo run -p fresnel_platform --example light_test --release --features dev,profiling`: Space goes
   to the next shot (each light alone, the emission alone, then every light under each sun); 1 switches the ambient
-  light, 2 the sun, 3 the emission, 4 to 9 the point lights then the spot lights; S steps through the suns; the arrows change the
+  light, 2 the sun, 3 the emission, 4 to 9 the point lights, then the spot lights, then the area lights; S steps through the suns; the arrows change the
   exposure by half a step; P the quality preset, T the tonemapper, B the bloom (off at first: Blender has none);
   F4 the debug views. The exposure follows a light meter at the camera's target, so that each light alone shows in
   the middle tones. "Off" for the ambient light is an ambient light of 0 lux: without any, the renderer lights
@@ -580,7 +621,8 @@ render of the same scene, light by light, measured. The scene is reused as light
 
 The reference renders what the engine computes, and nothing else: Cycles with **direct light only** (no bounce, no
 caustics), 128 samples and the denoiser, the same orthographic camera, AgX with no look, the same exposure. The
-models' `Collision` collections are hidden. Point and spot lights have no size and no soft falloff; the sun keeps Blender's
+models' `Collision` collections are hidden. Point and spot lights have no size and no soft falloff; area lights
+are unseen by the camera; the sun keeps Blender's
 default angle, nearly sharp. The floor is seen by the camera only (`FLOOR_MODELS`): it shadows nothing and hides
 nothing, so that what stands on it sees the world's ground below the horizon, as the engine's ambient light's ground
 stands for what the floor sends back; and its tiles, which reach under their neighbors, do not shadow each other
@@ -593,6 +635,7 @@ along every seam.
 |---|---|
 | `PointLight` of *P* lm | Point of *P* / 683 W, radius 0, soft falloff off |
 | `SpotLight` of *P* lm | Spot of *P* / 683 W, *Spot Size* `cone_angle`, *Blend* `cone_blend`, radius 0, soft falloff off, its −Z along `aim()` |
+| `AreaLight` of Φ lm | Rectangle of Φ / 683 W, *Normalize* on, *Spread* 180°, `width_m` along its X (`right()`), `height_m` along its Y, its −Z along `aim()`, unseen by the camera |
 | `DirectionalLight` of *E* lux | Sun of strength *E* / 683 |
 | `AmbientLight` of *E* lux | World of strength *E* / (π · 683), the sky's color above the horizon, the ground's below |
 | `emission_nits` *L* | The material's emission strength × *L* / 683 |
@@ -608,27 +651,35 @@ color 1 it sends 1, at 1 m from a point of 1 W it sends 1/(4π²) within 1 %: th
 | Ambient | +2.5 | 7.5 | 27 % |
 | Low sun | +1.6 | 4.0 | 9 % |
 | Noon sun | +2.3 | 3.1 | 6 % |
-| Moon | +1.9 | 3.8 | 8 % |
-| Point light near the wall | −0.9 | 2.5 | 6 % |
+| Moon | +2.0 | 3.7 | 8 % |
+| Point light near the wall | −1.0 | 2.5 | 6 % |
 | Point light, high and bright | −0.6 | 3.9 | 9 % |
-| Point light of short range | −2.2 | 2.2 | 12 % |
+| Point light of short range | −1.0 | 1.0 | 1 % |
 | Spot light | −0.7 | 0.8 | 3 % |
-| Emission | −3.4 | 3.4 | 11 % |
-| Everything, low sun | +1.1 | 3.8 | 9 % |
+| Area light | −0.8 | 3.8 | 10 % |
+| Emission | −1.6 | 1.7 | 6 % |
+| Everything, low sun | +0.9 | 3.6 | 9 % |
 | Everything, noon sun | +2.3 | 3.1 | 6 % |
-| Everything, moon | −0.6 | 3.8 | 12 % |
+| Everything, moon | −0.5 | 3.4 | 9 % |
 
 **What matches**: the units (lit surfaces within 1 to 3 %, the floor and the pedestal within 2 levels under every
 sun); the falloff of point lights (the same gradient over the wall); spot lights' cones (the edge in the same
-place, as soft, the light inside within 1 level); the lights' colors (within 2 levels per channel); the exposure and AgX; the shadows of static models, through their shadow meshes, in shape and place.
+place, as soft, the light inside within 1 level); area lights (the soft light over the floor and the wall, and the
+panel's rectangle mirrored in the polished ball, of the same size and brightness); the lights' colors (within 2 levels per channel); the exposure and AgX; the shadows of static models, through their shadow meshes, in shape and place.
 
 **What differs, by design**:
 
 - **Point lights stop at their range**, fading before it (`(1 − (d/r)⁴)²`); Cycles' do not. The short-ranged light
   leaves the wall black, where Cycles lights it faintly, and the test model, nearly 80 % of its range away, shows
-  less than half as bright as in Cycles. Give a light the range of what it must reach.
+  less than half as bright as in Cycles. Give a light the range of what it must reach: the test's area light reaches
+  12 m, the floor in view; at 8 m, the far floor was 6 levels darker than Cycles'. The short-ranged light and the
+  emission, which bring nothing to the light meter's target, are exposed as every light together; adding the area
+  light darkened them by one step in #183.
 - **Emission lights nothing**: in Cycles the brazier lights the wall and the test model's eyes light its face.
   Give a fire a `PointLight`.
+- **Area lights' shadows are a point light's**, sharp, cast from the panel's center, where Cycles' soften away from
+  what casts them (around the test model's feet and the barrel), until
+  [#184](https://github.com/PolyFacto/Fresnel/issues/184).
 - **Ambient occlusion is each sprite's own**: what stands near others is not darkened by them (the floor around a
   barrel's foot, the wall beside the pillar, up to 20 levels brighter in the engine). The floor's joints, darkened
   by the tile's own occlusion, are a little darker in the engine than in the reference, whose floor hides nothing.
@@ -775,7 +826,7 @@ surface copyable when the backend allows it; otherwise the request is refused wi
 | `render.skipped_frames` | Counter | Frames skipped for want of an image |
 | `render.sprites` | Counter | Sprites drawn in the frame |
 | `render.draw_calls` | Counter | Draw calls of the frame: one per batch of sprites, one for the lighting, one per step of the bloom (2 × levels − 1), one for the output, one per pass of the anti-aliasing (FXAA 1, SMAA 3, TAA 1), one for the debug lines, one for the screen text, one for the profiling overlay |
-| `render.lights` | Counter | Point and spot lights lighting the frame: those in view, `max_lights` at most |
+| `render.lights` | Counter | Point, spot and area lights lighting the frame: those in view, `max_lights` at most |
 | `render.light_tiles_full` | Counter | Tiles touched by more lights than they list, in the latest frame the GPU finished |
 | `render.lights_per_tile_max` | Counter | The most lights touching a tile, in the latest frame the GPU finished |
 | `render.debug_lines` | Counter | Debug line segments drawn in the frame |
@@ -1283,8 +1334,9 @@ demos, whose ball shows through the tree and the rails (`examples/minigolf_hole`
 - Lighting: tiles over silhouettes list every
   light between the prop and what lies behind it: splitting their depth (2.5D culling) would help if games show
   it matters.
-  Emission lights nothing around it. No spot or area lights yet: decided in
-  [ADR 0079](../decisions/0079-spot-and-area-lights.md), written in M8 (#182 to #185).
+  Emission lights nothing around it. Area lights are rectangles only (no disc), their shadows cast from their center
+  until [#184](https://github.com/PolyFacto/Fresnel/issues/184); their reflection is 10 % off the exact integral at a
+  roughness of 0.6, less below ([ADR 0079](../decisions/0079-spot-and-area-lights.md)).
 - Bloom: a highlight of a pixel or two on polished metal glows about as much as a white pixel however bright it is,
   so that it never flickers ([ADR 0046](../decisions/0046-physically-based-bloom.md)); specular anti-aliasing,
   which would let it bloom, waits for mipmapped normals ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)). The glow spreads in screen space: what is out of view spreads nothing into it.

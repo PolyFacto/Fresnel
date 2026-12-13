@@ -1103,6 +1103,7 @@ version = "0.1.0"
 dependencies = [
  "fresnel_assets",
  "fresnel_core",
+ "fresnel_jobs",
  "intel_tex_2",
  "png",
  "ron",
