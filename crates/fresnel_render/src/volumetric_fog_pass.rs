@@ -26,6 +26,7 @@ use wgpu::{
 };
 
 use crate::camera::CameraView;
+use crate::fog_noise::FogNoise;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_fog::GpuFogBuffer;
 use crate::gpu_lights::{
@@ -77,6 +78,7 @@ const PREVIOUS_CELLS_BINDING: u32 = 9;
 const SAMPLER_BINDING: u32 = 10;
 const CELLS_BINDING: u32 = 11;
 const ACCUMULATED_BINDING: u32 = 12;
+const FOG_NOISE_BINDING: u32 = 13;
 
 /// The frame's lights the fog's shader reads, from binding 0 on; the columns' lists follow, laid out as the tiles'.
 const LIGHT_BUFFERS: [LightBuffer; 3] = [
@@ -203,6 +205,7 @@ impl FogResources {
             binding,
             resource: BindingResource::TextureView(view),
         };
+        let [noise, noise_sampler] = inputs.fog.noise().entries(FOG_NOISE_BINDING);
         device.create_bind_group(&BindGroupDescriptor {
             label: Some(FOG_PASS),
             layout: &self.layout,
@@ -223,6 +226,8 @@ impl FogResources {
                 },
                 view(CELLS_BINDING, &self.textures.cells[written]),
                 view(ACCUMULATED_BINDING, &self.textures.accumulated),
+                noise,
+                noise_sampler,
             ],
         })
     }
@@ -545,6 +550,7 @@ fn create_layout(device: &Device) -> BindGroupLayout {
         },
         count: None,
     };
+    let [noise, noise_sampler] = FogNoise::layout_entries(FOG_NOISE_BINDING, compute);
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some(FOG_PASS),
         entries: &[
@@ -566,6 +572,8 @@ fn create_layout(device: &Device) -> BindGroupLayout {
             },
             written(CELLS_BINDING),
             written(ACCUMULATED_BINDING),
+            noise,
+            noise_sampler,
         ],
     })
 }
@@ -602,7 +610,7 @@ mod tests {
     #[test]
     fn the_bindings_are_the_shader_s() {
         let shader = include_str!("shaders/volumetric_fog.wgsl");
-        for binding in 0..=ACCUMULATED_BINDING {
+        for binding in 0..=FOG_NOISE_BINDING + 1 {
             assert!(
                 shader.contains(&format!("@group(2) @binding({binding})")),
                 "{binding}"

@@ -28,6 +28,11 @@ const FILM_GRAIN: (f64, f64) = (0.0, 0.1);
 const KELVINS_PER_POINT: f64 = 10.0;
 /// The least a fog's falloff takes, in meters: above 0, a mist a centimeter thick.
 const LEAST_FALLOFF_M: f64 = 0.01;
+/// The least size a fog's swirls take, in meters: above 0, and swirls smaller than a few cells of the volumetric fog
+/// would shimmer as the camera moves.
+const LEAST_SWIRL_SIZE_M: f64 = 0.25;
+/// How much a fog's density varies, as a slider: from even to clear patches.
+const DENSITY_VARIATION: (f64, f64) = (0.0, 1.0);
 
 /// Adds the hints of volumes, looks and fogs to `hints`.
 pub(super) fn add(hints: &mut InspectorHints) {
@@ -72,10 +77,20 @@ pub(super) fn add(hints: &mut InspectorHints) {
             .field(PostProcess::NAME, field)
             .range(0.0, f64::INFINITY);
     }
-    hints.field(Fog::NAME, "density").range(0.0, f64::INFINITY);
+    for field in ["density", "height_variation_m"] {
+        hints.field(Fog::NAME, field).range(0.0, f64::INFINITY);
+    }
     hints
         .field(Fog::NAME, "falloff_m")
         .range(LEAST_FALLOFF_M, f64::INFINITY);
+    hints
+        .field(Fog::NAME, "swirl_size_m")
+        .range(LEAST_SWIRL_SIZE_M, f64::INFINITY);
+    let (least_variation, most_variation) = DENSITY_VARIATION;
+    hints
+        .field(Fog::NAME, "density_variation")
+        .range(least_variation, most_variation)
+        .slider();
 }
 
 /// Every shape a volume takes, at its default size, as its saved form writes it.

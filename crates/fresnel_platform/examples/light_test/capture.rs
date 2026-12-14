@@ -311,11 +311,15 @@ fn describe_fogs(json: &mut String, fogs: &Query<FogVolume>) {
     let defaults = BlendedFog::DEFAULT;
     let _ = writeln!(
         json,
-        "  \"fog_defaults\": {{\"density\": {}, \"height_m\": {}, \"falloff_m\": {}, \"color\": {}}},",
+        "  \"fog_defaults\": {{\"density\": {}, \"height_m\": {}, \"falloff_m\": {}, \"color\": {}, \
+         \"height_variation_m\": {}, \"density_variation\": {}, \"swirl_size_m\": {}}},",
         defaults.density,
         defaults.height_m,
         defaults.falloff_m,
-        color(defaults.color)
+        color(defaults.color),
+        defaults.height_variation_m,
+        defaults.density_variation,
+        defaults.swirl_size_m
     );
     let mut ordered: Vec<_> = fogs.iter().collect();
     ordered.sort_by_key(|(entity, volume, _, _)| (volume.priority, *entity));
@@ -339,14 +343,18 @@ fn describe_fogs(json: &mut String, fogs: &Query<FogVolume>) {
             };
             format!(
                 "    {{\"shape\": \"{}\"{shape}, \"position\": {}, \"margin_m\": {}, \"fog\": {{\"density\": {}, \
-                 \"height_m\": {}, \"falloff_m\": {}, \"color\": {}}}}}",
+                 \"height_m\": {}, \"falloff_m\": {}, \"color\": {}, \"height_variation_m\": {}, \
+                 \"density_variation\": {}, \"swirl_size_m\": {}}}}}",
                 volume.shape.name(),
                 position.map_or_else(|| "null".to_owned(), |p| vector(p.current)),
                 volume.margin_m,
                 named(fog.density),
                 named(fog.height_m),
                 named(fog.falloff_m),
-                fog.color.map_or_else(|| "null".to_owned(), color)
+                fog.color.map_or_else(|| "null".to_owned(), color),
+                named(fog.height_variation_m),
+                named(fog.density_variation),
+                named(fog.swirl_size_m)
             )
         })
         .collect();

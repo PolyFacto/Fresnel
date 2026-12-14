@@ -316,6 +316,9 @@ world.spawn((
 | `height_m` | The height `density` is given at, in the world's meters (not above the volume's position) | 0 |
 | `falloff_m` | Meters over which the density grows e-fold (2.7 times) below `height_m` and falls as much above it: 0.3 for mist lying flat, 3 for a haze thinning slowly upwards. At least 1 cm is used | 1 |
 | `color` | The mist's albedo: the share of each color of the light it takes out that it scatters back (Blender's *Principled Volume* *Color*); white for water droplets, darker for smoke | White |
+| `height_variation_m` | How far `height_m` rises and sinks over the ground, by a noise ([Fog noise](#fog-noise)): the mist's surface rolls | 0: flat |
+| `density_variation` | How much `density` grows and thins, by a noise in 3D, as a share of it: 0.5 from half as dense to half as dense again, 1 from clear patches to twice as dense | 0: even |
+| `swirl_size_m` | The size of the noise's largest patches, in meters, with others half and a quarter as large through them | 2 |
 
 **Blended where each point lies, on the GPU**, unlike `PostProcess`: a pit's mist must show from the clearing, not
 only when the camera's target stands in it. Each frame, the presentation's `render.fog` gathers the volumes carrying
@@ -358,6 +361,45 @@ Scenes save it as any component (`Fog: (density: 0.4, height_m: 0.3)`, [scenes.m
 write it ([scripting.md](scripting.md)); the editor's fields come with
 [#189](https://github.com/PolyFacto/Fresnel/issues/189). Every preset keeps the mist: Low in this closed form, the
 others through the volumetric fog. Cost: [performance.md](../performance.md#height-fog-197-december-2026).
+
+#### Fog noise
+
+Implemented ([issue #220](https://github.com/PolyFacto/Fresnel/issues/220),
+[ADR 0082](../decisions/0082-fog-noise.md)). A still noise breaks the mist up: its surface rises and sinks by up to
+`height_variation_m`, its density grows and thins by up to `density_variation` of itself, in swirls of
+`swirl_size_m`. Blended by place, like the other fields: a crypt's mist can roll while the clearing's haze stays even.
+
+```rust
+// A pit's mist, its surface rolling by up to 15 cm, from clear patches to twice as thick, in swirls of a meter.
+Fog { density: Some(0.6), height_m: Some(0.1), falloff_m: Some(0.35), height_variation_m: Some(0.15),
+      density_variation: Some(0.8), swirl_size_m: Some(1.0), ..Fog::default() }
+```
+
+- **Where it applies**: `fog_at` (`shaders/fog_density.wgsl`) blends the fields (`fog_blend_at`), then moves the
+  height by a noise over the ground (`fog_height_noise`, the same at any height) and the density by a noise in 3D
+  (`fog_density_noise`), each only where its variation is not 0. Both kinds of fog read it. The volumetric fog's cells
+  sample it, so the mist billows in the air, lit by the lights. **At Low, the closed form reads it where the surface
+  lies**: the height rolls as anywhere, but the density shows as patches on the ground, not billows.
+- **The noise**: Perlin's gradient noise in 3D, as Blender's *Noise Texture*, three octaves (the swirls, then half and
+  a quarter as large, each half as strong), normalized as Blender's, times a contrast of 2.5 (`SWIRL_CONTRAST`),
+  within −1 and 1. A variation of 1 leaves clear patches at about one point in a hundred.
+- **Read from a texture**, made once at startup on the CPU (`fog_noise.rs`, 10 ms in a release build): 64³ signed
+  bytes, 8 cells of the lattice across, repeated across space by its sampler. Each octave is one filtered lookup,
+  turned about the vertical by the golden angle and shifted for each power of two, so that the octaves never repeat
+  together. Computing the noise in the shader instead cost the lighting at Low nine times more (ADR 0082).
+- **The swirls' size, never stretched**: the octaves are read at whole powers of two only, the same lookup for the
+  same size everywhere. The size selects four of them, the largest fading in and the smallest fading out as it grows
+  from one power to the next. Across a margin between two sizes the swirls change size and are never stretched;
+  normalized by the root of the strengths' squares, the noise varies as much at any size.
+- **Smooth**: no flicker under the temporal anti-aliasing or the grid's reprojection, for swirls larger than a few of
+  the grid's cells. The editor takes them from 25 cm.
+- **Tested on the GPU** (`gpu_fog/shader_check.rs`): within −1 and 1, a mean near 0, a deviation within 25 % at sizes
+  from 1 to 4 m; a roughness that changes by under 10 % once scaled by the size, i.e. never stretched; continuous
+  across a whole power of two; the height's noise the same at any height and unrelated to the density's; the fields
+  moved within their variations, an even fog untouched. The texture's noise is tested in Rust: zero at the lattice's
+  points, tiling without a seam, smooth across its cells.
+
+Cost: [performance.md](../performance.md#fog-noise-220-december-2026).
 
 ### Volumetric fog
 
@@ -843,7 +885,8 @@ for the fog (#197, #198).
   0.75) on the left, a warm one (9,000 K, tint 20, lift and gain warmer, saturation 1.15) on the right; and two fog
   volumes, off but in the fog's shots: a mist lying on the floor around the barrel and the pillar, right of the
   camera's target, which stays clear (a box of 2.6 × 3.4 × 1 m turned by 30°, a margin of 1 m; density 0.6 at
-  0.1 m, falloff 0.35 m, a little blue), and a haze everywhere (density 0.04 at the floor, falloff 3 m).
+  0.1 m, falloff 0.35 m, a little blue, broken up by [noise](#fog-noise): its height ± 15 cm, its density ± 80 %,
+  in swirls of 1 m), and a haze everywhere (density 0.04 at the floor, falloff 3 m), even.
 - **The demo**, `cargo run -p fresnel_platform --example light_test --release --features dev,profiling`: Space goes
   to the next shot (each light alone, the emission alone, every light under each sun, then each fog volume under the
   ambient light, then each light but the ambient one and the emission alone in both fog volumes, then every light
@@ -877,7 +920,9 @@ stands for what the floor sends back; and its tiles, which reach under their nei
 along every seam. **The fog volumes** become one *Principled Volume* in a box around the view (80 m wide, from just
 under the floor to 15 m up), its density and color blended at each point from the engine's defaults by each volume
 as the GPU blends them (the shapes' distances and margins in nodes, each volume's own axes from an empty at its place),
-the density at a height as the engine's; its *Color* the mist's, its *Absorption Color* black, so that it takes out
+the density at a height as the engine's, its height and density moved by noise as the engine's (the same octaves
+from Blender's *Noise Texture* nodes, one a size, weighed the same way: the same swirls' size and contrast, another
+pattern); its *Color* the mist's, its *Absorption Color* black, so that it takes out
 `density` per meter and scatters back `color` of it. The box casts no shadow, so that the mist dims no light reaching
 a surface, as in the engine, and ends just under the floor: below it, the mist would keep thickening and darken the
 ground's light.

@@ -1101,6 +1101,47 @@ What it means for the games:
   before; the minimum tier, about a twentieth of this GPU, would pay Medium's grid around 1.5 ms at 1080p, to confirm
   on the hardware ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
 
+### Fog noise ([#220](https://github.com/PolyFacto/Fresnel/issues/220), December 2026)
+
+Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round,
+VSync off), Windows 11, 2026-12-14. `--fog` lays its mist on the nave's floor (density 1.5, falloff 0.2 m), now broken
+up by noise (its height ± 15 cm, its density ± 90 %, swirls of 1.5 m); a temporary build, not kept, left it even. One
+run each, in milliseconds:
+
+| Resolution | Preset | `render.lighting`, even → noise | `render.volumetric_fog`, even → noise | GPU frame, even → noise |
+|---|---|---|---|---|
+| 1920×1080 | Low | 0.088 → 0.117 | — | 0.533 → 0.624 |
+| 1920×1080 | Medium | 0.130 → 0.172 | 0.093 → 0.077 | 0.774 → 0.892 |
+| 1920×1080 | High | 0.126 → 0.214 | 0.279 → 0.424 | 1.153 → 1.392 |
+| 1920×1080 | Ultra | 0.137 → 0.191 | 0.344 → 0.500 | 1.830 → 2.002 |
+| 3840×2160 | Low | 0.486 → 0.598 | — | 2.669 → 2.585 |
+| 3840×2160 | Medium | 0.533 → 0.836 | 0.057 → 0.071 | 3.227 → 3.167 |
+| 3840×2160 | High | 0.523 → 0.784 | 0.326 → 0.452 | 3.909 → 3.901 |
+| 3840×2160 | Ultra | 0.554 → 0.776 | 0.353 → 0.436 | 6.813 → 6.565 |
+
+The other passes move by up to 30 % between runs, as noted for the presets: the G-buffer's alone moved by 0.15 ms
+between the two runs at 4K, so the GPU frame says little; the lighting's and the grid's own times are what the noise
+changes. Medium's grid, under 0.1 ms, is within that noise.
+
+The noise was first computed in the shader (Perlin's noise, hashing the lattice's corners for each octave): at 1080p,
+`render.lighting` took 0.354 ms at Low, 0.474 at Medium, 0.579 at High and 0.547 at Ultra, and
+`render.volumetric_fog` 0.068, 0.358 and 0.425 from Medium up. Read from a 64³ texture instead, each octave one
+filtered lookup, the lighting pays nine times less at Low; the grid pays more (0.15 ms against 0.06 at High), but only
+from Medium up, and one noise must serve both kinds of fog ([ADR 0082](decisions/0082-fog-noise.md)). Turning the
+octaves by one sine and cosine per noise instead of one per octave moved the times within the runs' spread.
+
+What it means for the games:
+
+- **A mist without noise pays nothing more**: one test per fogged point.
+- **At Low, the noise costs the lighting about 0.03 ms at 1080p and 0.1 ms at 4K**: eight filtered lookups per pixel,
+  four for the height and four for the density. The GPUs of [ADR 0011](decisions/0011-hardware-targets.md), about a
+  twentieth of this one, would pay around 0.6 ms at 1080p, over the 11 ms or so estimated there: **Low keeps its
+  target**, to confirm on the hardware ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+- **From Medium up, about 0.05 to 0.1 ms in the lighting at 1080p** (it reads the fog twice, above the grid and at
+  the surface), **0.2 to 0.3 ms at 4K**, and **0.15 ms in High's and Ultra's grid** at any resolution: its 920,000
+  cells read eight lookups each. A noisy mist costs High about 0.25 ms at 1080p.
+- **256 KB of GPU memory and 10 ms of CPU at startup** (a release build), whether a scene has fog or not.
+
 ### Decals ([#102](https://github.com/PolyFacto/Fresnel/issues/102), December 2026)
 
 Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round,

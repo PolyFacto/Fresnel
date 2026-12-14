@@ -295,13 +295,22 @@ impl ScriptComponent for PostProcess {
 
 /// `Fog[pit].density = 0.8` thickens a pit's mist; `Fog[pit].density = nil` leaves it to the volumes under it;
 /// `world.spawn({ Position = p, Volume = { shape = "Sphere", radius_m = 3, margin_m = 1 }, Fog = { density = 0.5 } })`
-/// lays a new one.
+/// lays a new one; `Fog[pit].density_variation = 0.6` breaks it up in patches.
 impl ScriptComponent for Fog {
     const NAME: &'static str = "Fog";
 
     fn describe(description: &mut ComponentDescription<Self>) {
-        fields_or_nil!(description, density, height_m, falloff_m, color)
-            .constructed_by(Self::default);
+        fields_or_nil!(
+            description,
+            density,
+            height_m,
+            falloff_m,
+            color,
+            height_variation_m,
+            density_variation,
+            swirl_size_m
+        )
+        .constructed_by(Self::default);
     }
 }
 

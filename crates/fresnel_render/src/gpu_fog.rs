@@ -1,6 +1,7 @@
 //! The frame's fog on the GPU (ADR 0080): the volumes carrying [`Fog`](crate::Fog) the camera may show, their
 //! shapes, margins and fog values, in a uniform buffer the lighting and the volumetric fog read
-//! (`shaders/fog_density.wgsl`), blending them at each fogged point.
+//! (`shaders/fog_density.wgsl`), blending them at each fogged point; and the noise breaking it up (ADR 0082,
+//! [`FogNoise`]).
 
 use std::mem::size_of;
 use std::time::Duration;
@@ -17,6 +18,7 @@ use wgpu::{
 
 use crate::camera::CameraView;
 use crate::fog::{BlendedFog, FogVolume, FogVolumes};
+use crate::fog_noise::FogNoise;
 use crate::gpu_lights::buffer_entry;
 
 /// The most volumes carrying fog a frame draws (`MAX_FOG_VOLUMES` in `shaders/fog_density.wgsl`): a level holds a
@@ -44,6 +46,9 @@ const NAMES_DENSITY: u32 = 1;
 const NAMES_HEIGHT: u32 = 2;
 const NAMES_FALLOFF: u32 = 4;
 const NAMES_COLOR: u32 = 8;
+const NAMES_HEIGHT_VARIATION: u32 = 16;
+const NAMES_DENSITY_VARIATION: u32 = 32;
+const NAMES_SWIRL_SIZE: u32 = 64;
 
 /// A volume carrying fog as the shader reads it (`FogVolume` in `shaders/fog_density.wgsl`).
 #[repr(C)]
@@ -66,7 +71,10 @@ struct GpuFogVolume {
     falloff_m: f32,
     /// `NAMES_*`.
     named: u32,
-    unused: u32,
+    height_variation_m: f32,
+    density_variation: f32,
+    swirl_size_m: f32,
+    unused: [u32; 2],
 }
 
 impl GpuFogVolume {
@@ -93,6 +101,9 @@ impl GpuFogVolume {
             (fog.fog.height_m.is_some(), NAMES_HEIGHT),
             (fog.fog.falloff_m.is_some(), NAMES_FALLOFF),
             (fog.fog.color.is_some(), NAMES_COLOR),
+            (fog.fog.height_variation_m.is_some(), NAMES_HEIGHT_VARIATION),
+            (fog.fog.density_variation.is_some(), NAMES_DENSITY_VARIATION),
+            (fog.fog.swirl_size_m.is_some(), NAMES_SWIRL_SIZE),
         ]
         .into_iter()
         .filter(|(is_named, _)| *is_named)
@@ -108,7 +119,10 @@ impl GpuFogVolume {
             height_m: fog.fog.height_m.unwrap_or_default(),
             falloff_m: fog.fog.falloff_m.unwrap_or_default(),
             named,
-            unused: 0,
+            height_variation_m: fog.fog.height_variation_m.unwrap_or_default(),
+            density_variation: fog.fog.density_variation.unwrap_or_default(),
+            swirl_size_m: fog.fog.swirl_size_m.unwrap_or_default(),
+            unused: [0; 2],
         }
     }
 }
@@ -124,7 +138,10 @@ struct GpuFog {
     base_falloff_m: f32,
     /// Volumes in [`volumes`](Self::volumes).
     count: u32,
-    unused: u32,
+    base_height_variation_m: f32,
+    base_density_variation: f32,
+    base_swirl_size_m: f32,
+    unused: [u32; 2],
     /// The volumes in view, in the order they apply.
     volumes: [GpuFogVolume; MAX_FOG_VOLUMES],
 }
@@ -137,6 +154,9 @@ impl Default for GpuFog {
             height_m,
             falloff_m,
             color,
+            height_variation_m,
+            density_variation,
+            swirl_size_m,
         } = BlendedFog::DEFAULT;
         Self {
             base_color: color.to_vec3(),
@@ -144,7 +164,10 @@ impl Default for GpuFog {
             base_height_m: height_m,
             base_falloff_m: falloff_m,
             count: 0,
-            unused: 0,
+            base_height_variation_m: height_variation_m,
+            base_density_variation: density_variation,
+            base_swirl_size_m: swirl_size_m,
+            unused: [0; 2],
             volumes: [GpuFogVolume::default(); MAX_FOG_VOLUMES],
         }
     }
@@ -170,15 +193,17 @@ impl GpuFog {
 /// Bytes of the fog in its buffer.
 const FOG_SIZE: BufferAddress = size_of::<GpuFog>() as BufferAddress;
 
-/// The frame's fog on the GPU: its uniform buffer, and the fog last written to it, kept from frame to frame.
+/// The frame's fog on the GPU: its uniform buffer, and the fog last written to it, kept from frame to frame; the
+/// noise breaking it up.
 pub(crate) struct GpuFogBuffer {
     buffer: Buffer,
     fog: GpuFog,
+    noise: FogNoise,
 }
 
 impl GpuFogBuffer {
-    /// The buffer, without fog until prepared.
-    pub(crate) fn new(device: &Device) -> Self {
+    /// The buffer, without fog until prepared, and the noise, made now.
+    pub(crate) fn new(device: &Device, queue: &Queue) -> Self {
         let buffer = device.create_buffer(&BufferDescriptor {
             label: Some("render.fog"),
             size: FOG_SIZE,
@@ -188,7 +213,13 @@ impl GpuFogBuffer {
         Self {
             buffer,
             fog: GpuFog::default(),
+            noise: FogNoise::new(device, queue),
         }
+    }
+
+    /// The noise breaking the fog up, which the shaders reading it bind besides the buffer.
+    pub(crate) fn noise(&self) -> &FogNoise {
+        &self.noise
     }
 
     /// Copies the fog of `volumes` the `camera` may show to the GPU, warning when there are more than it holds.
@@ -244,9 +275,9 @@ mod tests {
 
     #[test]
     fn the_fog_s_layout_matches_the_shader() {
-        // A header of 32 bytes, then the volumes, 80 bytes each: a multiple of 16, as uniform arrays need.
-        assert_eq!(size_of::<GpuFogVolume>(), 80);
-        assert_eq!(size_of::<GpuFog>(), 32 + 80 * MAX_FOG_VOLUMES);
+        // A header of 48 bytes, then the volumes, 96 bytes each: multiples of 16, as uniform arrays need.
+        assert_eq!(size_of::<GpuFogVolume>(), 96);
+        assert_eq!(size_of::<GpuFog>(), 48 + 96 * MAX_FOG_VOLUMES);
     }
 
     #[test]
@@ -267,6 +298,9 @@ mod tests {
             format!("const NAMES_HEIGHT: u32 = {NAMES_HEIGHT}u;"),
             format!("const NAMES_FALLOFF: u32 = {NAMES_FALLOFF}u;"),
             format!("const NAMES_COLOR: u32 = {NAMES_COLOR}u;"),
+            format!("const NAMES_HEIGHT_VARIATION: u32 = {NAMES_HEIGHT_VARIATION}u;"),
+            format!("const NAMES_DENSITY_VARIATION: u32 = {NAMES_DENSITY_VARIATION}u;"),
+            format!("const NAMES_SWIRL_SIZE: u32 = {NAMES_SWIRL_SIZE}u;"),
         ];
         for constant in constants {
             assert!(SHADER.contains(&constant), "`{constant}` missing");
@@ -318,11 +352,13 @@ mod tests {
             fog: Fog {
                 height_m: Some(0.5),
                 color: Some(Color::new(0.1, 0.2, 0.3)),
+                swirl_size_m: Some(3.0),
                 ..Fog::default()
             },
             position: Some(Vec3::ONE),
         });
-        assert_eq!(volume.named, NAMES_HEIGHT | NAMES_COLOR);
+        assert_eq!(volume.named, NAMES_HEIGHT | NAMES_COLOR | NAMES_SWIRL_SIZE);
+        assert_eq!(volume.swirl_size_m, 3.0);
         assert_eq!(volume.extent, Vec3::new(2.0, 2.0, 1.5));
         assert_eq!(volume.height_m, 0.5);
         assert_eq!(volume.color, Vec3::new(0.1, 0.2, 0.3));

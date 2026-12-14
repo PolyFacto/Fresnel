@@ -43,6 +43,11 @@ var cells: texture_storage_3d<rgba16float, write>;
 // send (`rgb`), and how much of what lies behind them shows through (`a`).
 @group(2) @binding(12)
 var accumulated: texture_storage_3d<rgba16float, write>;
+// The noise breaking the fog up, and its sampler, repeating it (`fog_density.wgsl`).
+@group(2) @binding(13)
+var fog_noise: texture_3d<f32>;
+@group(2) @binding(14)
+var fog_noise_sampler: sampler;
 
 // Invocations of a workgroup: each lights the slices of its column of rank `invocation`, `invocation + 64`, ...
 const WORKGROUP_SIZE: u32 = 64u;

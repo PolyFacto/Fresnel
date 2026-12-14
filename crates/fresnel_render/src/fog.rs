@@ -24,6 +24,11 @@ use crate::color::Color;
 /// far the camera stands: there is no fog with distance. The mist is lit by the ambient light; where nothing was
 /// drawn, the `ClearColor` shows, unfogged.
 ///
+/// **Noise breaks it up** (still, never animated): its height rises and sinks over the ground by up to
+/// [`height_variation_m`](Self::height_variation_m), and its density grows and thins by up to
+/// [`density_variation`](Self::density_variation) of itself, in swirls of [`swirl_size_m`](Self::swirl_size_m). Both
+/// variations are 0 by default: an even mist.
+///
 /// Scene files write the named fields only: `Fog: (density: 0.4, height_m: 0.3, falloff_m: 0.8)`.
 ///
 /// ```
@@ -46,6 +51,10 @@ use crate::color::Color;
 ///         height_m: Some(0.3),
 ///         falloff_m: Some(0.8),
 ///         color: Some(Color::new(0.8, 0.85, 0.9)),
+///         // Its surface rising and sinking by up to 20 cm, its density by half, in swirls of 1.5 m.
+///         height_variation_m: Some(0.2),
+///         density_variation: Some(0.5),
+///         swirl_size_m: Some(1.5),
 ///     },
 /// ));
 /// ```
@@ -63,6 +72,16 @@ pub struct Fog {
     /// The mist's color, linear: the share of each color of the light it takes out that it scatters back (its
     /// albedo, Blender's *Principled Volume*'s *Color*); white for water droplets.
     pub color: Option<Color>,
+    /// How far the mist's [`height_m`](Self::height_m) rises and sinks over the ground, by a noise, in meters: its
+    /// surface rolls instead of lying flat. 0 is a flat surface.
+    pub height_variation_m: Option<f32>,
+    /// How much the mist's [`density`](Self::density) grows and thins, by a noise in 3D, as a share of it: 0.5
+    /// makes it from half as dense to half as dense again, 1 from clear patches to twice as dense. 0 is an even
+    /// mist.
+    pub density_variation: Option<f32>,
+    /// The size of the noise's swirls, in meters: its largest patches, with others half and a quarter as large
+    /// through them. Blended across a margin, the swirls change size without being stretched (ADR 0082). Above 0.
+    pub swirl_size_m: Option<f32>,
 }
 
 impl Component for Fog {}
@@ -82,15 +101,25 @@ pub struct BlendedFog {
     pub falloff_m: f32,
     /// [`Fog::color`].
     pub color: Color,
+    /// [`Fog::height_variation_m`].
+    pub height_variation_m: f32,
+    /// [`Fog::density_variation`].
+    pub density_variation: f32,
+    /// [`Fog::swirl_size_m`].
+    pub swirl_size_m: f32,
 }
 
 impl BlendedFog {
-    /// The engine's defaults: no mist (a density of 0), at the ground, thinning over a meter, white.
+    /// The engine's defaults: no mist (a density of 0), at the ground, thinning over a meter, white, even, in
+    /// swirls of 2 m once it varies.
     pub const DEFAULT: Self = Self {
         density: 0.0,
         height_m: 0.0,
         falloff_m: 1.0,
         color: Color::WHITE,
+        height_variation_m: 0.0,
+        density_variation: 0.0,
+        swirl_size_m: 2.0,
     };
 }
 
@@ -110,6 +139,9 @@ impl From<BlendedFog> for Fog {
             height_m: Some(blended.height_m),
             falloff_m: Some(blended.falloff_m),
             color: Some(blended.color),
+            height_variation_m: Some(blended.height_variation_m),
+            density_variation: Some(blended.density_variation),
+            swirl_size_m: Some(blended.swirl_size_m),
         }
     }
 }
@@ -122,6 +154,17 @@ impl VolumeEffect for Fog {
         mix_field(&mut blended.height_m, self.height_m, weight);
         mix_field(&mut blended.falloff_m, self.falloff_m, weight);
         mix_field(&mut blended.color, self.color, weight);
+        mix_field(
+            &mut blended.height_variation_m,
+            self.height_variation_m,
+            weight,
+        );
+        mix_field(
+            &mut blended.density_variation,
+            self.density_variation,
+            weight,
+        );
+        mix_field(&mut blended.swirl_size_m, self.swirl_size_m, weight);
     }
 }
 
@@ -281,6 +324,8 @@ mod tests {
         let fog = Fog {
             density: Some(0.4),
             color: Some(Color::new(0.0, 0.5, 1.0)),
+            density_variation: Some(0.6),
+            swirl_size_m: Some(4.0),
             ..Fog::default()
         };
         let mut blended = BlendedFog::default();
@@ -290,6 +335,8 @@ mod tests {
             BlendedFog {
                 density: 0.2,
                 color: Color::new(0.5, 0.75, 1.0),
+                density_variation: 0.3,
+                swirl_size_m: 3.0,
                 ..BlendedFog::DEFAULT
             }
         );

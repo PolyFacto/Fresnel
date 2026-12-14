@@ -21,6 +21,8 @@ const PLACEMENT: TextPlacement = TextPlacement {
 };
 /// The legend's color: light grey, readable over the lit scene and the dark.
 const TEXT_COLOR: Color = Color::new(0.85, 0.85, 0.85);
+/// A share's percents: a fog's density's variation shows as one.
+const PERCENT: f32 = 100.0;
 
 /// Writes the legend, or clears it while a capture is on its way (presentation).
 pub fn write(
@@ -143,12 +145,18 @@ fn write_fogs(legend: &mut String, board: &Switchboard) {
     for (index, (fog, is_on)) in board.fogs().zip(&switches.fogs).enumerate() {
         let _ = writeln!(
             legend,
-            "0 fog {}       {}  density {}, height {} m, falloff {} m",
+            "0 fog {}       {}  density {} by {} %, height {} by {} m, falloff {} m, swirls {} m",
             index + 1,
             on(*is_on),
             fog.density.unwrap_or(BlendedFog::DEFAULT.density),
+            fog.density_variation
+                .unwrap_or(BlendedFog::DEFAULT.density_variation)
+                * PERCENT,
             fog.height_m.unwrap_or(BlendedFog::DEFAULT.height_m),
-            fog.falloff_m.unwrap_or(BlendedFog::DEFAULT.falloff_m)
+            fog.height_variation_m
+                .unwrap_or(BlendedFog::DEFAULT.height_variation_m),
+            fog.falloff_m.unwrap_or(BlendedFog::DEFAULT.falloff_m),
+            fog.swirl_size_m.unwrap_or(BlendedFog::DEFAULT.swirl_size_m)
         );
     }
 }

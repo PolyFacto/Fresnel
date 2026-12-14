@@ -388,6 +388,7 @@ mod tests {
                     green: 0.85,
                     blue: 0.9,
                 ),
+                density_variation: 0.6,
             ),
             Position: (15.0, 6.0, 1.5),
             Volume: (
