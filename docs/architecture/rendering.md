@@ -688,7 +688,9 @@ test scene's `puddle`: laid over a bumpy floor's relief instead, its reflection 
    the screen's edge in `steps` depths, crowded near the pixel (the `n`-th of `N` at `(n / N)^1.6` of the way) so that
    a prop's reflection touches its foot. A step lying behind what the screen shows by more than 2 cm has **entered
    it** if it lies before its back: the thickness the G-buffer holds ([Shadows](#shadows)), `Shadows::thickness_m`
-   where it is unknown, and at least one and a half times the step's length; five halvings then find where. Behind
+   where it is unknown, and at least one and a half times the step's length. The step is then walked again, a pixel
+   of the rays at a time (eight strides at most), for the front the ray passed through, and three halvings find
+   where between two pixels: halving the whole step landed on whichever of a brazier's legs it met first. Behind
    it by more, the ray goes on behind it. Where it entered, it takes **the light buffer as the previous frame left
    it**, found through the motion the G-buffer holds there, and brought under this frame's exposure: no copy, the
    reflections of reflections for free, and under the temporal anti-aliasing a light already steadied. Reflections
@@ -736,7 +738,10 @@ length and widened roughness (`Rg16Float`), 12 bytes a pixel of the rays; the ga
 neither what is off the screen (a reflection fades out where its source nears the screen's edge; tall things near the
 top lose theirs first), nor what stands behind something else, nor the far side and the underside of things (what a
 ray enters away from its front gives its front's light: right for what glows evenly, plausible elsewhere). The
-ambient light's reflection stands wherever a ray found nothing. Reflections are a frame late, and take the fog
+ambient light's reflection stands wherever a ray found nothing. **What is smaller on the screen than a ray's step is
+long (about 30 pixels a meter and a half away) is found by some rays and missed by their neighbors**: a flame's
+reflection breaks into blocks that change as the camera moves, where Cycles shows one soft glow (the light test's
+puddle before the brazier). Not solved yet. Reflections are a frame late, and take the fog
 between what they show and the camera, not the fog between it and the surface. Low has none. Costs and steadiness:
 [performance.md](../performance.md#screen-space-reflections-193-december-2026).
 

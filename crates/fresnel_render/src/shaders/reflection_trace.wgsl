@@ -18,11 +18,14 @@ const DEPTH_BIAS_M: f32 = 0.02;
 // Steps crowd near the pixel, for a prop's reflection to touch its foot: the `n`-th of `N` at
 // `(n / N)^SPACING_POWER` of the way.
 const SPACING_POWER: f32 = 1.6;
-// Halvings refining where a ray entered a surface.
-const REFINEMENTS: u32 = 5u;
-// How many step lengths behind a front a ray may be found and still have entered it during the step: what casts by
-// its mesh and holds no thickness is still entered from its front.
+// Halvings refining where, between two pixels, a ray entered a surface.
+const REFINEMENTS: u32 = 3u;
+// How many step lengths behind a front a ray may be found for the step to be walked for that front.
 const CROSSING_STEPS: f32 = 1.5;
+// Meters of depth a surface is taken to slope by across a pixel of the screen, at most: steeper, it is seen edge on.
+const SLOPE_M: f32 = 0.03;
+// The most pixels of the rays a step is walked in: a longer one is walked in as many strides.
+const MAX_WALKS: f32 = 8.0;
 // The share of the screen, from each edge, over which what is reflected fades out.
 const EDGE_FADE: f32 = 0.08;
 // Screen pixels a ray must cross to find anything but its own surface.
@@ -106,9 +109,59 @@ fn share_on_screen(near: vec3<f32>, delta: vec3<f32>, size: vec2<f32>) -> f32 {
     return max(share, 0.0);
 }
 
+// How far behind what the screen shows the point `along` of a ray lies, in the depth buffer's units: negative before
+// it.
+fn depth_behind(along: vec3<f32>) -> f32 {
+    return along.z - load_depth(vec2<i32>(along.xy));
+}
+
+// Where, between the shares `start` and `end` of the way from `near` by `delta`, a ray passes through the front of
+// what the screen shows: walked a pixel of the rays at a time, since a step is longer than a brazier's leg is wide,
+// and halving it would land on whichever front it met first. A negative number if it passes through none: it only
+// went behind something, without entering it.
+fn front_crossed(near: vec3<f32>, delta: vec3<f32>, start: f32, end: f32) -> f32 {
+    let bias = DEPTH_BIAS_M * view.forward.w;
+    let pixels = length(delta.xy) * (end - start) / f32(reflection.scale);
+    let walks = clamp(ceil(pixels), 1.0, MAX_WALKS);
+    let stride = (end - start) / walks;
+    // How far behind the front it has just entered a ray may be found: what it moved in depth during a walk, and
+    // what the front itself did, sloping away across the pixels walked.
+    let slope = SLOPE_M * view.forward.w * length(delta.xy);
+    let sunk = (abs(delta.z) + slope) * stride + bias;
+    var before = start;
+    var was_behind = depth_behind(near + delta * start) > bias;
+    for (var walk = 1.0; walk <= walks; walk += 1.0) {
+        let share = start + stride * walk;
+        let along = near + delta * share;
+        let cell = vec2<i32>(along.xy);
+        let behind = along.z - load_depth(cell);
+        let is_behind = behind > bias;
+        if is_behind && !was_behind {
+            let thickness = decode_thickness(load_thickness(cell), reflection.thickness_m) * view.forward.w;
+            if behind < thickness + sunk {
+                var low = before;
+                var high = share;
+                for (var halving = 0u; halving < REFINEMENTS; halving += 1u) {
+                    let middle = 0.5 * (low + high);
+                    if depth_behind(near + delta * middle) > bias {
+                        high = middle;
+                    } else {
+                        low = middle;
+                    }
+                }
+                return high;
+            }
+        }
+        was_behind = is_behind;
+        before = share;
+    }
+    return -1.0;
+}
+
 // The share of the way from `near` by `delta`, `reach_m` long, at which a ray enters what the screen shows, or a
-// negative number if it enters nothing. A step lying behind what the screen shows has entered it if it lies before
-// its back; behind it by more, the ray goes on behind it.
+// negative number if it enters nothing. A step found behind what the screen shows, by less than its thickness or
+// than the step could have sunk, may have entered it since the step before: the way between the two is then walked
+// for the front. Behind it by more, the ray goes on behind it.
 fn entry_share(near: vec3<f32>, delta: vec3<f32>, reach_m: f32) -> f32 {
     let depth_per_meter = view.forward.w;
     let bias = DEPTH_BIAS_M * depth_per_meter;
@@ -124,19 +177,10 @@ fn entry_share(near: vec3<f32>, delta: vec3<f32>, reach_m: f32) -> f32 {
             let known_m = decode_thickness(load_thickness(cell), reflection.thickness_m);
             let thickness = max(known_m, step_m * CROSSING_STEPS) * depth_per_meter + bias;
             if behind < thickness {
-                // Entered between `before` and `share`: halve towards the front.
-                var low = before;
-                var high = share;
-                for (var halving = 0u; halving < REFINEMENTS; halving += 1u) {
-                    let middle = 0.5 * (low + high);
-                    let point = near + delta * middle;
-                    if point.z - load_depth(vec2<i32>(point.xy)) > bias {
-                        high = middle;
-                    } else {
-                        low = middle;
-                    }
+                let crossed = front_crossed(near, delta, before, share);
+                if crossed >= 0.0 {
+                    return crossed;
                 }
-                return high;
             }
         }
         before = share;

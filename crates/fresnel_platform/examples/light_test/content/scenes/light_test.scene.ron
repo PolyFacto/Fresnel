@@ -598,5 +598,16 @@
             ),
             Position: (-0.3, -2.0, 0.0),
         ),
+        // A smaller one before the brazier: its thin legs, its bowl and its flames, far brighter than what stands
+        // around them, show in it, and must hold together as the camera drifts.
+        125: (
+            Decal: (
+                sprite: "sprites/puddle/sprite.ron",
+                aim_heading_deg: 110.0,
+                scale: 1.3,
+                layers: (albedo: 0.4, normal: 1.0, orm: 1.0),
+            ),
+            Position: (-2.8, 1.16, 0.0),
+        ),
     },
 )
