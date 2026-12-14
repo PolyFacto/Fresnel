@@ -1070,6 +1070,10 @@ passes take the same within 0.02 ms (a cell costs the same whatever its mist), t
 clocks.
 A first version, each invocation of a column's culling reading the frame's depths with atomics, took 0.16 ms more
 at High: one invocation reads them now, for its workgroup.
+The shadows were then looked up at four points of each cell instead of one, so that a shadow's edge in the mist
+fades instead of stepping (`SHADOW_TAPS`, [rendering](architecture/rendering.md#volumetric-fog)): with the floor's
+mist at 1080p, `render.volumetric_fog` went from 0.03 to 0.07 ms at Medium and from 0.24 to 0.36 ms at High, the GPU
+frame from 1.22 to 1.42 ms at High (the other passes moving with the clocks too).
 
 GPU memory, the same at every resolution (the cells' count is fixed; they grow with the screen): three textures of
 8 bytes a cell and the columns' lists, made the first frame a fog volume is in view.
@@ -1083,10 +1087,11 @@ GPU memory, the same at every resolution (the cells' count is fixed; they grow w
 
 What it means for the games:
 
-- **Medium's grid is nearly free**: under 0.1 ms of GPU at 1080p, 0.15 ms at 4K, and 5 MB.
-- **High's costs about 0.3 ms**, at any resolution: the grid is eight times Medium's. Half of it is the light
-  culling of its 14,400 columns, a workgroup each, though each finds only a few lights: what to make cheaper first if
-  a game needs it (smaller workgroups for the columns).
+- **Medium's grid is nearly free**: about 0.1 ms of GPU at 1080p, 0.2 ms at 4K, and 5 MB.
+- **High's costs about 0.4 ms**, at any resolution: the grid is eight times Medium's. Most of it is the
+  lighting of the cells, four shadow lookups a cell for each light casting shadows; about a quarter the light culling
+  of its 14,400 columns, a workgroup each, though each finds only a few lights: what to make cheaper first if a game
+  needs it (smaller workgroups for the columns, then fewer lookups).
 - **The cost follows the cells, not the pixels**: the grid's passes take as long at 4K as at 1080p; the lighting
   pass reads the grid for a few hundredths of a millisecond at 1080p, under 0.1 ms at 4K. More lights cost each cell as they cost each pixel; the
   shadow maps' lookups are a cell's largest cost.

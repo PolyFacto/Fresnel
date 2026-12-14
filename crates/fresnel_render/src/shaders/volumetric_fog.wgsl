@@ -58,18 +58,38 @@ const MAX_CELL_EXTINCTION_PER_M: f32 = 1000.0;
 // The share of the largest side of a cell that is the least distance its light is read at from a point or spot
 // light: a cell holding a light gets about the mean of its light over the cell, not the infinite light at its center.
 const LIGHT_CLEARANCE_SHARE: f32 = 0.5;
+// Points of a cell its lights' shadows are looked up at, across the screen in cells from its middle: one per row and
+// per column of a 4 × 4 grid over it, so that the cell gets the share of it a light reaches, not its middle's answer.
+// Read at its middle, a shadow's edge in the mist stepped from a column of cells to the next, and the steps slid
+// across the scene as the camera moved. Along the view, the taps share the slice evenly from the frame's jitter on.
+const SHADOW_TAPS: u32 = 4u;
+const SHADOW_TAP_SPREAD = array<vec2<f32>, SHADOW_TAPS>(
+    vec2<f32>(-0.375, -0.125),
+    vec2<f32>(0.125, -0.375),
+    vec2<f32>(0.375, 0.125),
+    vec2<f32>(-0.125, 0.375),
+);
 
 // This frame's cells of the column, then blended with the previous frames'.
 var<workgroup> current: array<vec4<f32>, MAX_SLICES>;
 var<workgroup> blended: array<vec4<f32>, MAX_SLICES>;
 
-// How much of the light of the shadow channel `channel` reaches `point` of the air, from `to_light`, its shadow
-// map's answer as much as the channel's shadows show: 1 for `NO_SHADOW`, and where no map was drawn.
-fn air_visibility(channel: u32, point: vec3<f32>, to_light: vec3<f32>) -> f32 {
+// The points of a cell its lights' shadows are looked up at (`SHADOW_TAP_SPREAD`).
+struct ShadowTaps {
+    points: array<vec3<f32>, SHADOW_TAPS>,
+}
+
+// How much of the light of the shadow channel `channel` reaches the cell of `taps`, from `to_light`: the mean of its
+// shadow map's answers there, as much as the channel's shadows show; 1 for `NO_SHADOW`, and where no map was drawn.
+fn air_visibility(channel: u32, taps: ShadowTaps, to_light: vec3<f32>) -> f32 {
     if channel == NO_SHADOW {
         return 1.0;
     }
-    return mix(1.0, mesh_visibility(channel, point, vec3<f32>(0.0), to_light), shadow.strengths[channel]);
+    var lit = 0.0;
+    for (var tap = 0u; tap < SHADOW_TAPS; tap += 1u) {
+        lit += mesh_visibility(channel, taps.points[tap], vec3<f32>(0.0), to_light);
+    }
+    return mix(1.0, lit / f32(SHADOW_TAPS), shadow.strengths[channel]);
 }
 
 // The solid angle the triangle of corners `a`, `b`, `c` (from the point seeing it) covers (Van Oosterom and Strackee,
@@ -85,8 +105,8 @@ fn triangle_solid_angle(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> f32 {
 
 // The light from all around `point` the area `light` of `shape` brings, integrated over its directions: its
 // luminance times the solid angle it covers there, faded from its nearest point and kept off what its center is
-// hidden from.
-fn area_light_in_air(point: vec3<f32>, light: Light, shape: LightShape) -> vec3<f32> {
+// hidden from at `taps`.
+fn area_light_in_air(point: vec3<f32>, taps: ShadowTaps, light: Light, shape: LightShape) -> vec3<f32> {
     let distance_squared = area_light_distance_squared(point, light, shape);
     let range_squared = light.range_m * light.range_m;
     if distance_squared < 0.0 || distance_squared >= range_squared {
@@ -100,17 +120,18 @@ fn area_light_in_air(point: vec3<f32>, light: Light, shape: LightShape) -> vec3<
     let c = center + width + height;
     let d = center - width + height;
     let solid_angle = triangle_solid_angle(a, b, c) + triangle_solid_angle(a, c, d);
-    let visibility = air_visibility(light_shadow_channel(light), point, normalize(center));
+    let visibility = air_visibility(light_shadow_channel(light), taps, normalize(center));
     return area_light_luminance(light, shape) * (solid_angle * range_fade(distance_squared, range_squared) * visibility);
 }
 
 // The light from all around `point` the light of index `index` brings, integrated over its directions: a point or
-// spot light's illuminance there, read no nearer than `clearance_squared` (square meters), or an area light's.
-fn light_in_air(point: vec3<f32>, index: u32, clearance_squared: f32) -> vec3<f32> {
+// spot light's illuminance there, read no nearer than `clearance_squared` (square meters), or an area light's; its
+// shadows looked up at `taps`.
+fn light_in_air(point: vec3<f32>, taps: ShadowTaps, index: u32, clearance_squared: f32) -> vec3<f32> {
     let light = lights[index];
     let kind = light_kind(light);
     if kind == LIGHT_AREA {
-        return area_light_in_air(point, light, light_shapes[index]);
+        return area_light_in_air(point, taps, light, light_shapes[index]);
     }
     let to_light = light.position - point;
     let distance_squared = dot(to_light, to_light);
@@ -127,28 +148,40 @@ fn light_in_air(point: vec3<f32>, index: u32, clearance_squared: f32) -> vec3<f3
             return vec3<f32>(0.0);
         }
     }
-    let visibility = air_visibility(light_shadow_channel(light), point, direction);
+    let visibility = air_visibility(light_shadow_channel(light), taps, direction);
     let fade = range_fade(distance_squared, range_squared);
     return light.intensity_cd * (fade * cone * visibility) / near_squared;
 }
 
 // The light `point` of the air scatters towards the camera per unit of what the mist there scatters: the ambient
 // light's, then the directional light's and those of the lights the column's list at `list` holds, an even quarter
-// of each over the sphere; `clearance_squared` as `light_in_air`.
-fn air_radiance(point: vec3<f32>, list: u32, clearance_squared: f32) -> vec3<f32> {
+// of each over the sphere; `taps` and `clearance_squared` as `light_in_air`.
+fn air_radiance(point: vec3<f32>, taps: ShadowTaps, list: u32, clearance_squared: f32) -> vec3<f32> {
     let sun_direction = lighting.sun_direction.xyz;
-    let sun_visibility = air_visibility(lighting.sun_shadow_channel, point, sun_direction);
+    let sun_visibility = air_visibility(lighting.sun_shadow_channel, taps, sun_direction);
     var around = lighting.sun_illuminance.rgb * sun_visibility;
     let count = min(tile_light_count(list), lighting.max_lights_per_tile);
     for (var rank = 0u; rank < count; rank += 1u) {
-        around += light_in_air(point, tile_light(list, rank), clearance_squared);
+        around += light_in_air(point, taps, tile_light(list, rank), clearance_squared);
     }
     return mist_ambient_radiance() + around * ISOTROPIC_PHASE;
 }
 
+// Where the shadows of the cell `slice` of the column `column` of the grid of `span` are looked up this frame
+// (`SHADOW_TAP_SPREAD`).
+fn shadow_taps(column: vec2<u32>, slice: u32, span: FogSpan) -> ShadowTaps {
+    var taps: ShadowTaps;
+    for (var tap = 0u; tap < SHADOW_TAPS; tap += 1u) {
+        let uv = (vec2<f32>(column) + 0.5 + SHADOW_TAP_SPREAD[tap]) / vec2<f32>(fog_grid.cells.xy);
+        let along = fract(fog_grid.jitter + f32(tap) / f32(SHADOW_TAPS));
+        taps.points[tap] = fog_world_position(uv, fog_slice_depth(span, f32(slice) + along));
+    }
+    return taps;
+}
+
 // The cell `slice` of the column `column` of the grid of `span`, this frame: its light, exposed, times the mist's
-// color, read at a point moved along the view by the frame's jitter; and its mean extinction over its stretch of the
-// column's middle line, from the fog's values at that point.
+// color, read at a point moved along the view by the frame's jitter, its shadows across the cell (`shadow_taps`);
+// and its mean extinction over its stretch of the column's middle line, from the fog's values at that point.
 fn light_cell(column: vec2<u32>, slice: u32, span: FogSpan) -> vec4<f32> {
     let uv = (vec2<f32>(column) + 0.5) / vec2<f32>(fog_grid.cells.xy);
     let point = fog_world_position(uv, fog_slice_depth(span, f32(slice) + fog_grid.jitter));
@@ -159,7 +192,8 @@ fn light_cell(column: vec2<u32>, slice: u32, span: FogSpan) -> vec4<f32> {
     let depth = fog_stretch_depth(values, far_end.z, near_end.z - far_end.z, length_m);
     let extinction = min(depth / length_m, MAX_CELL_EXTINCTION_PER_M);
     let clearance = LIGHT_CLEARANCE_SHARE * max(max(fog_grid.cell_size_m.x, fog_grid.cell_size_m.y), length_m);
-    let radiance = air_radiance(point, fog_column_list(column), clearance * clearance);
+    let taps = shadow_taps(column, slice, span);
+    let radiance = air_radiance(point, taps, fog_column_list(column), clearance * clearance);
     let light = min(values.color * radiance * lighting.exposure, vec3<f32>(MAX_CELL_LIGHT));
     return vec4<f32>(light, extinction);
 }

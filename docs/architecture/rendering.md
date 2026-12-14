@@ -383,7 +383,10 @@ intensity over the distance squared (at least half the cell's largest side, so t
 about its mean over the cell, not the infinite light at its center), an area light's luminance times the solid
 angle its rectangle covers (two triangles, Van Oosterom and Strackee), faded from its nearest point as the lighting
 fades it. Each light is kept off by the **shadow maps** of its channel ([Shadows](#shadows)), as strongly as the
-shadows' setting. The mist scatters evenly (Blender's *Principled Volume*, its anisotropy 0): a cell holds
+shadows' setting, looked up at four points of the cell (`SHADOW_TAPS`: one per row and per column of a 4 × 4 grid
+across it, spread evenly along its slice from the frame's jitter on): the cell gets the share of it the light
+reaches, and a shadow's edge in the mist fades across a cell. Read at one point, it stepped from a column of cells to
+the next, and the steps slid across the scene as the camera followed the player (#198's demo). The mist scatters evenly (Blender's *Principled Volume*, its anisotropy 0): a cell holds
 `color × L / 4π`, exposed, and its mean extinction per meter, in half floats.
 
 **Its lights**: the light culling lists each column's lights as it lists the tiles' (a second entry point,
@@ -918,15 +921,15 @@ hide the sky from the floor around them in Cycles, the engine's ambient occlusio
 | Everything, low sun, in the warm volume (+3 m) | +0.8 | 3.8 | 10 % |
 | Ambient light, the mist on the floor ([#197](https://github.com/PolyFacto/Fresnel/issues/197)) | +6.2 | 10.2 | 41 % |
 | Ambient light, the haze everywhere | +10.1 | 10.9 | 56 % |
-| Low sun in both fog volumes ([#198](https://github.com/PolyFacto/Fresnel/issues/198)) | +1.4 | 3.5 | 8 % |
+| Low sun in both fog volumes ([#198](https://github.com/PolyFacto/Fresnel/issues/198)) | +1.3 | 3.5 | 8 % |
 | Noon sun in them | +1.5 | 2.2 | 5 % |
-| Moon in them | +0.9 | 2.5 | 7 % |
+| Moon in them | +0.9 | 2.5 | 6 % |
 | Point light near the wall in them | −1.5 | 3.3 | 8 % |
 | Point light, high and bright, in them | −2.2 | 5.9 | 17 % |
 | Point light of short range in them | −1.2 | 1.3 | 1 % |
 | Spot light in them | +1.5 | 2.6 | 7 % |
 | Area light in them | +0.3 | 4.7 | 15 % |
-| Everything, low sun, in them | +1.8 | 3.5 | 8 % |
+| Everything, low sun, in them | +1.7 | 3.5 | 8 % |
 
 The graded shots ([#188](https://github.com/PolyFacto/Fresnel/issues/188)) stand as close to Cycles as the ungraded
 ones: the grading adds no difference of its own; what differs is the light's, as in every shot.
