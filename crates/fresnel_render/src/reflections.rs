@@ -1,0 +1,142 @@
+//! Screen-space reflections (ADR 0084): polished and wet surfaces show what stands on and around them, where the
+//! screen holds it. Each pixel sends one mirror ray through the depth of what the camera sees; rough surfaces gather
+//! the rays around them over a disk; the lighting reads the result as its environment's reflection, and keeps the
+//! ambient light's where a ray found nothing.
+
+use std::fmt;
+
+use fresnel_ecs::Resource;
+use serde::{Deserialize, Serialize};
+
+/// How surfaces reflect what the screen shows, a resource of the game: the look of the reflections in polished
+/// metal, wet stone and water.
+///
+/// A surface reflects by its roughness and metallic alone: polished metal mirrors the scene at full strength, a
+/// polished non-metal (wet stone, water) sends back a few percent of it, so that only what glows or is brightly lit
+/// shows in it, and a surface rougher than 0.6 reflects the ambient light alone. A wet floor is a
+/// [`Decal`](crate::Decal) lowering the roughness. Reflections show what the camera sees and nothing else: what is
+/// off the screen, behind something or facing away is not reflected, and reflections fade out towards the screen's
+/// edges; the ambient light's reflection stands there.
+///
+/// What the reflections cost, and whether the player turned them off, are the player's settings:
+/// [`RenderQuality`](crate::RenderQuality)'s `reflections`. Without the resource, [`Reflections::default`].
+///
+/// ```
+/// use fresnel_ecs::World;
+/// use fresnel_render::Reflections;
+///
+/// let mut world = World::new();
+/// // A small room: nothing further than its walls to reflect.
+/// world.insert_resource(Reflections { reach_m: 6.0 });
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reflections {
+    /// Meters a ray goes from the surface reflecting: what stands further is not reflected. Shorter, the depths read
+    /// along a ray stand closer together and thin things are found more surely.
+    pub reach_m: f32,
+}
+
+impl Reflections {
+    /// Default [`reach_m`](Self::reach_m): across a hall.
+    pub const DEFAULT_REACH_M: f32 = 12.0;
+}
+
+impl Default for Reflections {
+    /// [`DEFAULT_REACH_M`](Self::DEFAULT_REACH_M).
+    fn default() -> Self {
+        Self {
+            reach_m: Self::DEFAULT_REACH_M,
+        }
+    }
+}
+
+impl Resource for Reflections {}
+
+/// What the screen-space reflections may cost, a setting of [`RenderQuality`](crate::RenderQuality): `None` there
+/// turns them off, and surfaces reflect the ambient light and the lights' highlights alone.
+///
+/// ```
+/// use fresnel_render::{QualityPreset, ReflectionQuality, ReflectionResolution, RenderQuality};
+///
+/// // High, with a ray for every pixel.
+/// let quality = RenderQuality {
+///     reflections: Some(ReflectionQuality {
+///         resolution: ReflectionResolution::Full,
+///         ..ReflectionQuality::default()
+///     }),
+///     ..QualityPreset::High.quality()
+/// };
+/// assert_eq!(quality.preset(), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReflectionQuality {
+    /// The resolution the rays are sent at; they are then gathered at the screen's.
+    pub resolution: ReflectionResolution,
+    /// Depths read along each ray, at least 1: more finds thinner things far from the surface reflecting them.
+    pub steps: u32,
+}
+
+impl ReflectionQuality {
+    /// Default [`steps`](Self::steps): High's.
+    pub const DEFAULT_STEPS: u32 = 32;
+}
+
+impl Default for ReflectionQuality {
+    /// Half the resolution, [`DEFAULT_STEPS`](Self::DEFAULT_STEPS): High's.
+    fn default() -> Self {
+        Self {
+            resolution: ReflectionResolution::default(),
+            steps: Self::DEFAULT_STEPS,
+        }
+    }
+}
+
+impl fmt::Display for ReflectionQuality {
+    /// As the profiling overlay and the logs show it: the resolution and the steps.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let resolution = match self.resolution {
+            ReflectionResolution::Half => "1/2",
+            ReflectionResolution::Full => "full",
+        };
+        write!(formatter, "{resolution}, {} steps", self.steps)
+    }
+}
+
+/// The resolution the reflections' rays are sent at, which sets most of what they cost: a setting of
+/// [`ReflectionQuality`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReflectionResolution {
+    /// Half of the screen's width and height: a ray for four pixels. The sharpest reflections lose their finest
+    /// detail.
+    #[default]
+    Half,
+    /// The screen's: a ray a pixel.
+    Full,
+}
+
+impl ReflectionResolution {
+    /// Pixels of the screen along each side of a pixel of the rays.
+    pub(crate) fn scale(self) -> u32 {
+        match self {
+            Self::Half => 2,
+            Self::Full => 1,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_the_resolution_is_a_ray_for_two_pixels_a_side() {
+        assert_eq!(ReflectionResolution::Half.scale(), 2);
+        assert_eq!(ReflectionResolution::Full.scale(), 1);
+    }
+
+    #[test]
+    fn the_quality_describes_itself_in_a_few_characters() {
+        assert_eq!(ReflectionQuality::default().to_string(), "1/2, 32 steps");
+    }
+}

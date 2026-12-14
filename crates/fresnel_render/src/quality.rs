@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::anti_aliasing::AntiAliasing;
 use crate::bloom::BloomResolution;
 use crate::light_culling::LightCulling;
+use crate::reflections::{ReflectionQuality, ReflectionResolution};
 use crate::shadows::{MAX_SHADOWED_LIGHTS, ShadowQuality, ShadowResolution};
 use crate::volumetric_fog::VolumetricFogQuality;
 
@@ -30,16 +31,16 @@ use crate::volumetric_fog::VolumetricFogQuality;
 pub enum QualityPreset {
     /// The minimum PC (GTX 1050 Ti class) and the Steam Deck, at 60 frames per second: the cheapest edge smoothing,
     /// the bloom from a quarter of the screen, a thousand lights, two of them casting shadows, decals without their
-    /// relief, the mist lit by the ambient light alone.
+    /// relief, the mist lit by the ambient light alone, no reflections but the ambient light's.
     Low,
     /// Sharper edges (SMAA), the bloom's tightest glow, two thousand lights, three casting shadows, the light seen in
-    /// the mist through a coarse grid.
+    /// the mist through a coarse grid, reflections from a ray for four pixels.
     Medium,
     /// The default: the temporal anti-aliasing, which steadies the detail inside sprites, four thousand lights,
     /// four casting shadows, the light seen in the mist through a fine grid.
     High,
-    /// Everything at its finest: twice High's lights, shadows found at the screen's resolution, and the costliest
-    /// options of the effects to come.
+    /// Everything at its finest: twice High's lights, shadows and reflections found at the screen's resolution, and
+    /// the costliest options of the effects to come.
     Ultra,
 }
 
@@ -95,7 +96,23 @@ impl QualityPreset {
                 slices: VolumetricFogQuality::DEFAULT_SLICES,
             }),
         };
+        let reflections = match self {
+            Self::Low => None,
+            Self::Medium => Some(ReflectionQuality {
+                resolution: ReflectionResolution::Half,
+                steps: 16,
+            }),
+            Self::High => Some(ReflectionQuality {
+                resolution: ReflectionResolution::Half,
+                steps: ReflectionQuality::DEFAULT_STEPS,
+            }),
+            Self::Ultra => Some(ReflectionQuality {
+                resolution: ReflectionResolution::Full,
+                steps: ReflectionQuality::DEFAULT_STEPS,
+            }),
+        };
         RenderQuality {
+            reflections,
             decal_relief: !matches!(self, Self::Low),
             volumetric_fog,
             anti_aliasing,
@@ -136,7 +153,7 @@ impl fmt::Display for QualityPreset {
 /// A [`QualityPreset`] gives every effect at once; the player may then change any of them, which makes a custom
 /// profile ([`preset`](Self::preset) gives `None`). Every change takes effect at the next frame, the renderer
 /// making again what it must (the anti-aliasing's images, the bloom's levels, the tiles' lists, the shadows'
-/// images). Without the resource, [`QualityPreset::DEFAULT`]'s.
+/// and the reflections' images). Without the resource, [`QualityPreset::DEFAULT`]'s.
 ///
 /// It reads and writes as RON, for the game to keep the player's choice in its settings file. A game keeps the
 /// preset's name when [`preset`](Self::preset) gives one, so that the player follows the preset as later versions
@@ -175,6 +192,9 @@ pub struct RenderQuality {
     /// What the light seen in the mist of the [`Fog`](crate::Fog) volumes may cost, or `None` to find the mist in
     /// closed form, lit by the ambient light alone: no glow around the lights in it but the bloom's, no shafts.
     pub volumetric_fog: Option<VolumetricFogQuality>,
+    /// What the screen-space reflections may cost, or `None` for surfaces to reflect the ambient light and the
+    /// lights' highlights alone: no pass runs, no image is kept.
+    pub reflections: Option<ReflectionQuality>,
 }
 
 impl RenderQuality {
@@ -197,9 +217,10 @@ impl Default for RenderQuality {
 impl Resource for RenderQuality {}
 
 impl fmt::Display for RenderQuality {
-    /// As the profiling overlay and the logs show it: the preset or `Custom`, then each effect but the shadows and the
-    /// volumetric fog, which show on lines of their own ([`ShadowQuality`]'s, [`VolumetricFogQuality`]'s), and the
-    /// decals' relief, in a line of at most 50 characters.
+    /// As the profiling overlay and the logs show it: the preset or `Custom`, then each effect but the shadows, the
+    /// volumetric fog and the reflections, which show on lines of their own ([`ShadowQuality`]'s,
+    /// [`VolumetricFogQuality`]'s, [`ReflectionQuality`]'s), and the decals' relief, in a line of at most 50
+    /// characters.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.preset() {
             Some(preset) => write!(formatter, "{preset}")?,
@@ -246,6 +267,18 @@ mod tests {
             quality.volumetric_fog,
             Some(VolumetricFogQuality::default())
         );
+        assert_eq!(quality.reflections, Some(ReflectionQuality::default()));
+    }
+
+    #[test]
+    fn only_low_reflects_the_ambient_light_alone() {
+        for preset in QualityPreset::ALL {
+            assert_eq!(
+                preset.quality().reflections.is_none(),
+                preset == QualityPreset::Low,
+                "{preset}"
+            );
+        }
     }
 
     #[test]
@@ -296,6 +329,11 @@ mod tests {
                     .map_or(0, |fog| fog.cells().element_product())
             };
             assert!(cells(pair[0]) <= cells(pair[1]));
+            let reflections = |preset: QualityPreset| preset.quality().reflections;
+            if let (Some(cheaper), Some(finer)) = (reflections(pair[0]), reflections(pair[1])) {
+                assert!(cheaper.steps <= finer.steps);
+                assert!(cheaper.resolution.scale() >= finer.resolution.scale());
+            }
         }
     }
 

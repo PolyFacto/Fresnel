@@ -1,5 +1,6 @@
 // The frame's image (`output_pass.rs`): the light buffer blended with its bloom, graded (`grading.wgsl`), through
-// the tonemapper, or for the debug view, the shadows, the lights per tile, a layer of the G-buffer or the bloom alone;
+// the tonemapper, or for the debug view, the shadows, the lights per tile, a layer of the G-buffer, the bloom or the
+// screen-space reflections alone;
 // grained and dithered for the 8-bit surface, or sRGB-encoded for the edge anti-aliasing. Follows `octahedral.wgsl`,
 // `screen_triangle.wgsl`, `gbuffer.wgsl`, `light_records.wgsl`, `light_tiles.wgsl`, `tonemapping.wgsl`,
 // `filters.wgsl`, `dither.wgsl`, `grading.wgsl`, `film_grain.wgsl`, `thickness.wgsl`, `shadow_settings.wgsl`,
@@ -41,6 +42,10 @@ var<storage, read> tile_lights: array<u32>;
 var bloom: texture_2d<f32>;
 @group(0) @binding(5)
 var bloom_sampler: sampler;
+// The screen-space reflections (`reflection_pass.rs`): their light, times the exposure, and in alpha how much of the
+// environment's reflection it stands for; one texel standing for nothing while they are off.
+@group(0) @binding(6)
+var reflections: texture_2d<f32>;
 // Where the shadows are bound (`shadow_mask.wgsl`), after the G-buffer, then the film grain (`film_grain.wgsl`).
 const SHADOW_MASK_GROUP: u32 = 2u;
 const FILM_GRAIN_GROUP: u32 = 3u;
@@ -63,6 +68,7 @@ const SHOW_METALLIC: u32 = 11u;
 const SHOW_AMBIENT_OCCLUSION: u32 = 12u;
 const SHOW_BLOOM: u32 = 14u;
 const SHOW_MOTION: u32 = 15u;
+const SHOW_REFLECTIONS: u32 = 16u;
 
 // The colors the lights' shadows show in, slot after slot in turn (`SHADOW_SLOT_COLORS` in `output_pass.rs`).
 const SLOT_COLORS: array<vec3<f32>, 8> = array<vec3<f32>, 8>(
@@ -90,6 +96,9 @@ const UNKNOWN_THICKNESS_COLOR: vec3<f32> = vec3<f32>(1.0, 0.0, 1.0);
 
 // Pixels of motion a frame that the motion view shows at full color, from grey for none.
 const MOTION_VIEW_PIXELS: f32 = 4.0;
+
+// What the reflections view shows where no ray found anything.
+const NO_REFLECTION_SHADE: f32 = 0.18;
 
 // The heat map's colors, from a tile listing one light to one listing the most a tile takes, on a logarithmic
 // scale: blue, green, yellow, red.
@@ -209,6 +218,13 @@ fn bloom_alone(pixel: vec2<i32>) -> vec3<f32> {
     return tonemap(bloom_at(pixel), settings.tonemapping);
 }
 
+// The screen-space reflections alone at `pixel`, as the screen shows them: grey where no ray found anything.
+fn reflections_alone(pixel: vec2<i32>) -> vec3<f32> {
+    let last = vec2<i32>(textureDimensions(reflections)) - 1;
+    let found = textureLoad(reflections, min(pixel, last), 0);
+    return mix(vec3<f32>(NO_REFLECTION_SHADE), tonemap(found.rgb, settings.tonemapping), found.a);
+}
+
 // The layer of the G-buffer the debug view shows at `pixel`: black where nothing was drawn.
 fn layer(pixel: vec2<i32>) -> vec3<f32> {
     let depth = load_depth(pixel);
@@ -264,6 +280,8 @@ fn shown(pixel: vec2<i32>) -> vec3<f32> {
         return saturate(lights_per_tile(pixel));
     } else if settings.shown == SHOW_BLOOM {
         return saturate(bloom_alone(pixel));
+    } else if settings.shown == SHOW_REFLECTIONS {
+        return saturate(reflections_alone(pixel));
     }
     return saturate(layer(pixel));
 }

@@ -1,7 +1,8 @@
 //! Lights the G-buffer (ADR 0043): each pixel under the frame's lights, those its tile lists (ADR 0044),
 //! physically based, area lights through their tables (ADR 0079), kept off what the shadows say hides them
-//! (ADR 0053), veiled by the fog of the volumes there (ADR 0080), the volumetric fog's cells or the height fog's closed
-//! form, into the light buffer, an HDR image multiplied by the exposure.
+//! (ADR 0053), reflecting what the screen-space reflections found (ADR 0084), veiled by the fog of the volumes there
+//! (ADR 0080), the volumetric fog's cells or the height fog's closed form, into the light buffer, an HDR image
+//! multiplied by the exposure.
 
 use fresnel_core::math::UVec2;
 use wgpu::{
@@ -84,6 +85,9 @@ const LINEAR_SAMPLER_BINDING: u32 = 6;
 const FOG_BINDING: u32 = 7;
 const FOG_GRID_BINDING: u32 = FOG_BINDING + 1;
 const FOG_NOISE_BINDING: u32 = FOG_GRID_BINDING + 3;
+/// Where the lighting shader binds the screen-space reflections (`reflections` in `shaders/lighting.wgsl`), after the
+/// fog's noise and its sampler.
+const REFLECTIONS_BINDING: u32 = FOG_NOISE_BINDING + 2;
 
 /// The area lights' tables on the GPU, and the sampler filtering between their cells.
 struct AreaLightTables {
@@ -205,14 +209,17 @@ const LIGHT_BUFFERS: [LightBuffer; 4] = [
 ];
 
 /// What the lighting reads besides the G-buffer and the shadows: the frame's lights, its fog, the volumetric fog's
-/// cells.
+/// cells, the screen-space reflections.
 pub(crate) struct LightingReads<'a> {
     pub(crate) lights: &'a GpuLights,
     pub(crate) fog: &'a GpuFogBuffer,
     pub(crate) grid: &'a VolumetricFogPass,
+    /// [`ReflectionPass::gathered`](crate::reflection_pass::ReflectionPass::gathered).
+    pub(crate) reflections: &'a TextureView,
 }
 
-/// How the lighting shader declares the frame's lights, the area lights' tables, the fog and the volumetric fog.
+/// How the lighting shader declares the frame's lights, the area lights' tables, the fog, the volumetric fog and the
+/// reflections.
 fn create_layout(device: &Device) -> BindGroupLayout {
     let [lighting, lights, shapes, tiles] =
         lights_layout_entries(0, ShaderStages::FRAGMENT, LIGHT_BUFFERS);
@@ -243,6 +250,7 @@ fn create_layout(device: &Device) -> BindGroupLayout {
             accumulated,
             noise,
             noise_sampler,
+            texture_entry(REFLECTIONS_BINDING),
         ],
     })
 }
@@ -282,6 +290,10 @@ fn create_bind_group(
             accumulated,
             noise,
             noise_sampler,
+            BindGroupEntry {
+                binding: REFLECTIONS_BINDING,
+                resource: BindingResource::TextureView(reads.reflections),
+            },
         ],
     })
 }
@@ -325,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fog_is_bound_where_the_shader_reads_it() {
+    fn the_fog_and_the_reflections_are_bound_where_the_shader_reads_them() {
         let shader = include_str!("shaders/lighting.wgsl");
         for (binding, declaration) in [
             (LINEAR_SAMPLER_BINDING, "var linear_sampler: sampler;"),
@@ -341,6 +353,7 @@ mod tests {
             ),
             (FOG_NOISE_BINDING, "var fog_noise: texture_3d<f32>;"),
             (FOG_NOISE_BINDING + 1, "var fog_noise_sampler: sampler;"),
+            (REFLECTIONS_BINDING, "var reflections: texture_2d<f32>;"),
         ] {
             assert!(
                 shader.contains(&format!("@group(2) @binding({binding})\n{declaration}")),

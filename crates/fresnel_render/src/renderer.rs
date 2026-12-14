@@ -52,6 +52,8 @@ use crate::picking::{ScenePicking, SceneSelection};
 use crate::post_process::FramePostProcess;
 use crate::profiling_overlay::ProfilingOverlay;
 use crate::quality::RenderQuality;
+use crate::reflection_pass::{ReflectionFrame, ReflectionPass};
+use crate::reflections::{ReflectionQuality, Reflections};
 use crate::screen_pass::begin_screen_pass;
 use crate::screen_text::{ScreenText, TextLayer};
 use crate::shadow_markers::mark_shadow_casters;
@@ -106,6 +108,7 @@ pub struct Renderer {
     culling: LightCullingPass,
     shadows: ShadowPass,
     volumetric_fog: VolumetricFogPass,
+    reflections: ReflectionPass,
     lighting: LightingPass,
     taa: TaaPass,
     bloom: BloomPass,
@@ -175,6 +178,7 @@ impl Renderer {
         );
         let culling =
             LightCullingPass::new(&gpu.device, (&view, &gbuffer), &lights, &volumetric_fog);
+        let reflections = ReflectionPass::new(&gpu.device, &view, &gbuffer);
         let lighting = LightingPass::new(
             &gpu.device,
             &gpu.queue,
@@ -183,6 +187,7 @@ impl Renderer {
                 lights: &lights,
                 fog: &fog,
                 grid: &volumetric_fog,
+                reflections: reflections.gathered(),
             },
             shadows.mask_layout(),
         );
@@ -196,6 +201,7 @@ impl Renderer {
                 light_buffer: lighting.target(),
                 lights: &lights,
                 bloom: &bloom,
+                reflections: reflections.gathered(),
             },
             (&gbuffer, shadows.mask_layout()),
             &film_grain,
@@ -228,6 +234,7 @@ impl Renderer {
             shadows,
             fog,
             volumetric_fog,
+            reflections,
             lighting,
             taa,
             bloom,
@@ -521,7 +528,7 @@ impl Renderer {
     /// the decals, the lights, the bloom's and the output's settings, the debug lines, the screen text, and the profiling
     /// overlay if it shows.
     /// Follows the `scene`'s size and the [`RenderQuality`] with the G-buffer, the light buffer, the bloom's levels,
-    /// the tiles of the light culling and the anti-aliasing's textures.
+    /// the tiles of the light culling, the reflections' images and the anti-aliasing's textures.
     fn prepare(&mut self, world: &World, scene: ScenePanel) {
         let is_resized = self.follow_size(scene.size);
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
@@ -579,7 +586,12 @@ impl Renderer {
                 has_fog: self.fog.has_volumes(),
             },
         );
-        if are_lights_remade || is_grid_remade {
+        let are_reflections_remade = self.prepare_reflections(
+            world,
+            quality.reflections,
+            (&camera_view, post_process.exposure().scale()),
+        );
+        if are_lights_remade || is_grid_remade || are_reflections_remade {
             self.bind_lights();
         }
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
@@ -595,13 +607,14 @@ impl Renderer {
             ),
             is_resized,
         );
-        if is_resized || are_lights_remade || is_bloom_remade {
+        if is_resized || are_lights_remade || is_bloom_remade || are_reflections_remade {
             self.output.bind(
                 device,
                 &OutputReads {
                     light_buffer: self.lighting.target(),
                     lights: &self.lights,
                     bloom: &self.bloom,
+                    reflections: self.reflections.gathered(),
                 },
             );
         }
@@ -613,7 +626,8 @@ impl Renderer {
         self.prepare_hud(world, &quality, scene.size);
     }
 
-    /// Gives the passes reading the frame's lights and the volumetric fog's cells their buffers, made again.
+    /// Gives the passes reading the frame's lights, the volumetric fog's cells and the reflections their buffers and
+    /// images, made again.
     fn bind_lights(&mut self) {
         let device = &self.gpu.device;
         self.culling
@@ -632,6 +646,7 @@ impl Renderer {
                 lights: &self.lights,
                 fog: &self.fog,
                 grid: &self.volumetric_fog,
+                reflections: self.reflections.gathered(),
             },
         );
     }
@@ -724,6 +739,30 @@ impl Renderer {
         );
     }
 
+    /// Copies the settings of the reflections of `world`, of `quality`, seen through `camera` under `exposure`, to
+    /// the GPU; returns whether the image the lighting and the output read of them is another one.
+    fn prepare_reflections(
+        &mut self,
+        world: &World,
+        quality: Option<ReflectionQuality>,
+        (camera, exposure): (&CameraView, f32),
+    ) -> bool {
+        let shadows = world.resource::<Shadows>().copied().unwrap_or_default();
+        self.reflections.prepare(
+            &self.gpu.device,
+            &self.gpu.queue,
+            &ReflectionFrame {
+                quality,
+                look: world.resource::<Reflections>().copied().unwrap_or_default(),
+                thickness_m: shadows.thickness_m,
+                screen: self.gbuffer.size(),
+                camera,
+                exposure,
+                light_buffer: self.lighting.target(),
+            },
+        )
+    }
+
     /// Copies the debug lines of `world` to the GPU, with, while the shadows' debug view shows, a circle around each
     /// light casting shadows, facing the camera of `axes`, while the volumes' shows, the volumes' outlines, and while
     /// the decals' shows, their boxes.
@@ -774,7 +813,7 @@ impl Renderer {
     }
 
     /// Records the scene's GPU work into `encoder`, drawing into `target`: the G-buffer's pass, the decals', the mask of what
-    /// shows through if anything does, the light culling's, the shadows', the volumetric fog's, the lighting's, the temporal
+    /// shows through if anything does, the light culling's, the shadows', the volumetric fog's, the reflections', the lighting's, the temporal
     /// anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, `grid`'s if given, the silhouettes of
     /// what shows through, the screen text's if there is any, then the profiling overlay's if it shows; returns
     /// their draw calls.
@@ -825,6 +864,9 @@ impl Renderer {
             (&self.view, &self.gbuffer),
             self.shadows.maps_group(),
         );
+        let reflection_draws =
+            self.reflections
+                .record(encoder, &mut self.timer, (&self.view, &self.gbuffer));
         let lighting_draws = self.light(encoder);
         let taa_draws = self.taa.record(
             encoder,
@@ -846,6 +888,7 @@ impl Renderer {
             + decal_draws
             + mask_draws
             + shadow_draws
+            + reflection_draws
             + lighting_draws
             + taa_draws
             + bloom_draws
