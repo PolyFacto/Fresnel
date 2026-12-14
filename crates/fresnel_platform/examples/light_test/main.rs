@@ -186,8 +186,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let jobs = JobSystem::new()?;
     let mut app = App::new(AppSettings::new(SEED));
     let mut bindings = Bindings::new();
-    switchboard::bind(&mut bindings);
-    capture::bind(&mut bindings);
+    // A run of frames measures a still scene: no key changes the shot, the lights or the camera under it.
+    if captures.run.is_none() {
+        switchboard::bind(&mut bindings);
+        capture::bind(&mut bindings);
+    }
     fresnel_input::add_actions(&mut app, bindings);
     add_systems(&mut app);
     let world = app.world_mut();

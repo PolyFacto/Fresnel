@@ -1098,7 +1098,7 @@ without any single frame looking wrong, so it is measured
   saves 32 frames 7 frames apart into `target/light_test/run/` (`frame_run.rs`), then quits. Seven is no multiple
   of the jitter's eight positions: the captures see each of them. With `--pan-px`, the camera pans to the right all
   along, evenly, by that many whole pixels between two captures, so that the frames show the same picture moved by
-  whole pixels. A capture coming back later than the next is due ends the run with an error.
+  whole pixels. The demo's keys do nothing during a run: nothing changes the scene under it. A capture coming back later than the next is due ends the run with an error.
 - **The measure**: `cargo run -p fresnel_tools --release -- steadiness target/light_test/run [--pan-px <pixels>]
   [--heatmap <file.png>]` moves each frame back by what the camera panned, then logs, in levels of 255 of luma: the
   mean, 99th percentile and most of the pixels' standard deviation over the run, the shares of the pixels varying by
