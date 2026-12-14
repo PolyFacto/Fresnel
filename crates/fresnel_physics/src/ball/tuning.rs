@@ -12,13 +12,16 @@ use crate::{BallSettings, StaticWorld, SurfaceId};
 ///
 /// [`add_balls`](crate::add_balls) keeps it in step with the game's files, `physics/ball.ron` and
 /// `physics/surfaces.ron`, reloaded while the game runs, and with the static world, baked again when a piece
-/// changes. Until both files are loaded it is not ready, and balls wait where they are.
+/// changes. Until both files and the collision of every piece of the world are loaded it is not ready, and balls
+/// wait where they are: a ball spawned with its level starts on the level, however long it takes to load.
 ///
 /// A surface of the world that the game does not list (its file changed after the models were exported) rolls
 /// like the first surface the game lists, with an error logged naming it.
 #[derive(Debug, Default)]
 pub struct BallTuning {
     settings: Option<BallSettings>,
+    /// Whether no piece of the world still waits for its collision to load.
+    is_world_loaded: bool,
     /// The values of each of the world's surfaces, by [`SurfaceId`]: `None` for a surface the game does not list.
     surfaces: Vec<Option<SurfaceValues>>,
     /// What a surface the game does not list rolls with: the first it lists; `None` until its surfaces are loaded.
@@ -34,7 +37,7 @@ impl BallTuning {
     #[must_use]
     pub fn new(settings: BallSettings, surfaces: &Surfaces, world: &StaticWorld) -> Self {
         let mut tuning = Self::default();
-        tuning.update(Some(&settings), Some(surfaces), world);
+        tuning.update(Some(&settings), Some(surfaces), world, true);
         tuning
     }
 
@@ -44,10 +47,11 @@ impl BallTuning {
         self.settings.as_ref()
     }
 
-    /// Whether balls can roll: the ball's settings and the game's surfaces are loaded.
+    /// Whether balls can roll: the ball's settings, the game's surfaces and the collision of every piece of the
+    /// world are loaded.
     #[must_use]
     pub fn is_ready(&self) -> bool {
-        self.settings.is_some() && self.fallback.is_some()
+        self.settings.is_some() && self.fallback.is_some() && self.is_world_loaded
     }
 
     /// The values of `surface`, one of the static world's, once the game's surfaces are loaded.
@@ -59,15 +63,18 @@ impl BallTuning {
             .or(self.fallback)
     }
 
-    /// Takes `settings` and the values of `surfaces` for each of `world`'s, when they are loaded; logs an error
-    /// for each surface of the world the game does not list, when that changes.
+    /// Takes `settings` and the values of `surfaces` for each of `world`'s, when they are loaded, and whether
+    /// every piece of `world` has its collision loaded (`is_world_loaded`); logs an error for each surface of the
+    /// world the game does not list, when that changes.
     pub(crate) fn update(
         &mut self,
         settings: Option<&BallSettings>,
         surfaces: Option<&Surfaces>,
         world: &StaticWorld,
+        is_world_loaded: bool,
     ) {
         self.settings = settings.copied();
+        self.is_world_loaded = is_world_loaded;
         let Some(surfaces) = surfaces else {
             self.fallback = None;
             return;
