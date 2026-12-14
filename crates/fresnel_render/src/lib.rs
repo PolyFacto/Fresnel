@@ -143,6 +143,8 @@ mod post_process;
 mod present;
 mod presentation;
 mod readback;
+mod reflection_pass;
+mod reflections;
 // The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.
 #[cfg(feature = "profiling")]
 mod profiling_overlay;
@@ -204,6 +206,7 @@ pub use picking::{PickArea, SceneSelection};
 pub use post_process::{FramePostProcess, PostProcess};
 pub use presentation::add_render_systems;
 pub use quality::{QualityPreset, RenderQuality};
+pub use reflections::{ReflectionMode, Reflections};
 pub use renderer::Renderer;
 pub use screen_text::{ScreenText, TextPlacement};
 pub use shadows::{MAX_SHADOWED_LIGHTS, ShadowQuality, ShadowResolution, Shadows};

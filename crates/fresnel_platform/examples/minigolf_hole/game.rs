@@ -79,6 +79,7 @@ pub fn make() -> Result<App, Box<dyn Error>> {
     let mut bindings = Bindings::new();
     aim::bind(&mut bindings);
     camera::bind(&mut bindings);
+    crate::reflect::bind(&mut bindings);
     bindings.bind_button(RESTART, ButtonInput::Key(KeyCode::Enter));
     bindings.bind_button(RESTART, ButtonInput::Gamepad(GamepadButton::Start));
     fresnel_input::add_actions(&mut app, bindings);
@@ -92,6 +93,10 @@ pub fn make() -> Result<App, Box<dyn Error>> {
     world.insert_resource(settings);
     look::insert(world);
     world.insert_resource(HoleCamera::default());
+    world.insert_resource(crate::reflect::from_options(|name| {
+        std::env::args()
+            .find_map(|argument| Some(argument.strip_prefix(name)?.strip_prefix('=')?.to_owned()))
+    }));
     world.insert_resource(ScreenText::new());
     world.insert_resource(Aim::default());
     let mut textures = fresnel_assets::Assets::<Texture>::new();
@@ -121,6 +126,7 @@ pub fn make() -> Result<App, Box<dyn Error>> {
     let stage = schedule.add_stage("demo.presentation");
     // In this order: the camera moves before the aim is drawn through it, and before the listener stands there.
     schedule.add_system(world, stage, "demo.camera", camera::follow);
+    schedule.add_system(world, stage, "demo.reflect", crate::reflect::control);
     schedule.add_system(world, stage, "demo.aim_view", aim_view::draw);
     schedule.add_system(world, stage, "demo.ball_size", ball::size_sprites);
     schedule.add_system(world, stage, "demo.scorecard", scorecard::draw);

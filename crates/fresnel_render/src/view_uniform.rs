@@ -60,6 +60,7 @@ impl GpuView {
         camera: &CameraView,
         mipmap_bias: MipmapBias,
         temporal: &TemporalView,
+        prototype: fresnel_core::math::Vec3,
     ) -> Self {
         let axes = camera.axes();
         let jitter = temporal.jitter.extend(0.0);
@@ -71,7 +72,7 @@ impl GpuView {
             right: axes.right.extend(0.0),
             up: axes.up.extend(0.0),
             forward: axes.forward.extend(camera.clip_depth_per_meter()),
-            sprite_sampling: Vec4::new(mipmap_bias.0, 0.0, 0.0, 0.0),
+            sprite_sampling: Vec4::new(mipmap_bias.0, prototype.x, prototype.y, prototype.z),
             jitter: temporal.jitter.extend(0.0).extend(0.0),
         }
     }

@@ -44,6 +44,14 @@ var fog_accumulated: texture_3d<f32>;
 var fog_noise: texture_3d<f32>;
 @group(2) @binding(12)
 var fog_noise_sampler: sampler;
+// PROTOTYPE (issue #192): the screen-space reflections (`reflection_pass.rs`): the light, times the exposure, and
+// in alpha how much of the environment's reflection it stands for.
+@group(2) @binding(13)
+var reflections: texture_2d<f32>;
+// PROTOTYPE (issue #192): the environment map, an equirectangular panorama in candelas per square meter, once per
+// level of roughness (`view.sprite_sampling.w` of them, 0 for no map), stacked down the image.
+@group(2) @binding(14)
+var environment_map: texture_2d<f32>;
 // Where the shadows are bound
 // (`shadow_mask.wgsl`), after the frame's lights.
 const SHADOW_MASK_GROUP: u32 = 3u;
@@ -225,17 +233,38 @@ fn hemisphere(direction: vec3<f32>, blur: f32) -> vec3<f32> {
     return mix(lighting.ground_illuminance.rgb, lighting.sky_illuminance.rgb, sky_share);
 }
 
+// The environment map's luminance towards `direction`, blurred for `roughness`. The panorama's center looks towards
+// +Y, its right towards +X, its top up.
+fn environment_luminance(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let levels = view.sprite_sampling.w;
+    let size = vec2<f32>(textureDimensions(environment_map));
+    let u = 0.5 + atan2(direction.x, direction.y) / (2.0 * PI);
+    let rows = size.y / levels;
+    let v = clamp(acos(clamp(direction.z, -1.0, 1.0)) / PI * rows, 0.5, rows - 0.5);
+    let level = saturate(roughness) * (levels - 1.0);
+    let low = floor(level);
+    let high = min(low + 1.0, levels - 1.0);
+    let first = textureSampleLevel(environment_map, linear_sampler, vec2<f32>(u, (low * rows + v) / size.y), 0.0);
+    let second = textureSampleLevel(environment_map, linear_sampler, vec2<f32>(u, (high * rows + v) / size.y), 0.0);
+    return mix(first.rgb, second.rgb, level - low);
+}
+
 // Luminance sent to the camera by `surface` under the ambient light, `occlusion` of it reaching the surface.
-fn ambient_light(surface: Shading, occlusion: f32) -> vec3<f32> {
-    let diffuse = surface.diffuse_color / PI * hemisphere(surface.normal, 1.0);
+fn ambient_light(surface: Shading, occlusion: f32, pixel: vec2<i32>) -> vec3<f32> {
+    let diffuse = surface.diffuse_color / PI * hemisphere(surface.normal, 1.0) * occlusion;
     let reflected = reflect(-surface.to_view, surface.normal);
     // Uniform sky and ground: their luminance is their illuminance over π.
-    let environment = hemisphere(reflected, max(surface.alpha, SHARPEST_HORIZON)) / PI;
+    var ambient = hemisphere(reflected, max(surface.alpha, SHARPEST_HORIZON)) / PI * occlusion;
+    if view.sprite_sampling.w > 0.0 {
+        ambient = environment_luminance(reflected, surface.roughness) * occlusion;
+    }
+    let found = textureLoad(reflections, pixel, 0);
+    let environment = mix(ambient, found.rgb / lighting.exposure, found.a);
     let fit = surface.roughness * ENVIRONMENT_FIT_C0 + ENVIRONMENT_FIT_C1;
     let fresnel = min(fit.x * fit.x, exp2(ENVIRONMENT_FIT_FRESNEL * surface.normal_dot_view)) * fit.x + fit.y;
     let scale_bias = ENVIRONMENT_FIT_SCALE * fresnel + fit.zw;
     let specular = environment * (surface.reflectance * scale_bias.x + scale_bias.y);
-    return (diffuse + specular) * occlusion;
+    return diffuse + specular;
 }
 
 // `luminance`, sent towards the camera from `at`, as it reaches the camera through the height fog of the volumes
@@ -288,6 +317,13 @@ fn lit_pixel(position: vec4<f32>, has_area_lights: bool) -> vec4<f32> {
         return vec4<f32>(lighting.clear_color.rgb, 1.0);
     }
     var surface = load_surface(pixel);
+    let floor_roughness = view.sprite_sampling.y;
+    let depth_size = vec2<f32>(textureDimensions(depth_target));
+    if floor_roughness > 0.0 && surface.normal.z > 0.9
+        && abs(world_position(position.xy, depth_size, depth).z) < 0.12 {
+        surface.roughness = floor_roughness;
+        surface.metallic = max(surface.metallic, view.sprite_sampling.z);
+    }
     if lighting.shows_light_alone != 0u {
         surface.albedo = vec3<f32>(1.0);
         surface.emission = vec3<f32>(0.0);
@@ -297,7 +333,8 @@ fn lit_pixel(position: vec4<f32>, has_area_lights: bool) -> vec4<f32> {
     let at = world_position(position.xy, size, depth);
     let mask = shadow_mask(pixel, depth);
     var lit = sun_light(shaded, mask);
-    lit.luminance += surface.emission + ambient_light(shaded, surface.ambient_occlusion);
+    let ambient = ambient_light(shaded, surface.ambient_occlusion, pixel);
+    lit.luminance += surface.emission + ambient;
     if lighting.culls_lights != 0u {
         // The lights the tile lists, in the order of `lights`: the sum is the same as over every light.
         let list = tile_list(vec2<u32>(pixel));

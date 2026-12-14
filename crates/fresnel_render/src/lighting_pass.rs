@@ -84,6 +84,8 @@ const LINEAR_SAMPLER_BINDING: u32 = 6;
 const FOG_BINDING: u32 = 7;
 const FOG_GRID_BINDING: u32 = FOG_BINDING + 1;
 const FOG_NOISE_BINDING: u32 = FOG_GRID_BINDING + 3;
+/// PROTOTYPE (issue #192): the screen-space reflections.
+const REFLECTIONS_BINDING: u32 = FOG_NOISE_BINDING + 2;
 
 /// The area lights' tables on the GPU, and the sampler filtering between their cells.
 struct AreaLightTables {
@@ -210,6 +212,8 @@ pub(crate) struct LightingReads<'a> {
     pub(crate) lights: &'a GpuLights,
     pub(crate) fog: &'a GpuFogBuffer,
     pub(crate) grid: &'a VolumetricFogPass,
+    pub(crate) reflections: &'a TextureView,
+    pub(crate) environment: &'a TextureView,
 }
 
 /// How the lighting shader declares the frame's lights, the area lights' tables, the fog and the volumetric fog.
@@ -243,6 +247,8 @@ fn create_layout(device: &Device) -> BindGroupLayout {
             accumulated,
             noise,
             noise_sampler,
+            texture_entry(REFLECTIONS_BINDING),
+            texture_entry(REFLECTIONS_BINDING + 1),
         ],
     })
 }
@@ -282,6 +288,14 @@ fn create_bind_group(
             accumulated,
             noise,
             noise_sampler,
+            BindGroupEntry {
+                binding: REFLECTIONS_BINDING,
+                resource: BindingResource::TextureView(reads.reflections),
+            },
+            BindGroupEntry {
+                binding: REFLECTIONS_BINDING + 1,
+                resource: BindingResource::TextureView(reads.environment),
+            },
         ],
     })
 }

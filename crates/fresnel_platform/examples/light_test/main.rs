@@ -52,6 +52,7 @@ mod capture;
 mod content;
 mod frame_run;
 mod legend;
+mod reflect;
 mod switchboard;
 
 use std::error::Error;
@@ -167,6 +168,7 @@ fn add_systems(app: &mut App) {
     schedule.add_system(world, stage, "demo.take_stock", switchboard::take_stock);
     schedule.add_system(world, stage, "demo.request_capture", capture::request);
     schedule.add_system(world, stage, "demo.control", switchboard::control);
+    schedule.add_system(world, stage, "demo.reflect", reflect::control);
     schedule.add_system(world, stage, "demo.apply", switchboard::apply);
     schedule.add_system(world, stage, "demo.hold_still", hold_still);
     schedule.add_system(world, stage, "demo.describe", capture::describe);
@@ -200,6 +202,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if captures.run.is_none() {
         switchboard::bind(&mut bindings);
         capture::bind(&mut bindings);
+        reflect::bind(&mut bindings);
     }
     fresnel_input::add_actions(&mut app, bindings);
     add_systems(&mut app);
@@ -227,6 +230,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     world.insert_resource(ScreenText::new());
     world.insert_resource(Switchboard::default());
     world.insert_resource(captures);
+    world.insert_resource(reflect::from_options(option_value));
 
     info!("the light test: Space for the next shot, C to capture it for Blender");
     fresnel_platform::run_hosted(

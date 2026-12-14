@@ -57,6 +57,9 @@ mod orbs;
 mod player;
 #[path = "../test_content/props.rs"]
 mod props;
+#[allow(dead_code)]
+#[path = "../light_test/reflect.rs"]
+mod reflect;
 #[path = "../test_content/scorch.rs"]
 mod scorch;
 #[path = "../test_content/series.rs"]
@@ -236,6 +239,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         series.start();
     }
     world.insert_resource(series);
+    world.insert_resource(reflect::from_options(|name| {
+        std::env::args()
+            .find_map(|argument| Some(argument.strip_prefix(name)?.strip_prefix('=')?.to_owned()))
+    }));
     world.insert_resource(content);
     world.insert_resource(sprites);
     world.insert_resource(settings);

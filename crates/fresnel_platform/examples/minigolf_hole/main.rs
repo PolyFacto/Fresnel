@@ -81,6 +81,8 @@ mod game;
 mod look;
 #[path = "../minigolf_kit/music.rs"]
 mod music;
+#[path = "../light_test/reflect.rs"]
+mod reflect;
 mod scorecard;
 #[path = "../minigolf_kit/sounds.rs"]
 mod sounds;

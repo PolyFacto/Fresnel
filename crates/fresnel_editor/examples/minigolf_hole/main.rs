@@ -43,6 +43,8 @@ mod game;
 mod look;
 #[path = "../../../fresnel_platform/examples/minigolf_kit/music.rs"]
 mod music;
+#[path = "../../../fresnel_platform/examples/light_test/reflect.rs"]
+mod reflect;
 #[path = "../../../fresnel_platform/examples/minigolf_hole/scorecard.rs"]
 mod scorecard;
 #[path = "../../../fresnel_platform/examples/minigolf_kit/sounds.rs"]

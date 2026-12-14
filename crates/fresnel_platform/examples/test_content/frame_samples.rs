@@ -20,6 +20,7 @@ pub enum Pass {
     /// The volumetric fog's cells, lit.
     VolumetricFog,
     Lighting,
+    Reflections,
     /// The temporal anti-aliasing (before the bloom) or the edge anti-aliasing (after the output): one or the other
     /// runs.
     AntiAliasing,
@@ -28,13 +29,14 @@ pub enum Pass {
 }
 
 impl Pass {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::GBuffer,
         Self::Decals,
         Self::LightCulling,
         Self::Shadows,
         Self::VolumetricFog,
         Self::Lighting,
+        Self::Reflections,
         Self::AntiAliasing,
         Self::Bloom,
         Self::Output,
@@ -49,6 +51,7 @@ impl Pass {
             Self::Shadows => &["render.shadows"],
             Self::VolumetricFog => &["render.volumetric_fog"],
             Self::Lighting => &["render.lighting"],
+            Self::Reflections => &["render.reflections.trace", "render.reflections.resolve"],
             Self::AntiAliasing => &["render.taa", "render.anti_aliasing"],
             Self::Bloom => &["render.bloom"],
             Self::Output => &["render.output"],
@@ -64,6 +67,7 @@ impl Pass {
             Self::Shadows => "`render.shadows` (ms)",
             Self::VolumetricFog => "`render.volumetric_fog` (ms)",
             Self::Lighting => "`render.lighting` (ms)",
+            Self::Reflections => "`render.reflections` (ms)",
             Self::AntiAliasing => "`render.taa` or `render.anti_aliasing` (ms)",
             Self::Bloom => "`render.bloom` (ms)",
             Self::Output => "`render.output` (ms)",

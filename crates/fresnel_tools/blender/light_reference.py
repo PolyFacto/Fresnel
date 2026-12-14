@@ -150,9 +150,81 @@ def render_capture(models, capture):
     fog(scene, shot)
     for sprite, collection in zip(shot["sprites"], load_models(models, shot["sprites"])):
         place(scene, sprite, collection, shot["sprite_directions"])
+    if os.environ.get("FRESNEL_PROTO_PANORAMA"):
+        render_environment(scene, capture)
+        return
     scene.render.filepath = os.path.abspath(os.path.join(capture, REFERENCE_FILE))
     bpy.ops.render.render(write_still=True)
     report("info", f"rendered `{scene.render.filepath}`")
+
+
+def render_environment(scene, capture):
+    """PROTOTYPE (issue #192): renders what stands around the point `FRESNEL_PROTO_PANORAMA` names (`x,y,z`), as an
+    equirectangular panorama whose center looks towards +Y, blurs it for six levels of roughness, and writes them, in
+    candelas per square meter, into `environment.bin` beside the capture: three `u32` (width, height of a level,
+    levels), then the levels' texels, four half floats each, the first row at the top."""
+    import numpy as np
+
+    width, height, levels = 256, 128, 6
+    camera = bpy.data.objects.new("panorama", bpy.data.cameras.new("panorama"))
+    scene.collection.objects.link(camera)
+    camera.data.type = "PANO"
+    camera.data.panorama_type = "EQUIRECTANGULAR"
+    camera.data.clip_start = 0.05
+    camera.location = Vector([float(value) for value in os.environ["FRESNEL_PROTO_PANORAMA"].split(",")])
+    camera.rotation_euler = (math.pi / 2, 0.0, 0.0)
+    scene.camera = camera
+    scene.use_nodes = False
+    scene.render.resolution_x = width * 2
+    scene.render.resolution_y = height * 2
+    scene.render.image_settings.file_format = "OPEN_EXR"
+    scene.render.image_settings.color_depth = "32"
+    scene.render.filepath = os.path.abspath(os.path.join(capture, "environment.exr"))
+    bpy.ops.render.render(write_still=True)
+
+    image = bpy.data.images.load(scene.render.filepath)
+    pixels = np.empty(width * 2 * height * 2 * 4, dtype=np.float32)
+    image.pixels.foreach_get(pixels)
+    # Rows from the top, averaged two by two, in candelas per square meter.
+    source = pixels.reshape(height * 2, width * 2, 4)[::-1, :, :3]
+    source = source.reshape(height, 2, width, 2, 3).mean(axis=(1, 3)) * LUMENS_PER_WATT
+    polar = (np.arange(height) + 0.5) / height * math.pi
+    azimuth = ((np.arange(width) + 0.5) / width - 0.5) * 2 * math.pi
+    sine = np.sin(polar)[:, None]
+    directions = np.stack([sine * np.sin(azimuth)[None, :], sine * np.cos(azimuth)[None, :],
+                           np.repeat(np.cos(polar)[:, None], width, axis=1)], axis=-1).reshape(-1, 3)
+    solid_angles = np.repeat(np.sin(polar), width).astype(np.float32)
+    flat = source.reshape(-1, 3).astype(np.float32)
+    directions = directions.astype(np.float32)
+    blurred = [flat]
+    for level in range(1, levels):
+        roughness = level / (levels - 1)
+        alpha_squared = roughness ** 4
+        out = np.empty_like(flat)
+        for row in range(height):
+            toward = directions[row * width:(row + 1) * width]
+            cosine = np.clip(toward @ directions.T, 0.0, 1.0)
+            # GGX about the reflected direction, the normal and the view along it: the half vector's cosine squared.
+            half_squared = (1.0 + cosine) / 2.0
+            lobe = alpha_squared / (half_squared * (alpha_squared - 1.0) + 1.0) ** 2
+            weights = lobe * cosine * solid_angles[None, :]
+            out[row * width:(row + 1) * width] = (weights @ flat) / weights.sum(axis=1, keepdims=True)
+        blurred.append(out)
+    texels = np.ones((levels, height * width, 4), dtype=np.float16)
+    texels[:, :, :3] = np.minimum(np.stack(blurred), 60000.0)
+    path = os.path.abspath(os.path.join(capture, "environment.bin"))
+    with open(path, "wb") as file:
+        file.write(np.array([width, height, levels], dtype=np.uint32).tobytes())
+        file.write(texels.tobytes())
+    preview = np.concatenate([level.reshape(height, width, 3) for level in blurred], axis=0)
+    preview = np.clip(preview / (np.percentile(preview, 99.5) + 1e-6), 0.0, 1.0) ** (1 / 2.2)
+    shown = bpy.data.images.new("preview", width, height * levels)
+    shown.pixels.foreach_set(np.concatenate([preview[::-1], np.ones((height * levels, width, 1))], axis=-1)
+                             .astype(np.float32).ravel())
+    shown.filepath_raw = os.path.abspath(os.path.join(capture, "environment.png"))
+    shown.file_format = "PNG"
+    shown.save()
+    report("info", f"environment written to `{path}`")
 
 
 def setup_render(scene, shot):
@@ -167,6 +239,10 @@ def setup_render(scene, shot):
         setattr(scene.cycles, bounces, 0)
     scene.cycles.caustics_reflective = False
     scene.cycles.caustics_refractive = False
+    # PROTOTYPE (issue #192): one glossy bounce, to compare reflections.
+    if os.environ.get("FRESNEL_PROTO_GLOSSY"):
+        scene.cycles.max_bounces = 1
+        scene.cycles.glossy_bounces = 1
     scene.render.resolution_x = width
     scene.render.resolution_y = height
     scene.render.resolution_percentage = 100
@@ -567,6 +643,7 @@ def load_models(models, sprites):
             loaded[name] = load_model(models, name)
             if name in FLOOR_MODELS:
                 seen_by_the_camera_alone(loaded[name]["collection"])
+                polish(loaded[name]["collection"])
             scale_emission(loaded[name], sprite["emission_nits"] / LUMENS_PER_WATT)
         elif sprite["emission_nits"] != loaded[name]["nits"]:
             report("warn", f"`{name}` glows at several brightnesses: Blender uses its first, "
@@ -602,6 +679,26 @@ def seen_by_the_camera_alone(collection):
         obj.visible_glossy = False
         obj.visible_transmission = False
         obj.visible_volume_scatter = False
+
+
+def polish(collection):
+    """PROTOTYPE (issue #192): gives the floor the roughness and metallic the environment asks for."""
+    values = {"Roughness": os.environ.get("FRESNEL_PROTO_FLOOR_ROUGHNESS"),
+              "Metallic": os.environ.get("FRESNEL_PROTO_FLOOR_METALLIC")}
+    materials = {slot.material for obj in collection.objects for slot in obj.material_slots
+                 if slot.material is not None and slot.material.use_nodes}
+    for material in materials:
+        tree = material.node_tree
+        for node in tree.nodes:
+            if node.type != "BSDF_PRINCIPLED":
+                continue
+            for name, value in values.items():
+                if value is None:
+                    continue
+                socket = node.inputs[name]
+                for link in list(socket.links):
+                    tree.links.remove(link)
+                socket.default_value = float(value)
 
 
 def scale_emission(model, scale):

@@ -52,6 +52,8 @@ use crate::picking::{ScenePicking, SceneSelection};
 use crate::post_process::FramePostProcess;
 use crate::profiling_overlay::ProfilingOverlay;
 use crate::quality::RenderQuality;
+use crate::reflection_pass::ReflectionPass;
+use crate::reflections::Reflections;
 use crate::screen_pass::begin_screen_pass;
 use crate::screen_text::{ScreenText, TextLayer};
 use crate::shadow_markers::mark_shadow_casters;
@@ -107,6 +109,7 @@ pub struct Renderer {
     shadows: ShadowPass,
     volumetric_fog: VolumetricFogPass,
     lighting: LightingPass,
+    reflections: ReflectionPass,
     taa: TaaPass,
     bloom: BloomPass,
     output: OutputPass,
@@ -175,6 +178,7 @@ impl Renderer {
         );
         let culling =
             LightCullingPass::new(&gpu.device, (&view, &gbuffer), &lights, &volumetric_fog);
+        let reflections = ReflectionPass::new(&gpu.device, &gpu.queue, &view, &gbuffer);
         let lighting = LightingPass::new(
             &gpu.device,
             &gpu.queue,
@@ -183,6 +187,8 @@ impl Renderer {
                 lights: &lights,
                 fog: &fog,
                 grid: &volumetric_fog,
+                reflections: reflections.resolved(),
+                environment: reflections.environment().0,
             },
             shadows.mask_layout(),
         );
@@ -229,6 +235,7 @@ impl Renderer {
             fog,
             volumetric_fog,
             lighting,
+            reflections,
             taa,
             bloom,
             output,
@@ -540,9 +547,30 @@ impl Renderer {
             self.gbuffer.size(),
             &camera_view,
         );
+        let reflections = world.resource::<Reflections>().copied().unwrap_or_default();
         self.view.write(
             queue,
-            &GpuView::of_camera(&camera_view, mipmap_bias, &temporal),
+            &GpuView::of_camera(
+                &camera_view,
+                mipmap_bias,
+                &temporal,
+                Vec3::new(
+                    reflections.floor_roughness.unwrap_or(0.0),
+                    reflections.floor_metallic,
+                    if reflections.uses_environment {
+                        self.reflections.environment().1 as f32
+                    } else {
+                        0.0
+                    },
+                ),
+            ),
+        );
+        let are_reflections_remade = self.reflections.prepare(
+            device,
+            queue,
+            &reflections,
+            self.gbuffer.size(),
+            &camera_view,
         );
         let post_process = world
             .resource::<FramePostProcess>()
@@ -579,7 +607,7 @@ impl Renderer {
                 has_fog: self.fog.has_volumes(),
             },
         );
-        if are_lights_remade || is_grid_remade {
+        if are_lights_remade || is_grid_remade || are_reflections_remade {
             self.bind_lights();
         }
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
@@ -632,6 +660,8 @@ impl Renderer {
                 lights: &self.lights,
                 fog: &self.fog,
                 grid: &self.volumetric_fog,
+                reflections: self.reflections.resolved(),
+                environment: self.reflections.environment().0,
             },
         );
     }
@@ -825,7 +855,14 @@ impl Renderer {
             (&self.view, &self.gbuffer),
             self.shadows.maps_group(),
         );
-        let lighting_draws = self.light(encoder);
+        let reflection_draws = self.reflections.record(
+            &self.gpu.device,
+            encoder,
+            &mut self.timer,
+            (&self.view, &self.gbuffer),
+            self.lighting.target(),
+        );
+        let lighting_draws = self.light(encoder) + reflection_draws;
         let taa_draws = self.taa.record(
             encoder,
             &mut self.timer,
