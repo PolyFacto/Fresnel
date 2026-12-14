@@ -210,6 +210,16 @@ impl Shape {
 }
 
 impl SceneValue {
+    /// The tree `value` serializes as: a saved form, or a part of it, made in code rather than read from a world,
+    /// such as the value a field of the editor's inspector starts from.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be taken: `value` fails to serialize, or serializes a number of 128 bits.
+    pub fn of<T: Serialize + ?Sized>(value: &T) -> Result<Self, String> {
+        capture(value).map_err(|error| error.to_string())
+    }
+
     /// The value at `path` down this one; itself for an empty path.
     #[must_use]
     pub fn at(&self, path: &[ValueStep]) -> Option<&Self> {

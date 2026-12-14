@@ -183,6 +183,28 @@ impl Default for FramePostProcess {
     }
 }
 
+impl From<FramePostProcess> for PostProcess {
+    /// A look naming every field, at `frame`'s values: from [`FramePostProcess::DEFAULT`], what each field starts
+    /// from when the editor's inspector names it, changing nothing until moved.
+    fn from(frame: FramePostProcess) -> Self {
+        Self {
+            exposure_ev100: Some(frame.exposure_ev100),
+            bloom_intensity: Some(frame.bloom_intensity),
+            temperature_k: Some(frame.temperature_k),
+            tint: Some(frame.tint),
+            lift_base: Some(frame.lift_base),
+            lift_color: Some(frame.lift_color),
+            gamma_base: Some(frame.gamma_base),
+            gamma_color: Some(frame.gamma_color),
+            gain_base: Some(frame.gain_base),
+            gain_color: Some(frame.gain_color),
+            saturation: Some(frame.saturation),
+            vignette: Some(frame.vignette),
+            film_grain: Some(frame.film_grain),
+        }
+    }
+}
+
 impl VolumeEffect for PostProcess {
     type Blended = FramePostProcess;
 

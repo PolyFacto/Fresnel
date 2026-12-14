@@ -31,6 +31,8 @@ fresnel_platform = { workspace = true, features = ["dev"] }
 fresnel_render = { workspace = true, features = ["dev"] }
 # Tags name entities in the entity list; entities holding only a script get an icon.
 fresnel_script.workspace = true
+# Volumes: their shapes drawn and sized by the gizmos, made from the menus, their look previewed while editing.
+fresnel_volumes.workspace = true
 # The layout of the panels, saved between sessions.
 ron.workspace = true
 winit.workspace = true

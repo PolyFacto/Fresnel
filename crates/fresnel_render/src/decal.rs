@@ -5,11 +5,15 @@ use std::cmp::Ordering;
 
 use fresnel_app::SimulationTime;
 use fresnel_assets::{Handle, PackedSprite};
-use fresnel_core::math::Vec3;
-use fresnel_ecs::{Commands, Component, Entity, Query, Res, ResMut, Resource, With, Without};
+use fresnel_core::math::{Vec2, Vec3};
+use fresnel_ecs::{
+    Commands, Component, Entity, Query, Res, ResMut, Resource, With, Without, World,
+};
 use serde::{Deserialize, Serialize};
 
+use crate::drawn_sprite::DrawnSprite;
 use crate::light::{STRAIGHT_DOWN, heading_elevation_direction, heading_right};
+use crate::sprite_sheet::SpriteSheets;
 
 /// A mark laid on the world: an entity with a [`Position`](fresnel_app::Position), the center of a box, and a
 /// `Decal`, whose image the box projects along its aim onto the sprites taking decals. Each pixel of them inside
@@ -108,11 +112,42 @@ impl Default for DecalLayers {
 /// The box of a [`Decal`] in the world: its center and three half sides, each the way the image's width, the
 /// image's height and the aim run, as long as half the box along it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct DecalBox {
-    pub(crate) center: Vec3,
-    pub(crate) half_width: Vec3,
-    pub(crate) half_height: Vec3,
-    pub(crate) half_depth: Vec3,
+pub struct DecalBox {
+    /// Its center, in meters.
+    pub center: Vec3,
+    /// Half its side along the image's width, in meters, towards the image's right.
+    pub half_width: Vec3,
+    /// Half its side along the image's height, in meters, towards the image's top.
+    pub half_height: Vec3,
+    /// Half its side along the aim, in meters, the way the image is projected.
+    pub half_depth: Vec3,
+}
+
+/// A decal's image as its box needs it, at its size in Blender: what [`decal_image`] gives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DecalImage {
+    /// Its width and height, in meters.
+    pub size_m: Vec2,
+    /// Where its center lies from its anchor, the point at the decal's position, in meters, right and up the image.
+    pub offset_m: Vec2,
+}
+
+impl DecalImage {
+    /// The image `drawn` shows.
+    pub(crate) fn of(drawn: &DrawnSprite) -> Self {
+        Self {
+            size_m: drawn.size,
+            offset_m: (Vec2::splat(0.5) - drawn.anchor) * drawn.size,
+        }
+    }
+}
+
+/// The image of the decals showing `sprite` in `world`, once its packed sprite is ready; `None` until then, if it
+/// failed, or if it is not a decal's image. What the editor sizes a decal's box from.
+#[must_use]
+pub fn decal_image(world: &World, sprite: Handle<PackedSprite>) -> Option<DecalImage> {
+    let drawn = world.resource::<SpriteSheets>()?.decal_of(sprite)?;
+    Some(DecalImage::of(drawn))
 }
 
 impl Decal {
@@ -154,13 +189,10 @@ impl Decal {
         heading_elevation_direction(self.aim_heading, self.aim_elevation)
     }
 
-    /// Its box, centered on `position`, for an image of `size_m` meters (width, height) at its scale in Blender,
-    /// whose center lies `offset_m` meters from the image's anchor, right and up the image.
-    pub(crate) fn placed(
-        &self,
-        position: Vec3,
-        (size_m, offset_m): (fresnel_core::math::Vec2, fresnel_core::math::Vec2),
-    ) -> DecalBox {
+    /// Its box, its image's anchor at `position`, for its `image`.
+    #[must_use]
+    pub fn placed(&self, position: Vec3, image: DecalImage) -> DecalBox {
+        let DecalImage { size_m, offset_m } = image;
         let aim = self.aim();
         let right = heading_right(self.aim_heading);
         // Laid flat, the image's top faces the heading; aimed level, it stands up.
@@ -309,7 +341,6 @@ pub(crate) fn age_decals(
 #[cfg(test)]
 mod tests {
     use fresnel_app::{App, Position};
-    use fresnel_core::math::Vec2;
 
     use super::*;
     use crate::camera::CameraAngle;
@@ -321,6 +352,10 @@ mod tests {
 
     fn decal() -> Decal {
         Decal::new(Handle::from_index(0))
+    }
+
+    fn image(size_m: Vec2, offset_m: Vec2) -> DecalImage {
+        DecalImage { size_m, offset_m }
     }
 
     /// A decal lasting `lifetime_secs`, if given, then fading out over a second.
@@ -376,7 +411,7 @@ mod tests {
 
     #[test]
     fn a_flat_decal_lies_on_the_ground_its_top_towards_its_heading() {
-        let placed = decal().placed(Vec3::new(1.0, 2.0, 0.0), (Vec2::new(2.0, 1.0), Vec2::ZERO));
+        let placed = decal().placed(Vec3::new(1.0, 2.0, 0.0), image(Vec2::new(2.0, 1.0), Vec2::ZERO));
         assert!(placed.half_width.abs_diff_eq(Vec3::X, TOLERANCE));
         assert!(placed.half_height.abs_diff_eq(Vec3::Y * 0.5, TOLERANCE));
         assert!(placed.half_depth.abs_diff_eq(Vec3::NEG_Z * 0.5, TOLERANCE));
@@ -390,7 +425,7 @@ mod tests {
     #[test]
     fn a_level_decal_stands_up_facing_its_heading() {
         let turned = decal().aimed(std::f32::consts::FRAC_PI_2, 0.0);
-        let placed = turned.placed(Vec3::ZERO, (Vec2::ONE, Vec2::ZERO));
+        let placed = turned.placed(Vec3::ZERO, image(Vec2::ONE, Vec2::ZERO));
         // Aimed towards +X: its width runs towards -Y, its height up.
         assert!(placed.half_width.abs_diff_eq(Vec3::NEG_Y * 0.5, TOLERANCE));
         assert!(placed.half_height.abs_diff_eq(Vec3::Z * 0.5, TOLERANCE));
@@ -403,7 +438,7 @@ mod tests {
             scale: 2.0,
             ..decal()
         };
-        let placed = scaled.placed(Vec3::ZERO, (Vec2::ONE, Vec2::new(0.25, -0.5)));
+        let placed = scaled.placed(Vec3::ZERO, image(Vec2::ONE, Vec2::new(0.25, -0.5)));
         assert!(
             placed
                 .center

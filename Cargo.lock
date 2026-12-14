@@ -1010,6 +1010,7 @@ dependencies = [
  "fresnel_platform",
  "fresnel_render",
  "fresnel_script",
+ "fresnel_volumes",
  "ron",
  "winit",
 ]

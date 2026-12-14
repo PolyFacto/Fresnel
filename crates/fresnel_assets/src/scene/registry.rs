@@ -247,7 +247,7 @@ fn normalize<C: SceneComponent>(ron: &str) -> Result<SceneValue, String> {
 
 fn blank<C: SceneComponent>(form: BlankForm) -> Result<SceneValue, String> {
     let saved = value::blank::<C::Saved>(form).map_err(|error| error.to_string())?;
-    value::capture(&saved).map_err(|error| error.to_string())
+    SceneValue::of(&saved)
 }
 
 #[cfg(test)]

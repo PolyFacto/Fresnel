@@ -195,6 +195,7 @@ fn overlay_items(ui: &mut Ui, is_editing: bool, scene_view: &mut SceneView) {
     let overlays = scene_view.overlays_mut();
     ui.checkbox(&mut overlays.collision, "Collision");
     ui.checkbox(&mut overlays.triggers, "Trigger zones");
+    ui.checkbox(&mut overlays.volumes, "Volumes");
     ui.checkbox(&mut overlays.lights, "Lights");
     let grid = scene_view.grid_mut();
     ui.add_enabled(is_editing, egui::Checkbox::new(&mut grid.is_shown, "Grid"));

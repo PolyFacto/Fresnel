@@ -93,6 +93,7 @@ mod settings_edit;
 mod test_support;
 mod thumbnails;
 mod turning;
+mod volume_values;
 
 use std::fmt;
 use std::path::PathBuf;

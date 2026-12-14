@@ -190,7 +190,7 @@ pub use camera::{Camera, CameraAngle, CameraView};
 pub use clear_color::ClearColor;
 pub use color::Color;
 pub use debug_lines::DebugLines;
-pub use decal::{Decal, DecalLayers, DecalLimit};
+pub use decal::{Decal, DecalBox, DecalImage, DecalLayers, DecalLimit, decal_image};
 pub use error::Error;
 pub use exposure::Exposure;
 pub use fog::{BlendedFog, Fog};

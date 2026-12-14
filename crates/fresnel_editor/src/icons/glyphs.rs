@@ -1,6 +1,6 @@
 //! What each icon shows, drawn with shapes rather than a font's glyphs (egui's default fonts hold no symbols):
-//! a bulb, a lamp's shade and its beam, a glowing panel, a sun, the sky over the ground, a dashed zone, a page of
-//! script, a cross. Every glyph is drawn in a square
+//! a bulb, a lamp's shade and its beam, a glowing panel, a sun, the sky over the ground, a dashed zone, banks of mist
+//! for a volume, a splash for a decal, a page of script, a cross. Every glyph is drawn in a square
 //! of half-side `size` around the icon's center; the proportions below are fractions of `size`.
 
 use std::f32::consts::TAU;
@@ -21,6 +21,11 @@ const SKY_COLOR: Color32 = Color32::from_rgb(120, 160, 235);
 const GROUND_COLOR: Color32 = Color32::from_rgb(120, 100, 80);
 /// The edge of a trigger zone. Its gizmo takes it too.
 pub(crate) const TRIGGER_COLOR: Color32 = Color32::from_rgb(120, 220, 140);
+/// A volume's mist: the cyan of the volumes' debug view (`fresnel_render`'s `volume_lines.rs`), sRGB-encoded. Its
+/// gizmo and the volumes overlay take it too.
+pub(crate) const VOLUME_COLOR: Color32 = Color32::from_rgb(90, 236, 255);
+/// A decal's splash: a violet seen over stone, felt and the night. Its gizmo takes it too.
+pub(crate) const DECAL_COLOR: Color32 = Color32::from_rgb(225, 140, 255);
 
 /// A bulb's glass: its radius, and how far above the center it stands.
 const BULB_RADIUS: f32 = 0.6;
@@ -49,6 +54,16 @@ const ARC_SEGMENTS: u16 = 12;
 /// A zone's dashes and the gaps between them.
 const DASH_LENGTH: f32 = 0.5;
 const GAP_LENGTH: f32 = 0.25;
+/// A volume's banks of mist: where each one is downwards, and where it starts and ends across.
+const MIST_BANKS: [(f32, f32, f32); 3] = [(-0.5, -0.9, 0.5), (0.0, -0.5, 0.9), (0.5, -0.9, 0.3)];
+/// A decal's splash: its middle's radius, then its drops, each where it is and its radius.
+const SPLASH_RADIUS: f32 = 0.5;
+const SPLASH_DROPS: [(f32, f32, f32); 4] = [
+    (0.75, -0.45, 0.2),
+    (-0.7, -0.55, 0.15),
+    (-0.55, 0.7, 0.2),
+    (0.6, 0.65, 0.15),
+];
 /// A page of script: its half-width (its half-height is the glyph's), and its lines' margin from its edges.
 const PAGE_HALF_WIDTH: f32 = 0.75;
 const PAGE_MARGIN: f32 = 0.3;
@@ -115,6 +130,25 @@ pub(super) fn glyph(icon: Icon, center: Pos2, size: f32) -> Vec<Shape> {
                 GAP_LENGTH * size,
             )
         }
+        Icon::Volume => MIST_BANKS
+            .iter()
+            .map(|&(y, start, end)| {
+                Shape::line_segment(
+                    [center + vec2(start, y) * size, center + vec2(end, y) * size],
+                    stroke(VOLUME_COLOR),
+                )
+            })
+            .collect(),
+        Icon::Decal => [Shape::circle_filled(
+            center,
+            SPLASH_RADIUS * size,
+            DECAL_COLOR,
+        )]
+        .into_iter()
+        .chain(SPLASH_DROPS.iter().map(|&(x, y, radius)| {
+            Shape::circle_filled(center + vec2(x, y) * size, radius * size, DECAL_COLOR)
+        }))
+        .collect(),
         Icon::Script => {
             let page = Rect::from_center_size(center, vec2(PAGE_HALF_WIDTH, 1.0) * 2.0 * size);
             let written = page.shrink(PAGE_MARGIN * size);
