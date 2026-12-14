@@ -1,7 +1,7 @@
 //! Turning an entity around a vertical axis, through its components' saved forms: its position turns around the
 //! axis, a piece of the static world turns with it (its `Turn`, its trigger zone's sides), a sprite without a
-//! `Turn` faces the new way, and spot and area lights shine the new way. Placing a group turned (R) and the rotation
-//! gizmo both turn entities so.
+//! `Turn` faces the new way, spot and area lights shine the new way, and a volume's box and a decal turn with it.
+//! Placing a group turned (R) and the rotation gizmo both turn entities so.
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -9,10 +9,12 @@ use fresnel_app::{Position, Turn};
 use fresnel_assets::{SceneComponent, SceneValue, ValueStep};
 use fresnel_core::math::{Quat, Vec3};
 use fresnel_physics::Trigger;
-use fresnel_render::{AnimatedSprite, AreaLight, SpotLight};
+use fresnel_render::{AnimatedSprite, AreaLight, Decal, SpotLight};
+use fresnel_volumes::Volume;
 
 use crate::history::Components;
 use crate::saved_values::{number_at, point_of, set_number_at, set_point, swap_numbers};
+use crate::volume_values::BOX_HEADING;
 
 /// Quarter turns in a whole turn.
 pub(crate) const QUARTERS: u8 = 4;
@@ -25,7 +27,7 @@ const TRIGGER_SIZE_X: [ValueStep; 2] = [ValueStep::Field("size_m"), ValueStep::E
 const TRIGGER_SIZE_Y: [ValueStep; 2] = [ValueStep::Field("size_m"), ValueStep::Element(1)];
 /// Where a sprite's heading lies in its saved form, in degrees.
 pub(crate) const SPRITE_HEADING: [ValueStep; 1] = [ValueStep::Field("heading_deg")];
-/// Where the heading of a spot or an area light's aim lies in its saved form, in degrees.
+/// Where the heading of a spot or an area light's aim, or a decal's, lies in its saved form, in degrees.
 pub(crate) const AIM_HEADING: [ValueStep; 1] = [ValueStep::Field("aim_heading_deg")];
 
 /// A turn around a vertical axis, counterclockwise seen from above.
@@ -80,7 +82,10 @@ pub(crate) fn turn(components: &mut Components, pivot: Vec3, rotation: Rotation)
             (AnimatedSprite::NAME, _) if !has_turn => {
                 turn_heading(value, &SPRITE_HEADING, rotation)
             }
-            (SpotLight::NAME | AreaLight::NAME, _) => turn_heading(value, &AIM_HEADING, rotation),
+            (SpotLight::NAME | AreaLight::NAME | Decal::NAME, _) => {
+                turn_heading(value, &AIM_HEADING, rotation);
+            }
+            (Volume::NAME, _) => turn_heading(value, &BOX_HEADING, rotation),
             _ => {}
         }
     }
@@ -214,6 +219,40 @@ mod tests {
         turn(&mut lamp, Vec3::ZERO, Rotation::Quarters(1));
         assert_eq!(component(&lamp, SpotLight::NAME), &aim(300.0));
         assert_eq!(component(&lamp, AreaLight::NAME), &aim(270.0));
+    }
+
+    #[test]
+    fn a_volume_s_box_and_a_decal_turn_with_their_entity() {
+        let crypt = fresnel_volumes::SavedVolume::from(&Volume::new(
+            fresnel_volumes::VolumeShape::named("Box").expect("a box"),
+        ));
+        let pit = fresnel_volumes::SavedVolume::from(&Volume::new(
+            fresnel_volumes::VolumeShape::named("Sphere").expect("a sphere"),
+        ));
+        let value = |saved| SceneValue::of(&saved).expect("captured");
+        let mut turned: Components = vec![
+            (Volume::NAME, value(crypt)),
+            (
+                Decal::NAME,
+                SceneValue::Struct {
+                    name: "SavedDecal",
+                    shape: Shape::Fields(vec![(
+                        "aim_heading_deg",
+                        SceneValue::Number(Number::F32(10.0)),
+                    )]),
+                },
+            ),
+        ];
+        turn(&mut turned, Vec3::ZERO, Rotation::Quarters(1));
+        let heading = |index: usize, path: &[ValueStep]| {
+            number_at(&turned[index].1, path).expect("a heading")
+        };
+        assert!((heading(0, &BOX_HEADING) - 270.0).abs() < TOLERANCE);
+        assert!((heading(1, &AIM_HEADING) - 280.0).abs() < TOLERANCE);
+        let mut round: Components = vec![(Volume::NAME, value(pit))];
+        let before = round.clone();
+        turn(&mut round, Vec3::ZERO, Rotation::Quarters(1));
+        assert_eq!(round, before, "a sphere has no heading");
     }
 
     #[test]

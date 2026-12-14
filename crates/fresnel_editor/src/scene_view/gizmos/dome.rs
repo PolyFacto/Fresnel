@@ -6,14 +6,14 @@
 //!
 //! - The sun (a directional light): the knob is the sun in the sky, over the ground; the line from it to the center
 //!   is the way its light goes. A sun standing nowhere has its dome at the view's center.
-//! - The aim of a spot or an area light: the knob is where it shines, around the light; the line from the light to
-//!   it, its axis. It stays in the half of the dome it was in when grabbed, under the horizon or above: dragging
-//!   cannot flip a light shining down to shine up, which the inspector does. A light along the horizon turns
-//!   downwards.
+//! - The aim of a spot or an area light, or of a decal: the knob is where it shines (where a decal projects its
+//!   image), around it; the line from it to the knob, its axis. It stays in the half of the dome it was in when
+//!   grabbed, under the horizon or above: dragging cannot flip a light shining down to shine up, which the
+//!   inspector does. A light along the horizon turns downwards.
 
 use fresnel_assets::{SceneComponent, ValueStep};
 use fresnel_core::math::Vec3;
-use fresnel_render::{AreaLight, DirectionalLight, SpotLight};
+use fresnel_render::{AreaLight, Decal, DirectionalLight, SpotLight};
 
 use super::marks::Mark;
 use super::{Dragged, Gesture, Handle, Selected, Sight};
@@ -33,8 +33,8 @@ const SUN_HEADING: [ValueStep; 1] = [ValueStep::Field("heading_deg")];
 const SUN_ELEVATION: [ValueStep; 1] = [ValueStep::Field("elevation_deg")];
 /// Where the elevation of a spot or an area light's aim lies in its saved form, in degrees.
 pub(super) const AIM_ELEVATION: [ValueStep; 1] = [ValueStep::Field("aim_elevation_deg")];
-/// The lights that aim.
-const AIMING: [&str; 2] = [SpotLight::NAME, AreaLight::NAME];
+/// What aims: spot and area lights, and decals, projected as a spot light shines.
+const AIMING: [&str; 3] = [SpotLight::NAME, AreaLight::NAME, Decal::NAME];
 
 /// What a dome turns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +268,7 @@ mod tests {
         let started = [Selected {
             number: 7,
             components: vec![(DirectionalLight::NAME, sun)],
+            decal_image: None,
         }];
         let dome = Bearing::Sun.dome(&started[0], &sight).expect("a sun");
         assert_eq!(dome.center, sight.target, "standing nowhere");
@@ -305,6 +306,7 @@ mod tests {
         let nowhere = Selected {
             number: 5,
             components: started[0].components[1..].to_vec(),
+            decal_image: None,
         };
         assert!(Bearing::Aim.dome(&nowhere, &sight).is_none(), "aims stand");
     }

@@ -190,6 +190,27 @@ the global ones the base, blended as above at each point.
   box ticking whether the volume names it, color balance as Blender's base value and color. The scene view's focus
   is the reference point while editing: panning into the crypt previews it. A volumes overlay in the View menu.
 
+### As built in the editor (#189)
+
+[Issue #189](https://github.com/PolyFacto/Fresnel/issues/189) built the editor's part, amending it on these points:
+
+- **The box turns with the selection's turning ring**, the one pieces and lights turn with, instead of a ring of its
+  own: turning a group (the ring, or R) turns its volumes' boxes with it, around the group's gizmos.
+- **The global volume's icon stands in the scene view's top row**, as the ambient light's does: it stands nowhere.
+  The entity list names it "Global volume", the others after their shape ("Box volume").
+- **The shape is picked in a list** in the inspector, through a hint any game can give its own enums
+  (`FieldHint::choices`); each shape starts at the size New volume › gives it.
+- **Ticking a field starts it at the engine's default** (`FieldHint::starts_at`), the value changing nothing, not at
+  a blank zero: a saturation of 0 would turn the place grey the moment it is ticked.
+- **The reference point while editing is the editor camera's target**, the view's center: the editor lends its
+  camera to the edited world as the `Camera` resource each frame, which the presentation systems read. Nothing of it
+  is saved.
+- **A box's margin is drawn as the box grown by it**, its corners sharp, as the `Volumes` debug view draws it; the
+  weight itself rounds them, which a handle need not show.
+- **No new public API in `fresnel_volumes`.** The editor builds the saved forms through `SceneValue::of`, made public
+  in `fresnel_assets` for it, and reads the post-processing's ranges from `PostProcess::TEMPERATURE_RANGE_K`,
+  `TINT_RANGE` and `MAX_VIGNETTE`, made public in `fresnel_render`.
+
 ## Consequences
 
 - The founder grades a place in Blender's compositor, against the same render, and copies the numbers; or slides them

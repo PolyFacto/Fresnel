@@ -100,6 +100,15 @@ pub struct PostProcess {
 impl Component for PostProcess {}
 
 impl PostProcess {
+    /// The white balance's temperatures, in kelvins, as Blender's node takes them: from a candle's to a blue sky's.
+    /// Others are brought within.
+    pub const TEMPERATURE_RANGE_K: (f32, f32) = (1800.0, 100_000.0);
+    /// The white balance's tints, as Blender's node takes them. Others are brought within.
+    pub const TINT_RANGE: (f32, f32) = (-150.0, 150.0);
+    /// The strongest vignette: the corners keep a hundredth of their light. At 1, they would keep none, which no
+    /// lens does. Stronger ones are brought to it.
+    pub const MAX_VIGNETTE: f32 = 0.99;
+
     /// A look naming only its exposure, at `ev100` ([`exposure_ev100`](Self::exposure_ev100)): a scene's global
     /// volume where the defaults suit the rest.
     #[must_use]
@@ -180,6 +189,28 @@ impl Default for FramePostProcess {
     /// [`DEFAULT`](Self::DEFAULT).
     fn default() -> Self {
         Self::DEFAULT
+    }
+}
+
+impl From<FramePostProcess> for PostProcess {
+    /// A look naming every field, at `frame`'s values: from [`FramePostProcess::DEFAULT`], what each field starts
+    /// from when the editor's inspector names it, changing nothing until moved.
+    fn from(frame: FramePostProcess) -> Self {
+        Self {
+            exposure_ev100: Some(frame.exposure_ev100),
+            bloom_intensity: Some(frame.bloom_intensity),
+            temperature_k: Some(frame.temperature_k),
+            tint: Some(frame.tint),
+            lift_base: Some(frame.lift_base),
+            lift_color: Some(frame.lift_color),
+            gamma_base: Some(frame.gamma_base),
+            gamma_color: Some(frame.gamma_color),
+            gain_base: Some(frame.gain_base),
+            gain_color: Some(frame.gain_color),
+            saturation: Some(frame.saturation),
+            vignette: Some(frame.vignette),
+            film_grain: Some(frame.film_grain),
+        }
     }
 }
 

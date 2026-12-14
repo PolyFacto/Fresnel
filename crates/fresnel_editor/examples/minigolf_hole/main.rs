@@ -13,6 +13,15 @@
 //! read from `target/minigolf_kit/content` unless another directory is given. The layout of the panels is kept in
 //! `target/minigolf_hole_editor/layout.ron`.
 //!
+//! To lay decals, pack the test scene's scorch mark into the kit's content too, after building the test scene's
+//! models as `crates/fresnel_platform/examples/test_scene/main.rs` explains: it shows in the content browser, under
+//! `sprites/scorch`, and dragging it into the scene view lays it as a decal (docs/editor.md#volumes-and-decals).
+//!
+//! ```text
+//! cargo run -p fresnel_tools -- render target/test_scene/scorch.blend --output target/test_scene/scorch --project crates/fresnel_platform/examples/test_content/project.ron
+//! cargo run -p fresnel_tools -- pack target/test_scene/scorch --output target/minigolf_kit/content/sprites/scorch --project crates/fresnel_platform/examples/test_content/project.ron
+//! ```
+//!
 //! File › Project settings… edits the kit's project settings
 //! (`crates/fresnel_platform/examples/test_content/project.ron`), which the pieces are rendered with.
 //! A piece's Pack settings…, under its `AnimatedSprite` in the inspector, edits the settings written next to its

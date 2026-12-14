@@ -13,7 +13,7 @@ use crate::document::{DocumentKind, scene_paths};
 use crate::new_files::NewFile;
 use crate::play::PlayControls;
 use crate::prefab_light::PrefabLighting;
-use crate::scene_view::{FrameRequest, SceneView};
+use crate::scene_view::{FrameRequest, Overlay, SceneView};
 use crate::selection::Selection;
 
 /// What the menus change besides the world: the selection they act on, the scene view they frame, the play
@@ -193,9 +193,9 @@ fn view_menu(
 fn overlay_items(ui: &mut Ui, is_editing: bool, scene_view: &mut SceneView) {
     ui.label("Overlays");
     let overlays = scene_view.overlays_mut();
-    ui.checkbox(&mut overlays.collision, "Collision");
-    ui.checkbox(&mut overlays.triggers, "Trigger zones");
-    ui.checkbox(&mut overlays.lights, "Lights");
+    for overlay in Overlay::ALL {
+        ui.checkbox(overlays.shown_mut(overlay), overlay.label());
+    }
     let grid = scene_view.grid_mut();
     ui.add_enabled(is_editing, egui::Checkbox::new(&mut grid.is_shown, "Grid"));
 }

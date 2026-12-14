@@ -32,6 +32,7 @@ use crate::hints::InspectorHints;
 use crate::history::{Edit, History};
 use crate::new_files::NewFile;
 use crate::new_lights::NewLight;
+use crate::new_volumes::NewVolume;
 use crate::play::PlayControls;
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::SceneView;
@@ -94,6 +95,9 @@ pub(crate) enum Action {
     /// Makes a new entity in the open scene holding a light of this kind, lit, over the center of the scene view,
     /// and selects it.
     NewLight(NewLight),
+    /// Makes a new entity in the open scene holding a volume of this kind, standing on the grid's plane at the
+    /// center of the scene view (a global one standing nowhere), and selects it.
+    NewVolume(NewVolume),
     /// Adds a file of this kind at this path of the content: a scene or an empty prefab, opened then, or a prefab
     /// of the selected entities.
     NewFile(NewFile, VirtualPath),

@@ -131,6 +131,40 @@ pub(super) fn hot_handle(marks: &[Mark], point: Pos2) -> Option<Handle> {
         .map(|(handle, _)| handle)
 }
 
+/// The convex hull of `points`, its corners in turn: the outline of a convex solid seen on the screen from the
+/// points of its edges, a turned box's or a cylinder's.
+pub(super) fn convex_hull(mut points: Vec<Pos2>) -> Vec<Pos2> {
+    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    points.dedup();
+    if points.len() < 3 {
+        return points;
+    }
+    // Andrew's monotone chain: one chain from the leftmost point to the rightmost, then one back, each keeping
+    // only the points where it turns the same way.
+    let turns_left =
+        |a: Pos2, b: Pos2, c: Pos2| (b - a).x * (c - a).y - (b - a).y * (c - a).x > 0.0;
+    let mut hull: Vec<Pos2> = Vec::with_capacity(points.len() + 1);
+    let add = |hull: &mut Vec<Pos2>, point: Pos2, chain_start: usize| {
+        while hull.len() >= chain_start + 2
+            && !turns_left(hull[hull.len() - 2], hull[hull.len() - 1], point)
+        {
+            hull.pop();
+        }
+        hull.push(point);
+    };
+    for &point in &points {
+        add(&mut hull, point, 0);
+    }
+    // The way back starts from the rightmost point, the first chain's last.
+    let back_start = hull.len() - 1;
+    for &point in points.iter().rev().skip(1) {
+        add(&mut hull, point, back_start);
+    }
+    // The way back ends on the leftmost point, the first.
+    hull.pop();
+    hull
+}
+
 /// How far `point` is from the segment from `from` to `to`.
 fn distance_to_segment(point: Pos2, from: Pos2, to: Pos2) -> f32 {
     let along = to - from;
@@ -194,6 +228,24 @@ mod tests {
             Some(Handle::Range(4)),
             "the knob painted over the line"
         );
+    }
+
+    #[test]
+    fn the_hull_keeps_the_outer_corners_once_each() {
+        let square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let inside = [(5.0, 5.0), (5.0, 0.0), (0.0, 0.0)];
+        let points = square
+            .iter()
+            .chain(&inside)
+            .map(|&(x, y)| pos2(x, y))
+            .collect();
+        let hull = convex_hull(points);
+        assert_eq!(hull.len(), 4, "{hull:?}");
+        for (x, y) in square {
+            assert!(hull.contains(&pos2(x, y)), "{hull:?}");
+        }
+        assert!(is_inside(&hull, pos2(5.0, 5.0)));
+        assert_eq!(convex_hull(vec![pos2(1.0, 1.0)]), [pos2(1.0, 1.0)]);
     }
 
     #[test]

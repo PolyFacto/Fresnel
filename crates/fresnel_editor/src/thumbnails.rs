@@ -31,6 +31,8 @@ pub(crate) struct Thumbnail {
     pub(crate) size_px: Vec2,
     /// The sprite's first animation, which a sprite placed alone plays.
     pub(crate) animation: String,
+    /// Whether it is a decal's image: placed alone, it is laid as a decal.
+    pub(crate) is_decal: bool,
 }
 
 /// Where a sprite's thumbnail stands.
@@ -113,8 +115,11 @@ impl Thumbnails {
             match sprites.state(handle) {
                 Some(LoadState::Loading) => {}
                 Some(LoadState::Ready) => {
-                    let made = sprites.get(handle).and_then(frame).and_then(
-                        |(page, uv, size_px, animation)| {
+                    let sprite = sprites.get(handle);
+                    let is_decal = sprite.is_some_and(|sprite| sprite.decal);
+                    let made = sprite
+                        .and_then(frame)
+                        .and_then(|(page, uv, size_px, animation)| {
                             let albedo = path
                                 .parent()
                                 .join(&SpriteLayer::Albedo.page_file(page))
@@ -125,9 +130,9 @@ impl Thumbnails {
                                 uv,
                                 size_px,
                                 animation,
+                                is_decal,
                             })
-                        },
-                    );
+                        });
                     *state = made.map_or(SpriteState::Missing, SpriteState::Ready);
                 }
                 Some(LoadState::Failed) | None => *state = SpriteState::Missing,

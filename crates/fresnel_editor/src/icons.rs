@@ -1,10 +1,10 @@
-//! Icons of the entities that draw nothing (lights, trigger zones, entities holding only a script or a position),
-//! drawn over the scene view and picked as sprites are. An entity standing nowhere (the ambient light) has its icon
-//! in a row along the view's top edge.
+//! Icons of the entities that draw nothing (lights, trigger zones, volumes, entities holding only a script or a
+//! position) or nothing the view picks (decals), drawn over the scene view and picked as sprites are. An entity
+//! standing nowhere (the ambient light, a global volume) has its icon in a row along the view's top edge.
 
 mod glyphs;
 
-pub(crate) use glyphs::{LIGHT_COLOR, TRIGGER_COLOR};
+pub(crate) use glyphs::{DECAL_COLOR, LIGHT_COLOR, TRIGGER_COLOR, VOLUME_COLOR};
 
 use egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2 as Size, vec2};
 use fresnel_app::Position;
@@ -12,10 +12,11 @@ use fresnel_core::math::Vec2;
 use fresnel_ecs::{Entity, World};
 use fresnel_physics::Trigger;
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, AreaLight, CameraView, DirectionalLight, PointLight, SpotLight,
-    Sprite,
+    AmbientLight, AnimatedSprite, AreaLight, CameraView, Decal, DirectionalLight, PointLight,
+    SpotLight, Sprite,
 };
 use fresnel_script::{PresentationScript, Script};
+use fresnel_volumes::Volume;
 
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
@@ -51,6 +52,10 @@ pub(crate) enum Icon {
     Ambient,
     /// A trigger zone.
     Trigger,
+    /// A volume: a place's mood, or the scene's look for a global one.
+    Volume,
+    /// A decal: the view picks the sprites it lies on, not it.
+    Decal,
     /// A script and nothing drawn.
     Script,
     /// None of the above: a point of the scene (where the ball is put), or nothing at all.
@@ -59,7 +64,7 @@ pub(crate) enum Icon {
 
 impl Icon {
     /// The icon of `entity` of `world`: `None` if it draws a sprite, which shows it already. A light first, then a
-    /// trigger zone, then a script.
+    /// trigger zone, a volume, a decal, then a script.
     pub(crate) fn of(world: &World, entity: Entity) -> Option<Self> {
         let has_sprite =
             world.get::<Sprite>(entity).is_some() || world.get::<AnimatedSprite>(entity).is_some();
@@ -73,6 +78,8 @@ impl Icon {
             (world.get::<DirectionalLight>(entity).is_some(), Self::Sun),
             (world.get::<AmbientLight>(entity).is_some(), Self::Ambient),
             (world.get::<Trigger>(entity).is_some(), Self::Trigger),
+            (world.get::<Volume>(entity).is_some(), Self::Volume),
+            (world.get::<Decal>(entity).is_some(), Self::Decal),
             (
                 world.get::<Script>(entity).is_some()
                     || world.get::<PresentationScript>(entity).is_some(),
@@ -86,13 +93,15 @@ impl Icon {
 
 /// Every icon, for tests.
 #[cfg(test)]
-const ALL_ICONS: [Icon; 8] = [
+const ALL_ICONS: [Icon; 10] = [
     Icon::Light,
     Icon::Spot,
     Icon::Area,
     Icon::Sun,
     Icon::Ambient,
     Icon::Trigger,
+    Icon::Volume,
+    Icon::Decal,
     Icon::Script,
     Icon::Point,
 ];
@@ -190,14 +199,22 @@ mod tests {
         let torch = world.spawn((Trigger::new(Vec3::ONE), LIGHT));
         let zone = world.spawn((Trigger::new(Vec3::ONE),));
         let tee = world.spawn((Position::new(Vec3::ZERO),));
-        let icons = [lantern, torch, zone, tee].map(|entity| Icon::of(&world, entity));
+        let look = world.spawn((Volume::new(fresnel_volumes::VolumeShape::Everywhere),));
+        let scorch = world.spawn((
+            Position::new(Vec3::ZERO),
+            Decal::new(fresnel_assets::Handle::from_index(0)),
+        ));
+        let icons =
+            [lantern, torch, zone, tee, look, scorch].map(|entity| Icon::of(&world, entity));
         assert_eq!(
             icons,
             [
                 None,
                 Some(Icon::Light),
                 Some(Icon::Trigger),
-                Some(Icon::Point)
+                Some(Icon::Point),
+                Some(Icon::Volume),
+                Some(Icon::Decal),
             ]
         );
     }

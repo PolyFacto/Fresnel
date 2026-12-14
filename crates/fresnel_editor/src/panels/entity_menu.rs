@@ -1,6 +1,7 @@
 //! The entries editing the open scene's entities, shared by the Edit menu and the entity list's right-click menus:
 //! wherever one is offered, it runs the same command and shows the same shortcut. Those that cannot apply are greyed
-//! out, and all of them while the game plays. New light opens a menu of the lights it makes.
+//! out, and all of them while the game plays. New light and New volume open menus of the lights and the volumes
+//! they make.
 
 use egui::{Button, Ui};
 use fresnel_assets::VirtualPath;
@@ -8,6 +9,7 @@ use fresnel_assets::VirtualPath;
 use super::{Action, NameFor, Naming, PanelState};
 use crate::new_files::NewFile;
 use crate::new_lights::NewLight;
+use crate::new_volumes::NewVolume;
 use crate::selection::Selection;
 
 /// An entry editing the open scene's entities.
@@ -17,6 +19,8 @@ pub(super) enum EntityEntry {
     NewEntity,
     /// Opens the menu of the lights it makes over the center of the scene view, lit.
     NewLight,
+    /// Opens the menu of the volumes it makes standing at the center of the scene view.
+    NewVolume,
     /// Copies the selection to the system's clipboard.
     Copy,
     /// Places the entities the system's clipboard holds.
@@ -31,7 +35,11 @@ pub(super) enum EntityEntry {
 
 /// The Edit menu's entries, after Undo and Redo.
 pub(super) const EDIT_MENU: &[&[EntityEntry]] = &[
-    &[EntityEntry::NewEntity, EntityEntry::NewLight],
+    &[
+        EntityEntry::NewEntity,
+        EntityEntry::NewLight,
+        EntityEntry::NewVolume,
+    ],
     &[
         EntityEntry::Copy,
         EntityEntry::Duplicate,
@@ -41,7 +49,11 @@ pub(super) const EDIT_MENU: &[&[EntityEntry]] = &[
 ];
 /// The menu of a right click on an entity of the list.
 pub(super) const ENTITY_MENU: &[&[EntityEntry]] = &[
-    &[EntityEntry::NewEntity, EntityEntry::NewLight],
+    &[
+        EntityEntry::NewEntity,
+        EntityEntry::NewLight,
+        EntityEntry::NewVolume,
+    ],
     &[
         EntityEntry::Copy,
         EntityEntry::Paste,
@@ -54,6 +66,7 @@ pub(super) const ENTITY_MENU: &[&[EntityEntry]] = &[
 pub(super) const EMPTY_LIST_MENU: &[&[EntityEntry]] = &[&[
     EntityEntry::NewEntity,
     EntityEntry::NewLight,
+    EntityEntry::NewVolume,
     EntityEntry::Paste,
 ]];
 
@@ -71,6 +84,7 @@ impl EntityEntry {
         match self {
             Self::NewEntity => "New entity",
             Self::NewLight => "New light",
+            Self::NewVolume => "New volume",
             Self::Copy => "Copy",
             Self::Paste => "Paste",
             Self::Duplicate => "Duplicate",
@@ -87,29 +101,30 @@ impl EntityEntry {
             Self::Paste => Some("Ctrl+V"),
             Self::Duplicate => Some("Ctrl+D"),
             Self::Delete => Some("Delete"),
-            Self::NewLight | Self::MakePrefab => None,
+            Self::NewLight | Self::NewVolume | Self::MakePrefab => None,
         }
     }
 
-    /// Whether it applies in `state` to `selection`: never while the game plays; a new entity, a new light and a
-    /// paste need an open scene, a paste entities in the clipboard; the others need a selection.
+    /// Whether it applies in `state` to `selection`: never while the game plays; a new entity, a new light, a new
+    /// volume and a paste need an open scene, a paste entities in the clipboard; the others need a selection.
     fn is_enabled(self, state: &PanelState<'_>, selection: &Selection) -> bool {
         if state.is_playing() {
             return false;
         }
         let has_scene = state.document.scene().is_some();
         match self {
-            Self::NewEntity | Self::NewLight => has_scene,
+            Self::NewEntity | Self::NewLight | Self::NewVolume => has_scene,
             Self::Paste => has_scene && state.pasteable.is_some(),
             Self::Copy | Self::Duplicate | Self::Delete | Self::MakePrefab => !selection.is_empty(),
         }
     }
 
-    /// Runs it: an action for the frame, or the prefab's name asked for. New light runs from its own menu.
+    /// Runs it: an action for the frame, or the prefab's name asked for. New light and New volume run from their
+    /// own menus.
     fn run(self, state: &PanelState<'_>, target: &mut EntityTarget<'_>, actions: &mut Vec<Action>) {
         let action = match self {
             Self::NewEntity => Action::NewEntity,
-            Self::NewLight => return,
+            Self::NewLight | Self::NewVolume => return,
             Self::Copy => Action::Copy,
             Self::Paste => match state.pasteable {
                 Some(text) => Action::Paste(text.to_owned()),
@@ -143,8 +158,21 @@ pub(super) fn show(
         }
         for &entry in *group {
             let is_enabled = entry.is_enabled(state, target.selection);
-            if entry == EntityEntry::NewLight {
-                ui.add_enabled_ui(is_enabled, |ui| new_light_menu(ui, actions));
+            let kinds: Option<Vec<(&str, Action)>> = match entry {
+                EntityEntry::NewLight => Some(
+                    NewLight::ALL
+                        .map(|light| (light.label(), Action::NewLight(light)))
+                        .to_vec(),
+                ),
+                EntityEntry::NewVolume => Some(
+                    NewVolume::ALL
+                        .map(|volume| (volume.label(), Action::NewVolume(volume)))
+                        .to_vec(),
+                ),
+                _ => None,
+            };
+            if let Some(kinds) = kinds {
+                ui.add_enabled_ui(is_enabled, |ui| kinds_menu(ui, entry, kinds, actions));
                 continue;
             }
             let mut button = Button::new(entry.label());
@@ -158,12 +186,17 @@ pub(super) fn show(
     }
 }
 
-/// Shows the menu of the lights New light makes in `ui`, making the one clicked.
-fn new_light_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
-    ui.menu_button(EntityEntry::NewLight.label(), |ui| {
-        for light in NewLight::ALL {
-            if ui.button(light.label()).clicked() {
-                actions.push(Action::NewLight(light));
+/// Shows the menu of `entry` in `ui`, the `kinds` it makes by their labels, making the one clicked.
+fn kinds_menu(
+    ui: &mut Ui,
+    entry: EntityEntry,
+    kinds: Vec<(&str, Action)>,
+    actions: &mut Vec<Action>,
+) {
+    ui.menu_button(entry.label(), |ui| {
+        for (label, action) in kinds {
+            if ui.button(label).clicked() {
+                actions.push(action);
             }
         }
     });
@@ -226,13 +259,18 @@ mod tests {
         document.open(&mut world, path);
         assert_eq!(
             enabled(&document, PlayState::Stopped, None, &none),
-            [EntityEntry::NewEntity, EntityEntry::NewLight]
+            [
+                EntityEntry::NewEntity,
+                EntityEntry::NewLight,
+                EntityEntry::NewVolume
+            ]
         );
         assert_eq!(
             enabled(&document, PlayState::Stopped, entities, &selected),
             [
                 EntityEntry::NewEntity,
                 EntityEntry::NewLight,
+                EntityEntry::NewVolume,
                 EntityEntry::Copy,
                 EntityEntry::Paste,
                 EntityEntry::Duplicate,

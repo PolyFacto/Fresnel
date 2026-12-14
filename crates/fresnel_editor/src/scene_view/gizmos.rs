@@ -1,8 +1,9 @@
 //! Gizmos: handles drawn over the scene view that change the selected entities by hand. Arrows move them along the
 //! world's axes and a square on the ground moves them across it (`translate`), a ring turns them (`rotate`), a
 //! circle sizes a point light's range (`lights`), knobs on a spot light's cone open it and size its range (`spot`),
-//! knobs on an area light's sides size it (`area`), a dome places the sun and aims spot and area lights (`dome`),
-//! knobs on a trigger zone's faces size its box (`trigger`).
+//! knobs on an area light's sides size it (`area`), a dome places the sun and aims spot and area lights and decals
+//! (`dome`), knobs on the faces of a trigger zone's, a volume's or a decal's box size it (`boxes`), knobs on a
+//! cylinder's or a sphere's radius and height and on a volume's margin size them (`volumes`).
 //!
 //! Each gizmo lays out its marks from the selected entities' saved forms; the handle nearest the pointer is
 //! highlighted, and dragging it with the left button changes every selected entity it applies to, each frame, as
@@ -10,6 +11,7 @@
 //! is grabbed, the view selects nothing.
 
 mod area;
+mod boxes;
 mod dome;
 mod lights;
 mod marks;
@@ -17,7 +19,7 @@ mod rotate;
 mod sight;
 mod spot;
 mod translate;
-mod trigger;
+mod volumes;
 
 use egui::{Align2, Color32, CursorIcon, FontId, Modifiers, Painter, Pos2, Response, Ui, vec2};
 use fresnel_app::{Position, Turn};
@@ -25,7 +27,11 @@ use fresnel_assets::{SceneComponent, SceneRegistry, SceneValue, ValueStep};
 use fresnel_core::math::Vec3;
 use fresnel_ecs::World;
 use fresnel_physics::Trigger;
-use fresnel_render::{AnimatedSprite, AreaLight, DirectionalLight, PointLight, SpotLight};
+use fresnel_render::{
+    AnimatedSprite, AreaLight, Decal, DecalImage, DirectionalLight, PointLight, SpotLight,
+    decal_image,
+};
+use fresnel_volumes::Volume;
 
 use crate::history::{ComponentChange, Components, Edit, EditTarget};
 use crate::panels::Action;
@@ -33,6 +39,7 @@ use crate::saved_values::{number_at, point_of, set_number_at, set_point};
 use crate::scene_entities::SceneEntities;
 use crate::selection::Selection;
 pub(super) use area::lay_out_panel;
+pub(super) use boxes::{Boxed, Look, lay_out_box};
 use dome::Bearing;
 pub(super) use lights::lay_out_reach;
 pub(super) use marks::Mark;
@@ -41,10 +48,10 @@ pub(super) use sight::Sight;
 #[cfg(test)]
 pub(super) use sight::tests as sight_tests;
 pub(super) use spot::{Cone, lay_out_cone};
-pub(super) use trigger::lay_out_box;
+pub(super) use volumes::lay_out_volume;
 
 /// The components gizmos change.
-const CHANGED: [&str; 8] = [
+const CHANGED: [&str; 10] = [
     Position::NAME,
     Turn::NAME,
     AnimatedSprite::NAME,
@@ -53,6 +60,8 @@ const CHANGED: [&str; 8] = [
     SpotLight::NAME,
     AreaLight::NAME,
     DirectionalLight::NAME,
+    Volume::NAME,
+    Decal::NAME,
 ];
 /// The world's axes, X, Y and Z.
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
@@ -88,8 +97,14 @@ enum Handle {
     Bearing(Bearing, u32),
     /// Sizes an area light's rectangle through one of its sides.
     Side(area::Side),
-    /// Sizes a trigger zone's box through one of its faces.
-    Face(trigger::Face),
+    /// Sizes a trigger zone's, a volume's or a decal's box through one of its faces.
+    Face(boxes::Face),
+    /// Sizes the radius of the cylinder or sphere volume of this number, and the other selected volumes' by as much.
+    Radius(u32),
+    /// Sizes a cylinder volume's height through one of its ends.
+    End(volumes::End),
+    /// Sizes the margin of the volume of this number, and the other selected volumes' by as much.
+    Margin(u32),
 }
 
 impl Handle {
@@ -102,16 +117,19 @@ impl Handle {
             Self::Reach(_) | Self::Cone(_) => SpotLight::NAME,
             Self::Bearing(bearing, _) => bearing.component(),
             Self::Side(_) => AreaLight::NAME,
-            Self::Face(_) => Trigger::NAME,
+            Self::Face(face) => face.component(),
+            Self::Radius(_) | Self::End(_) | Self::Margin(_) => Volume::NAME,
         }
     }
 }
 
-/// One of the selected entities: its number, and those of its components gizmos change, as saved forms.
+/// One of the selected entities: its number, those of its components gizmos change, as saved forms, and the image
+/// of its decal, if it holds one whose image is ready, which its box is sized from.
 #[derive(Clone, Debug, PartialEq)]
 struct Selected {
     number: u32,
     components: Components,
+    decal_image: Option<DecalImage>,
 }
 
 impl Selected {
@@ -283,7 +301,10 @@ impl Drag {
             Handle::Cone(number) => spot::drag_cone(number, &gesture, sight),
             Handle::Bearing(bearing, number) => dome::drag(bearing, number, &gesture, sight),
             Handle::Side(side) => area::drag(side, &gesture, sight),
-            Handle::Face(face) => trigger::drag(face, &gesture, sight),
+            Handle::Face(face) => boxes::drag(face, &gesture, sight),
+            Handle::Radius(number) => volumes::drag_radius(number, &gesture, sight),
+            Handle::End(end) => volumes::drag_end(end, &gesture, sight),
+            Handle::Margin(number) => volumes::drag_margin(number, &gesture, sight),
         }
     }
 
@@ -337,7 +358,8 @@ impl Gizmos {
         area::lay_out(&selected, sight, &mut self.marks);
         dome::lay_out(Bearing::Sun, &selected, sight, &mut self.marks);
         dome::lay_out(Bearing::Aim, &selected, sight, &mut self.marks);
-        trigger::lay_out(&selected, sight, &mut self.marks);
+        boxes::lay_out(&selected, sight, &mut self.marks);
+        volumes::lay_out(&selected, sight, &mut self.marks);
         let (is_pressed, is_down, pointer, modifiers) = ui.input(|input| {
             let pointer = &input.pointer;
             (
@@ -419,7 +441,14 @@ fn read(
                 .iter()
                 .filter_map(|&name| Some((name, registry.value(world, entity, name)?.ok()?)))
                 .collect();
-            Some(Selected { number, components })
+            let decal_image = world
+                .get::<Decal>(entity)
+                .and_then(|decal| decal_image(world, decal.sprite));
+            Some(Selected {
+                number,
+                components,
+                decal_image,
+            })
         })
         .collect()
 }
@@ -496,7 +525,11 @@ mod tests {
     pub(super) fn entity(number: u32, at: Vec3, others: Components) -> Selected {
         let mut components = vec![(Position::NAME, vec3(at))];
         components.extend(others);
-        Selected { number, components }
+        Selected {
+            number,
+            components,
+            decal_image: None,
+        }
     }
 
     #[test]

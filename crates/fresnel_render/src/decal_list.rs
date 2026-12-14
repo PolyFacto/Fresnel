@@ -10,7 +10,7 @@ use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
 
 use crate::color::Color;
 use crate::debug_lines::DebugLines;
-use crate::decal::{Decal, DecalAge};
+use crate::decal::{Decal, DecalAge, DecalImage};
 use crate::drawn_sprite::{DrawnSprite, SpriteMaterial};
 use crate::sprite_sheet::{SpritePage, SpriteSheets};
 
@@ -164,11 +164,9 @@ fn gather(
     if shown <= 0.0 {
         return None;
     }
-    // The image's center, from its anchor, right and up the image.
-    let offset_m = (Vec2::splat(0.5) - image.anchor) * image.size;
     let placed = decal.placed(
         position.interpolated(time.interpolation),
-        (image.size, offset_m),
+        DecalImage::of(image),
     );
     let layers = decal.layers;
     Some(GatheredDecal {

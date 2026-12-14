@@ -101,6 +101,19 @@ impl Default for BlendedFog {
     }
 }
 
+impl From<BlendedFog> for Fog {
+    /// A fog naming every field, at `blended`'s values: from [`BlendedFog::DEFAULT`], what each field starts from
+    /// when the editor's inspector names it, changing nothing until moved.
+    fn from(blended: BlendedFog) -> Self {
+        Self {
+            density: Some(blended.density),
+            height_m: Some(blended.height_m),
+            falloff_m: Some(blended.falloff_m),
+            color: Some(blended.color),
+        }
+    }
+}
+
 impl VolumeEffect for Fog {
     type Blended = BlendedFog;
 

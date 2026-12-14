@@ -4,13 +4,12 @@
 use bytemuck::{Pod, Zeroable};
 use fresnel_core::math::Vec3;
 
-use super::FramePostProcess;
 use super::white_balance::white_balance;
+use super::{FramePostProcess, PostProcess};
 use crate::color::Color;
 
-/// The strongest vignette: the corners keep a hundredth of their light. At 1, they would keep none, which no lens
-/// does.
-const MAX_VIGNETTE: f32 = 0.99;
+/// The strongest vignette.
+const MAX_VIGNETTE: f32 = PostProcess::MAX_VIGNETTE;
 /// The least gamma, as Blender's node takes it: its power, 1 / gamma, stays finite.
 const MIN_GAMMA: f32 = 1e-6;
 
