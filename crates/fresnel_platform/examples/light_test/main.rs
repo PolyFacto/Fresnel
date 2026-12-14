@@ -25,8 +25,8 @@
 //!
 //! **Steadiness.** `--capture-run=<view>` shows the view `--capture-all` numbers so, lets the frames settle, saves 32
 //! frames 7 frames apart into `target/light_test/run/`, then quits; `--pan-px=<pixels>` pans the camera to the right
-//! all along, by that many whole pixels between two captures. `--anti-aliasing=<off|fxaa|smaa|taa>` and
-//! `--no-shadows` change the quality the demo starts at. Then
+//! all along, by that many whole pixels between two captures. `--preset=<low|medium|high|ultra>`,
+//! `--anti-aliasing=<off|fxaa|smaa|taa>` and `--no-shadows` change the quality the demo starts at. Then
 //! `cargo run -p fresnel_tools --release -- steadiness target/light_test/run [--pan-px <pixels>]` counts the pixels
 //! that vary over the run, in a rectangle of the picture alone with `--region`
 //! (docs/architecture/rendering.md#steadiness).
@@ -68,7 +68,7 @@ use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
 use fresnel_render::{
     AnimatedSprite, AntiAliasing, Bloom, Camera, ClearColor, Color, Exposure, PostProcess,
-    RenderQuality, ScreenText, Tonemapping,
+    QualityPreset, RenderQuality, ScreenText, Tonemapping,
 };
 use fresnel_volumes::{Volume, VolumeShape};
 
@@ -99,8 +99,9 @@ const VIEW_HEIGHT_M: f32 = 5.625;
 /// Where nothing is drawn: black. The floor reaches past the window's edges.
 const BACKGROUND: Color = Color::new(0.0, 0.0, 0.0);
 
-/// The command line's options changing the quality the demo starts at: the anti-aliasing, followed by `=` and its
-/// name, and the shadows off.
+/// The command line's options changing the quality the demo starts at: the preset and the anti-aliasing, each
+/// followed by `=` and its name, and the shadows off.
+const PRESET_OPTION: &str = "--preset";
 const ANTI_ALIASING_OPTION: &str = "--anti-aliasing";
 const NO_SHADOWS_OPTION: &str = "--no-shadows";
 
@@ -113,9 +114,17 @@ fn option_value(name: &str) -> Option<String> {
     })
 }
 
-/// The quality the demo starts at: the default, but what the command line says of the anti-aliasing and the shadows.
+/// The quality the demo starts at: the default preset's or the one the command line names, but what it says of the
+/// anti-aliasing and the shadows.
 fn quality() -> Result<RenderQuality, Box<dyn Error>> {
-    let mut quality = RenderQuality::default();
+    let mut quality = match option_value(PRESET_OPTION) {
+        Some(name) => QualityPreset::ALL
+            .into_iter()
+            .find(|preset| preset.to_string().eq_ignore_ascii_case(&name))
+            .ok_or_else(|| format!("{PRESET_OPTION}={name}: low, medium, high or ultra"))?
+            .quality(),
+        None => RenderQuality::default(),
+    };
     if let Some(name) = option_value(ANTI_ALIASING_OPTION) {
         quality.anti_aliasing = match name.as_str() {
             "off" => AntiAliasing::Off,

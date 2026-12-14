@@ -659,7 +659,8 @@ models' meshes, [ADR 0061](../decisions/0061-shadow-meshes.md)): what the camera
 caster out of the screen (pan until a pillar leaves the view: its shadow vanishes) nor one behind two nearer
 surfaces (a character in front of a barrel in front of a pillar: the hidden layer keeps the barrel); a shadow is at
 most `sun_reach_m` long under the directional light; at most four lights cast shadows at one place; at half resolution,
-details thinner than two pixels cast soft shadows. The meshes' own: the directional light's map spans every caster,
+details thinner than two pixels cast soft shadows, and the shadows beside a silhouette shimmer a little as the camera
+moves ([Steadiness](#steadiness)). The meshes' own: the directional light's map spans every caster,
 its texels growing with the level (8 mm across 16 m at 2,048: a large world would need cascades); an animated model
 casts in screen space, its mesh not following its animation. Costs:
 [performance.md](../performance.md#shadow-pass-83-december-2026), for the hidden layer
@@ -1120,7 +1121,8 @@ without any single frame looking wrong, so it is measured
 ([issue #228](https://github.com/PolyFacto/Fresnel/issues/228)):
 
 - **The run**: `cargo run -p fresnel_platform --example light_test --release --features dev,profiling --
-  --capture-run=<view> [--pan-px=<pixels>] [--anti-aliasing=<off|fxaa|smaa|taa>] [--no-shadows]` shows the view
+  --capture-run=<view> [--pan-px=<pixels>] [--preset=<low|medium|high|ultra>] [--anti-aliasing=<off|fxaa|smaa|taa>]
+  [--no-shadows]` shows the view
   `--capture-all` numbers so (11: every light under the low sun), draws 301 frames for the histories to settle,
   saves 32 frames 7 frames apart into `target/light_test/run/` (`frame_run.rs`), then quits. Seven is no multiple
   of the jitter's eight positions: the captures see each of them. With `--pan-px`, the camera pans to the right all
@@ -1137,6 +1139,15 @@ without any single frame looking wrong, so it is measured
   1280 × 720: 0.00 % without anti-aliasing, 0.22 % with the temporal anti-aliasing (2.36 % before #228), and 2.66 %
   with the camera panning a pixel between two captures (6.78 % before). A change to a temporal method quotes it
   before and after ([performance.md](../performance.md#temporal-anti-aliasings-steadiness-228-december-2026)).
+- **Shadows at half resolution shimmer beside silhouettes as the camera moves**
+  ([issue #229](https://github.com/PolyFacto/Fresnel/issues/229)): 1.0 % of the pixels varying by 4 levels or more
+  with the camera panning and no anti-aliasing, against 0.01 % without shadows and 0.07 % at full resolution (Ultra);
+  nothing with a still camera. A pixel of the shadows stands for 2 × 2 pixels of the screen, and finds its
+  shadows at one point, with one normal: its nearest pixel's. Each pixel the camera moves, the grid falls on other
+  pixels of the picture, and the pixel or two beside a silhouette or a crease (a pillar's edge, an arm, the floor's
+  joints) read their shadows from a pixel of the shadows standing a screen pixel elsewhere: they flip between two
+  values, without noise. Under the temporal anti-aliasing it is lost in the resolve's own shimmer
+  ([performance.md](../performance.md#shadows-steadiness-229-december-2026)).
 
 ## Pipeline stages
 

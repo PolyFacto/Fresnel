@@ -2,7 +2,8 @@
 
 - **Status**: Accepted; a sixth pass, for casters hidden behind nearer sprites, added by
   [ADR 0054](0054-shadows-of-hidden-casters.md); the four channels for the whole screen and their fades superseded by
-  [ADR 0083](0083-shadows-by-place.md)
+  [ADR 0083](0083-shadows-by-place.md); half resolution's shimmer beside silhouettes measured and accepted on
+  2026-12-14 ([Amendment](#amendment-2026-12-14-issue-229))
 - **Date**: 2026-12-10
 
 ## Context
@@ -100,3 +101,25 @@ pixel of the screen and every light casting shadows. It was not shippable
   [Issue #108](https://github.com/PolyFacto/Fresnel/issues/108) is to keep a second layer of depth for it.
 - Supersedes ADR 0052's placement of the shadows in the lighting pass, its `Shadows::is_enabled` and
   `Shadows::steps`, and "the directional light always casts shadows".
+
+## Amendment (2026-12-14, issue #229)
+A new reason: a measurement. The review of 2026-12-14 found pixels varying along silhouettes with shadows on and
+the camera panning: 1.0 % of them by 4 levels of 255 or more without anti-aliasing, 0.01 % without shadows
+([performance.md](../performance.md#shadows-steadiness-229-december-2026)). The history was suspected; it is the
+half resolution. A pixel of the shadows finds them at one point, with one normal, for 2 × 2 pixels of the screen;
+as the camera moves a pixel, the grid falls on other pixels of the picture and those beside a silhouette or a
+crease read another answer. They flip between two values with the grid's position, without noise; at full
+resolution (Ultra) 0.07 % vary, and with a still camera none at any preset.
+
+- **High stays at half resolution.** At full resolution its shadows cost four times as much (0.36 → 1.42 ms at
+  1080p, 1.30 → 4.98 ms at 4K on the reference GPU, the bench's whole GPU frame doubling), and under the temporal
+  anti-aliasing High comes with, the gain is within the resolve's own shimmer while panning (2.04 % → 1.78 %,
+  2.66 % without shadows).
+- **Refused: weighing the shadows' pixels by their normals when bringing them to the screen**, which this
+  decision left out for its cost: measured, it makes the shimmer worse (0.97 % → 1.24 % at Medium), a pixel of
+  the screen reading its shadows farther from where it stands.
+- **Accepted as a limit of half resolution**, at Low and Medium and wherever the player turns the temporal
+  anti-aliasing off: a thin line beside silhouettes shimmers while the camera moves. Moving the grid from frame to
+  frame, for the history to average its positions, would remove it at the price of softer shadows and of every
+  pass of the shadows following the grid: [issue #239](https://github.com/PolyFacto/Fresnel/issues/239),
+  if it shows in a game.
