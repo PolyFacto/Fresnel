@@ -1,11 +1,11 @@
 # Volume system
 
 > Crate `fresnel_volumes`. Decided in [ADR 0080](../decisions/0080-volumes-and-post-processing.md)
-> ([issue #186](https://github.com/PolyFacto/Fresnel/issues/186)). Volumes and their weights are implemented
-> ([#187](https://github.com/PolyFacto/Fresnel/issues/187)); not yet what they carry: post-processing by volume
+> ([issue #186](https://github.com/PolyFacto/Fresnel/issues/186)). Implemented: volumes and their weights
+> ([#187](https://github.com/PolyFacto/Fresnel/issues/187)), what they carry: post-processing by volume
 > ([#188](https://github.com/PolyFacto/Fresnel/issues/188)), height fog
 > ([#197](https://github.com/PolyFacto/Fresnel/issues/197)), volumetric lighting
-> ([#198](https://github.com/PolyFacto/Fresnel/issues/198)); nor the editor's handles
+> ([#198](https://github.com/PolyFacto/Fresnel/issues/198)); and the editor's handles
 > ([#189](https://github.com/PolyFacto/Fresnel/issues/189)).
 
 A **generic volume system**: one mechanism, reused by several features. A place's mood (colder and darker in a
@@ -142,10 +142,13 @@ the last frame drawn. The simulation's scripts do not have it: the simulation mu
 
 ## Editor
 
-Volumes are drawn and edited directly in the isometric view (see [editor.md](../editor.md), #189), as trigger zones
-are: veiled faces, the footprint on the ground; each shape's handles; the margin as a fainter outline with its own
-knob. The inspector ticks which fields a volume names. While editing, the scene view's focus is the reference point:
-panning into a volume previews its mood.
+Volumes are made from Edit › New volume › and drawn and edited directly in the isometric view
+([editor.md](../editor.md#volumes-and-decals), #189), as trigger zones are: veiled faces, the footprint on the
+ground; each shape's handles (a box's faces, turned by the selection's ring; a cylinder's radius and ends; a
+sphere's radius); the margin as a fainter outline with its own knob. A global volume has no handle: its icon stands
+in the view's top row. The inspector picks the shape in a list and ticks which fields a volume names, each starting
+at the engine's default. While editing, the view's center is the reference point: the editor lends its camera to the
+edited world, and panning into a volume previews its mood. View › Volumes draws every volume.
 
 ## Performance
 

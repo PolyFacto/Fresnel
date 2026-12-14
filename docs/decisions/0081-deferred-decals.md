@@ -191,6 +191,17 @@ and emission but not their relief, the number of decals staying the game's at ev
   mipmap bias, so `MipmapBias` steadies decals as it steadies sprites.
 - **The overlay** counts the decals drawn (`render.decals`). Their draw calls are counted with the frame's.
 
+[Issue #189](https://github.com/PolyFacto/Fresnel/issues/189) brought decals into the editor:
+
+- **A decal is laid by dragging its image** from the content browser into the scene view, as a sprite is placed:
+  the editor knows a decal's image by its pack settings' `decal: true`. There is no menu entry: a decal without an
+  image would draw nothing.
+- **Its box is handled as a trigger zone's**, by the same gizmo: the knobs on its sides scale the image, keeping its
+  proportions and its box's center; those on its ends set its depth. It turns with the selection's ring and is aimed
+  with the spot lights' dome.
+- **`DecalBox`, `DecalImage` and `decal_image` are public** in `fresnel_render`: the editor draws the box the GPU
+  paints within from the decal and its image's size, read from the sprite sheets, and never computes it twice.
+
 ## Consequences
 
 - Marks wrap over floors and walls of pre-rendered sprites, lit, shadowed and bloomed like the surface, at the cost

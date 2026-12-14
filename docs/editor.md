@@ -42,8 +42,8 @@ The engine's own editor opens the test kit's hole: build, render and pack the ki
   never saves where the editor looked.
 - **Menu bar**: File › New scene… (see [New files](#new-files)), Open scene (the content's `.scene.ron` files), Save
   scene, or Save prefab (Ctrl+S, see [Saving](#saving)), Project settings… (see [Project settings](#project-settings)),
-  Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), New entity, New light ›, Copy, Duplicate, Delete, Make
-  prefab…
+  Quit; Edit › Undo (Ctrl+Z), Redo (Ctrl+Y or Ctrl+Shift+Z), New entity, New light ›, New volume ›, Copy, Duplicate,
+  Delete, Make prefab…
   ([Placement](#placement)); View › Frame scene, the overlays, the light a prefab is shown under
   ([Editing a prefab](#editing-a-prefab)), and the debug view shown
   ([rendering.md](architecture/rendering.md#debug-view)); then the play bar ([Play mode](#play-mode)).
@@ -67,9 +67,10 @@ What the founder edits is selected in the scene view or in the entity list; both
   within it (with the same keys). **Escape**, or a click on nothing, selects nothing.
 - **Icons** stand for the entities that draw nothing: a bulb for a point light, a lamp's shade over its beam for a
   spot light, a glowing panel for an area light, a sun for a directional light, the sky over the ground for the
-  ambient light, a dashed square for a trigger zone, a page for an entity holding only a
-  script, a cross for a point (where the ball is put). They are drawn over the scene and picked first; the icons of
-  entities standing nowhere (the ambient light) line up along the view's top edge.
+  ambient light, a dashed square for a trigger zone, banks of mist for a volume, a splash for a decal, a page for an
+  entity holding only a script, a cross for a point (where the ball is put). They are drawn over the scene and picked
+  first; the icons of entities standing nowhere (the ambient light, a global volume) line up along the view's top
+  edge.
 - **Highlight**: an orange outline around the selected sprites (the whole sprite, through what stands in front of
   it), an orange ring around selected icons, the selected rows of the list.
 - **Entity list**: every entity of the scene by its number in the file, what it is (the name of its sprite, its
@@ -80,8 +81,9 @@ What the founder edits is selected in the scene view or in the entity list; both
   below the rows selects nothing. A double click frames the entity in the view; the list scrolls to what is selected
   in the view.
 - **A right click in the entity list** ([issue #170](https://github.com/PolyFacto/Fresnel/issues/170)): on an
-  entity (selected first unless the selection holds it, which then stays as it is), New entity, New light ›, Copy,
-  Paste, Duplicate, Delete, Make prefab…; on the empty part of the list, New entity, New light › and Paste. They are the Edit menu's
+  entity (selected first unless the selection holds it, which then stays as it is), New entity, New light ›, New
+  volume ›, Copy, Paste, Duplicate, Delete, Make prefab…; on the empty part of the list, New entity, New light ›, New
+  volume › and Paste. They are the Edit menu's
   entries, defined once: same command, same history step (Ctrl+Z undoes it), same shortcut shown. Those that cannot
   apply are greyed out, all of them while playing. **Paste** needs entities in the system's clipboard: the editor
   reads it at each right click, not every frame, which is why the Edit menu has no Paste (Ctrl+V pastes).
@@ -101,16 +103,21 @@ The right panel edits the selected entities' components without touching the sce
   editor code: a number is dragged (or typed after a click), `true`/`false` is a box, `(red, green, blue)` a color
   button opening a picker plus its three channels (linear, as files write them), two to four numbers a vector
   (x, y, z, w), a list shows its elements with − and +, an option a box and its value, nested structs their own
-  section. The **unit** comes from the field's name, as files spell it: `_m` meters, `_deg` degrees, `_lm` lumens,
-  `_lux` lux, `_nits`, `_s` seconds; the label drops it (`intensity_lm`: "intensity", "800 lm").
+  section, an enum's variant its name. The **unit** comes from the field's name, as files spell it: `_m` meters,
+  `_deg` degrees, `_k` kelvins, `_lm` lumens, `_lux` lux, `_nits`, `_s` seconds; the label drops it
+  (`intensity_lm`: "intensity", "800 lm").
 - **Pack settings…**, under a sprite's `AnimatedSprite`, edits how its model is rendered and packed
   ([Pack settings](#pack-settings)).
 - **Hints** refine a field where its value is not enough, given by the game's editor binary
   (`EditorSettings::hints`): `range(min, max)`, `slider()`, `asset(".png")` (a "…" button picks a file of the content
-  whose name ends so), `unit("m")`, `drag_speed(5.0)`. The engine's components come with theirs: assets for sprites,
-  scripts and collisions, non-negative intensities and sizes, `Turn` as a 0–3 slider, a spot light's cone (0–180°)
-  and blend (0–1) as sliders, aims' elevations from −90° (straight down) to 90°, a decal's opacity and layers' weights
-  (0–1) as sliders. An entity holding a `Decal` is named after its image in the entity list (`scorch`).
+  whose name ends so), `unit("m")`, `drag_speed(5.0)`, `starts_at(value)` (the value an option takes when its box is
+  ticked, instead of a blank one), `choices(values)` (an enum's variants to pick from in a list). The engine's
+  components come with theirs: assets for sprites, scripts and collisions, non-negative intensities and sizes, `Turn`
+  as a 0–3 slider, a spot light's cone (0–180°) and blend (0–1) as sliders, aims' elevations from −90° (straight
+  down) to 90°, a decal's opacity and layers' weights (0–1) as sliders, a volume's shape picked in a list and its
+  look's and fog's fields starting from the engine's defaults ([Volumes and decals](#volumes-and-decals)). An entity
+  holding a `Decal` is named after its image in the entity list (`scorch`); one holding a `Volume` after its shape
+  ("Box volume", "Global volume").
 - Texts change once typed (Enter, or leaving the field): a path typed letter by letter would load each unfinished one.
 - **Add component** lists the registered components the selected entities do not all hold; the new one starts blank
   (zeros, empty texts and lists, each field's default: a sprite's tint white, its region the whole texture), given
@@ -201,7 +208,8 @@ Its layout follows Unreal's content browser.
   click beside the tiles gives + Add's entries, adding into the open folder. The keys answer while the pointer is
   over the browser (elsewhere, Delete deletes entities).
 - **Dragging** items onto a folder (a tile, a folder of the tree, a folder of the path) moves them into it. Dragging a
-  prefab or a sprite into the scene view places it ([Placement](#placement)).
+  prefab or a sprite into the scene view places it ([Placement](#placement)); a decal's image is laid as a decal
+  ([Volumes and decals](#volumes-and-decals)).
 - **Back and forward** ([issue #174](https://github.com/PolyFacto/Fresnel/issues/174)): every folder opened (a tile, the tree,
   the path, a menu) is kept; the mouse's side buttons with the pointer over the browser, **Alt+←** and **Alt+→**, or
   the bar's arrows go back and forward through them, as in a web browser: opening a folder after going back drops what lay forward. A folder
@@ -266,6 +274,8 @@ gizmos' vertical arrow moves it up and down ([Gizmos](#gizmos)).
   of 800 lm reaching 8 m in Blender's cone (45°, blend 0.15); an area light of 2,000 lm, 1 × 0.5 m, reaching 6 m;
   spot and area lights shining straight down. A light added blank through **Add component** would give no light
   and reach nowhere.
+- **New volume ›** ([issue #189](https://github.com/PolyFacto/Fresnel/issues/189)): a box, a cylinder, a sphere or a
+  global volume ([Volumes and decals](#volumes-and-decals)).
 - Placed pieces move, turn and resize with the [gizmos](#gizmos). A drag starting on a sprite draws a selection
   box: it does not move the sprite.
 
@@ -300,6 +310,33 @@ position) into the folder the [content browser](#content-browser) shows, never r
 found wherever they lie. The hole's demo plays another scene with `--scene=`:
 `cargo run -p fresnel_platform --example minigolf_hole --release --features dev -- --scene=scenes/<name>.scene.ron`.
 
+## Volumes and decals
+
+A place's own mood ([volumes.md](architecture/volumes.md), [ADR 0080](decisions/0080-volumes-and-post-processing.md)) and the marks
+laid on its surfaces ([ADR 0081](decisions/0081-deferred-decals.md)) are drawn in the editor
+([issue #189](https://github.com/PolyFacto/Fresnel/issues/189)).
+
+- **New volume ›** (Edit menu, the entity list's right click): a box (4 × 4 × 3 m), a cylinder (2 m across, 3 m
+  high) or a sphere (2 m across), standing on the grid's plane at the center of the view, with a 1 m blend margin;
+  or a global volume, standing nowhere (its icon goes to the row along the view's top edge), the scene's own look.
+  Each carries a `PostProcess` and a `Fog` naming nothing, selected for the inspector.
+- **The inspector**: the volume's shape is picked in a list (Box, Cylinder, Sphere, Everywhere), each starting at
+  the new one's size; its margin and sizes are never negative; a higher `priority` wins where volumes overlap. Each
+  field of its look and its fog has a box: ticked, the volume sets it, starting from the engine's default (white
+  balance 6,500 K, saturation 1, no fog…), which changes nothing until it is moved; unticked, the field falls to
+  the volumes around. The white balance is in kelvins, from a candle's 1,800 K to a blue sky's 100,000 K, and its
+  tint from −150 to 150, as Blender's node takes them; the color balance's lift, gamma and gain are each Blender's
+  base value and its color; the saturation, the bloom, the vignette and the film grain are sliders.
+- **Live preview**: while editing, the volumes are weighed at the center of the view: panning into a crypt shows its
+  mood as the player would see it there, fading across its margin. While playing, the game's camera decides, as in
+  the game.
+- **Decals** are laid by dragging a decal's image (packed with `decal: true`, [asset-pipeline.md](asset-pipeline.md#decals))
+  from the content browser into the scene view: it lies where it is dropped, on the grid's plane, aimed straight down, at its image's
+  size. Its gizmos scale it and set its depth, the turning ring turns it, and the aiming dome tilts it onto a wall
+  ([Gizmos](#gizmos)); its opacity, layers, emission and fades are in the inspector. A decal is selected through its
+  icon: it draws nothing of its own to click.
+- **Overlays**: View › Volumes draws every volume and its margin ([Visual debugging](#visual-debugging)).
+
 ## Gizmos
 
 Handles drawn over the scene view change the selected entities by hand. They keep their size on the screen whatever
@@ -318,8 +355,9 @@ selection of pieces standing on cells turns around one of them, and stays on cel
 - **Turning**: a ring on the ground, shown when a selected entity can face another way (a piece with a `Turn`, a
   sprite with a heading). Dragging it around turns the selection by the angle swept: positions turn around the
   gizmos, pieces turn their `Turn`, trigger zones swap their sides, sprites without a `Turn` face the new way
-  (`heading_deg`), spot and area lights shine the new way (`aim_heading_deg`): a lamp placed turned keeps its light
-  on the right side. Shown for spot and area lights too. By quarter turns when a piece with a `Turn` is selected, as pieces only turn so; else freely, by
+  (`heading_deg`), spot and area lights and decals shine or lie the new way (`aim_heading_deg`), volumes' boxes turn
+  (`heading_deg` of their shape): a lamp placed turned keeps its light on the right side. Shown for spot and area
+  lights, decals and boxed volumes too, as a box volume's own heading ring. By quarter turns when a piece with a `Turn` is selected, as pieces only turn so; else freely, by
   15° steps while the grid snaps.
 - **Point lights**: the sphere the range reaches, drawn as isometric shows it: its equator (the circle around the
   light at its height) with a knob, its outline faint, and the pool where it meets the ground (the grid's plane
@@ -333,7 +371,7 @@ selection of pieces standing on cells turns around one of them, and stays on cel
   moves that side and the opposite one as much the other way, so that the rectangle keeps its center, the entity's
   position (`width_m`, `height_m`); with **Shift** held, the dragged side alone moves and the position half as far,
   as a trigger zone's face. The other selected area lights grow by as much; by height steps while snapping.
-- **Aiming** a spot or an area light: the sun's dome (below) around the light, turned over: the knob is where the
+- **Aiming** a spot or an area light, or a decal: the sun's dome (below) around the light, turned over: the knob is where the
   light shines, its line from the light its axis, and a line goes from the knob to its foot on the circle around
   the light. Dragging the knob moves the foot: its direction from the light is the aim's heading, and the nearer the
   light, the farther from the horizon (`aim_heading_deg`, `aim_elevation_deg`, by 15° steps while snapping). The
@@ -353,13 +391,21 @@ selection of pieces standing on cells turns around one of them, and stays on cel
   position, which a torch's light shares with its zone. With **Shift** held, the dragged face alone moves and the
   opposite one stays: the entity's position moves half as far, and everything it holds with it (a torch's light).
   The other selected zones grow by as much along that axis; by height steps while snapping.
+- **Volumes** ([Volumes and decals](#volumes-and-decals)): a box volume is drawn and sized as a trigger zone, in the
+  volumes' cyan; a cylinder shows its top circle, its sides and its footprint, with a knob on its side for the
+  radius and one on each end for the height (both ends moving, or the dragged one alone with **Shift**); a sphere
+  its outline, its equator, its footprint and a knob for the radius. The **blend margin** is the shape grown by it,
+  outlined fainter, with its own knob beyond the shape: dragging it sizes the margin, never below none. The other
+  selected volumes grow by as much. A global volume has no handle.
+- **Decals**: the box a decal paints within, drawn as a trigger zone's in the decals' violet. The knobs on its sides
+  scale the image, keeping its proportions and its box's center (`scale`); those on its ends, along its aim, set how
+  deep it reaches (`depth_m`).
 
 Handles are drawn over the guides (veils, outlines, footprints). Where handles cross (a torch's zone and the arrows
 on its light), the one drawn on top, the knob, is grabbed.
 
 Entities have no scale: a sprite shows at the size it was rendered at ([ADR 0026](decisions/0026-sprite-renderer.md)).
-Later, with the features they handle: volume blend margins, point-by-point polygon editing, decals'
-and effects' boxes.
+Later, with the features they handle: point-by-point polygon editing, effects' boxes.
 
 ## Visual debugging
 
@@ -371,6 +417,7 @@ and effects' boxes.
     surface's color, with a legend of the surfaces in the view's bottom right corner. A surface's color comes from
     its name, the same in every game and in the demos; two names may share one, which the legend shows.
   - **Trigger zones**: each zone's box, as its gizmo draws it.
+  - **Volumes**: each volume's shape and its blend margin, as its gizmo draws them.
   - **Lights**: each point light's reach (the sphere's outline, its equator, its pool of light on the grid's
     plane); each spot light's cone cut at its range (its edge: the circle at its range and the cone's outline from
     the light, which a cone seen along its axis lacks), the circle where its blend starts and its axis, faint, and
@@ -383,7 +430,6 @@ and effects' boxes.
   their gizmos. The overlays show over the game while it plays, through its camera: the ball against what it
   collides with. They are drawn by the editor over the picture, as the gizmos are, never hidden by what stands in
   front of them, without touching the game's world.
-- Later: volume overlays, with the volumes ([roadmap](roadmap.md), Later).
 
 ## Project settings
 
