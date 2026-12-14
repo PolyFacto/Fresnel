@@ -1,10 +1,12 @@
 //! The scene view: the central panel, showing the scene through the editor's own camera, which the developer pans
 //! (dragging with the middle button), zooms (the wheel, towards the cursor) and frames (F, or the View menu); where
 //! the developer selects what to edit (`scene_view/selecting.rs`), places prefabs and sprites dragged out of the
-//! content browser, and copies, on the grid (`scene_view/placing.rs`, `scene_view/grid.rs`), and moves, turns and sizes the selection with gizmos
-//! (`scene_view/gizmos.rs`). Overlays show what the scene holds beyond its picture: its collision, its trigger
-//! zones, its lights' reaches (`scene_view/overlays.rs`). While playing, it shows the game through the game's
-//! camera, framed in the accent color, with the overlays, and the game hears the pointer over it (ADR 0068).
+//! content browser, and copies, on the grid (`scene_view/placing.rs`, `scene_view/grid.rs`), and moves, turns and
+//! sizes the selection with gizmos (`scene_view/gizmos.rs`). Overlays show what the scene holds beyond its picture:
+//! its collision, its trigger zones, its volumes, its lights' reaches (`scene_view/overlays.rs`). The view's center
+//! is where the volumes are weighed while editing: their mood shows as the view pans into them. While playing, it
+//! shows the game through the game's camera, framed in the accent color, with the overlays, and the game hears the
+//! pointer over it (ADR 0068).
 
 mod gizmos;
 mod grid;
@@ -32,7 +34,7 @@ use crate::selection::Selection;
 use gizmos::{Gizmos, Sight};
 pub(crate) use grid::Grid;
 pub use grid::GridSettings;
-pub(crate) use overlays::Overlays;
+pub(crate) use overlays::{Overlay, Overlays};
 pub(crate) use placing::Placement;
 use selecting::Selecting;
 
@@ -98,6 +100,13 @@ impl SceneView {
             overlays: Overlays::default(),
             prefab_lighting: PrefabLighting::default(),
         }
+    }
+
+    /// Lends the editor camera to `world`, the scene edited, as its `Camera`: what the engine's presentation reads
+    /// of the view. The volumes are weighed at its target, the view's center, the reference point while editing:
+    /// panning into a crypt previews its mood (ADR 0080). Never saved: the camera is no scene component.
+    pub(crate) fn lend_camera(&self, world: &mut World) {
+        world.insert_resource(self.camera.camera());
     }
 
     /// The grid, as the developer sets it.

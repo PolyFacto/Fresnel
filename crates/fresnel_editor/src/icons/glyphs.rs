@@ -130,25 +130,8 @@ pub(super) fn glyph(icon: Icon, center: Pos2, size: f32) -> Vec<Shape> {
                 GAP_LENGTH * size,
             )
         }
-        Icon::Volume => MIST_BANKS
-            .iter()
-            .map(|&(y, start, end)| {
-                Shape::line_segment(
-                    [center + vec2(start, y) * size, center + vec2(end, y) * size],
-                    stroke(VOLUME_COLOR),
-                )
-            })
-            .collect(),
-        Icon::Decal => [Shape::circle_filled(
-            center,
-            SPLASH_RADIUS * size,
-            DECAL_COLOR,
-        )]
-        .into_iter()
-        .chain(SPLASH_DROPS.iter().map(|&(x, y, radius)| {
-            Shape::circle_filled(center + vec2(x, y) * size, radius * size, DECAL_COLOR)
-        }))
-        .collect(),
+        Icon::Volume => mist(center, size),
+        Icon::Decal => splash(center, size),
         Icon::Script => {
             let page = Rect::from_center_size(center, vec2(PAGE_HALF_WIDTH, 1.0) * 2.0 * size);
             let written = page.shrink(PAGE_MARGIN * size);
@@ -211,6 +194,34 @@ fn area(center: Pos2, size: f32) -> Vec<Shape> {
         )
     });
     [panel].into_iter().chain(rays).collect()
+}
+
+/// A volume's glyph in a square of half-side `size` around `center`: banks of mist.
+fn mist(center: Pos2, size: f32) -> Vec<Shape> {
+    MIST_BANKS
+        .iter()
+        .map(|&(y, start, end)| {
+            Shape::line_segment(
+                [center + vec2(start, y) * size, center + vec2(end, y) * size],
+                Stroke::new(LINE_WIDTH, VOLUME_COLOR),
+            )
+        })
+        .collect()
+}
+
+/// A decal's glyph in a square of half-side `size` around `center`: a splash and its drops.
+fn splash(center: Pos2, size: f32) -> Vec<Shape> {
+    let drops = SPLASH_DROPS.iter().map(|&(x, y, radius)| {
+        Shape::circle_filled(center + vec2(x, y) * size, radius * size, DECAL_COLOR)
+    });
+    [Shape::circle_filled(
+        center,
+        SPLASH_RADIUS * size,
+        DECAL_COLOR,
+    )]
+    .into_iter()
+    .chain(drops)
+    .collect()
 }
 
 /// The half of the disc of `radius` around `center` above it (`side` -1) or below it (`side` 1), filled with

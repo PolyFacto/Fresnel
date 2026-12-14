@@ -10,6 +10,7 @@ use fresnel_render::{
     Sprite, Texture,
 };
 use fresnel_script::{PresentationScript, Script, Tags};
+use fresnel_volumes::{Volume, VolumeShape};
 
 /// Scene components that say where an entity stands or how it is found, not what it is: never its main one.
 const SECONDARY_COMPONENTS: [&str; 3] = ["Position", "Turn", "Tags"];
@@ -60,8 +61,8 @@ impl EntitySummary {
 }
 
 /// What `entity` of `world`, holding the scene components `components`, is: the sprite or decal it shows, the light it
-/// gives, the zone it watches or the script it runs, in that order; or the first other scene component it holds;
-/// or a point when it only stands somewhere.
+/// gives, the zone it watches, the volume it shapes (`Box volume`, `Global volume`) or the script it runs, in that
+/// order; or the first other scene component it holds; or a point when it only stands somewhere.
 fn main_name(world: &World, entity: Entity, components: &[&'static str]) -> String {
     let asset_name = |path: Option<&VirtualPath>, kind: &str| {
         path.map_or_else(|| kind.to_owned(), |path| asset_name(path).to_owned())
@@ -98,6 +99,12 @@ fn main_name(world: &World, entity: Entity, components: &[&'static str]) -> Stri
     ];
     if let Some((_, kind)) = kinds.iter().find(|(is_held, _)| *is_held) {
         return (*kind).to_owned();
+    }
+    if let Some(volume) = world.get::<Volume>(entity) {
+        return match volume.shape {
+            VolumeShape::Everywhere => "Global volume".to_owned(),
+            shape => format!("{} volume", shape.name()),
+        };
     }
     let script = world
         .get::<Script>(entity)
@@ -180,6 +187,13 @@ mod tests {
         assert_eq!(summary(&world, torch).name, "Point light");
         assert_eq!(summary(&world, sprite).name, "Sprite", "no texture known");
         assert_eq!(summary(&world, scorch).name, "Decal", "no sprite known");
+        let look = world.spawn((Volume::new(VolumeShape::Everywhere),));
+        let pit = world.spawn((
+            Position::new(Vec3::ZERO),
+            Volume::new(VolumeShape::Sphere { radius_m: 2.0 }),
+        ));
+        assert_eq!(summary(&world, look).name, "Global volume");
+        assert_eq!(summary(&world, pit).name, "Sphere volume");
     }
 
     #[test]

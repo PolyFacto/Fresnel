@@ -23,7 +23,7 @@ use fresnel_core::math::Vec2;
 use fresnel_core::{error, info, warn};
 use fresnel_ecs::{Entity, World};
 use fresnel_platform::{GameArea, Host, HostFlow};
-use fresnel_render::{AnimatedSprite, DebugView, Renderer, SceneSelection, UiFrame};
+use fresnel_render::{AnimatedSprite, DebugView, Decal, Renderer, SceneSelection, UiFrame};
 use winit::event::{ElementState, WindowEvent};
 use winit::window::Window;
 
@@ -32,7 +32,6 @@ use crate::group::Group;
 use crate::hints::InspectorHints;
 use crate::history::{Components, Edit, History, make};
 use crate::new_files::{self, NewFile};
-use crate::new_lights::NewLight;
 use crate::paint::fill_frame;
 use crate::panels::{
     self, Action, AfterSaving, ContentBrowser, FrameRate, Naming, PanelChanges, PanelState,
@@ -42,7 +41,7 @@ use crate::play::{MakeGame, PlayControls, Playing, apply_volume};
 use crate::prefab_light::PrefabLight;
 use crate::preview::Preview;
 use crate::references::Move;
-use crate::scene_edits;
+use crate::scene_edits::{self, NewKind};
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::{FrameRequest, Placement, SceneView};
 use crate::selection::{SelectMode, Selection};
@@ -307,8 +306,9 @@ impl EditorHost {
                 Action::Paste(text) => self.paste(world, text),
                 Action::Duplicate => self.duplicate(world),
                 Action::Delete => self.delete(world),
-                Action::NewEntity => self.new_entity(world, None),
-                Action::NewLight(light) => self.new_entity(world, Some(*light)),
+                Action::NewEntity => self.new_entity(world, NewKind::Entity),
+                Action::NewLight(light) => self.new_entity(world, NewKind::Light(*light)),
+                Action::NewVolume(volume) => self.new_entity(world, NewKind::Volume(*volume)),
                 Action::NewFile(kind, path) => flow = self.new_file(world, *kind, path),
                 Action::Content(op) => self.change_content(world, op),
                 Action::AskDelete(paths) => self.ask_delete(world, paths.clone()),
@@ -537,13 +537,13 @@ impl EditorHost {
         }
     }
 
-    /// The group of one entity showing the packed sprite described at `path`, playing its first animation, at the
-    /// group's origin, not turned.
+    /// The group of one entity showing the packed sprite described at `path`, at the group's origin, not turned:
+    /// playing its first animation, or laid as a decal (projected straight down) if it is a decal's image.
     fn sprite_group(&mut self, world: &World, path: &VirtualPath) -> Result<Group, String> {
-        let animation = self
+        let (animation, is_decal) = self
             .thumbnails
             .sprite(path)
-            .map(|thumbnail| thumbnail.animation.clone())
+            .map(|thumbnail| (thumbnail.animation.clone(), thumbnail.is_decal))
             .ok_or("its description is still loading, or failed to load")?;
         let registry = world
             .resource::<SceneRegistry>()
@@ -551,14 +551,23 @@ impl EditorHost {
         let blank = |name: &'static str| -> Option<(&'static str, SceneValue)> {
             Some((name, registry.blank(name, BlankForm::Empty)?.ok()?))
         };
-        let mut sprite =
-            blank(AnimatedSprite::NAME).ok_or("animated sprites are not registered")?;
-        for (field, value) in [("sprite", path.to_string()), ("animation", animation)] {
+        let (shown, fields) = if is_decal {
+            (Decal::NAME, vec![("sprite", path.to_string())])
+        } else {
+            (
+                AnimatedSprite::NAME,
+                vec![("sprite", path.to_string()), ("animation", animation)],
+            )
+        };
+        let mut sprite = blank(shown).ok_or_else(|| format!("`{shown}` is not registered"))?;
+        for (field, value) in fields {
             if let Some(target) = sprite.1.at_mut(&[ValueStep::Field(field)]) {
                 *target = SceneValue::String(value);
             }
         }
-        let components: Components = [blank(Position::NAME), Some(sprite), blank(Turn::NAME)]
+        // A piece turns by quarters; a decal turns freely, by its aim.
+        let turn = (!is_decal).then(|| blank(Turn::NAME)).flatten();
+        let components: Components = [blank(Position::NAME), Some(sprite), turn]
             .into_iter()
             .flatten()
             .collect();
@@ -645,20 +654,16 @@ impl EditorHost {
         self.place_group(world, group, "a copy of the selection".to_owned());
     }
 
-    /// Makes a new entity in the open scene of `world`, in place of what was being placed, and selects it: holding
-    /// only a position at the center of the scene view, on the grid's plane, for the inspector to add its
-    /// components; or a new `light`, lit, over that place.
-    fn new_entity(&mut self, world: &mut World, light: Option<NewLight>) {
+    /// Makes a new entity of `kind` in the open scene of `world`, in place of what was being placed, and selects it:
+    /// holding only a position at the center of the scene view, on the grid's plane, for the inspector to add its
+    /// components; or a new light, lit, over that place; or a new volume standing there.
+    fn new_entity(&mut self, world: &mut World, kind: NewKind) {
         let Some((scene, _)) = self.document.scene() else {
             return;
         };
         self.stop_placing(world);
         let at = self.scene_view.center_place();
-        let made = match light {
-            None => scene_edits::new_entity(world, scene, at),
-            Some(light) => scene_edits::new_light(world, scene, at, light),
-        };
-        match made {
+        match scene_edits::new_of_kind(world, scene, at, kind) {
             Ok((edit, number)) => {
                 self.edit(world, &edit);
                 self.selection.apply(SelectMode::Replace, [number]);
@@ -845,6 +850,7 @@ impl Host for EditorHost {
         if is_playing {
             apply_volume(app.world_mut(), &self.controls);
         } else {
+            self.scene_view.lend_camera(app.world_mut());
             self.follow_moves_in_world(app.world_mut());
             self.follow_reloads(app.world_mut());
             self.thumbnails.update(app.world_mut());

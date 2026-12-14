@@ -100,6 +100,15 @@ pub struct PostProcess {
 impl Component for PostProcess {}
 
 impl PostProcess {
+    /// The white balance's temperatures, in kelvins, as Blender's node takes them: from a candle's to a blue sky's.
+    /// Others are brought within.
+    pub const TEMPERATURE_RANGE_K: (f32, f32) = (1800.0, 100_000.0);
+    /// The white balance's tints, as Blender's node takes them. Others are brought within.
+    pub const TINT_RANGE: (f32, f32) = (-150.0, 150.0);
+    /// The strongest vignette: the corners keep a hundredth of their light. At 1, they would keep none, which no
+    /// lens does. Stronger ones are brought to it.
+    pub const MAX_VIGNETTE: f32 = 0.99;
+
     /// A look naming only its exposure, at `ev100` ([`exposure_ev100`](Self::exposure_ev100)): a scene's global
     /// volume where the defaults suit the rest.
     #[must_use]

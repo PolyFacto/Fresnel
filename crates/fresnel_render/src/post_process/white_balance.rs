@@ -8,6 +8,8 @@
 
 use fresnel_core::math::{Mat3, Vec2, Vec3};
 
+use super::PostProcess;
+
 /// The temperature, in kelvins, of the white the picture is balanced towards, and the one that changes nothing:
 /// daylight's, as Blender's node.
 pub(super) const NEUTRAL_TEMPERATURE_K: f32 = 6500.0;
@@ -15,10 +17,9 @@ pub(super) const NEUTRAL_TEMPERATURE_K: f32 = 6500.0;
 /// Blender's node.
 pub(super) const NEUTRAL_TINT: f32 = 10.0;
 
-/// The temperatures, in kelvins, Blender's node takes: from a candle's to a blue sky's.
-const TEMPERATURE_RANGE_K: (f32, f32) = (1800.0, 100_000.0);
-/// The tints Blender's node takes.
-const TINT_RANGE: (f32, f32) = (-150.0, 150.0);
+/// The temperatures, in kelvins, and the tints Blender's node takes.
+const TEMPERATURE_RANGE_K: (f32, f32) = PostProcess::TEMPERATURE_RANGE_K;
+const TINT_RANGE: (f32, f32) = PostProcess::TINT_RANGE;
 /// How far a tint of 1 moves the white across the locus, in *uv*: Blender's scale, ±3,000 for a distance of 1.
 const TINT_PER_UV: f32 = 3000.0;
 /// Micro reciprocal degrees in a reciprocal kelvin: a temperature of *T* kelvins is 10⁶ / *T* mireds.

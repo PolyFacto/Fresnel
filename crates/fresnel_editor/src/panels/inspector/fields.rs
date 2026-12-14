@@ -1,12 +1,13 @@
 //! The widgets of a component's fields, picked from their values: a number is dragged, `(red, green, blue)` is a
-//! color, a tuple of numbers a vector, a list shows its elements; the unit comes from the field's name. Hints
-//! refine a field ([`InspectorHints`]). With several entities selected, the first one's values show, a field
+//! color, a tuple of numbers a vector, a list shows its elements, an enum's variant its name; the unit comes from the
+//! field's name. Hints refine a field ([`InspectorHints`]): its range, the value an option starts from, the variants
+//! an enum picks among. With several entities selected, the first one's values show, a field
 //! whose values differ is marked, and a change sets the field of each.
 
 use std::ops::RangeInclusive;
 
 use egui::color_picker::{Alpha, color_edit_button_rgba};
-use egui::{CollapsingHeader, DragValue, Id, Rgba, Slider, TextEdit, Ui};
+use egui::{CollapsingHeader, ComboBox, DragValue, Id, Rgba, Slider, TextEdit, Ui};
 use fresnel_assets::{
     BlankForm, Number, SceneRegistry, SceneValue, Shape, ValueStep, VirtualFileSystem,
 };
@@ -15,8 +16,9 @@ use crate::document::files_ending_with;
 use crate::hints::{FieldHint, InspectorHints};
 
 /// Units read from the end of a field's name, and how they show: `range_m` is in meters.
-const UNIT_SUFFIXES: [(&str, &str); 6] = [
+const UNIT_SUFFIXES: [(&str, &str); 7] = [
     ("_deg", "°"),
+    ("_k", "K"),
     ("_m", "m"),
     ("_lm", "lm"),
     ("_lux", "lx"),
@@ -235,9 +237,7 @@ impl Fields<'_> {
                 variant,
                 shape: Shape::Unit,
                 ..
-            } => {
-                ui.label(*variant);
-            }
+            } => self.variant(ui, path, variant, edits),
             SceneValue::Struct { name, .. } => {
                 ui.weak(*name);
             }
@@ -264,7 +264,7 @@ impl Fields<'_> {
         match value {
             SceneValue::Struct { shape, .. } => self.shape(ui, path, shape, edits),
             SceneValue::Variant { variant, shape, .. } => {
-                ui.label(*variant);
+                self.variant(ui, path, variant, edits);
                 self.shape(ui, path, shape, edits);
             }
             SceneValue::Tuple(elements) => self.elements(ui, path, elements, edits),
@@ -367,7 +367,28 @@ impl Fields<'_> {
         }
     }
 
-    /// An option: a box set when it holds a value, and the value.
+    /// An enum's `variant`, at `path`: its name, or a list of the variants its hint gives to pick from.
+    fn variant(&self, ui: &mut Ui, path: &[ValueStep], variant: &str, edits: &mut Vec<FieldEdit>) {
+        let choices = self.hint(path).map_or(&[][..], |hint| &hint.choices);
+        if choices.is_empty() {
+            ui.label(variant);
+            return;
+        }
+        ComboBox::from_id_salt(("editor.inspector.variant", self.component, path))
+            .selected_text(variant)
+            .show_ui(ui, |ui| {
+                for choice in choices {
+                    let SceneValue::Variant { variant: name, .. } = choice else {
+                        continue;
+                    };
+                    if ui.selectable_label(*name == variant, *name).clicked() && *name != variant {
+                        edits.push(set(path, choice.clone(), false));
+                    }
+                }
+            });
+    }
+
+    /// An option: a box set when it holds a value, starting from its hint's value if any, and the value.
     fn option(
         &self,
         ui: &mut Ui,
@@ -378,8 +399,9 @@ impl Fields<'_> {
         let mut is_set = inner.is_some();
         if ui.checkbox(&mut is_set, "").changed() {
             let new = if is_set {
+                let starts_at = self.hint(path).and_then(|hint| hint.starts_at.clone());
                 path.push(ValueStep::Inner);
-                let prototype = self.prototype(path);
+                let prototype = starts_at.or_else(|| self.prototype(path));
                 path.pop();
                 prototype.map(|value| SceneValue::Option(Some(Box::new(value))))
             } else {
@@ -683,6 +705,9 @@ mod tests {
         let size = [ValueStep::Field("size_m"), ValueStep::Element(1)];
         assert_eq!(unit_of(&size), Some("m"));
         assert_eq!(unit_of(&[ValueStep::Field("heading_deg")]), Some("°"));
+        let temperature = [ValueStep::Field("temperature_k"), ValueStep::Inner];
+        assert_eq!(unit_of(&temperature), Some("K"));
+        assert_eq!(label_of("temperature_k"), "temperature");
         assert_eq!(unit_of(&[ValueStep::Field("animation")]), None);
         assert_eq!(label_of("intensity_lm"), "intensity");
         assert_eq!(label_of("casts_shadows"), "casts shadows");

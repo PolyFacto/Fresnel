@@ -411,7 +411,10 @@ mod tests {
 
     #[test]
     fn a_flat_decal_lies_on_the_ground_its_top_towards_its_heading() {
-        let placed = decal().placed(Vec3::new(1.0, 2.0, 0.0), image(Vec2::new(2.0, 1.0), Vec2::ZERO));
+        let placed = decal().placed(
+            Vec3::new(1.0, 2.0, 0.0),
+            image(Vec2::new(2.0, 1.0), Vec2::ZERO),
+        );
         assert!(placed.half_width.abs_diff_eq(Vec3::X, TOLERANCE));
         assert!(placed.half_height.abs_diff_eq(Vec3::Y * 0.5, TOLERANCE));
         assert!(placed.half_depth.abs_diff_eq(Vec3::NEG_Z * 0.5, TOLERANCE));

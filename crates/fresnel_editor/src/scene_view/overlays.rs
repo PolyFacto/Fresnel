@@ -48,17 +48,40 @@ struct Surface {
     is_drawn: bool,
 }
 
+/// An overlay the View menu turns on and off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Overlay {
+    /// The static world's collision.
+    Collision,
+    /// The trigger zones' boxes.
+    Triggers,
+    /// The volumes' shapes and margins.
+    Volumes,
+    /// The lights: point lights' reaches, spot lights' cones, area lights' rectangles.
+    Lights,
+}
+
+impl Overlay {
+    /// Every overlay, in the menu's order.
+    pub(crate) const ALL: [Self; 4] =
+        [Self::Collision, Self::Triggers, Self::Volumes, Self::Lights];
+
+    /// Its entry in the View menu.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Collision => "Collision",
+            Self::Triggers => "Trigger zones",
+            Self::Volumes => "Volumes",
+            Self::Lights => "Lights",
+        }
+    }
+}
+
 /// Which overlays show, and what they drew this frame.
 #[derive(Debug, Default)]
 pub(crate) struct Overlays {
-    /// The static world's collision.
-    pub(crate) collision: bool,
-    /// The trigger zones' boxes.
-    pub(crate) triggers: bool,
-    /// The volumes' shapes and margins.
-    pub(crate) volumes: bool,
-    /// The lights: point lights' reaches, spot lights' cones, area lights' rectangles.
-    pub(crate) lights: bool,
+    /// Whether each overlay shows, by its place in [`Overlay::ALL`].
+    shown: [bool; Overlay::ALL.len()],
     /// The collision's edges, in points, each with its color: kept from frame to frame, cleared each frame.
     edges: Vec<([Pos2; 2], Color32)>,
     /// The zones', volumes' and lights' marks, kept from frame to frame, cleared each frame.
@@ -69,6 +92,15 @@ pub(crate) struct Overlays {
 }
 
 impl Overlays {
+    /// Whether `overlay` shows, to turn it on and off.
+    pub(crate) fn shown_mut(&mut self, overlay: Overlay) -> &mut bool {
+        &mut self.shown[overlay as usize]
+    }
+
+    fn is_shown(&self, overlay: Overlay) -> bool {
+        self.shown[overlay as usize]
+    }
+
     /// Lays out the overlays shown, for the `entities` of `world`, in the view of `sight`: those of `selection`
     /// brighter, its zones, volumes and lights left out if `has_gizmos`, which draw them. A global volume, standing
     /// nowhere, has nothing to show.
@@ -91,7 +123,7 @@ impl Overlays {
             };
             let is_selected = selection.contains(number);
             let opacity = if is_selected { 1.0 } else { UNSELECTED_OPACITY };
-            if self.collision
+            if self.is_shown(Overlay::Collision)
                 && let Some(meshes) = meshes
             {
                 self.lay_out_collision(world, entity, position, meshes, opacity, sight);
@@ -99,20 +131,20 @@ impl Overlays {
             if is_selected && has_gizmos {
                 continue;
             }
-            if self.triggers
+            if self.is_shown(Overlay::Triggers)
                 && let Some(trigger) = world.get::<Trigger>(entity)
             {
                 let color = TRIGGER_COLOR.gamma_multiply(opacity);
                 let boxed = Boxed::upright(position, trigger.size_m, 0.0);
                 lay_out_box(&boxed, (color, Look::Solid), sight, &mut self.marks);
             }
-            if self.volumes
+            if self.is_shown(Overlay::Volumes)
                 && let Some(volume) = world.get::<Volume>(entity)
             {
                 let color = VOLUME_COLOR.gamma_multiply(opacity);
                 lay_out_volume(position, volume, color, sight, &mut self.marks);
             }
-            if self.lights {
+            if self.is_shown(Overlay::Lights) {
                 self.lay_out_lights(world, entity, position, opacity, sight);
             }
         }
@@ -200,7 +232,7 @@ impl Overlays {
         for mark in &self.marks {
             mark.paint(painter, false);
         }
-        if self.collision && !self.legend.is_empty() {
+        if self.is_shown(Overlay::Collision) && !self.legend.is_empty() {
             self.paint_legend(painter);
         }
     }
@@ -319,10 +351,8 @@ mod tests {
         let sight = Sight::new((&view, VIEW, 1.0), &grid, Vec3::ZERO);
         let mut selection = Selection::default();
         selection.apply(SelectMode::Replace, [2]);
-        let mut overlays = Overlays {
-            collision: true,
-            ..Overlays::default()
-        };
+        let mut overlays = Overlays::default();
+        *overlays.shown_mut(Overlay::Collision) = true;
         overlays.lay_out((&world, &entities), &selection, &sight, true);
         assert_eq!(overlays.edges.len(), 2 * 2 * 3, "three edges per triangle");
         let (unselected, selected) = (overlays.edges[0].1, overlays.edges[6].1);
@@ -335,7 +365,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["felt"]);
 
-        overlays.collision = false;
+        *overlays.shown_mut(Overlay::Collision) = false;
         overlays.lay_out((&world, &entities), &selection, &sight, true);
         assert!(overlays.edges.is_empty());
         assert!(overlays.legend.is_empty(), "no surface drawn");
@@ -346,26 +376,24 @@ mod tests {
         let (world, entities) = scene();
         let (view, grid) = (view(), grid());
         let sight = Sight::new((&view, VIEW, 1.0), &grid, Vec3::ZERO);
-        let mut overlays = Overlays {
-            triggers: true,
-            volumes: true,
-            lights: true,
-            ..Overlays::default()
-        };
+        let mut overlays = Overlays::default();
+        for overlay in [Overlay::Triggers, Overlay::Volumes, Overlay::Lights] {
+            *overlays.shown_mut(overlay) = true;
+        }
         let mut selection = Selection::default();
         overlays.lay_out((&world, &entities), &selection, &sight, true);
         let shown = overlays.marks.len();
         assert!(shown > 0);
-        overlays.lights = false;
+        *overlays.shown_mut(Overlay::Lights) = false;
         overlays.lay_out((&world, &entities), &selection, &sight, true);
         let without_lights = overlays.marks.len();
         assert!(without_lights < shown, "the zone and the volume");
-        overlays.volumes = false;
+        *overlays.shown_mut(Overlay::Volumes) = false;
         overlays.lay_out((&world, &entities), &selection, &sight, true);
         assert!(overlays.marks.len() < without_lights, "the zone alone");
 
-        overlays.lights = true;
-        overlays.volumes = true;
+        *overlays.shown_mut(Overlay::Lights) = true;
+        *overlays.shown_mut(Overlay::Volumes) = true;
         selection.apply(SelectMode::Replace, [3]);
         overlays.lay_out((&world, &entities), &selection, &sight, true);
         assert!(overlays.marks.is_empty(), "left to the gizmos");

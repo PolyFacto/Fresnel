@@ -1,8 +1,14 @@
 //! Hints for the inspector, where the widget it picks from a field's value is not enough: a range, a slider, an
-//! asset picked in the content. The engine gives its own components' hints; a game's editor binary adds its own.
+//! asset picked in the content, the value an option starts from when set, the values a field chooses among. The
+//! engine gives its own components' hints (its volumes' and what they carry in `volumes`); a game's editor binary
+//! adds its own.
+
+mod volumes;
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
+
+use fresnel_assets::SceneValue;
 
 /// The inspector's hints, by component and field: what [`EditorSettings::hints`](crate::EditorSettings::hints)
 /// holds. The default holds the engine's components' hints.
@@ -30,6 +36,8 @@ pub struct FieldHint {
     pub(crate) asset_suffix: Option<String>,
     pub(crate) unit: Option<String>,
     pub(crate) drag_speed: Option<f64>,
+    pub(crate) starts_at: Option<SceneValue>,
+    pub(crate) choices: Vec<SceneValue>,
 }
 
 /// Fields whose values cannot be negative: intensities, sizes, distances.
@@ -129,6 +137,7 @@ impl Default for InspectorHints {
         hints
             .field("DirectionalLight", "elevation_deg")
             .range(*ELEVATION_DEG.start(), *ELEVATION_DEG.end());
+        volumes::add(&mut hints);
         hints
     }
 }
@@ -185,6 +194,19 @@ impl FieldHint {
     /// The unit shown after the value, for a field whose name does not tell it.
     pub fn unit(&mut self, unit: impl Into<String>) -> &mut Self {
         self.unit = Some(unit.into());
+        self
+    }
+
+    /// The value an option starts from when its box is ticked, in place of a blank one (zeros): a value changing
+    /// nothing, so that naming a field changes nothing until it is moved.
+    pub fn starts_at(&mut self, value: SceneValue) -> &mut Self {
+        self.starts_at = Some(value);
+        self
+    }
+
+    /// The values the field chooses among, enum variants each shown by its name: picking one sets the field to it.
+    pub fn choices(&mut self, values: Vec<SceneValue>) -> &mut Self {
+        self.choices = values;
         self
     }
 }

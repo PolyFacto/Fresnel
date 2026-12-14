@@ -1,5 +1,5 @@
-//! The edits that create and delete the open scene's entities: placing a group, making a new entity or a new light,
-//! deleting the selection; and the group the selection makes, to copy, duplicate or make a prefab of (ADR 0069).
+//! The edits that create and delete the open scene's entities: placing a group, making a new entity, a new light or
+//! a new volume, deleting the selection; and the group the selection makes, to copy, duplicate or make a prefab of (ADR 0069).
 
 use fresnel_app::Position;
 use fresnel_assets::{BlankForm, Handle, Scene, SceneComponent, SceneRegistry, SceneSpawner};
@@ -9,6 +9,7 @@ use fresnel_ecs::World;
 use crate::group::Group;
 use crate::history::{Components, Edit, EntityChange};
 use crate::new_lights::{self, NewLight};
+use crate::new_volumes::NewVolume;
 use crate::saved_values::set_point;
 use crate::scene_entities::SceneEntities;
 use crate::scene_view::Placement;
@@ -25,18 +26,41 @@ pub(crate) fn place(
     create(world, scene, placement.group.all_placed(at, placement.turn))
 }
 
+/// What the menus make: an entity holding only a position, a light or a volume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NewKind {
+    Entity,
+    Light(NewLight),
+    Volume(NewVolume),
+}
+
+/// The edit creating a new entity of `kind` in `scene` of `world`, at `at` on the grid's plane (a light over it,
+/// a volume standing on it), numbered after every number the scene ever used, and its number.
+///
+/// # Errors
+///
+/// Why it cannot be made: the scene is not open, or the game registered no component it holds.
+pub(crate) fn new_of_kind(
+    world: &World,
+    scene: Handle<Scene>,
+    at: Vec3,
+    kind: NewKind,
+) -> Result<(Edit, u32), String> {
+    match kind {
+        NewKind::Entity => new_entity(world, scene, at),
+        NewKind::Light(light) => new_light(world, scene, at, light),
+        NewKind::Volume(volume) => new_volume(world, scene, at, volume),
+    }
+}
+
 /// The edit creating a new entity in `scene` of `world`, holding only a position at `at`, numbered after every
 /// number the scene ever used, and its number.
 ///
 /// # Errors
 ///
 /// Why it cannot be made: the scene is not open, or the game registered no position.
-pub(crate) fn new_entity(
-    world: &World,
-    scene: Handle<Scene>,
-    at: Vec3,
-) -> Result<(Edit, u32), String> {
-    new_holding(world, scene, at, Vec::new())
+fn new_entity(world: &World, scene: Handle<Scene>, at: Vec3) -> Result<(Edit, u32), String> {
+    new_holding(world, scene, Some(at), Vec::new())
 }
 
 /// The edit creating a new entity in `scene` of `world`, holding a new `light`, lit, standing
@@ -45,7 +69,7 @@ pub(crate) fn new_entity(
 /// # Errors
 ///
 /// Why it cannot be made: the scene is not open, or the game registered no position or no such light.
-pub(crate) fn new_light(
+fn new_light(
     world: &World,
     scene: Handle<Scene>,
     at: Vec3,
@@ -58,24 +82,48 @@ pub(crate) fn new_light(
     new_holding(
         world,
         scene,
-        at + Vec3::Z * new_lights::HEIGHT_M,
+        Some(at + Vec3::Z * new_lights::HEIGHT_M),
         vec![component],
     )
 }
 
-/// The edit creating a new entity in `scene` of `world`, holding a position at `at` and `others`, and its number.
-fn new_holding(
+/// The edit creating a new entity in `scene` of `world`, holding a new `volume` standing on the ground at `at` (a
+/// global one standing nowhere), and its number.
+///
+/// # Errors
+///
+/// Why it cannot be made: the scene is not open, or the game registered no position, no look or no fog.
+fn new_volume(
     world: &World,
     scene: Handle<Scene>,
     at: Vec3,
+    volume: NewVolume,
+) -> Result<(Edit, u32), String> {
+    let registry = world
+        .resource::<SceneRegistry>()
+        .ok_or("the game registered no scene component")?;
+    let components = volume.components(registry)?;
+    let standing = volume.rise_m().map(|rise| at + Vec3::Z * rise);
+    new_holding(world, scene, standing, components)
+}
+
+/// The edit creating a new entity in `scene` of `world`, holding a position at `at` if any and `others`, and its
+/// number.
+fn new_holding(
+    world: &World,
+    scene: Handle<Scene>,
+    at: Option<Vec3>,
     others: Components,
 ) -> Result<(Edit, u32), String> {
-    let mut position = world
-        .resource::<SceneRegistry>()
-        .and_then(|registry| registry.blank(Position::NAME, BlankForm::Empty))
-        .ok_or("the game registered no position")??;
-    set_point(&mut position, at);
-    let mut components = vec![(Position::NAME, position)];
+    let mut components = Vec::new();
+    if let Some(at) = at {
+        let mut position = world
+            .resource::<SceneRegistry>()
+            .and_then(|registry| registry.blank(Position::NAME, BlankForm::Empty))
+            .ok_or("the game registered no position")??;
+        set_point(&mut position, at);
+        components.push((Position::NAME, position));
+    }
     components.extend(others);
     let (edit, numbers) = create(world, scene, [components]).ok_or("the scene is not open")?;
     let number = *numbers.first().expect("one entity is created");

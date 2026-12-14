@@ -77,6 +77,7 @@ mod icons;
 mod layout;
 mod new_files;
 mod new_lights;
+mod new_volumes;
 mod paint;
 mod panels;
 mod play;
