@@ -181,6 +181,9 @@ fn a_ball_spawned_with_its_level_rests_where_it_was_put_however_long_the_level_l
 
         app.run_ticks(ticks_before_loading, &jobs)
             .expect("the systems have what they read");
+        // A frame first: its tick sees the level, which the tuning, ready since the ball's files loaded, then
+        // waits for.
+        frame(&mut app, &jobs);
         until_ready(&mut app, &jobs);
         let settled = until_rest(&mut app, &jobs, ball);
         let rest = center(&app, ball);
