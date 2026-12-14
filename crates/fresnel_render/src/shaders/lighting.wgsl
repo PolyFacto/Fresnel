@@ -6,7 +6,8 @@
 // `fog_density.wgsl`): read from the volumetric fog's cells where they were lit this frame (`volumetric_fog.wgsl`),
 // otherwise in closed form, the height fog. Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
 // `gbuffer.wgsl`, `light_records.wgsl`, `light_tiles.wgsl`, `light_reach.wgsl`, `shadow_settings.wgsl`,
-// `shadow_edges.wgsl`, `shadow_mask.wgsl`, `fog_density.wgsl` and `fog_grid.wgsl`; `area_light.wgsl` follows it.
+// `shadow_edges.wgsl`, `shadow_mask.wgsl`, `fog_density.wgsl`, `fog_grid.wgsl` and `fog_light.wgsl`; `area_light.wgsl`
+// follows it.
 //
 // Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
 //
@@ -35,7 +36,7 @@ var<uniform> fog: Fog;
 @group(2) @binding(8)
 var<uniform> fog_grid: FogGrid;
 @group(2) @binding(9)
-var<storage, read> shown_depths: ShownDepths;
+var<storage, read> fog_span: FogSpan;
 @group(2) @binding(10)
 var fog_accumulated: texture_3d<f32>;
 // The noise breaking the fog up, and its sampler, repeating it (`fog_density.wgsl`).
@@ -261,17 +262,17 @@ fn height_fog(luminance: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
 // the way. The mist lying on a floor, most of it within that stretch, so gets the floor's light and shadows to the
 // pixel, not the cells'.
 fn volumetric_fog(exposed: vec3<f32>, in_air: vec3<f32>, at: vec3<f32>, uv: vec2<f32>, depth: f32) -> vec3<f32> {
-    let span = fog_span(shown_depths);
+    let span = fog_span;
     let slices = f32(fog_grid.cells.z);
     let slice = clamp(fog_slice_of(span, depth), 0.0, slices);
     let read_slice = max(slice - fog_surface_slices(span), 0.0);
     let read_at = (read_slice + 0.5) / slices;
-    let top = fog_world_position(uv, span.near);
+    let top = world_position(uv, vec2<f32>(1.0), span.near);
     let top_values = fog_at(top);
     let above = exp(-fog_depth_above(top_values, top.z, view_elevation_sine()));
     let above_light = top_values.color * mist_open_air_radiance() * (lighting.exposure * (1.0 - above));
-    let before = textureSampleLevel(fog_accumulated, linear_sampler, vec3<f32>(uv, read_at), 0.0);
-    let start = fog_world_position(uv, fog_slice_depth(span, read_slice));
+    let before = textureSampleLevel(fog_accumulated, linear_sampler, vec3<f32>(fog_grid_position(uv), read_at), 0.0);
+    let start = world_position(uv, vec2<f32>(1.0), fog_slice_depth(span, read_slice));
     let values = fog_at(at);
     let through = exp(-fog_stretch_depth(values, at.z, start.z - at.z, distance(start, at)));
     let mist_light = values.color * (mist_ambient_radiance() + in_air * ISOTROPIC_PHASE) * lighting.exposure;

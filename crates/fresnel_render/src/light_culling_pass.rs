@@ -1,7 +1,7 @@
 //! Tiled light culling (ADR 0044, ADR 0079): a compute pass listing, for each tile of the screen, the lights whose
 //! range reaches what the G-buffer shows there, so that each pixel pays only for those; finding on the way the
-//! nearest and farthest depths the frame shows. While the volumetric fog is on (ADR 0080), a second dispatch then lists
-//! the lights reaching each column of its cells, over those depths, the same way.
+//! nearest and farthest depths the frame shows. While the volumetric fog is on (ADR 0080), a second dispatch then
+//! finds the depths its grid spans from those, and lists the lights reaching each column of its cells, the same way.
 //!
 //! What it found (the tiles and the columns touched by more lights than they list, the most lights touching one) comes
 //! back to the CPU a few frames later, without waiting, to be reported.
@@ -40,6 +40,7 @@ const SHADER: &str = with_view!(
     "shaders/light_tiles.wgsl",
     "shaders/light_reach.wgsl",
     "shaders/fog_grid.wgsl",
+    "shaders/fog_light.wgsl",
     "shaders/light_culling.wgsl"
 );
 /// The shader's entry points: the tiles', the fog columns'.
@@ -51,10 +52,11 @@ const CULLING_PASS: &str = "render.light_culling";
 /// The shader's constant giving the pixels along each side of a tile: [`LIGHT_TILE_SIZE`].
 const TILE_SIZE_CONSTANT: &str = "TILE_SIZE";
 /// Where the culling's results are bound, after the frame's lights, then the depths the frame shows, then the volumetric
-/// fog's grid (read by the fog columns' entry point only).
+/// fog's grid and the depths it spans (read and written by the fog columns' entry point only).
 const STATS_BINDING: u32 = 4;
 const SHOWN_DEPTHS_BINDING: u32 = 5;
 const FOG_GRID_BINDING: u32 = 6;
+const FOG_SPAN_BINDING: u32 = 7;
 /// Interval between two warnings about tiles touched by too many lights, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -82,7 +84,7 @@ struct Culling {
     /// The frame's lights, the lists written, the results and the depths the frame shows, bound as
     /// [`LIGHTS_GROUP`]: made again whenever the lists' buffer is.
     bind_group: BindGroup,
-    /// Whether it lists the volumetric fog's columns' lights, reading its grid.
+    /// Whether it lists the volumetric fog's columns' lights, reading its grid and writing the depths it spans.
     reads_grid: bool,
 }
 
@@ -232,7 +234,7 @@ const LIGHT_BUFFERS: [LightBuffer; 4] = [
 ];
 
 /// How the culling shader declares the frame's lights, the lists written, its results and the depths the frame
-/// shows; and the volumetric fog's grid if `reads_grid`.
+/// shows; and the volumetric fog's grid and the depths it spans if `reads_grid`.
 fn create_layout(device: &Device, reads_grid: bool) -> BindGroupLayout {
     let compute = ShaderStages::COMPUTE;
     let read_write = BufferBindingType::Storage { read_only: false };
@@ -243,13 +245,13 @@ fn create_layout(device: &Device, reads_grid: bool) -> BindGroupLayout {
         shapes,
         lists,
         buffer_entry(STATS_BINDING, compute, read_write, STATS_SIZE),
-        VolumetricFogPass::shown_depths_layout_entry(SHOWN_DEPTHS_BINDING, compute, true),
+        VolumetricFogPass::shown_depths_layout_entry(SHOWN_DEPTHS_BINDING),
     ];
     if reads_grid {
-        entries.push(VolumetricFogPass::grid_layout_entry(
-            FOG_GRID_BINDING,
-            compute,
-        ));
+        entries.extend([
+            VolumetricFogPass::grid_layout_entry(FOG_GRID_BINDING, compute),
+            VolumetricFogPass::span_layout_entry(FOG_SPAN_BINDING, compute, true),
+        ]);
     }
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some(CULLING_PASS),
@@ -258,7 +260,7 @@ fn create_layout(device: &Device, reads_grid: bool) -> BindGroupLayout {
 }
 
 /// The bind group giving `lights`, `stats` and the depths `fog` gives to the culling shader declaring `layout`, with
-/// the tiles' lists of `lights`; or, `reads_grid`, `fog`'s columns' lists and its grid.
+/// the tiles' lists of `lights`; or, `reads_grid`, `fog`'s columns' lists, its grid and the depths it spans.
 fn create_bind_group(
     device: &Device,
     (layout, reads_grid): (&BindGroupLayout, bool),
@@ -280,7 +282,10 @@ fn create_bind_group(
         buffer_binding(SHOWN_DEPTHS_BINDING, fog.shown_depths()),
     ];
     if reads_grid {
-        entries.push(fog.grid_entry(FOG_GRID_BINDING));
+        entries.extend([
+            fog.grid_entry(FOG_GRID_BINDING),
+            fog.span_entry(FOG_SPAN_BINDING),
+        ]);
     }
     device.create_bind_group(&BindGroupDescriptor {
         label: Some(CULLING_PASS),
@@ -330,7 +335,12 @@ mod tests {
     #[test]
     fn the_bindings_are_the_shader_s() {
         let shader = include_str!("shaders/light_culling.wgsl");
-        for binding in [STATS_BINDING, SHOWN_DEPTHS_BINDING, FOG_GRID_BINDING] {
+        for binding in [
+            STATS_BINDING,
+            SHOWN_DEPTHS_BINDING,
+            FOG_GRID_BINDING,
+            FOG_SPAN_BINDING,
+        ] {
             assert!(shader.contains(&format!("@group(2) @binding({binding})")));
         }
         for entry in [TILES_ENTRY, FOG_COLUMNS_ENTRY] {

@@ -416,6 +416,25 @@ read the depth (atomics into an 8-byte buffer), so that the slices are spent whe
 Above the grid, the mist reaches up as the height fog's closed form, lit by the ambient light and the directional
 light, which nothing shadows there.
 
+**Anchored to the world** ([issue #224](https://github.com/PolyFacto/Fresnel/issues/224)), as a stable shadow map is
+to its texels: the camera being orthographic, the cells stand at whole numbers of cells from the world's origin
+across the screen and down it, the slices at whole numbers of slices along the view. A cell lights the same place as
+the camera pans, and finds its history in one cell of the previous frame's grid: nothing slides over the lights.
+What it takes:
+
+- **One column and one row more** than the setting's (161 × 91 at High), so that the cells cover the screen wherever
+  it stands over them. Each frame, the CPU finds where the screen's top-left corner stands in its cell
+  (`FogGrid::origin`, `grid_origin` in `volumetric_fog_pass.rs`); the shaders go from the grid to the screen and
+  back through it (`fog_screen_position`, `fog_grid_position`), without the temporal anti-aliasing's jitter, which
+  would move the cells within a pixel.
+- **Slices of a length kept from frame to frame**: the least of four lengths per doubling
+  (`FOG_SLICE_LENGTHS_PER_OCTAVE`) that spans what the frame shows with one slice to spare, the spare one spent on
+  starting at a whole number of slices from the world's origin (`anchored_fog_span` in `light_culling.wgsl`). Up
+  to a fifth of the slices lie beyond what shows. The light culling, which finds the depths the frame shows, writes
+  the span once, for the passes after it (`FogSpan`): each finding it again could round it a slice apart.
+- **A zoom or a turn of the camera** changes the cells themselves: the grid then slides for as long as it lasts, as
+  it does when what the frame shows changes enough for the slices' length to change.
+
 **Lighting the cells**, after the light culling and the shadow maps, in one compute pass, a workgroup per column
 (`volumetric_fog_pass.rs`, `shaders/volumetric_fog.wgsl`). Each cell reads the fog's values (`fog_at`) at a point of
 it, its optical depth over its stretch of the column's middle line in closed form (the height's exponential is
@@ -425,27 +444,34 @@ intensity over the distance squared (at least half the cell's largest side, so t
 about its mean over the cell, not the infinite light at its center), an area light's luminance times the solid
 angle its rectangle covers (two triangles, Van Oosterom and Strackee), faded from its nearest point as the lighting
 fades it. Each light is kept off by the **shadow maps** of its slot ([Shadows](#shadows)), as strongly as the
-shadows' setting, looked up at four points of the cell (`SHADOW_TAPS`: one per row and per column of a 4 × 4 grid
-across it, spread evenly along its slice from the frame's jitter on): the cell gets the share of it the light
-reaches, and a shadow's edge in the mist fades across a cell. Read at one point, it stepped from a column of cells to
-the next, and the steps slid across the scene as the camera followed the player (#198's demo). The mist scatters evenly (Blender's *Principled Volume*, its anisotropy 0): a cell holds
-`color × L / 4π`, exposed, and its mean extinction per meter, in half floats.
+shadows' setting. **The lights are read at four points of the cell** (`SAMPLE_SPREAD`: one per row and per column
+of a 4 × 4 grid across it, and per quarter of its slice, all moved by the frame's jitter), their distance, their
+cone and their shadows alike: the cell gets the share of it each light reaches, and the edge of a spot's cone or of
+a shadow in the mist fades across a cell. Read at one point, a shadow's edge stepped from a column of cells to the
+next, and the steps slid across the scene as the camera followed the player (#198's demo); so did a spot's cone,
+whose mask was still read at one point (#224). The mist scatters evenly (Blender's *Principled Volume*, its
+anisotropy 0): a cell holds `color × L / 4π`, exposed, and its mean extinction per meter, in half floats.
 
 **Its lights**: the light culling lists each column's lights as it lists the tiles' (a second entry point,
 `cull_fog_columns`, the same test of the lights' bounding spheres against the column's box over the whole grid), up
 to `max_lights_per_tile`, the brightest first; overflow is counted (`render.fog_columns_full`,
 `render.lights_per_fog_column_max`) and warned about every 5 s, as the tiles'.
 
-**Steady**: each frame moves the cells' sample points along the view, by the golden ratio's fraction of a slice from
-the previous frame (an even spread over any run of frames), and blends each cell with what the previous frames held
-where it stood (its middle reprojected through the previous view into the previous frame's grid): a tenth of the
-new, the rest the history's, the history first **kept within what this frame finds at the cell and its neighbors
-along the view**. The jitter averages out, with no flicker under the temporal anti-aliasing, and a moving light
-leaves no trail: where it was, this frame finds no light, and the history cannot keep it. The cells hold exposed
-light; the history is brought to the frame's exposure when it changes. A grid made again, or switched on, starts
-from the frame's own cells.
+**Steady**: each frame moves the cells' sample points within them, across, down and along the view, by the steps of
+Roberts' sequence in three dimensions (an even spread through the cell over any run of frames), and a second
+dispatch of the pass (`shaders/volumetric_fog_blend.wgsl`) blends each cell with what the previous frames held where
+it stood (its middle reprojected through the previous view into the previous frame's grid: the same cell while the
+camera pans): a tenth of the new, the rest the history's, the history first **kept within what this frame finds at
+the cell and around it**: the cells next to it across the screen and down it, and theirs and its own along the view.
+The jitter averages out, with no flicker under the temporal anti-aliasing, and a moving light leaves no trail: where
+it was, this frame finds no light, and the history cannot keep it. Around the cell and not along the view alone
+(#224): on the edge of a spot's cone, a cell lit one frame and not the next dropped its history every other frame.
+The cells hold exposed light; the history is brought to the frame's exposure when it changes. A grid made again, or
+switched on, starts from the frame's own cells. Measured:
+[performance.md](../performance.md#volumetric-fogs-steadiness-224-december-2026). What stays the least steady is the
+air within a cell or two of a point or spot light, where its light changes the most across a cell.
 
-**Towards the camera**: the column's first invocation adds the slices up front to back, storing at each slice's near
+**Towards the camera**: the same dispatch's first invocation of each column adds the slices up front to back, storing at each slice's near
 end the light the slices before it send and how much of what lies behind them shows through: each slice dims what
 lies behind by `T = e^−(extinction × length)` and adds its light times `1 − T`. **The lighting pass reads it** in
 place of the closed form, filtered across the columns and along the view: the mist above the grid, then the grid
@@ -467,9 +493,10 @@ test's haze: 0.1 of 255 apart, on average, between High and Low, as close as two
 | `slices` | Cells along the view, at most 128 (`MAX_SLICES`): a column is lit by one workgroup, in its shared memory | 64 |
 
 `RenderQuality::volumetric_fog` is `None` at Low (the closed form), 80 × 45 × 32 at Medium, 160 × 90 × 64 at High and
-Ultra. **Memory** does not grow with the screen: three textures of 8 bytes a cell (this frame's cells, the previous
-frame's, the light added up) and the columns' lists (4 bytes × (`max_lights_per_tile` + 1) a column): 2.8 + 1.9 MB
-at Medium, 22.1 + 14.8 MB at High, 22.1 + 29.5 MB at Ultra. A grid whose lists the GPU cannot bind leaves the mist
+Ultra, a column and a row more each for the anchoring. **Memory** does not grow with the screen: four textures of
+8 bytes a cell (the cells as this frame lit them, blended, the previous frame's, the light added up) and the
+columns' lists (4 bytes × (`max_lights_per_tile` + 1) a column): 3.8 + 1.9 MB at Medium, 30.0 + 15.1 MB at High,
+30.0 + 30.1 MB at Ultra. A grid whose lists the GPU cannot bind leaves the mist
 lit by the ambient light alone, with a warning. Nothing is made before a fog volume comes into view, and nothing
 runs while none is. Cost:
 [performance.md](../performance.md#volumetric-fog-198-december-2026).
@@ -1100,10 +1127,12 @@ without any single frame looking wrong, so it is measured
   along, evenly, by that many whole pixels between two captures, so that the frames show the same picture moved by
   whole pixels. The demo's keys do nothing during a run: nothing changes the scene under it. A capture coming back later than the next is due ends the run with an error.
 - **The measure**: `cargo run -p fresnel_tools --release -- steadiness target/light_test/run [--pan-px <pixels>]
-  [--heatmap <file.png>]` moves each frame back by what the camera panned, then logs, in levels of 255 of luma: the
-  mean, 99th percentile and most of the pixels' standard deviation over the run, the shares of the pixels varying by
-  4, 8, 16 and 32 levels or more, and the mean change from a frame to the next. The heat map shows where: the
-  picture dimmed, red where it varies (full red at 32 levels).
+  [--region <x>,<y>,<width>,<height>] [--heatmap <file.png>]` moves each frame back by what the camera panned, then
+  logs, in levels of 255 of luma: the mean, 99th percentile and most of the pixels' standard deviation over the
+  run, the shares of the pixels varying by 4, 8, 16 and 32 levels or more, and the mean change from a frame to the
+  next. The heat map shows where: the picture dimmed, red where it varies (full red at 32 levels). `--region`
+  measures a rectangle of the heat map alone, in its pixels: one effect (a spot's cone in the mist, #224), which
+  the sprites' edges would otherwise drown.
 - **The figure to watch**: the share of the pixels varying by 4 levels or more, still camera, view 11, no shadows,
   1280 × 720: 0.00 % without anti-aliasing, 0.22 % with the temporal anti-aliasing (2.36 % before #228), and 2.66 %
   with the camera panning a pixel between two captures (6.78 % before). A change to a temporal method quotes it

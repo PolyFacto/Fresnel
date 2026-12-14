@@ -9,7 +9,8 @@
 //! fresnel_tools test-scene <directory> [--blender <executable>]
 //! fresnel_tools test-kit <directory> [--blender <executable>]
 //! fresnel_tools light-reference <captures directory> --models <directory> [--blender <executable>]
-//! fresnel_tools steadiness <frames directory> [--pan-px <pixels>] [--heatmap <file.png>]
+//! fresnel_tools steadiness <frames directory> [--pan-px <pixels>] [--region <x>,<y>,<width>,<height>]
+//!                          [--heatmap <file.png>]
 //! fresnel_tools ltc-fit <directory>
 //! ```
 //!

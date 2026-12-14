@@ -4,15 +4,18 @@
 //!
 //! The frames are the PNG files of a directory, in the order of their names. Each is first moved back by what the
 //! camera panned since the first, so that a steady renderer gives the same frame every time; the command then logs
-//! how much each pixel's luma varies over the run, in levels of 255, and can write a picture of where.
+//! how much each pixel's luma varies over the run, in levels of 255, and can write a picture of where. `--region`
+//! keeps a rectangle of what every frame shows: what one effect does (a light's cone in the mist), apart from the
+//! rest of the picture.
 
 use std::fmt;
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use fresnel_core::info;
 
-use crate::cli::SteadinessRequest;
+use crate::cli::{Region, SteadinessRequest};
 use crate::error::Error;
 use crate::frame::{ALPHA, LEVELS, LUMA_WEIGHTS, RGBA, read_frame};
 use crate::image::{Image, LayerFormat};
@@ -35,12 +38,14 @@ const HEATMAP_PICTURE_SHARE: f32 = 0.5;
 ///
 /// [`Error::ReadCaptures`] if the directory cannot be read or holds fewer than two frames; [`Error::ReadFrame`],
 /// [`Error::InvalidFrame`] if a frame cannot be read, differs in size from the first, or if the camera panned
-/// farther than the frames are wide; [`Error::WriteOutput`] if the heat map cannot be written.
+/// farther than the frames are wide, or if the region reaches beyond what every frame shows;
+/// [`Error::WriteOutput`] if the heat map cannot be written.
 pub(crate) fn run(request: &SteadinessRequest) -> Result<(), Error> {
     let frames = list_frames(&request.frames)?;
     let pan_px = request.pan_px as usize;
     let panned_px = pan_px * (frames.len() - 1);
     let mut size = (0, 0);
+    let mut measured_size = (0, 0);
     let mut run: Option<Run> = None;
     for (index, path) in frames.iter().enumerate() {
         let frame = read_frame(path)?;
@@ -65,19 +70,35 @@ pub(crate) fn run(request: &SteadinessRequest) -> Result<(), Error> {
                 "{width} px wide, where the camera panned {panned_px} px over the run: nothing shows in every frame"
             ))
         })?;
+        let shown = Region {
+            x: 0,
+            y: 0,
+            width: kept_px as u32,
+            height,
+        };
+        let region = request.region.unwrap_or(shown);
+        let columns = region.x as usize..(region.x + region.width) as usize;
+        let rows = region.y as usize..(region.y + region.height) as usize;
+        if columns.end > kept_px || rows.end > height as usize {
+            return Err(invalid(format!(
+                "the region reaches {}×{} px, where every frame shows {kept_px}×{height} px",
+                columns.end, rows.end
+            )));
+        }
+        measured_size = (region.width, region.height);
         // The camera pans right, the picture moves left: what the last frame shows from its left edge, the first
         // shows `panned_px` farther right.
         let start_px = panned_px - index * pan_px;
-        let lumas = aligned_lumas(&frame.values(), width as usize, start_px, kept_px);
+        let columns = start_px + columns.start..start_px + columns.end;
+        let lumas = aligned_lumas(&frame.values(), width as usize, columns, rows);
         run.get_or_insert_with(|| Run::new(lumas.len())).add(&lumas);
     }
     let run = run.expect("`list_frames` gives two frames at least");
     let measured = run.measure();
     info!("{}", measured.steadiness);
     if let Some(path) = &request.heatmap {
-        let kept_px = size.0 - panned_px as u32;
-        let heatmap =
-            Image::from_values(LayerFormat::rgba8(), kept_px, size.1, &measured.heatmap());
+        let (width, height) = measured_size;
+        let heatmap = Image::from_values(LayerFormat::rgba8(), width, height, &measured.heatmap());
         fs::write(path, heatmap.encode()).map_err(|source| Error::WriteOutput {
             path: path.clone(),
             source,
@@ -114,13 +135,20 @@ fn list_frames(directory: &Path) -> Result<Vec<PathBuf>, Error> {
 }
 
 /// The luma, in levels of 255, of the pixels of a frame `width` pixels wide whose RGBA `values` go from 0 to 1: of
-/// each row, the `kept_px` pixels from `start_px` on.
-fn aligned_lumas(values: &[f32], width: usize, start_px: usize, kept_px: usize) -> Vec<f32> {
+/// each of its `rows`, the pixels of `columns`.
+fn aligned_lumas(
+    values: &[f32],
+    width: usize,
+    columns: Range<usize>,
+    rows: Range<usize>,
+) -> Vec<f32> {
     values
         .as_chunks::<RGBA>()
         .0
         .chunks_exact(width)
-        .flat_map(|row| &row[start_px..start_px + kept_px])
+        .skip(rows.start)
+        .take(rows.len())
+        .flat_map(|row| &row[columns.clone()])
         .map(|pixel| {
             let luma: f32 = pixel
                 .iter()
@@ -360,6 +388,7 @@ mod tests {
         let mut request = SteadinessRequest {
             frames: directory.path().to_path_buf(),
             pan_px: 1,
+            region: None,
             heatmap: Some(heatmap.clone()),
         };
         run(&request).expect("three frames of the same size");
@@ -386,12 +415,60 @@ mod tests {
     }
 
     #[test]
+    fn a_region_is_measured_alone() {
+        // Two rows of three pixels; the last of the first row alone varies.
+        let directory = TemporaryDirectory::new("steadiness_region");
+        directory.write(
+            Path::new("000.png"),
+            &frame_file(&[10.0, 20.0, 30.0, 40.0, 50.0, 60.0], 3),
+        );
+        directory.write(
+            Path::new("001.png"),
+            &frame_file(&[10.0, 20.0, 90.0, 40.0, 50.0, 60.0], 3),
+        );
+        let heatmap = directory.path().join("map.png");
+        let mut request = SteadinessRequest {
+            frames: directory.path().to_path_buf(),
+            pan_px: 0,
+            region: Some(Region {
+                x: 1,
+                y: 0,
+                width: 2,
+                height: 1,
+            }),
+            heatmap: Some(heatmap.clone()),
+        };
+        run(&request).expect("the region lies within the frames");
+        let written = read_frame(&heatmap).expect("the heat map is written");
+        assert_eq!(written.size(), (2, 1), "the region's");
+        let values = written.values();
+        let pixels = values.as_chunks::<RGBA>().0;
+        assert_eq!(pixels[0][0], pixels[0][1], "20 in both frames");
+        assert!(pixels[1][0] > pixels[1][1], "30 then 90: red");
+
+        request.region = Some(Region {
+            x: 1,
+            y: 1,
+            width: 2,
+            height: 2,
+        });
+        let problem = run(&request)
+            .expect_err("the region reaches below the frames")
+            .to_string();
+        assert!(
+            problem.contains("the region reaches 3×3 px, where every frame shows 3×2 px"),
+            "{problem}"
+        );
+    }
+
+    #[test]
     fn a_run_is_two_frames_at_least_of_one_size() {
         let directory = TemporaryDirectory::new("steadiness_frames");
         directory.write(Path::new("000.png"), &frame_file(&[10.0, 20.0], 2));
         let request = SteadinessRequest {
             frames: directory.path().to_path_buf(),
             pan_px: 0,
+            region: None,
             heatmap: None,
         };
         let problem = run(&request).expect_err("one frame is no run").to_string();

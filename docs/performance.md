@@ -1122,7 +1122,8 @@ The mist just before each surface was then lit as the pixel, from the light its 
 took the same, 0.134 ms at High at 1080p against 0.135, and no longer reads the cells.
 
 GPU memory, the same at every resolution (the cells' count is fixed; they grow with the screen): three textures of
-8 bytes a cell and the columns' lists, made the first frame a fog volume is in view.
+8 bytes a cell and the columns' lists, made the first frame a fog volume is in view (a fourth texture, a column and
+a row more since #224: [below](#volumetric-fogs-steadiness-224-december-2026)).
 
 | Preset | Cells | Columns' lists | Total |
 |---|---|---|---|
@@ -1144,6 +1145,71 @@ What it means for the games:
 - **Low keeps its target**: it runs the closed form of the height fog ([above](#height-fog-197-december-2026)), as
   before; the minimum tier, about a twentieth of this GPU, would pay Medium's grid around 1.5 ms at 1080p, to confirm
   on the hardware ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+
+### Volumetric fog's steadiness ([#224](https://github.com/PolyFacto/Fresnel/issues/224), December 2026)
+
+A spot's cone in the mist shimmered along its edge as the camera moved, in steps a cell wide. The grid is now
+anchored to the world, every light is read at four points of a cell that move through it from frame to frame, and
+the history is kept within what the cells around find, in a second dispatch
+([rendering](architecture/rendering.md#volumetric-fog),
+[ADR 0080](decisions/0080-volumes-and-post-processing.md#amendment-2026-12-14-issue-224)).
+
+**Steadiness**, same machine, 2026-12-14: the light test's view 22 (the spot light alone in both fog volumes), High,
+TAA, 1280 × 720, 32 frames captured 7 frames apart, the camera still or panning a pixel between two captures; the
+whole picture, then the 160 × 270 pixels holding the cone's edge from the light down to the floor
+(`cargo run -p fresnel_platform --example light_test --release --features dev,profiling -- --capture-run=22
+[--pan-px=1]`, then `cargo run -p fresnel_tools --release -- steadiness target/light_test/run [--pan-px 1]
+[--region 170,250,160,270]`; [how it works](architecture/rendering.md#steadiness)). Luma in levels of 255.
+
+| The cone's edge | Pixels varying by 4 levels or more | By 8 or more | By 16 or more | By 32 or more | 99th percentile of the deviation | Least steady pixel's deviation |
+|---|---|---|---|---|---|---|
+| Still, before | 1.00 % | 0.63 % | 0.35 % | 0.18 % | 1.07 | 33.6 |
+| Still, after | 1.39 % | 0.84 % | 0.23 % | 0.00 % | 1.57 | 6.6 |
+| Panning, before | 3.05 % | 1.79 % | 1.16 % | 0.67 % | 5.44 | 28.5 |
+| Panning, after | 1.52 % | 0.87 % | 0.28 % | 0.00 % | 1.65 | 6.6 |
+
+| The whole picture | Pixels varying by 4 levels or more | By 16 or more | By 32 or more | Least steady pixel's deviation |
+|---|---|---|---|---|
+| Still, before → after | 0.18 % → 0.20 % | 0.03 % → 0.02 % | 0.01 % → 0.00 % | 33.6 → 16.8 |
+| Panning, before → after | 0.79 % → 0.72 % | 0.13 % → 0.08 % | 0.05 % → 0.01 % | 28.5 → 26.2 |
+
+- **Panning, the edge no longer steps**: the pixels varying by 16 levels or more, what anyone sees, fall to a
+  quarter, and none varies by 32 any more. The picture pans as steadily as it stands: the two "after" rows are the
+  same.
+- **What is left is the air next to the lamp**, a cell or two around it, still or panning: its light changes the
+  most across a cell there, and the points it is read at move. It varies less than before at its worst (6.6 levels
+  of deviation against 33.6), over a few more pixels by 4 to 8 levels when the camera stands still. Blending a
+  twentieth of each frame instead of a tenth (`CURRENT_SHARE`) brings the still camera to 1.07 %, 0.45 % and 0.00 %
+  by 4, 8 and 16 levels, the panning one to 1.21 %, 0.48 % and 0.02 %: not done, the mist would follow a
+  flickering or moving light twice as slowly; to judge on a game's scene if the lamp's own air shows.
+- **The picture is the same** but along the cone's edge and at its tip, which the cells cut short before: 0.15
+  level apart on average between the means of both runs, the 99th percentile at 1.5.
+
+**Cost**, the showcase's series as for [the volumetric fog](#volumetric-fog-198-december-2026) (`--measure --fog`,
+1920×1080, mist on the floor, about 8 point lights in view), two series before and two after, in milliseconds:
+
+| Preset | Grid | `render.volumetric_fog`, before → after | `render.light_culling` | GPU frame |
+|---|---|---|---|---|
+| Medium | 81 × 46 × 32 | 0.093 and 0.098 → 0.108 and 0.120 | 0.036 and 0.036 → 0.048 and 0.054 | 1.215 and 1.219 → 1.316 and 1.341 |
+| High | 161 × 91 × 64 | 0.577 and 0.578 → 0.730 and 0.740 | 0.118 and 0.118 → 0.143 and 0.148 | 1.705 and 1.708 → 1.935 and 1.978 |
+| Ultra | 161 × 91 × 64 | 0.453 and 0.447 → 0.617 and 0.610 | 0.122 and 0.130 → 0.144 and 0.142 | 2.413 and 2.386 → 2.709 and 2.739 |
+
+- **High's grid costs about 0.2 ms more**, 0.15 ms of it in its own pass: the second dispatch, a workgroup per
+  column again, reading each cell and the four next to it (0.05 ms; the eight around cost 0.12 ms and steadied
+  nothing more), and every light's distance and cone found at four points of a cell instead of one. The shadow
+  maps' lookups, four a cell already, are the same.
+- **Medium's frame takes about 0.1 ms more**, of which its fog pass 0.02 ms and the light culling 0.015 ms; the
+  rest shows on `render.lighting` (0.225 → 0.31 to 0.33 ms in every series), whose shader only gained the grid's
+  offset. A series with one point a cell in the fog pass, the lighting's shader the same, gave 0.217 ms again: the
+  GPU's clocks, as noted for the presets, not the lighting's work. To measure again on the minimum tier
+  ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+- **Memory**: a fourth texture of cells (the frame's, before blending) and a column and a row more:
+
+| Preset | Cells | Columns' lists | Total |
+|---|---|---|---|
+| Medium | 3.8 MB | 1.9 MB (128 lights a column) | 5.7 MB |
+| High | 30.0 MB | 15.1 MB (256) | 45 MB |
+| Ultra | 30.0 MB | 30.1 MB (512) | 60 MB |
 
 ### Fog noise ([#220](https://github.com/PolyFacto/Fresnel/issues/220), December 2026)
 

@@ -37,7 +37,7 @@ pub struct VolumetricFogQuality {
 
 impl VolumetricFogQuality {
     /// The most [`slices`](Self::slices): a column of cells is lit together, in the GPU's memory shared by a
-    /// workgroup (`MAX_SLICES` in `shaders/volumetric_fog.wgsl`).
+    /// workgroup (`MAX_SLICES` in `shaders/volumetric_fog_blend.wgsl`).
     pub const MAX_SLICES: u32 = 128;
     /// Default [`columns`](Self::columns): High's, cells of 12 pixels a side at 1080p.
     pub const DEFAULT_COLUMNS: u32 = 160;
@@ -46,7 +46,7 @@ impl VolumetricFogQuality {
     /// Default [`slices`](Self::slices): High's.
     pub const DEFAULT_SLICES: u32 = 64;
 
-    /// The grid's cells along the screen, down it and along the view, within their bounds.
+    /// The cells the screen spans across and down, and the grid's along the view, within their bounds.
     pub(crate) fn cells(self) -> UVec3 {
         UVec3::new(self.columns, self.rows, self.slices.min(Self::MAX_SLICES)).max(UVec3::ONE)
     }
@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn the_most_slices_are_the_shader_s() {
         assert!(
-            include_str!("shaders/volumetric_fog.wgsl").contains(&format!(
+            include_str!("shaders/volumetric_fog_blend.wgsl").contains(&format!(
                 "const MAX_SLICES: u32 = {}u;",
                 VolumetricFogQuality::MAX_SLICES
             ))

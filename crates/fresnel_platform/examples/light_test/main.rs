@@ -28,7 +28,8 @@
 //! all along, by that many whole pixels between two captures. `--anti-aliasing=<off|fxaa|smaa|taa>` and
 //! `--no-shadows` change the quality the demo starts at. Then
 //! `cargo run -p fresnel_tools --release -- steadiness target/light_test/run [--pan-px <pixels>]` counts the pixels
-//! that vary over the run (docs/architecture/rendering.md#steadiness).
+//! that vary over the run, in a rectangle of the picture alone with `--region`
+//! (docs/architecture/rendering.md#steadiness).
 //!
 //! The models are not in the repository: build, render and pack them first, from the workspace's root, with
 //! Blender 4.5, as `examples/test_scene/main.rs` explains, the wall too (`wall`), and the test model's Blender file

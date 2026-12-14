@@ -1,6 +1,6 @@
 # 0080 — Volumes and post-processing: shapes as components, the look at the camera's focus, Blender's grading, fog by place
 
-- **Status**: Accepted
+- **Status**: Accepted; the volumetric fog's grid amended on 2026-12-14 ([Amendment](#amendment-2026-12-14-issue-224))
 - **Date**: 2026-12-13
 
 ## Context
@@ -252,3 +252,37 @@ the global ones the base, blended as above at each point.
 - **The camera's position as the reference**: an orthographic eye stands 1000 m back along the view; its target is
   where the player looks.
 - **Volumetric fog at Low, on a smaller grid**: Low's estimate has the least margin; the closed form keeps the mist.
+
+## Amendment (2026-12-14, issue #224)
+A new reason: a measurement. The review of 2026-12-14 found that a spot light's cone in the volumetric fog shimmered
+along its edge as the camera moved, in steps a cell wide: the least steady part of the picture. The grid's cells were
+aligned with the screen and moved with it over the lights; a cell read each light's cone at one point; and its
+history was kept within what the frame found at it and along the view only, so that a cell on the cone's edge, lit
+one frame and not the next, dropped its history.
+
+The grid stays what the decision says, a grid of cells over the view, and changes in how it stands and how it is
+read:
+
+- **Anchored to the world.** The camera is orthographic: the cells stand at whole numbers of cells from the world's
+  origin across the screen and down it, the slices at whole numbers of slices along the view, of a length kept from
+  frame to frame (the least of four per doubling spanning what shows). A column and a row more than the screen spans
+  cover it wherever it stands. The cells keep their place as the camera pans, as a stable shadow map's texels do. A
+  zoom or a turn changes the cells themselves: the grid slides while it lasts, accepted, both being brief.
+- **Every light read at four points of a cell**, its distance and its cone as its shadows already were, the points
+  moved through the cell from frame to frame in three dimensions, not along the view only.
+- **The history kept within what the cells around find**, across the screen and down it too, in a second dispatch
+  of the pass, which a fourth texture of cells feeds.
+
+Measured on the light test's spot in both fog volumes, the camera panning: the pixels of the cone's edge varying by
+16 levels of 255 or more fall from 1.16 % to 0.28 %, and none varies by 32 any more (0.67 % before). It costs about
+0.2 ms of GPU at High at 1080p, 0.1 ms at Medium, and 8 MB at High
+([performance.md](../performance.md#volumetric-fogs-steadiness-224-december-2026)).
+
+Rejected:
+
+- **Blending a twentieth of each frame instead of a tenth**: steadier still next to the lamp, but the mist would
+  follow a flickering or moving light twice as slowly. Kept for a game's scene to ask for.
+- **The eight columns around a cell for the history's bounds**, not the four next to it: 0.07 ms more at High for
+  the same steadiness.
+- **Anchoring through a zoom**, with cells of a size kept apart from the screen's: the grid would no longer match
+  the setting's count of cells, for a movement that lasts a moment.
