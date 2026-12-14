@@ -27,6 +27,12 @@ const PIXELS_PER_METER: &str = " px/m";
 const DIRECTIONS_DRAG_SPEED: f64 = 0.05;
 /// How much the sprites' pixels per meter change per point dragged.
 const PIXELS_PER_METER_DRAG_SPEED: f64 = 0.5;
+/// What follows a length in meters.
+const METERS: &str = " m";
+/// The tile a model is given when it is first said to be laid edge to edge: a meter each way.
+const DEFAULT_TILE_M: (f32, f32) = (1.0, 1.0);
+/// How much a tile's side changes per point dragged, meters.
+const TILE_DRAG_SPEED: f64 = 0.01;
 
 /// What a panel shows of a settings file of type `F`: its title, each setting's name and widget, and what a change
 /// means.
@@ -175,7 +181,7 @@ impl SettingsForm<ProjectFile> for ProjectForm {
 
 /// A sprite's pack settings' panel: its directions, the project's unless given; its mipmap levels; the layers kept
 /// uncompressed, a box each; what casts its shadows; whether decals land on it, its model's default unless given;
-/// whether it is a decal.
+/// whether it is a decal; its tile's sides along X and Y, if it is laid edge to edge with others.
 impl SettingsForm<PackSettings> for PackedSpriteFiles {
     fn title(&self) -> String {
         format!("Pack settings of {}", self.description)
@@ -189,6 +195,7 @@ impl SettingsForm<PackSettings> for PackedSpriteFiles {
             PackSetting::Shadow => "Shadows cast by",
             PackSetting::Decals => "Takes decals",
             PackSetting::Decal => "Decal",
+            PackSetting::Tile => "Tile",
         }
     }
 
@@ -248,6 +255,23 @@ impl SettingsForm<PackSettings> for PackedSpriteFiles {
                 .inner
             }
             PackSetting::Decal => ui.checkbox(&mut settings.decal, "rendered from above"),
+            PackSetting::Tile => {
+                ui.horizontal(|ui| {
+                    let mut is_tile = settings.tile_m.is_some();
+                    let mut response = ui.checkbox(&mut is_tile, "Laid edge to edge");
+                    if response.changed() {
+                        settings.tile_m = is_tile.then_some(DEFAULT_TILE_M);
+                    }
+                    if let Some((width_m, depth_m)) = &mut settings.tile_m {
+                        for side_m in [width_m, depth_m] {
+                            let side = DragValue::new(side_m).speed(TILE_DRAG_SPEED).suffix(METERS);
+                            response = response.union(ui.add(side));
+                        }
+                    }
+                    response
+                })
+                .inner
+            }
         }
     }
 

@@ -6,13 +6,15 @@
 //! placed at the same spot of its page. Layers are packed one after the other, so that a
 //! sprite of thousands of frames never holds more than one layer's pages in memory. Each page is given its mipmaps
 //! (ADR 0048) and compressed for the GPU (ADR 0041), and what compression lost is measured and logged. The model's
-//! pack settings (ADR 0072) say how many mipmaps, and which layers stay uncompressed. The model's collision
-//! (ADR 0057) and shadow mesh (ADR 0061), if it has them, are checked and carried next to the description, which
-//! says whether it has a shadow mesh, and names the model.
+//! pack settings (ADR 0072) say how many mipmaps, which layers stay uncompressed, and the tile it covers if it is
+//! laid edge to edge with others: what it shows beyond is packed farther from the camera (ADR 0085). The model's
+//! collision (ADR 0057) and shadow mesh (ADR 0061), if it has them, are checked and carried next to the
+//! description, which says whether it has a shadow mesh, and names the model.
 
 mod description;
 mod layout;
 mod output;
+mod tile;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,10 +33,13 @@ use crate::shadow;
 use crate::sprite::{DESCRIPTION_FILE, FrameId, RenderedSprite};
 use layout::Layout;
 use output::Output;
+use tile::Tile;
 
 /// Largest side of an atlas page, in pixels: every target GPU reads textures this large (ADR 0011), and one page
 /// of one layer stays within 128 MiB before compression, 16 MiB after.
 const MAX_PAGE_PX: u32 = 4096;
+/// Centimeters of a meter, for the log.
+const CM_PER_M: f32 = 100.0;
 
 /// A frame of the rendered sprite, and where its model lies.
 #[derive(Debug)]
@@ -80,17 +85,32 @@ impl<'a> Frame<'a> {
     }
 
     /// Its `layer` packed: the frame of `sprite` rendered into `directory`, cut to the model and reduced to its
-    /// packed size, and the pixels the model covers in it. `None` if the model covers none.
+    /// packed size, and the pixels the model covers in it. `None` if the model covers none. What the depth layers
+    /// show beyond `tile`, the model's if it has one, is moved back.
     fn packed(
         &self,
         directory: &Path,
-        sprite: &RenderedSprite,
+        (sprite, tile): (&RenderedSprite, Option<&Tile>),
         layer: SpriteLayer,
     ) -> Result<Option<(Image, Rect)>, Error> {
         let (Some((region, alpha)), Some(bounds)) = (&self.rendered, self.bounds) else {
             return Ok(None);
         };
-        let rendered = read_frame(directory, sprite, self.id, layer)?.crop(*region);
+        let mut rendered = read_frame(directory, sprite, self.id, layer)?.crop(*region);
+        if let Some(tile) = tile
+            && matches!(layer, SpriteLayer::Depth | SpriteLayer::BackDepth)
+        {
+            let mut values = rendered.values();
+            // The depth layer places a pixel on the model, for the back depth as well.
+            let depth = match layer {
+                SpriteLayer::Depth => values.clone(),
+                _ => read_frame(directory, sprite, self.id, SpriteLayer::Depth)?
+                    .crop(*region)
+                    .values(),
+            };
+            tile.push_back(self.id.direction, *region, &depth, &mut values);
+            rendered = Image::from_values(rendered.format(), region.width, region.height, &values);
+        }
         let coverage = coverage(*region, alpha, sprite);
         let within = Rect {
             x: bounds.x - region.x / sprite.supersampling,
@@ -153,11 +173,18 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
     prepare_output(&request.input, &request.output)?;
 
     let (frames, layout) = lay_out(&request.input, &rendered, levels)?;
+    let tile = tile_of(&settings, &game, &rendered);
 
     let mut output = Output::new(&request.output);
     let mut coverage = Vec::new();
     for layer in SpriteLayer::ALL {
-        let pages = compose(&request.input, &rendered, &frames, &layout, layer)?;
+        let pages = compose(
+            &request.input,
+            (&rendered, tile.as_ref()),
+            &frames,
+            &layout,
+            layer,
+        )?;
         if layer == SpriteLayer::Albedo {
             coverage = pages
                 .iter()
@@ -374,11 +401,22 @@ fn read_frame(
     Ok(image)
 }
 
+/// The tile of the model of `rendered`, if its `settings` give it one: what it shows beyond is packed farther from
+/// the camera. A decal's texture has none: it lies on what it lands on, and reaches under no neighbor.
+fn tile_of(settings: &PackSettings, game: &Game, rendered: &RenderedSprite) -> Option<Tile> {
+    let (width_m, depth_m) = settings.tile_m.filter(|_| !rendered.decal)?;
+    fresnel_core::info!(
+        "a tile of {width_m} × {depth_m} m: what the model shows beyond it is packed {} cm farther from the camera",
+        tile::PUSH_M * CM_PER_M
+    );
+    Some(Tile::of((width_m, depth_m), &game.settings, rendered))
+}
+
 /// The pages of `layer`: each frame's covered pixels, packed, copied where `layout` places it, empty pixels
-/// elsewhere.
+/// elsewhere. `rendered` is the sprite, and its model's tile if it has one.
 fn compose(
     directory: &Path,
-    rendered: &RenderedSprite,
+    rendered: (&RenderedSprite, Option<&Tile>),
     frames: &[Frame<'_>],
     layout: &Layout,
     layer: SpriteLayer,
@@ -448,8 +486,6 @@ impl LayerReport {
 
 /// `loss`, of `layer` of a sprite whose depth layer spans `depth_range_m`, as the log gives it.
 fn describe_loss(loss: &Loss, layer: SpriteLayer, depth_range_m: (f32, f32)) -> String {
-    /// Centimeters of a meter.
-    const CM_PER_M: f64 = 100.0;
     match layer {
         SpriteLayer::Albedo | SpriteLayer::Orm | SpriteLayer::Emission
             if loss.psnr_db().is_infinite() =>
@@ -463,7 +499,7 @@ fn describe_loss(loss: &Loss, layer: SpriteLayer, depth_range_m: (f32, f32)) -> 
             format!("mean {:.2}°, max {:.1}°", loss.mean(), loss.max())
         }
         SpriteLayer::Depth | SpriteLayer::BackDepth => {
-            let span_cm = f64::from(depth_range_m.1 - depth_range_m.0) * CM_PER_M;
+            let span_cm = f64::from((depth_range_m.1 - depth_range_m.0) * CM_PER_M);
             format!(
                 "mean {:.2} cm, max {:.1} cm",
                 loss.mean() * span_cm,
@@ -643,6 +679,27 @@ mod tests {
         };
         let sprite = check_packed(packed.path(), &settings);
         assert_eq!(sprite.model.as_deref(), Some(MODEL));
+    }
+
+    #[test]
+    fn what_a_model_shows_beyond_its_tile_is_packed_deeper_and_nothing_else_changes() {
+        let pack_with = |name: &str, settings: &str| {
+            let rendered = TemporaryDirectory::new(name);
+            render_from_model(&rendered, settings);
+            let packed = rendered.path().join("packed");
+            pack(&rendered, &packed).expect("the sprite packs");
+            files(&packed)
+        };
+        let plain = pack_with("pack_tile_plain", "()");
+        // A tile smaller than any frame: every frame shows the model beyond it.
+        let tiled = pack_with("pack_tile_tiled", "(tile_m: (0.05, 0.05))");
+        assert_eq!(plain.len(), tiled.len());
+        for ((name, plain), (_, tiled)) in plain.iter().zip(&tiled) {
+            let is_depth = [SpriteLayer::Depth, SpriteLayer::BackDepth]
+                .iter()
+                .any(|layer| *name == layer.page_file(0));
+            assert_eq!(plain != tiled, is_depth, "{}", name.display());
+        }
     }
 
     #[test]
