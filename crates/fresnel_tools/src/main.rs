@@ -9,10 +9,12 @@
 //! fresnel_tools test-scene <directory> [--blender <executable>]
 //! fresnel_tools test-kit <directory> [--blender <executable>]
 //! fresnel_tools light-reference <captures directory> --models <directory> [--blender <executable>]
+//! fresnel_tools steadiness <frames directory> [--pan-px <pixels>] [--heatmap <file.png>]
 //! fresnel_tools ltc-fit <directory>
 //! ```
 //!
 //! Blender does the rendering, in the background, through the Python scripts of `blender/`, embedded in the tool.
+//! `steadiness` measures runs of frames captured from the demos (docs/architecture/rendering.md#steadiness).
 //! `ltc-fit` computes the area lights' tables for `fresnel_render` (ADR 0079).
 
 #![forbid(unsafe_code)]
@@ -23,6 +25,7 @@ mod collision;
 mod compress;
 mod error;
 mod exported;
+mod frame;
 mod game;
 mod image;
 mod light_reference;
@@ -32,6 +35,7 @@ mod pack;
 mod render;
 mod shadow;
 mod sprite;
+mod steadiness;
 #[cfg(test)]
 mod test_support;
 mod triangles;
@@ -80,6 +84,7 @@ fn run() -> Result<(), Error> {
             blender,
         } => Blender::locate(blender).run(script, None, &[OsString::from(&output)]),
         Command::LightReference(request) => light_reference::run(&request),
+        Command::Steadiness(request) => steadiness::run(&request),
         Command::LtcFit(directory) => ltc::run(&directory),
         Command::Help => {
             fresnel_core::info!("{}", cli::USAGE);

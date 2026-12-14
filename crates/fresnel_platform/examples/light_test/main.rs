@@ -23,6 +23,13 @@
 //! `cargo run -p fresnel_tools --release -- light-reference target/light_test --models target/test_scene` renders
 //! each capture in Blender and writes, beside it, Blender's picture and the comparison of both.
 //!
+//! **Steadiness.** `--capture-run=<view>` shows the view `--capture-all` numbers so, lets the frames settle, saves 32
+//! frames 7 frames apart into `target/light_test/run/`, then quits; `--pan-px=<pixels>` pans the camera to the right
+//! all along, by that many whole pixels between two captures. `--anti-aliasing=<off|fxaa|smaa|taa>` and
+//! `--no-shadows` change the quality the demo starts at. Then
+//! `cargo run -p fresnel_tools --release -- steadiness target/light_test/run [--pan-px <pixels>]` counts the pixels
+//! that vary over the run (docs/architecture/rendering.md#steadiness).
+//!
 //! The models are not in the repository: build, render and pack them first, from the workspace's root, with
 //! Blender 4.5, as `examples/test_scene/main.rs` explains, the wall too (`wall`), and the test model's Blender file
 //! into the same directory as the props':
@@ -42,6 +49,7 @@
 mod capture;
 #[path = "../test_content/content.rs"]
 mod content;
+mod frame_run;
 mod legend;
 mod switchboard;
 
@@ -58,12 +66,13 @@ use fresnel_input::Bindings;
 use fresnel_jobs::JobSystem;
 use fresnel_platform::WindowSettings;
 use fresnel_render::{
-    AnimatedSprite, Bloom, Camera, ClearColor, Color, Exposure, PostProcess, RenderQuality,
-    ScreenText, Tonemapping,
+    AnimatedSprite, AntiAliasing, Bloom, Camera, ClearColor, Color, Exposure, PostProcess,
+    RenderQuality, ScreenText, Tonemapping,
 };
 use fresnel_volumes::{Volume, VolumeShape};
 
 use crate::capture::{CAPTURE_ALL_OPTION, CaptureHost, Captures};
+use crate::frame_run::{CAPTURE_RUN_OPTION, FrameRun, PAN_OPTION};
 use crate::switchboard::{MeteredLook, Switchboard};
 
 /// Seed of the app; nothing in the demo is random.
@@ -88,6 +97,52 @@ pub const CAMERA_TARGET: Vec3 = Vec3::new(0.7, 0.7, 0.8);
 const VIEW_HEIGHT_M: f32 = 5.625;
 /// Where nothing is drawn: black. The floor reaches past the window's edges.
 const BACKGROUND: Color = Color::new(0.0, 0.0, 0.0);
+
+/// The command line's options changing the quality the demo starts at: the anti-aliasing, followed by `=` and its
+/// name, and the shadows off.
+const ANTI_ALIASING_OPTION: &str = "--anti-aliasing";
+const NO_SHADOWS_OPTION: &str = "--no-shadows";
+
+/// The value of the command line's option `name`, given as `name=value`: a value of its own would be taken for the
+/// content directory (`content::mount`).
+fn option_value(name: &str) -> Option<String> {
+    std::env::args().find_map(|argument| {
+        let value = argument.strip_prefix(name)?.strip_prefix('=')?;
+        Some(value.to_owned())
+    })
+}
+
+/// The quality the demo starts at: the default, but what the command line says of the anti-aliasing and the shadows.
+fn quality() -> Result<RenderQuality, Box<dyn Error>> {
+    let mut quality = RenderQuality::default();
+    if let Some(name) = option_value(ANTI_ALIASING_OPTION) {
+        quality.anti_aliasing = match name.as_str() {
+            "off" => AntiAliasing::Off,
+            "fxaa" => AntiAliasing::Fxaa,
+            "smaa" => AntiAliasing::Smaa,
+            "taa" => AntiAliasing::Taa,
+            _ => {
+                return Err(
+                    format!("{ANTI_ALIASING_OPTION}={name}: off, fxaa, smaa or taa").into(),
+                );
+            }
+        };
+    }
+    if std::env::args().any(|argument| argument == NO_SHADOWS_OPTION) {
+        quality.shadows = None;
+    }
+    Ok(quality)
+}
+
+/// What the command line asks to capture: a run of frames, every shot, or what C says.
+fn captures() -> Result<Captures, Box<dyn Error>> {
+    let pan_px = option_value(PAN_OPTION).map_or(Ok(0), |pixels| pixels.parse())?;
+    Ok(match option_value(CAPTURE_RUN_OPTION) {
+        Some(view) => Captures::run(FrameRun::new(view.parse()?, pan_px)),
+        None if std::env::args().any(|argument| argument == CAPTURE_ALL_OPTION) => Captures::all(),
+        None => Captures::default(),
+    })
+}
 
 /// Holds every animated sprite on its animation's first frame: Blender renders that frame (presentation).
 fn hold_still(mut sprites: Query<&mut AnimatedSprite>) {
@@ -125,7 +180,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut scenes = Assets::<Scene>::new();
     let mut spawner = SceneSpawner::new();
     spawner.spawn(scenes.load(&content, &VirtualPath::new(SCENE)?));
-    let is_capturing_all = std::env::args().any(|arg| arg == CAPTURE_ALL_OPTION);
+    let quality = quality()?;
+    let captures = captures()?;
 
     let jobs = JobSystem::new()?;
     let mut app = App::new(AppSettings::new(SEED));
@@ -153,15 +209,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         },
     ));
     world.insert_resource(Tonemapping::default());
-    world.insert_resource(RenderQuality::default());
+    world.insert_resource(quality);
     world.insert_resource(Bloom::default());
     world.insert_resource(ScreenText::new());
     world.insert_resource(Switchboard::default());
-    world.insert_resource(if is_capturing_all {
-        Captures::all()
-    } else {
-        Captures::default()
-    });
+    world.insert_resource(captures);
 
     info!("the light test: Space for the next shot, C to capture it for Blender");
     fresnel_platform::run_hosted(

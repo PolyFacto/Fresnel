@@ -16,6 +16,7 @@ use fresnel_core::info;
 use crate::blender::{Blender, Script};
 use crate::cli::LightReferenceRequest;
 use crate::error::Error;
+use crate::frame::{ALPHA, LEVELS, LUMA_WEIGHTS, RGBA, read_frame};
 use crate::image::{Image, LayerFormat, Rect};
 
 /// The files of a capture, as the demo and the script name them.
@@ -26,17 +27,10 @@ const BLENDER_FILE: &str = "blender.png";
 const COMPARISON_FILE: &str = "comparison.png";
 const REPORT_FILE: &str = "comparison.txt";
 
-/// Levels of 255 of an 8-bit sRGB value.
-const LEVELS: f32 = 255.0;
 /// How much the difference image amplifies the difference: a difference of a sixteenth shows at full strength.
 const DIFFERENCE_GAIN: f32 = 16.0;
 /// A difference of this many levels of luma, or more, is one the eye sees side by side.
 const VISIBLE_LEVELS: f32 = 8.0;
-/// Rec. 709's luma weights, applied to sRGB-encoded values: the brightness of a pixel as shown.
-const LUMA_WEIGHTS: [f32; 3] = [0.2126, 0.7152, 0.0722];
-/// Channels of an RGBA pixel, and the index of its alpha.
-const RGBA: usize = 4;
-const ALPHA: usize = 3;
 
 /// Renders every capture of the request in Blender, then compares each with Fresnel's frame.
 ///
@@ -125,18 +119,6 @@ fn compare(capture: &Path) -> Result<Difference, Error> {
     let path = capture.join(COMPARISON_FILE);
     fs::write(&path, comparison.encode()).map_err(|source| Error::WriteOutput { path, source })?;
     Ok(difference)
-}
-
-/// A frame of a capture, 8-bit RGBA.
-fn read_frame(path: &Path) -> Result<Image, Error> {
-    let bytes = fs::read(path).map_err(|source| Error::ReadFrame {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    Image::decode(&bytes, LayerFormat::rgba8()).map_err(|problem| Error::InvalidFrame {
-        path: path.to_path_buf(),
-        problem,
-    })
 }
 
 /// How far Fresnel's frame differs from Blender's, in levels of 255 of their sRGB-encoded values.

@@ -6,6 +6,8 @@
 //!
 //! Before a capture, the text leaves the screen and the frames settle (the temporal anti-aliasing's and the shadows'
 //! histories), then the window's frame is copied back (`Renderer::capture_next_frame`).
+//!
+//! `--capture-run` captures a run of frames of one view instead, to measure how steady they are (`frame_run.rs`).
 
 use std::fmt::Write as _;
 use std::fs;
@@ -26,11 +28,12 @@ use fresnel_volumes::{Volume, VolumeShape};
 use winit::event::WindowEvent;
 use winit::window::Window;
 
+use crate::frame_run::{self, FrameRun};
 use crate::switchboard::Switchboard;
 
-/// How long the frames settle before a capture: the temporal anti-aliasing blends a tenth of each frame and the
-/// shadows a twentieth, and shadows changing lights fade over a quarter of a second.
-const SETTLE_SECS: f32 = 1.5;
+/// How long the frames settle before a capture: the temporal anti-aliasing and the shadows blend a twentieth of each
+/// frame, and shadows changing lights fade over a quarter of a second.
+const SETTLE_SECS: f32 = 2.0;
 /// The command line's option capturing every shot, then quitting.
 pub const CAPTURE_ALL_OPTION: &str = "--capture-all";
 /// The files of a capture.
@@ -60,13 +63,15 @@ enum Step {
     Sent,
 }
 
-/// The captures: the one on its way, and, with `--capture-all`, the views left.
+/// The captures: the one on its way, with `--capture-all`, the views left, and with `--capture-run`, the run.
 #[derive(Debug, Default)]
 pub struct Captures {
     step: Step,
     /// With `--capture-all`: the index of the next view to capture (`Switchboard::views`).
     next_view: Option<usize>,
     is_finished: bool,
+    /// With `--capture-run`: the run of frames captured, in place of everything else.
+    pub run: Option<FrameRun>,
 }
 
 impl Resource for Captures {}
@@ -80,9 +85,17 @@ impl Captures {
         }
     }
 
-    /// Whether a capture is on its way: the screen shows no text.
+    /// Captures `run`, then finishes.
+    pub fn run(run: FrameRun) -> Self {
+        Self {
+            run: Some(run),
+            ..Self::default()
+        }
+    }
+
+    /// Whether a capture is on its way, or a run of them: the screen shows no text.
     pub fn is_busy(&self) -> bool {
-        !matches!(self.step, Step::Idle)
+        !matches!(self.step, Step::Idle) || self.run.is_some()
     }
 
     fn start(&mut self, name: String) {
@@ -94,13 +107,21 @@ impl Captures {
     }
 }
 
-/// Starts a capture when C is pressed, or the next view's with `--capture-all` (presentation).
+/// Starts a capture when C is pressed, or the next view's with `--capture-all`; shows the run's view with
+/// `--capture-run` (presentation).
 pub fn request(
     actions: Res<Actions>,
     mut captures: ResMut<Captures>,
     mut board: ResMut<Switchboard>,
 ) {
-    if captures.is_busy() || !board.is_ready() {
+    if !board.is_ready() {
+        return;
+    }
+    if let Some(run) = &mut captures.run {
+        run.select_view(&mut board);
+        return;
+    }
+    if captures.is_busy() {
         return;
     }
     if let Some(next) = captures.next_view {
@@ -377,7 +398,8 @@ fn color(color: Color) -> String {
 }
 
 /// The window's host: draws the game as the runner would, asks the renderer for the frame a capture is ready for,
-/// and writes it with its description when it comes back. Closes the window once every shot is captured.
+/// and writes it with its description when it comes back. Closes the window once every shot is captured, or the
+/// run of frames (`frame_run::render`).
 pub struct CaptureHost {
     output: PathBuf,
     /// The capture whose frame is on its way back: its name and description.
@@ -425,11 +447,15 @@ impl Host for CaptureHost {
 
     fn render(
         &mut self,
-        _: &Window,
+        window: &Window,
         app: &mut App,
         renderer: &mut Renderer,
     ) -> Result<HostFlow, fresnel_render::Error> {
         let world = app.world_mut();
+        let has_run = |captures: &Captures| captures.run.is_some();
+        if world.resource::<Captures>().is_some_and(has_run) {
+            return frame_run::render(window, world, renderer, &self.output);
+        }
         if let Some(captures) = world.resource_mut::<Captures>()
             && matches!(captures.step, Step::Ready { .. })
             && let Step::Ready { name, description } =

@@ -1,6 +1,6 @@
 # 0050 — Temporal anti-aliasing by default
 
-- **Status**: Accepted
+- **Status**: Accepted; the resolve amended on 2026-12-14 ([Amendment](#amendment-2026-12-14-issue-228))
 - **Date**: 2026-12-10
 
 ## Context
@@ -37,7 +37,8 @@ no more flickering, no trail seen.
   five-sample Catmull-Rom filter), clipped toward the mean into the box its neighbors fill this frame (YCoCg, mean
   plus or minus one standard deviation), colors compressed by their luminance for the blends; into the light
   buffer the bloom and the output read, and into the next history (half floats). The bloom spreads steadied
-  highlights.
+  highlights. *Amended: the frame's light filtered, a twentieth of it, a wider box
+  ([below](#amendment-2026-12-14-issue-228)).*
 - **Animated sprites' frame changes rely on the clipping**: a new frame's colors fall outside the box the old one's
   history holds, which is brought to them within a frame. No per-sprite reset was needed.
 
@@ -58,6 +59,49 @@ no more flickering, no trail seen.
 - Specular anti-aliasing ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)) is less needed: highlights
   no longer flicker with TAA, but still do with SMAA and FXAA.
 - Future draws into the G-buffer (static meshes, particles) must write their motion too.
+
+## Amendment (2026-12-14, issue #228)
+A new reason: a measurement. The review of 2026-12-14 found that a still picture, steady without anti-aliasing,
+pulsed with TAA along contrasted edges (sprites' edges, the floor's joints, the barrels' hoops), some pixels by more
+than 16 levels of 255. Each frame brought one texel a pixel, a point sample the jitter moved, at a tenth of the
+result: on an edge it fell on one side or the other through the eight positions, and the blend followed.
+
+The share of the pixels whose luma varies by 4 levels of 255 or more over 32 frames captured 7 frames apart, on the
+light test with every light and no shadows, 1280 × 720
+([how it is measured](../architecture/rendering.md#steadiness)):
+
+| Resolve | Still camera | Camera panning 1 pixel every 7 frames |
+|---|---|---|
+| No anti-aliasing | 0.00 % | not measured: the review found 0.02 % |
+| As decided above | 2.36 % | 6.78 % |
+| A twentieth of the frame, alone (the review's trial) | 0.98 % | 5.8 % |
+| A box of 1.5 standard deviations, alone (the review's trial) | 1.67 % | 5.1 % |
+| The frame's light filtered, alone (the review's trial) | 0.63 % | 3.5 % |
+| Sixteen jitter positions, alone (the review's trial) | 3.96 % | 8.0 % |
+| **As amended** | **0.22 %** | **2.66 %** |
+
+The resolve becomes:
+
+- **The frame's light filtered**: each pixel takes its 3 × 3 texels weighed by their distance to its center, the
+  jitter included (`exp(−2.29 d²)`, the Gaussian nearest a Blackman-Harris window, as Karis), in place of its own
+  texel alone. The pass is given the jitter in pixels.
+- **A twentieth of the frame** blended with nineteen twentieths of the history, in place of a tenth.
+- **A box of 1.25 standard deviations** around the mean, kept within the least and the most of the 3 × 3 texels, in
+  place of one standard deviation.
+- Eight jitter positions stay: sixteen were measured less steady.
+
+Consequences:
+
+- A still picture holds steady, and a slowly panning one shimmers about 2.5 times less.
+- The picture is a little softer again: its mean gradient on the light test falls by 4 % (18 % below no
+  anti-aliasing, where it stood 15 % below).
+- The history holds about twenty frames instead of ten: what changes without moving (a light switched on, a flash)
+  takes twice as long to show in full, and an animation's new frame, or what a moving sprite uncovers, leans on the
+  box, wider. The founder judges trails in the test scene and the showcase. Were some seen, the frame's share goes
+  back up first: the filter alone brings most of the gain.
+- The cost is unchanged within the measurement's noise
+  ([performance.md](../performance.md#temporal-anti-aliasings-steadiness-228-december-2026)): the same nine texels
+  are read, each weighed by one exponential more.
 
 ## Rejected alternatives
 - **SMAA by default**, as ADR 0047 had it: cheaper and sharper, but the fine detail and highlights keep shimmering,

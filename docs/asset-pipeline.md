@@ -136,6 +136,7 @@ fresnel_tools test-model <model.blend> [--blender <executable>]
 fresnel_tools test-scene <directory> [--blender <executable>]
 fresnel_tools test-kit <directory> [--blender <executable>]
 fresnel_tools light-reference <captures directory> --models <directory> [--blender <executable>]
+fresnel_tools steadiness <frames directory> [--pan-px <pixels>] [--heatmap <file.png>]
 fresnel_tools ltc-fit <directory>
 ```
 
@@ -156,6 +157,8 @@ fresnel_tools ltc-fit <directory>
 - `light-reference` renders in Blender, with Cycles, what the light test demo captured, and compares each render
   with the demo's frame ([rendering.md](architecture/rendering.md#light-test)); `--models` names the directory of
   the models' Blender files (`<model>.blend`, the test scene's).
+- `steadiness` needs no Blender: it measures how much a run of frames captured from a demo varies where nothing
+  should, the light test's `--capture-run` writing such runs ([rendering.md](architecture/rendering.md#steadiness)).
 - `ltc-fit` needs no Blender: it fits the area lights' tables to the lighting's BRDF and writes them into the
   directory, `crates/fresnel_render/src/ltc` of the engine, to commit; run it whenever the lighting's BRDF changes
   ([rendering.md](architecture/rendering.md#lighting-pass)).

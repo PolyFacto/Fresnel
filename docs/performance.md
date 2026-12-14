@@ -592,6 +592,50 @@ What it means for the games:
 - **The Low preset keeps FXAA** (#81): TAA costs about twice as much, in time and memory.
 - **Sprites cost 5 to 15 % more to prepare**, TAA or not: a few hundredths of a millisecond at 10,000 sprites.
 
+### Temporal anti-aliasing's steadiness ([#228](https://github.com/PolyFacto/Fresnel/issues/228), December 2026)
+
+A still picture pulsed along contrasted edges with TAA; its resolve now filters the frame's light around each
+pixel's center, blends a twentieth of it instead of a tenth, and clips the history to a wider box
+([ADR 0050](decisions/0050-temporal-anti-aliasing.md#amendment-2026-12-14-issue-228)).
+
+**Steadiness**, same machine, 2026-12-14: the light test's view 11 (every light under the low sun), no shadows,
+1280 × 720, 32 frames captured 7 frames apart, the camera still or panning a pixel between two captures
+(`cargo run -p fresnel_platform --example light_test --release --features dev,profiling -- --capture-run=11
+--no-shadows [--pan-px=1] [--anti-aliasing=off]`, then `cargo run -p fresnel_tools --release -- steadiness
+target/light_test/run [--pan-px 1]`; [how it works](architecture/rendering.md#steadiness)). Luma in levels of 255.
+
+| | Pixels varying by 4 levels or more | By 8 or more | By 16 or more | Mean deviation | Least steady pixel's deviation |
+|---|---|---|---|---|---|
+| Still, no anti-aliasing | 0.00 % | 0.00 % | 0.00 % | 0.00 | 0.0 |
+| Still, TAA before | 2.36 % | 0.49 % | 0.06 % | 0.19 | 18.0 |
+| Still, TAA after | 0.22 % | 0.06 % | 0.01 % | 0.04 | 15.9 |
+| Panning, TAA before | 6.78 % | 1.63 % | 0.31 % | 0.59 | 21.0 |
+| Panning, TAA after | 2.66 % | 0.64 % | 0.15 % | 0.52 | 29.2 |
+
+**Sharpness**: the mean difference between neighboring pixels of the still frame, in levels of 255, is 8.36 without
+anti-aliasing, 7.11 with TAA before and 6.82 after: 4 % softer.
+
+**Cost**: `render.taa` in the light stress demo's series (`cargo run -p fresnel_platform --example light_stress
+--release --features profiling,dev -- --size=<width>x<height> --measure`, 1,024 sparks, bloom at `Half`), two
+series before and two after.
+
+| Window | `render.taa`, before | `render.taa`, after |
+|---|---|---|
+| 1280×800 | 0.047 and 0.048 ms | 0.048 and 0.048 ms |
+| 1920×1080 | 0.100 and 0.098 ms | 0.099 ms (one series of three at 0.146 ms, its whole frame slower: left out) |
+| 3840×2160 | 0.475 and 0.482 ms | 0.506 and 0.488 ms |
+
+What it means for the games:
+
+- **A still picture no longer pulses**: ten times fewer pixels vary visibly, and those left are a few pixels on the
+  sharpest edges.
+- **A slowly panning picture shimmers 2.5 times less**, but still does: 2.7 % of its pixels, where a still one has
+  0.2 %. The detail inside sprites drawn at a texel per pixel is the rest
+  ([Supersampled sprite renders](#supersampled-sprite-renders-92-december-2026)).
+- **It costs nothing measurable up to 1080p, and about 3 % of the pass at 4K** (0.02 ms): the same texels are read.
+- **The picture is 4 % softer**, and what changes without moving takes about twenty frames to show in full instead
+  of ten: trails are judged by eye in the test scene and the showcase.
+
 ### Quality presets ([#81](https://github.com/PolyFacto/Fresnel/issues/81), December 2026)
 
 Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, driver 616.92, Windows 11, rustc
