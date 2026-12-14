@@ -68,7 +68,8 @@ Other components on the volume's entity; `fresnel_volumes` knows shapes and weig
 | `PostProcess` | At the reference point | Exposure (EV100), bloom intensity, white balance (temperature, tint), color balance (lift, gamma, gain, as Blender's), saturation, vignette, film grain | Implemented, #188 ([rendering.md](rendering.md#post-processing)) |
 | `Fog` | At each fogged point, on the GPU | `density` at `height_m`, `falloff_m` (exponential, denser below), `color` | Height fog implemented, #197 ([rendering.md](rendering.md#height-fog)); volumetric lighting #198 |
 | Reverb, filtering (muffled sounds), see [audio.md](audio.md) | At the listener | | Later |
-| Environment map (reflections) | | | M9 |
+| `AmbientLight` | At each lit point, on the GPU | Sky, ground, illuminance: what the place is lit by from all around, and what its polished surfaces reflect where the screen has nothing ([ADR 0084](../decisions/0084-reflections.md)) | M9, #194 |
+| Environment map (reflections) | | | Later, when a game needs one ([ADR 0084](../decisions/0084-reflections.md)) |
 
 **Blending**: each field starts from the engine's default; each volume naming it, in priority order, moves it towards
 its own value by its weight: `value = mix(value, volume's, weight)`. Global volumes set the base: a game's look is a
