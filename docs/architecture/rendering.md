@@ -407,13 +407,17 @@ from the frame's own cells.
 end the light the slices before it send and how much of what lies behind them shows through: each slice dims what
 lies behind by `T = e^−(extinction × length)` and adds its light times `1 − T`. **The lighting pass reads it** in
 place of the closed form, filtered across the columns and along the view: the mist above the grid, then the grid
-read a little in front of the surface, then the light of the cells there from that point down to the surface, in
-closed form with the fog's values at the surface. A little in front: two rows of cells' depth across a level floor,
-and a slice (`FOG_SURFACE_ROWS`), so that the cells a pixel blends, its own and its neighbors', stand above its
-surface. Cells reaching below a floor hold the mist that thickens without end beneath it; read at the surface, they
-striped a misty floor along the rows and slices (#198's demo). The thin mist lying on a floor is not spread over a
-slice either; and where only the ambient light lights a mist that stays the same along the view, the two agree (the
-light test's haze: 0.1 of 255 apart, on average, between High and Low, as close as two captures without fog).
+read a little in front of the surface, then the mist from that point down to the surface, in closed form with the
+fog's values at the surface, **lit as the surface is**: each light the pixel adds up brings the air there its
+illuminance with no cosine, shadowed as the pixel is, and none when the surface faces away from it (which hides it
+from that air). A little in front: two rows of cells' depth across a level floor, and a slice
+(`FOG_SURFACE_ROWS`), so that the cells a pixel blends, its own and its neighbors', stand above its surface. Cells
+reaching below a floor hold the mist that thickens without end beneath it; read at the surface, they striped a misty
+floor along the rows and slices (#198's demo). The mist lying on a floor, most of it within that last stretch, so
+gets the floor's light and its shadows to the pixel: read from the cells, it got their light at heights the rows and
+slices alternate between, which banded a brazier's shadow in it, the bands moving with the camera. Where only the
+ambient light lights a mist that stays the same along the view, the grid and the closed form agree (the light
+test's haze: 0.1 of 255 apart, on average, between High and Low, as close as two captures without fog).
 
 | `VolumetricFogQuality` field | Meaning | Default |
 |---|---|---|
@@ -921,15 +925,15 @@ hide the sky from the floor around them in Cycles, the engine's ambient occlusio
 | Everything, low sun, in the warm volume (+3 m) | +0.8 | 3.8 | 10 % |
 | Ambient light, the mist on the floor ([#197](https://github.com/PolyFacto/Fresnel/issues/197)) | +6.2 | 10.2 | 41 % |
 | Ambient light, the haze everywhere | +10.1 | 10.9 | 56 % |
-| Low sun in both fog volumes ([#198](https://github.com/PolyFacto/Fresnel/issues/198)) | +1.3 | 3.5 | 8 % |
+| Low sun in both fog volumes ([#198](https://github.com/PolyFacto/Fresnel/issues/198)) | +1.0 | 3.5 | 7 % |
 | Noon sun in them | +1.5 | 2.2 | 5 % |
-| Moon in them | +0.9 | 2.5 | 6 % |
-| Point light near the wall in them | −1.5 | 3.3 | 8 % |
-| Point light, high and bright, in them | −2.2 | 5.9 | 17 % |
+| Moon in them | +0.6 | 2.4 | 6 % |
+| Point light near the wall in them | −1.7 | 3.4 | 7 % |
+| Point light, high and bright, in them | −2.6 | 5.9 | 17 % |
 | Point light of short range in them | −1.2 | 1.3 | 1 % |
-| Spot light in them | +1.5 | 2.6 | 7 % |
-| Area light in them | +0.3 | 4.7 | 15 % |
-| Everything, low sun, in them | +1.7 | 3.5 | 8 % |
+| Spot light in them | +1.3 | 2.4 | 5 % |
+| Area light in them | +0.1 | 4.6 | 14 % |
+| Everything, low sun, in them | +1.5 | 3.5 | 7 % |
 
 The graded shots ([#188](https://github.com/PolyFacto/Fresnel/issues/188)) stand as close to Cycles as the ungraded
 ones: the grading adds no difference of its own; what differs is the light's, as in every shot.

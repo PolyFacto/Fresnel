@@ -112,10 +112,9 @@ pub(crate) struct LightingPass {
     /// The light buffer, the G-buffer's size.
     target: TextureView,
     area_light_tables: AreaLightTables,
-    /// The lighting, the lights, the tiles' lists, the area lights' tables and the fog, bound as [`LIGHTS_GROUP`],
-    /// for each of the volumetric fog's two textures of cells, written by alternate frames: made again whenever the
-    /// lights' buffers or the volumetric fog's are.
-    bind_groups: [BindGroup; 2],
+    /// The lighting, the lights, the tiles' lists, the area lights' tables and the fog, bound as [`LIGHTS_GROUP`]:
+    /// made again whenever the lights' buffers or the volumetric fog's are.
+    bind_group: BindGroup,
 }
 
 impl LightingPass {
@@ -147,7 +146,7 @@ impl LightingPass {
         Self {
             pipeline,
             area_light_pipeline,
-            bind_groups: create_bind_groups(device, &layout, reads, &area_light_tables),
+            bind_group: create_bind_group(device, &layout, reads, &area_light_tables),
             layout,
             target: LIGHT_BUFFER.create(device, gbuffer.size()),
             area_light_tables,
@@ -161,7 +160,7 @@ impl LightingPass {
 
     /// Reads `reads`, whose buffers were made again.
     pub(crate) fn bind(&mut self, device: &Device, reads: &LightingReads<'_>) {
-        self.bind_groups = create_bind_groups(device, &self.layout, reads, &self.area_light_tables);
+        self.bind_group = create_bind_group(device, &self.layout, reads, &self.area_light_tables);
     }
 
     /// The light buffer, which the pass draws into.
@@ -171,15 +170,13 @@ impl LightingPass {
 
     /// Lights `gbuffer` into `pass`, which draws into the light buffer, kept off what the shadows of
     /// `shadow_mask` (a [`ShadowPass::mask_group`](crate::shadow_pass::ShadowPass::mask_group)) hide, through the
-    /// volumetric fog's cells of texture `fog_cells`
-    /// ([`VolumetricFogPass::written`](crate::volumetric_fog_pass::VolumetricFogPass::written)), through the
     /// pipeline for frames with area lights if `has_area_lights`: one draw call.
     pub(crate) fn draw(
         &self,
         pass: &mut RenderPass<'_>,
         (view, gbuffer): (&ViewUniform, &GBuffer),
         shadow_mask: &BindGroup,
-        (fog_cells, has_area_lights): (usize, bool),
+        has_area_lights: bool,
     ) {
         pass.set_pipeline(if has_area_lights {
             &self.area_light_pipeline
@@ -188,7 +185,7 @@ impl LightingPass {
         });
         pass.set_bind_group(0, view.bind_group(), &[]);
         pass.set_bind_group(GBUFFER_GROUP, gbuffer.bind_group(), &[]);
-        pass.set_bind_group(LIGHTS_GROUP, &self.bind_groups[fog_cells], &[]);
+        pass.set_bind_group(LIGHTS_GROUP, &self.bind_group, &[]);
         pass.set_bind_group(SHADOW_MASK_GROUP, shadow_mask, &[]);
         draw_screen_triangle(pass);
     }
@@ -223,7 +220,7 @@ fn create_layout(device: &Device) -> BindGroupLayout {
         count: None,
     };
     let fog = GpuFogBuffer::layout_entry(FOG_BINDING, ShaderStages::FRAGMENT);
-    let [grid, shown_depths, cells, accumulated] =
+    let [grid, shown_depths, accumulated] =
         VolumetricFogPass::lighting_layout_entries(FOG_GRID_BINDING);
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("render.lighting"),
@@ -238,50 +235,44 @@ fn create_layout(device: &Device) -> BindGroupLayout {
             fog,
             grid,
             shown_depths,
-            cells,
             accumulated,
         ],
     })
 }
 
-/// The bind groups giving `reads` and the area lights' `tables` to the lighting shader, one for each of the
-/// volumetric fog's textures of cells.
-fn create_bind_groups(
+/// The bind group giving `reads` and the area lights' `tables` to the lighting shader.
+fn create_bind_group(
     device: &Device,
     layout: &BindGroupLayout,
     reads: &LightingReads<'_>,
     tables: &AreaLightTables,
-) -> [BindGroup; 2] {
-    [0, 1].map(|fog_cells| {
-        let [lighting, lights, shapes, tiles] = lights_entries(0, reads.lights, LIGHT_BUFFERS);
-        let [matrices, amplitudes] = [0, 1].map(|index| BindGroupEntry {
-            binding: AREA_LIGHT_TABLE_BINDINGS[index],
-            resource: BindingResource::TextureView(&tables.views[index]),
-        });
-        let sampler = BindGroupEntry {
-            binding: LINEAR_SAMPLER_BINDING,
-            resource: BindingResource::Sampler(&tables.sampler),
-        };
-        let [grid, shown_depths, cells, accumulated] =
-            reads.grid.lighting_entries(FOG_GRID_BINDING, fog_cells);
-        device.create_bind_group(&BindGroupDescriptor {
-            label: Some("render.lighting"),
-            layout,
-            entries: &[
-                lighting,
-                lights,
-                shapes,
-                tiles,
-                matrices,
-                amplitudes,
-                sampler,
-                reads.fog.entry(FOG_BINDING),
-                grid,
-                shown_depths,
-                cells,
-                accumulated,
-            ],
-        })
+) -> BindGroup {
+    let [lighting, lights, shapes, tiles] = lights_entries(0, reads.lights, LIGHT_BUFFERS);
+    let [matrices, amplitudes] = [0, 1].map(|index| BindGroupEntry {
+        binding: AREA_LIGHT_TABLE_BINDINGS[index],
+        resource: BindingResource::TextureView(&tables.views[index]),
+    });
+    let sampler = BindGroupEntry {
+        binding: LINEAR_SAMPLER_BINDING,
+        resource: BindingResource::Sampler(&tables.sampler),
+    };
+    let [grid, shown_depths, accumulated] = reads.grid.lighting_entries(FOG_GRID_BINDING);
+    device.create_bind_group(&BindGroupDescriptor {
+        label: Some("render.lighting"),
+        layout,
+        entries: &[
+            lighting,
+            lights,
+            shapes,
+            tiles,
+            matrices,
+            amplitudes,
+            sampler,
+            reads.fog.entry(FOG_BINDING),
+            grid,
+            shown_depths,
+            accumulated,
+        ],
     })
 }
 
@@ -334,9 +325,8 @@ mod tests {
                 FOG_GRID_BINDING + 1,
                 "var<storage, read> shown_depths: ShownDepths;",
             ),
-            (FOG_GRID_BINDING + 2, "var fog_cells: texture_3d<f32>;"),
             (
-                FOG_GRID_BINDING + 3,
+                FOG_GRID_BINDING + 2,
                 "var fog_accumulated: texture_3d<f32>;",
             ),
         ] {

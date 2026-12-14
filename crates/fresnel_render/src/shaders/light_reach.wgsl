@@ -1,6 +1,7 @@
 // Where the frame's point, spot and area lights reach (ADR 0043, ADR 0079), shared by the lighting of surfaces
 // (`lighting.wgsl`, `area_light.wgsl`) and of the air (`volumetric_fog.wgsl`): a spot's cone, the fade towards a
-// light's range, an area light's lit side, nearest point and luminance. Follows `light_tiles.wgsl`.
+// light's range, an area light's lit side, nearest point, luminance and the light it brings the air. Follows
+// `light_tiles.wgsl`.
 
 const PI: f32 = 3.14159265358979;
 
@@ -38,4 +39,34 @@ fn area_light_distance_squared(position: vec3<f32>, light: Light, shape: LightSh
 // its area, which the cross product of its half sides gives a quarter of.
 fn area_light_luminance(light: Light, shape: LightShape) -> vec3<f32> {
     return light.intensity_cd / (4.0 * length(cross(shape.first.xyz, shape.second.xyz)));
+}
+
+// The solid angle the triangle of corners `a`, `b`, `c` (from the point seeing it) covers (Van Oosterom and Strackee,
+// 1983).
+fn triangle_solid_angle(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> f32 {
+    let la = length(a);
+    let lb = length(b);
+    let lc = length(c);
+    let across = abs(dot(a, cross(b, c)));
+    let along = la * lb * lc + dot(a, b) * lc + dot(a, c) * lb + dot(b, c) * la;
+    return 2.0 * atan2(across, along);
+}
+
+// The light from all around `point` of the air the area `light` of `shape` brings, integrated over its directions,
+// unshadowed: its luminance times the solid angle it covers there, faded from its nearest point.
+fn area_light_around(point: vec3<f32>, light: Light, shape: LightShape) -> vec3<f32> {
+    let distance_squared = area_light_distance_squared(point, light, shape);
+    let range_squared = light.range_m * light.range_m;
+    if distance_squared < 0.0 || distance_squared >= range_squared {
+        return vec3<f32>(0.0);
+    }
+    let center = light.position - point;
+    let width = shape.first.xyz;
+    let height = shape.second.xyz;
+    let a = center - width - height;
+    let b = center + width - height;
+    let c = center + width + height;
+    let d = center - width + height;
+    let solid_angle = triangle_solid_angle(a, b, c) + triangle_solid_angle(a, c, d);
+    return area_light_luminance(light, shape) * (solid_angle * range_fade(distance_squared, range_squared));
 }

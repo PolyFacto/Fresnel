@@ -476,36 +476,26 @@ impl VolumetricFogPass {
 
     /// How the lighting declares what it reads of the fog, from binding `first` on (`fog_grid` to `fog_accumulated`
     /// in `shaders/lighting.wgsl`): the grid, the depths the frame shows, the cells and what they send.
-    pub(crate) fn lighting_layout_entries(first: u32) -> [BindGroupLayoutEntry; 4] {
+    pub(crate) fn lighting_layout_entries(first: u32) -> [BindGroupLayoutEntry; 3] {
         let visibility = ShaderStages::FRAGMENT;
         [
             Self::grid_layout_entry(first, visibility),
             Self::shown_depths_layout_entry(first + 1, visibility, false),
             sampled_cells_entry(first + 2, visibility),
-            sampled_cells_entry(first + 3, visibility),
         ]
     }
 
     /// What the lighting reads of the fog when the cells of texture `written` were written, from binding `first` on,
     /// as [`lighting_layout_entries`](Self::lighting_layout_entries) declares it.
-    pub(crate) fn lighting_entries(&self, first: u32, written: usize) -> [BindGroupEntry<'_>; 4] {
+    pub(crate) fn lighting_entries(&self, first: u32) -> [BindGroupEntry<'_>; 3] {
         [
             self.grid_entry(first),
             buffer_binding(first + 1, &self.resources.shown_depths),
             BindGroupEntry {
                 binding: first + 2,
-                resource: BindingResource::TextureView(&self.resources.textures.cells[written]),
-            },
-            BindGroupEntry {
-                binding: first + 3,
                 resource: BindingResource::TextureView(&self.resources.textures.accumulated),
             },
         ]
-    }
-
-    /// The texture of cells this frame writes, which the lighting reads.
-    pub(crate) fn written(&self) -> usize {
-        self.written
     }
 }
 

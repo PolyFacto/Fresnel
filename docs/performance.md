@@ -1074,6 +1074,8 @@ The shadows were then looked up at four points of each cell instead of one, so t
 fades instead of stepping (`SHADOW_TAPS`, [rendering](architecture/rendering.md#volumetric-fog)): with the floor's
 mist at 1080p, `render.volumetric_fog` went from 0.03 to 0.07 ms at Medium and from 0.24 to 0.36 ms at High, the GPU
 frame from 1.22 to 1.42 ms at High (the other passes moving with the clocks too).
+The mist just before each surface was then lit as the pixel, from the light its lights bring it: `render.lighting`
+took the same, 0.134 ms at High at 1080p against 0.135, and no longer reads the cells.
 
 GPU memory, the same at every resolution (the cells' count is fixed; they grow with the screen): three textures of
 8 bytes a cell and the columns' lists, made the first frame a fog volume is in view.

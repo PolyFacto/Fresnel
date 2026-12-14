@@ -905,7 +905,7 @@ impl Renderer {
             &mut pass,
             (&self.view, &self.gbuffer),
             self.shadows.mask_group(),
-            (self.volumetric_fog.written(), self.lights.has_area_lights()),
+            self.lights.has_area_lights(),
         );
         1
     }

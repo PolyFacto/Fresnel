@@ -92,36 +92,15 @@ fn air_visibility(channel: u32, taps: ShadowTaps, to_light: vec3<f32>) -> f32 {
     return mix(1.0, lit / f32(SHADOW_TAPS), shadow.strengths[channel]);
 }
 
-// The solid angle the triangle of corners `a`, `b`, `c` (from the point seeing it) covers (Van Oosterom and Strackee,
-// 1983).
-fn triangle_solid_angle(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> f32 {
-    let la = length(a);
-    let lb = length(b);
-    let lc = length(c);
-    let across = abs(dot(a, cross(b, c)));
-    let along = la * lb * lc + dot(a, b) * lc + dot(a, c) * lb + dot(b, c) * la;
-    return 2.0 * atan2(across, along);
-}
-
-// The light from all around `point` the area `light` of `shape` brings, integrated over its directions: its
-// luminance times the solid angle it covers there, faded from its nearest point and kept off what its center is
-// hidden from at `taps`.
+// The light from all around `point` the area `light` of `shape` brings (`area_light_around`), kept off what its
+// center is hidden from at `taps`.
 fn area_light_in_air(point: vec3<f32>, taps: ShadowTaps, light: Light, shape: LightShape) -> vec3<f32> {
-    let distance_squared = area_light_distance_squared(point, light, shape);
-    let range_squared = light.range_m * light.range_m;
-    if distance_squared < 0.0 || distance_squared >= range_squared {
-        return vec3<f32>(0.0);
+    let around = area_light_around(point, light, shape);
+    if all(around == vec3<f32>(0.0)) {
+        return around;
     }
-    let center = light.position - point;
-    let width = shape.first.xyz;
-    let height = shape.second.xyz;
-    let a = center - width - height;
-    let b = center + width - height;
-    let c = center + width + height;
-    let d = center - width + height;
-    let solid_angle = triangle_solid_angle(a, b, c) + triangle_solid_angle(a, c, d);
-    let visibility = air_visibility(light_shadow_channel(light), taps, normalize(center));
-    return area_light_luminance(light, shape) * (solid_angle * range_fade(distance_squared, range_squared) * visibility);
+    let to_center = normalize(light.position - point);
+    return around * air_visibility(light_shadow_channel(light), taps, to_center);
 }
 
 // The light from all around `point` the light of index `index` brings, integrated over its directions: a point or
