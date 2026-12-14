@@ -1164,11 +1164,15 @@ without any single frame looking wrong, so it is measured
 3. **Direct lighting** in deferred, PBR (GGX / Cook-Torrance), with **tiled light culling** to support thousands
    of lights. Implemented ([Lighting](#lighting), [Light culling](#light-culling)).
 4. **Global illumination** with **radiance cascades** (dedicated milestone, after direct lighting).
-5. **Reflections**:
-   - **environment probes** per area, for metallic surfaces;
-   - **screen-space reflections (SSR)** for wet floors, polished floors, puddles;
-   - **planar reflections** for water.
-   Roughness controls reflection sharpness.
+5. **Reflections** ([ADR 0084](../decisions/0084-reflections.md), M9), in a pass before the lighting:
+   - **screen-space reflections** for polished and wet floors, puddles and metal: one mirror ray a pixel through
+     the screen's depth and the sprites' thickness, reading the previous frame's light, gathered over a disk as wide
+     as the roughness and the distance to what was hit say ([issue #193](https://github.com/PolyFacto/Fresnel/issues/193));
+   - **the ambient light of the place**, carried by [volumes](volumes.md), where the screen has nothing
+     ([issue #194](https://github.com/PolyFacto/Fresnel/issues/194));
+   - **water** as a smooth surface under the same rays, once a hole has some
+     ([issue #195](https://github.com/PolyFacto/Fresnel/issues/195)).
+   Environment maps rendered in Blender and sprites flipped over a water's plane were set aside, for now.
 6. **Transparent pass (forward)**: GPU particles, effects, smoke
    ([issue #101](https://github.com/PolyFacto/Fresnel/issues/101)), tested against the sprites' depth.
    **Whatever moves gives its motion** (particles as sprites do), or the temporal anti-aliasing blurs it and leaves

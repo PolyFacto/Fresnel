@@ -1443,6 +1443,24 @@ What it means for the games:
 - **Memory**: a shadowed point or area light in view holds 6 MB of maps at High and Ultra, 1.5 MB at Low and Medium;
   the crypt's nine, about 50 MB at High (25 MB before, for four).
 
+### Reflections, prototype ([#192](https://github.com/PolyFacto/Fresnel/issues/192), December 2026)
+
+Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round, VSync
+off), Windows 11, 2026-12-14, on the prototype's branch `proto/192-reflections` (never merged):
+`--reflections=mirror`, `--reflection-scale=2` for rays at half resolution, `--reflection-steps=<n>`, and
+`--floor-roughness=0.15` to make the whole floor reflect. Its two passes together (`render.reflections.trace` and
+`render.reflections.resolve`), milliseconds a frame, the mean of the four presets' laps:
+
+| Rays | 1080p, whole floor | 1080p, the nave as it is | 4K, whole floor |
+|---|---|---|---|
+| Full resolution, 32 steps | 0.50 | 0.28 | |
+| Half resolution, 32 steps | 0.30 | 0.14 | 1.31 |
+| Half resolution, 16 steps | 0.29 | | |
+
+The GPU frame at High without reflections: 0.88 ms at 1080p, 3.72 ms at 4K. Steps hardly count, the resolution
+does; the gathering pass, at the screen's resolution, is the larger half at half resolution. What it decided, and the
+steadiness measured with it: [ADR 0084](decisions/0084-reflections.md). #193 measures the real passes.
+
 ## Volumes
 
 The volumes' weights at the reference point, each frame ([volumes.md](architecture/volumes.md#the-weights-each-frame)):
