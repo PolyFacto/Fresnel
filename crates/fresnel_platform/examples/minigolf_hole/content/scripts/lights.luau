@@ -1,9 +1,11 @@
 -- The hole's lights (presentation): what the screen shows of the dark, never the simulation. The ball's light and
 -- glow; each torch's light, fading in once the simulation lit it (`torches.luau`) and flickering, and the glow of
--- its lantern, an ember while it is out; the flag's light over the cup, brighter once the ball is in.
--- The scene owns the torches', the lanterns' and the flag's lights: their color, range and shadows are the scene's, and
--- this script only scales their brightness (`scene_values.luau`, the kit's). A torch's light in the scene is the torch
--- lit, a lantern's glow the lantern lit, the flag's light the flag before the ball is in.
+-- its lantern, an ember while it is out; each beam's light (a spot light), fading in once lit, steady; the flag's
+-- light over the cup, brighter once the ball is in.
+-- The scene owns the torches', the lanterns', the beams' and the flag's lights: their color, range and shadows are the
+-- scene's, and this script only scales their brightness (`scene_values.luau`, the kit's). A torch's light in the scene
+-- is the torch lit, a lantern's glow the lantern lit, a beam's light the beam lit, the flag's light the flag before the
+-- ball is in.
 -- Edit and save while the demo runs: the lights take the new values at once.
 
 local scene_values = require("./scene_values")
@@ -13,7 +15,7 @@ local scene_values = require("./scene_values")
 local BALL_LIGHT = { color = vector.create(1, 0.85, 0.65), intensity_lm = 15, range_m = 1.5, casts_shadows = true }
 local BALL_GLOW_NITS = 30
 
--- How long a torch takes to light up and to go out, in seconds.
+-- How long a torch or a beam takes to light up and to go out, in seconds.
 local LIGHT_UP_SECS = 1.2
 local GO_OUT_SECS = 0.4
 -- Its flicker: how far its brightness strays, as a share, and how often it changes course, in seconds.
@@ -28,6 +30,7 @@ local FLAG_SECS = 0.8
 
 local BALL_TAG = "ball"
 local TORCH_TAG = "torch"
+local BEAM_TAG = "beam"
 local LIT_TAG = "lit"
 local LANTERN_TAG = "lantern"
 local FLAG_TAG = "flag"
@@ -35,7 +38,7 @@ local FLAG_TAG = "flag"
 local lights = {}
 
 function lights.start(state)
-    state.levels = {} -- each torch's brightness, from 0 (out) to 1 (lit)
+    state.levels = {} -- each torch's and beam's brightness, from 0 (out) to 1 (lit)
     state.flickers = {} -- each torch's flicker: where it is, where it goes
     state.lanterns = {} -- each torch's lantern
     state.flag = 1 -- the flag's brightness, a factor of the scene's
@@ -74,13 +77,18 @@ local function flicker(state, torch, frame_secs)
     return wander.now
 end
 
-local function light_torch(state, torch, frame_secs)
-    local is_lit = table.find(Tags[torch] or {}, LIT_TAG) ~= nil
-    local level = state.levels[torch] or 0
+-- The brightness of `light`, a torch or a beam, for this frame: from 0 (out) to 1 (lit), moving towards the
+-- simulation's state.
+local function level(state, light, frame_secs)
+    local is_lit = table.find(Tags[light] or {}, LIT_TAG) ~= nil
     local step = frame_secs / (if is_lit then LIGHT_UP_SECS else GO_OUT_SECS)
-    level = approach(level, if is_lit then 1 else 0, step)
-    state.levels[torch] = level
-    local brightness = level * flicker(state, torch, frame_secs)
+    local now = approach(state.levels[light] or 0, if is_lit then 1 else 0, step)
+    state.levels[light] = now
+    return now
+end
+
+local function light_torch(state, torch, frame_secs)
+    local brightness = level(state, torch, frame_secs) * flicker(state, torch, frame_secs)
     scene_values.scale(state, PointLight, torch, "intensity_lm", brightness)
     local lantern = state.lanterns[torch] or nearest_lantern(torch)
     state.lanterns[torch] = lantern
@@ -99,6 +107,9 @@ function lights.tick(state)
     end
     for _, torch in world.tagged(TORCH_TAG) do
         light_torch(state, torch, frame_secs)
+    end
+    for _, beam in world.tagged(BEAM_TAG) do
+        scene_values.scale(state, SpotLight, beam, "intensity_lm", level(state, beam, frame_secs))
     end
     local card = world.query("Scorecard")[1]
     local target = if card and Scorecard[card].is_holed then FLAG_HOLED else 1

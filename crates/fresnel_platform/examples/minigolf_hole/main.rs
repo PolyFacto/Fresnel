@@ -10,10 +10,11 @@
 //! crypt built from the test scene's props, its back walls standing, pillars along them, barrels stored in the
 //! corners, every light of the engine in it. From the tee, the lane runs north over a kicker, turns east over a hump,
 //! north, then west into the sanctuary, to the cup before a relic, a polished ball on its pedestal. Behind the tee,
-//! the doorway lets in the night's cold light, low (an area light); in the middle, the moon falls through a crack in
-//! the vault (a spot light), its cone seen in the haze, onto the rain's puddle; over the sanctuary, a grate lets down
-//! a pale green light (an area light). Five braziers are the torches: lit by the ball as it passes, flickering, their
-//! lights casting shadows, soot under them (decals). The crypt has its global volume, its exposure, bloom, vignette
+//! the doorway lets in the night's cold light, low (an area light); over the sanctuary, a grate lets down a pale
+//! green light (an area light), and the moon falls through a crack in the vault straight onto the cup (a spot light,
+//! tagged `beam`), its cone seen in the haze, once the ball enters the sanctuary, through the moon's zone. Five
+//! braziers are the torches: lit by the ball as it passes, flickering, their lights casting shadows, soot under them
+//! (decals). The crypt has its global volume, its exposure, bloom, vignette
 //! and a thin haze; the sanctuary its own, a box: mist lying on the floor, broken up by noise, where the torches glow,
 //! and a colder, greener, paler grading. Two puddles (the test scene's `puddle`, a decal keeping most of the floor's
 //! color, bringing its smoothness and flat normal) catch the torches' reflections; an old fire's scorch mark still

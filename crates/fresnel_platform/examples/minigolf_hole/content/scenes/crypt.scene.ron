@@ -201,7 +201,7 @@
                 ),
                 intensity_lm: 4.0,
                 range_m: 2.0,
-                casts_shadows: true,
+                casts_shadows: false,
             ),
             Position: (1.0, 8.0, 0.7),
             Tags: [
@@ -644,7 +644,7 @@
             ),
         ),
         71: (
-            Position: (2.3, 7.2, 6.5),
+            Position: (1.0, 8.0, 6.5),
             SpotLight: (
                 color: (
                     red: 0.65,
@@ -655,9 +655,15 @@
                 range_m: 10.0,
                 cone_angle_deg: 28.0,
                 cone_blend: 0.3,
-                aim_heading_deg: 200.0,
-                aim_elevation_deg: -80.0,
+                aim_heading_deg: 0.0,
+                aim_elevation_deg: -90.0,
                 casts_shadows: true,
+            ),
+            Tags: [
+                "beam",
+            ],
+            Trigger: (
+                size_m: (7.0, 2.0, 13.2),
             ),
         ),
         72: (

@@ -1756,10 +1756,10 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
   ([performance.md](../performance.md#m8-together-190-december-2026)).
 - `cargo run -p fresnel_platform --example minigolf_hole --release --features dev [-- <content directory>]`: M8's
   demo, a mini golf hole in a crypt lit by every light of the engine (commands and layout at the top of
-  `examples/minigolf_hole/main.rs`). The doorway's cold light must lie over the tee, the moon's cone show in the
-  haze and pool on the floor, the braziers light up as the ball passes, flicker and cast shadows, the sanctuary's
-  mist glow around its fires and its grading turn colder and greener as the view enters it, the puddles catch the
-  fires' glints, soot lie under the braziers.
+  `examples/minigolf_hole/main.rs`). The doorway's cold light must lie over the tee, the moon's cone light up over
+  the cup when the ball enters the sanctuary, seen in the haze, the braziers light up as the ball passes, flicker
+  and cast shadows, the sanctuary's mist glow around its fires and its grading turn colder and greener as the view
+  enters it, the puddles catch the fires' glints, soot lie under the braziers.
 - `cargo run -p fresnel_platform --example decals --release --features dev,profiling [-- <content directory>]`: the
   [decals](#decals). The test scene's hall at night, its back walls standing, lit by the braziers; the test model
   walks back and forth through a pillar. A click lays a scorch mark under the cursor (30 seconds, then a 2-second
