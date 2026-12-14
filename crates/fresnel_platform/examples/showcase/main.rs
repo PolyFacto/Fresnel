@@ -12,10 +12,11 @@
 //! ```
 //!
 //! Then run `cargo run -p fresnel_platform --example showcase --release --features dev,profiling [-- <content
-//! directory>] [--size=<width>x<height>] [--measure] [--decals]`: the content is read from `target/test_scene/content`
-//! unless another directory is given; `--measure` measures every preset at once; `--decals` lays 256 scorch marks
-//! over the nave's floor (the test scene's `scorch`, packed as `examples/decals/main.rs` explains), to measure the
-//! decals' cost (docs/performance.md).
+//! directory>] [--size=<width>x<height>] [--measure] [--decals] [--fog]`: the content is read from
+//! `target/test_scene/content` unless another directory is given; `--measure` measures every preset at once;
+//! `--decals` lays 256 scorch marks over the nave's floor (the test scene's `scorch`, packed as
+//! `examples/decals/main.rs` explains), to measure the decals' cost (docs/performance.md); `--fog` lays mist on the
+//! nave's floor, the fires lighting it.
 //!
 //! | Key | Does |
 //! |---|---|
@@ -92,6 +93,7 @@ const VIEW_HEIGHT_M: f32 = 9.0;
 const SIZE_FLAG: &str = "--size=";
 const MEASURE_FLAG: &str = "--measure";
 const DECALS_FLAG: &str = "--decals";
+const FOG_FLAG: &str = "--fog";
 
 /// What the command line asks for.
 struct Options {
@@ -100,6 +102,8 @@ struct Options {
     is_measuring: bool,
     /// Whether the nave's floor is covered with scorch marks.
     has_decals: bool,
+    /// Whether the nave is filled with mist.
+    has_fog: bool,
 }
 
 impl Options {
@@ -111,6 +115,7 @@ impl Options {
             ),
             is_measuring: false,
             has_decals: false,
+            has_fog: false,
         };
         for arg in std::env::args().skip(1) {
             if let Some(size) = arg.strip_prefix(SIZE_FLAG) {
@@ -120,6 +125,8 @@ impl Options {
                 options.is_measuring = true;
             } else if arg == DECALS_FLAG {
                 options.has_decals = true;
+            } else if arg == FOG_FLAG {
+                options.has_fog = true;
             }
         }
         Ok(options)
@@ -176,6 +183,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     nave::spawn(world, &props);
     if options.has_decals {
         nave::scorch(world, scorch::load(&mut sprites, &content)?);
+    }
+    if options.has_fog {
+        nave::lay_mist(world);
     }
     player::spawn(world, model, false);
     world.insert_resource(OrbSprite::new(props.still(Prop::Orb, 0.0)));

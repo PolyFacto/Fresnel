@@ -244,7 +244,7 @@ as one model; each is static.
 |---|---|---|
 | `ground` | A 2 × 2 m tile of rough stone flags with sunken joints, each flag of its own shade | 384 × 384 px |
 | `pillar` | A 2.9 m stone column: fluted shaft (normals, ambient occlusion), chipped plinth, bumped grain | 764 × 764 px |
-| `brazier` | A worn metal bowl on a tripod, glowing embers and flames (emission) | 386 × 386 px |
+| `brazier` | A worn metal bowl on a tripod, glowing embers and flames (emission); the flames in `Decor`, so that a fire's light amid them is not closed in by the shadow mesh | 386 × 386 px |
 | `ball` | A ball of polished metal (roughness 0.1) on a stone pedestal | 336 × 336 px |
 | `barrel` | Wooden staves of varied shades, worn metal hoops with rust: roughness and metal varying over one surface | 260 × 260 px |
 | `wall` | A 4 × 2.5 m wall of matte grey plaster (roughness 0.9), 20 cm thick: a plain surface for the [light test](architecture/rendering.md#light-test) to show falloff and shadows on | 822 × 822 px |

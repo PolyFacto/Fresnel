@@ -419,6 +419,14 @@ pub(crate) fn buffer_entry(
     }
 }
 
+/// The whole of `buffer`, bound at `binding`.
+pub(crate) fn buffer_binding(binding: u32, buffer: &Buffer) -> BindGroupEntry<'_> {
+    BindGroupEntry {
+        binding,
+        resource: buffer.as_entire_binding(),
+    }
+}
+
 /// A buffer of the frame's lights, as shaders bind it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum LightBuffer {

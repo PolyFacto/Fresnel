@@ -44,7 +44,7 @@ use crate::gpu_timer::GpuTimer;
 use crate::grid_pass::{GridPass, SceneGrid};
 use crate::light_culling_pass::LightCullingPass;
 use crate::light_list::LightList;
-use crate::lighting_pass::LightingPass;
+use crate::lighting_pass::{LightingPass, LightingReads};
 use crate::line_pass::LinePass;
 use crate::mesh_casters::MeshCasters;
 use crate::mipmap_bias::MipmapBias;
@@ -72,6 +72,7 @@ use crate::ui_pass::UiPass;
 use crate::view_uniform::{GpuView, ViewUniform, view_uniform};
 #[cfg(feature = "dev")]
 use crate::volume_lines::VolumeLines;
+use crate::volumetric_fog_pass::{FogGridFrame, FogInputs, VolumetricFogPass};
 
 /// The render pass filling the G-buffer with the world's sprites. Also its name in the GPU timings.
 const GBUFFER_PASS: &str = "render.gbuffer";
@@ -106,6 +107,7 @@ pub struct Renderer {
     fog: GpuFogBuffer,
     culling: LightCullingPass,
     shadows: ShadowPass,
+    volumetric_fog: VolumetricFogPass,
     lighting: LightingPass,
     taa: TaaPass,
     bloom: BloomPass,
@@ -161,15 +163,29 @@ impl Renderer {
         let sprites = SpritePass::new(&gpu.device, &view, &textures, &pages);
         let decals = DecalPass::new(&gpu.device, &view, &pages);
         let lights = GpuLights::new(&gpu.device, gbuffer.size());
-        let culling = LightCullingPass::new(&gpu.device, &view, &gbuffer, &lights);
         let shadows = ShadowPass::new(&gpu.device, &view, &gbuffer, &textures, &pages);
         let fog = GpuFogBuffer::new(&gpu.device);
+        let volumetric_fog = VolumetricFogPass::new(
+            &gpu.device,
+            (&view, &gbuffer),
+            shadows.maps_layout(),
+            &FogInputs {
+                lights: &lights,
+                fog: &fog,
+                shadows: &shadows,
+            },
+        );
+        let culling =
+            LightCullingPass::new(&gpu.device, (&view, &gbuffer), &lights, &volumetric_fog);
         let lighting = LightingPass::new(
             &gpu.device,
             &gpu.queue,
-            &view,
-            &gbuffer,
-            (&lights, &fog),
+            (&view, &gbuffer),
+            &LightingReads {
+                lights: &lights,
+                fog: &fog,
+                grid: &volumetric_fog,
+            },
             shadows.mask_layout(),
         );
         let taa = TaaPass::new(&gpu.device, &gbuffer);
@@ -213,6 +229,7 @@ impl Renderer {
             culling,
             shadows,
             fog,
+            volumetric_fog,
             lighting,
             taa,
             bloom,
@@ -549,10 +566,21 @@ impl Renderer {
         let fog = world.resource::<FogVolumes>().unwrap_or(&no_fog);
         self.fog.prepare(&self.gpu.queue, fog, &camera_view);
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
-        if are_lights_remade {
-            self.culling.bind(device, &self.lights);
-            self.lighting.bind(device, &self.lights, &self.fog);
+        let is_grid_remade = self.volumetric_fog.prepare(
+            device,
+            queue,
+            &FogGridFrame {
+                quality: quality.volumetric_fog,
+                camera: &camera_view,
+                exposure: post_process.exposure().scale(),
+                max_lights_per_tile: self.lights.max_lights_per_tile(),
+                has_fog: self.fog.has_volumes(),
+            },
+        );
+        if are_lights_remade || is_grid_remade {
+            self.bind_lights();
         }
+        let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         let is_bloom_remade = self.bloom.prepare(
             device,
             queue,
@@ -581,6 +609,29 @@ impl Renderer {
         self.prepare_draws(world, (quality, is_resized), &camera_view);
         self.prepare_lines(world, camera_view.axes());
         self.prepare_hud(world, &quality, scene.size);
+    }
+
+    /// Gives the passes reading the frame's lights and the volumetric fog's cells their buffers, made again.
+    fn bind_lights(&mut self) {
+        let device = &self.gpu.device;
+        self.culling
+            .bind(device, &self.lights, &self.volumetric_fog);
+        self.volumetric_fog.bind(
+            device,
+            &FogInputs {
+                lights: &self.lights,
+                fog: &self.fog,
+                shadows: &self.shadows,
+            },
+        );
+        self.lighting.bind(
+            device,
+            &LightingReads {
+                lights: &self.lights,
+                fog: &self.fog,
+                grid: &self.volumetric_fog,
+            },
+        );
     }
 
     /// Copies what the G-buffer and the passes after it draw from `world` to the GPU: the new textures and pages,
@@ -721,7 +772,7 @@ impl Renderer {
     }
 
     /// Records the scene's GPU work into `encoder`, drawing into `target`: the G-buffer's pass, the decals', the mask of what
-    /// shows through if anything does, the light culling's, the shadows', the lighting's, the temporal
+    /// shows through if anything does, the light culling's, the shadows', the volumetric fog's, the lighting's, the temporal
     /// anti-aliasing's, the bloom's, the output's, the edge anti-aliasing's, `grid`'s if given, the silhouettes of
     /// what shows through, the screen text's if there is any, then the profiling overlay's if it shows; returns
     /// their draw calls.
@@ -752,9 +803,8 @@ impl Renderer {
         self.culling.record(
             encoder,
             &mut self.timer,
-            &self.view,
-            &self.gbuffer,
-            &self.lights,
+            (&self.view, &self.gbuffer),
+            (&self.lights, &self.volumetric_fog),
         );
         let shadow_draws = self.shadows.record(
             encoder,
@@ -766,6 +816,12 @@ impl Renderer {
                 textures: &self.textures,
                 pages: &self.pages,
             },
+        );
+        self.volumetric_fog.record(
+            encoder,
+            &mut self.timer,
+            (&self.view, &self.gbuffer),
+            self.shadows.maps_group(),
         );
         let lighting_draws = self.light(encoder);
         let taa_draws = self.taa.record(
@@ -847,8 +903,7 @@ impl Renderer {
         );
         self.lighting.draw(
             &mut pass,
-            &self.view,
-            &self.gbuffer,
+            (&self.view, &self.gbuffer),
             self.shadows.mask_group(),
             self.lights.has_area_lights(),
         );

@@ -180,6 +180,8 @@ mod uniform;
 mod view_uniform;
 #[cfg(feature = "dev")]
 mod volume_lines;
+mod volumetric_fog;
+mod volumetric_fog_pass;
 
 pub use animated_sprite::AnimatedSprite;
 pub use anti_aliasing::AntiAliasing;
@@ -209,3 +211,4 @@ pub use sprite::{Sprite, TextureRegion};
 pub use texture::Texture;
 pub use tonemapping::Tonemapping;
 pub use ui::{ScenePanel, UiFilter, UiFrame, UiImage, UiRect, UiTexture, UiVertex};
+pub use volumetric_fog::VolumetricFogQuality;

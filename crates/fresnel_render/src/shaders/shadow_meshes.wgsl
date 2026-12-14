@@ -28,6 +28,10 @@ const CUBE_FACES: u32 = 6u;
 // A channel's map is one frustum, a spot's over its cone, in the first layer of its cube (`MapKind` in
 // `shadow_maps.rs`).
 const FRUSTUM: u32 = 3u;
+// Meters a point is moved off its surface along its normal before a light is looked for, by the march and here: what
+// the depth of a sprite's own pixels holds of its relief (2 × 2 rendered pixels averaged, a joint between flags) does
+// not shadow it.
+const SHADOW_NORMAL_OFFSET_M: f32 = 0.03;
 // Meters a point is moved towards the light before its map is read, besides along its normal: what the sprite's
 // depth holds of its surface lies within this of the mesh's (the depth's own roughness).
 const MESH_SHADOW_BIAS_M: f32 = SHADOW_DEPTH_BIAS_M;

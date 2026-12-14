@@ -63,8 +63,8 @@ const GUIDE_COLOR: Color = Color::new(0.35, 0.35, 0.4);
 
 /// Lines of the table of times: its headings, the frame, the CPU and the GPU.
 const TABLE_LINES: usize = 4;
-/// Lines of the rendering's settings: the quality, the shadows' and the view shown.
-const SETTINGS_LINES: usize = 3;
+/// Lines of the rendering's settings: the quality, the shadows', the volumetric fog's and the view shown.
+const SETTINGS_LINES: usize = 4;
 
 /// What the overlay shows of a frame: the frame's `quality`, the `view` it shows (the picture or a debug view), and
 /// its `world`, whose volumes' weights it lists.
@@ -116,10 +116,26 @@ pub(crate) fn draw_overlay(
         Some(shadows) => write_line(hud, text, line(1), TEXT, format_args!("Shadows: {shadows}")),
         None => write_line(hud, text, line(1), TEXT, format_args!("Shadows: off")),
     };
+    match quality.volumetric_fog {
+        Some(fog) => write_line(
+            hud,
+            text,
+            line(2),
+            TEXT,
+            format_args!("Volumetric fog: {fog}"),
+        ),
+        None => write_line(
+            hud,
+            text,
+            line(2),
+            TEXT,
+            format_args!("Volumetric fog: off"),
+        ),
+    };
     write_line(
         hud,
         text,
-        line(2),
+        line(3),
         TEXT,
         format_args!("View: {}", view.name()),
     );

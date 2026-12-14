@@ -19,9 +19,6 @@ var guide: texture_2d<f32>;
 @group(2) @binding(3)
 var hidden: texture_2d<f32>;
 
-// Meters the way starts off the surface, along its normal: what the depth of a sprite's own pixels holds of its
-// relief (2 × 2 rendered pixels averaged, a joint between flags) does not shadow it.
-const SHADOW_NORMAL_OFFSET_M: f32 = 0.03;
 // Meters before a point light the way stops: what glows around the light (a brazier's flames) does not hide it.
 const SHADOW_LIGHT_CLEARANCE_M: f32 = 0.3;
 // How the steps spread along a way towards the directional light: the `n`-th of `N` at

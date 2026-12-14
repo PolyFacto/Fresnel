@@ -11,7 +11,9 @@ so that it renders as one animation of one frame (`static`).
 
 - `ground`: a tile of rough stone flags, which tiles seamlessly on a grid of `TILE_PERIOD_M`.
 - `pillar`: a fluted stone column with a chipped plinth: its grooves show the normals and the ambient occlusion.
-- `brazier`: a bowl of worn metal on a tripod, holding embers and an emissive fire.
+- `brazier`: a bowl of worn metal on a tripod, holding embers and an emissive fire. The flames are in the `Decor`
+  collection: a game's light amid them, the fire's, would be closed in by them in the shadow mesh; they cast on the
+  screen.
 - `ball`: a ball of polished metal on a stone pedestal.
 - `barrel`: wooden staves bound by worn metal hoops: roughness and metal that vary over one surface.
 - `wall`: a straight wall of plain matte plaster, one color all over: how a light falls off reads on its face.
@@ -42,6 +44,7 @@ from primitives import (  # noqa: E402 (found once its directory is on the path)
     add_box,
     add_object,
     boolean,
+    collection,
     box_mesh,
     grain_material,
     hoop,
@@ -405,7 +408,7 @@ def build_brazier(rng):
             along = step / FLAME_STEPS
             # Round at its root, widest a quarter of the way up, then thinning to a point.
             steps.append(Ring(radius * flame_width(along), height * along, modulated=True))
-        flame = add_object(f"flame.{index}", lathe(steps, ROUND_SEGMENTS, flicker), fire)
+        flame = add_object(f"flame.{index}", lathe(steps, ROUND_SEGMENTS, flicker), fire, within=collection("Decor"))
         # Leaning out from the center, away from it.
         flame.rotation_euler = (math.radians(-lean_deg), 0, -heading)
         flame.location = root

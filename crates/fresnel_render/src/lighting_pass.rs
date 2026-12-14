@@ -1,7 +1,7 @@
 //! Lights the G-buffer (ADR 0043): each pixel under the frame's lights, those its tile lists (ADR 0044),
 //! physically based, area lights through their tables (ADR 0079), kept off what the shadows say hides them
-//! (ADR 0053), veiled by the height fog of the volumes there (ADR 0080), into the light buffer, an HDR image
-//! multiplied by the exposure.
+//! (ADR 0053), veiled by the fog of the volumes there (ADR 0080), the volumetric fog's cells or the height fog's closed
+//! form, into the light buffer, an HDR image multiplied by the exposure.
 
 use fresnel_core::math::UVec2;
 use wgpu::{
@@ -18,6 +18,7 @@ use crate::lookup_texture::LookupTexture;
 use crate::render_target::RenderTarget;
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::view_uniform::{ViewUniform, with_view};
+use crate::volumetric_fog_pass::VolumetricFogPass;
 
 /// The lighting shader: a triangle covering the screen, reading the G-buffer, the tiles' lights and the shadows.
 const SHADER: &str = with_view!(
@@ -25,10 +26,12 @@ const SHADER: &str = with_view!(
     "shaders/screen_triangle.wgsl",
     "shaders/gbuffer.wgsl",
     "shaders/light_tiles.wgsl",
+    "shaders/light_reach.wgsl",
     "shaders/shadow_settings.wgsl",
     "shaders/shadow_edges.wgsl",
     "shaders/shadow_mask.wgsl",
     "shaders/fog_density.wgsl",
+    "shaders/fog_grid.wgsl",
     "shaders/lighting.wgsl",
     "shaders/area_light.wgsl"
 );
@@ -69,11 +72,14 @@ const AREA_LIGHT_TABLES: [LookupTexture; 2] = [
 /// Texels along each side of the area lights' tables (`AREA_LIGHT_TABLE_SIZE` in `shaders/area_light.wgsl`).
 const AREA_LIGHT_TABLE_SIZE: u32 = 64;
 
-/// Where the lighting shader binds the area lights' tables and their sampler, after the frame's lights.
+/// Where the lighting shader binds the area lights' tables, after the frame's lights, then the sampler reading them and
+/// the volumetric fog's cells.
 const AREA_LIGHT_TABLE_BINDINGS: [u32; 2] = [4, 5];
-const AREA_LIGHT_SAMPLER_BINDING: u32 = 6;
-/// Where the lighting shader binds the frame's fog (`fog` in `shaders/lighting.wgsl`), after the area lights' tables.
+const LINEAR_SAMPLER_BINDING: u32 = 6;
+/// Where the lighting shader binds the frame's fog (`fog` in `shaders/lighting.wgsl`), after the sampler, then the
+/// volumetric fog's grid and cells from the next binding on.
 const FOG_BINDING: u32 = 7;
+const FOG_GRID_BINDING: u32 = FOG_BINDING + 1;
 
 /// The area lights' tables on the GPU, and the sampler filtering between their cells.
 struct AreaLightTables {
@@ -107,20 +113,19 @@ pub(crate) struct LightingPass {
     target: TextureView,
     area_light_tables: AreaLightTables,
     /// The lighting, the lights, the tiles' lists, the area lights' tables and the fog, bound as [`LIGHTS_GROUP`]:
-    /// made again whenever the lights' buffers are.
+    /// made again whenever the lights' buffers or the volumetric fog's are.
     bind_group: BindGroup,
 }
 
 impl LightingPass {
     /// The pass lighting `gbuffer` with `lights` through the camera of `view`, kept off what the shadows hide,
     /// read through `shadow_mask` (a [`ShadowPass::mask_layout`](crate::shadow_pass::ShadowPass::mask_layout)),
-    /// veiled by `fog`, into a light buffer of the G-buffer's size.
+    /// veiled by `fog`, through `grid`'s cells while they are lit, into a light buffer of the G-buffer's size.
     pub(crate) fn new(
         device: &Device,
         queue: &Queue,
-        view: &ViewUniform,
-        gbuffer: &GBuffer,
-        (lights, fog): (&GpuLights, &GpuFogBuffer),
+        (view, gbuffer): (&ViewUniform, &GBuffer),
+        reads: &LightingReads<'_>,
         shadow_mask: &BindGroupLayout,
     ) -> Self {
         let layout = create_layout(device);
@@ -141,7 +146,7 @@ impl LightingPass {
         Self {
             pipeline,
             area_light_pipeline,
-            bind_group: create_bind_group(device, &layout, (lights, fog), &area_light_tables),
+            bind_group: create_bind_group(device, &layout, reads, &area_light_tables),
             layout,
             target: LIGHT_BUFFER.create(device, gbuffer.size()),
             area_light_tables,
@@ -153,10 +158,9 @@ impl LightingPass {
         self.target = LIGHT_BUFFER.create(device, size);
     }
 
-    /// Reads `lights`, whose buffers were made again, and `fog`.
-    pub(crate) fn bind(&mut self, device: &Device, lights: &GpuLights, fog: &GpuFogBuffer) {
-        self.bind_group =
-            create_bind_group(device, &self.layout, (lights, fog), &self.area_light_tables);
+    /// Reads `reads`, whose buffers were made again.
+    pub(crate) fn bind(&mut self, device: &Device, reads: &LightingReads<'_>) {
+        self.bind_group = create_bind_group(device, &self.layout, reads, &self.area_light_tables);
     }
 
     /// The light buffer, which the pass draws into.
@@ -170,8 +174,7 @@ impl LightingPass {
     pub(crate) fn draw(
         &self,
         pass: &mut RenderPass<'_>,
-        view: &ViewUniform,
-        gbuffer: &GBuffer,
+        (view, gbuffer): (&ViewUniform, &GBuffer),
         shadow_mask: &BindGroup,
         has_area_lights: bool,
     ) {
@@ -197,42 +200,63 @@ const LIGHT_BUFFERS: [LightBuffer; 4] = [
     LightBuffer::Tiles { is_written: false },
 ];
 
-/// How the lighting shader declares the frame's lights, the area lights' tables and the fog.
+/// What the lighting reads besides the G-buffer and the shadows: the frame's lights, its fog, the volumetric fog's
+/// cells.
+pub(crate) struct LightingReads<'a> {
+    pub(crate) lights: &'a GpuLights,
+    pub(crate) fog: &'a GpuFogBuffer,
+    pub(crate) grid: &'a VolumetricFogPass,
+}
+
+/// How the lighting shader declares the frame's lights, the area lights' tables, the fog and the volumetric fog.
 fn create_layout(device: &Device) -> BindGroupLayout {
     let [lighting, lights, shapes, tiles] =
         lights_layout_entries(0, ShaderStages::FRAGMENT, LIGHT_BUFFERS);
     let [matrices, amplitudes] = AREA_LIGHT_TABLE_BINDINGS.map(texture_entry);
     let sampler = BindGroupLayoutEntry {
-        binding: AREA_LIGHT_SAMPLER_BINDING,
+        binding: LINEAR_SAMPLER_BINDING,
         visibility: ShaderStages::FRAGMENT,
         ty: BindingType::Sampler(SamplerBindingType::Filtering),
         count: None,
     };
     let fog = GpuFogBuffer::layout_entry(FOG_BINDING, ShaderStages::FRAGMENT);
+    let [grid, shown_depths, accumulated] =
+        VolumetricFogPass::lighting_layout_entries(FOG_GRID_BINDING);
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("render.lighting"),
         entries: &[
-            lighting, lights, shapes, tiles, matrices, amplitudes, sampler, fog,
+            lighting,
+            lights,
+            shapes,
+            tiles,
+            matrices,
+            amplitudes,
+            sampler,
+            fog,
+            grid,
+            shown_depths,
+            accumulated,
         ],
     })
 }
 
-/// The bind group giving `lights`, the area lights' `tables` and `fog` to the lighting shader.
+/// The bind group giving `reads` and the area lights' `tables` to the lighting shader.
 fn create_bind_group(
     device: &Device,
     layout: &BindGroupLayout,
-    (lights, fog): (&GpuLights, &GpuFogBuffer),
+    reads: &LightingReads<'_>,
     tables: &AreaLightTables,
 ) -> BindGroup {
-    let [lighting, lights, shapes, tiles] = lights_entries(0, lights, LIGHT_BUFFERS);
+    let [lighting, lights, shapes, tiles] = lights_entries(0, reads.lights, LIGHT_BUFFERS);
     let [matrices, amplitudes] = [0, 1].map(|index| BindGroupEntry {
         binding: AREA_LIGHT_TABLE_BINDINGS[index],
         resource: BindingResource::TextureView(&tables.views[index]),
     });
     let sampler = BindGroupEntry {
-        binding: AREA_LIGHT_SAMPLER_BINDING,
+        binding: LINEAR_SAMPLER_BINDING,
         resource: BindingResource::Sampler(&tables.sampler),
     };
+    let [grid, shown_depths, accumulated] = reads.grid.lighting_entries(FOG_GRID_BINDING);
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("render.lighting"),
         layout,
@@ -244,7 +268,10 @@ fn create_bind_group(
             matrices,
             amplitudes,
             sampler,
-            fog.entry(FOG_BINDING),
+            reads.fog.entry(FOG_BINDING),
+            grid,
+            shown_depths,
+            accumulated,
         ],
     })
 }
@@ -282,19 +309,32 @@ mod tests {
         assert!(shader.contains(&format!(
             "const AREA_LIGHT_TABLE_SIZE: f32 = {AREA_LIGHT_TABLE_SIZE}.0;"
         )));
-        for binding in AREA_LIGHT_TABLE_BINDINGS
-            .iter()
-            .chain([&AREA_LIGHT_SAMPLER_BINDING])
-        {
+        for binding in AREA_LIGHT_TABLE_BINDINGS {
             assert!(shader.contains(&format!("@group(2) @binding({binding})")));
         }
     }
 
     #[test]
     fn the_fog_is_bound_where_the_shader_reads_it() {
-        assert!(include_str!("shaders/lighting.wgsl").contains(&format!(
-            "@group(2) @binding({FOG_BINDING})\nvar<uniform> fog: Fog;"
-        )));
+        let shader = include_str!("shaders/lighting.wgsl");
+        for (binding, declaration) in [
+            (LINEAR_SAMPLER_BINDING, "var linear_sampler: sampler;"),
+            (FOG_BINDING, "var<uniform> fog: Fog;"),
+            (FOG_GRID_BINDING, "var<uniform> fog_grid: FogGrid;"),
+            (
+                FOG_GRID_BINDING + 1,
+                "var<storage, read> shown_depths: ShownDepths;",
+            ),
+            (
+                FOG_GRID_BINDING + 2,
+                "var fog_accumulated: texture_3d<f32>;",
+            ),
+        ] {
+            assert!(
+                shader.contains(&format!("@group(2) @binding({binding})\n{declaration}")),
+                "{declaration}"
+            );
+        }
     }
 
     #[test]

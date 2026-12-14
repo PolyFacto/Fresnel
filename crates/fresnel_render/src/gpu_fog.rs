@@ -1,6 +1,6 @@
 //! The frame's fog on the GPU (ADR 0080): the volumes carrying [`Fog`](crate::Fog) the camera may show, their
-//! shapes, margins and fog values, in a uniform buffer the lighting reads (`shaders/fog_density.wgsl`), blending
-//! them at each fogged point.
+//! shapes, margins and fog values, in a uniform buffer the lighting and the volumetric fog read
+//! (`shaders/fog_density.wgsl`), blending them at each fogged point.
 
 use std::mem::size_of;
 use std::time::Duration;
@@ -205,6 +205,11 @@ impl GpuFogBuffer {
             );
         }
         queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&self.fog));
+    }
+
+    /// Whether a volume carrying fog is in view this frame.
+    pub(crate) fn has_volumes(&self) -> bool {
+        self.fog.count > 0
     }
 
     /// The binding of the buffer at `binding`, as a group of a shader declares it (`fog` in a shader including

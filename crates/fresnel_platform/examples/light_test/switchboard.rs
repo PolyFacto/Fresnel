@@ -102,10 +102,21 @@ pub fn bind(bindings: &mut Bindings) {
     }
 }
 
-/// A view of the scene to compare with Blender's: one light alone, every light under one of the directional
-/// lights, or a fog volume under the ambient light.
+/// A view of the scene to compare with Blender's: lights in clear air, a fog volume under the ambient light, or lights
+/// in every fog volume.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shot {
+    /// The lights of a shot in clear air.
+    Clear(Lit),
+    /// The fog volume of this index, in the scene's order, under the ambient light alone.
+    Fog(usize),
+    /// The lights of a shot in every fog volume: the light they scatter towards the camera.
+    Fogged(Lit),
+}
+
+/// The lights of a [`Shot`]: one light alone, or every light under one of the directional lights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lit {
     Ambient,
     /// The directional light of this index, in the scene's order.
     Sun(usize),
@@ -118,8 +129,21 @@ pub enum Shot {
     Emission,
     /// Every light, under the directional light of this index.
     All(usize),
-    /// The fog volume of this index, in the scene's order, under the ambient light alone.
-    Fog(usize),
+}
+
+impl Lit {
+    /// The name of the lights, for the screen.
+    fn name(self) -> String {
+        match self {
+            Lit::Ambient => "the ambient light alone".to_owned(),
+            Lit::Sun(sun) => format!("directional light {} alone", sun + 1),
+            Lit::Point(point) => format!("point light {} alone", point + 1),
+            Lit::Spot(spot) => format!("spot light {} alone", spot + 1),
+            Lit::Area(area) => format!("area light {} alone", area + 1),
+            Lit::Emission => "the emission alone".to_owned(),
+            Lit::All(sun) => format!("every light, under directional light {}", sun + 1),
+        }
+    }
 }
 
 /// The scene's lights, as spawned: each entity and its light.
@@ -240,7 +264,7 @@ impl Switchboard {
         let every_light = self
             .shots
             .iter()
-            .position(|shot| matches!(shot, Shot::All(_)));
+            .position(|shot| matches!(shot, Shot::Clear(Lit::All(_))));
         match (index.checked_sub(shots), every_light) {
             (Some(pan), Some(every_light)) => {
                 self.select(every_light);
@@ -271,28 +295,28 @@ impl Switchboard {
         };
         self.shot = index % self.shots.len();
         let shot = self.shots[self.shot];
-        let points = inventory.points.len();
-        let spots = inventory.spots.len();
-        let areas = inventory.areas.len();
         let fogs = inventory.fogs.len();
+        let (lit, fogs) = match shot {
+            Shot::Clear(lit) => (lit, vec![false; fogs]),
+            Shot::Fog(fog) => (Lit::Ambient, (0..fogs).map(|index| index == fog).collect()),
+            Shot::Fogged(lit) => (lit, vec![true; fogs]),
+        };
+        let all = matches!(lit, Lit::All(_));
+        let on = |count, light: fn(usize) -> Lit| -> Vec<bool> {
+            (0..count).map(|index| all || lit == light(index)).collect()
+        };
         self.switches = Switches {
-            ambient: matches!(shot, Shot::Ambient | Shot::All(_) | Shot::Fog(_)),
-            sun: matches!(shot, Shot::Sun(_) | Shot::All(_)),
-            sun_index: match shot {
-                Shot::Sun(index) | Shot::All(index) => index,
+            ambient: matches!(lit, Lit::Ambient | Lit::All(_)),
+            sun: matches!(lit, Lit::Sun(_) | Lit::All(_)),
+            sun_index: match lit {
+                Lit::Sun(index) | Lit::All(index) => index,
                 _ => self.switches.sun_index,
             },
-            points: (0..points)
-                .map(|index| matches!(shot, Shot::All(_)) || shot == Shot::Point(index))
-                .collect(),
-            spots: (0..spots)
-                .map(|index| matches!(shot, Shot::All(_)) || shot == Shot::Spot(index))
-                .collect(),
-            areas: (0..areas)
-                .map(|index| matches!(shot, Shot::All(_)) || shot == Shot::Area(index))
-                .collect(),
-            emission: matches!(shot, Shot::Emission | Shot::All(_)),
-            fogs: (0..fogs).map(|index| shot == Shot::Fog(index)).collect(),
+            points: on(inventory.points.len(), Lit::Point),
+            spots: on(inventory.spots.len(), Lit::Spot),
+            areas: on(inventory.areas.len(), Lit::Area),
+            emission: matches!(lit, Lit::Emission | Lit::All(_)),
+            fogs,
             compensation_ev: 0.0,
         };
         self.is_changed = true;
@@ -301,14 +325,9 @@ impl Switchboard {
     /// The name of the shot of index `index`, for the screen.
     pub fn shot_name(&self, index: usize) -> String {
         match self.shots[index] {
-            Shot::Ambient => "the ambient light alone".to_owned(),
-            Shot::Sun(sun) => format!("directional light {} alone", sun + 1),
-            Shot::Point(point) => format!("point light {} alone", point + 1),
-            Shot::Spot(spot) => format!("spot light {} alone", spot + 1),
-            Shot::Area(area) => format!("area light {} alone", area + 1),
-            Shot::Emission => "the emission alone".to_owned(),
-            Shot::All(sun) => format!("every light, under directional light {}", sun + 1),
+            Shot::Clear(lit) => lit.name(),
             Shot::Fog(fog) => format!("fog volume {} under the ambient light", fog + 1),
+            Shot::Fogged(lit) => format!("{} in every fog volume", lit.name()),
         }
     }
 
@@ -415,20 +434,30 @@ fn counted(count: usize, noun: &str) -> String {
 }
 
 /// Every shot of a scene holding `inventory`: each light alone, then every light under each directional light, then
-/// each fog volume under the ambient light.
+/// each fog volume under the ambient light; then, if it has fog volumes, each light but the ambient one and the
+/// emission (the fog volumes' own shots show the first, the second lights nothing) alone in every fog volume, then
+/// every light under the first directional light in them.
 fn shots(inventory: &Inventory) -> Vec<Shot> {
     let suns = 0..inventory.suns.len();
+    let lights = || {
+        suns.clone()
+            .map(Lit::Sun)
+            .chain((0..inventory.points.len()).map(Lit::Point))
+            .chain((0..inventory.spots.len()).map(Lit::Spot))
+            .chain((0..inventory.areas.len()).map(Lit::Area))
+    };
+    let fogged = lights().chain(suns.clone().take(1).map(Lit::All));
+    let has_fog = !inventory.fogs.is_empty();
     inventory
         .ambient
         .iter()
-        .map(|_| Shot::Ambient)
-        .chain(suns.clone().map(Shot::Sun))
-        .chain((0..inventory.points.len()).map(Shot::Point))
-        .chain((0..inventory.spots.len()).map(Shot::Spot))
-        .chain((0..inventory.areas.len()).map(Shot::Area))
-        .chain((!inventory.emitters.is_empty()).then_some(Shot::Emission))
-        .chain(suns.map(Shot::All))
+        .map(|_| Lit::Ambient)
+        .chain(lights())
+        .chain((!inventory.emitters.is_empty()).then_some(Lit::Emission))
+        .chain(suns.clone().map(Lit::All))
+        .map(Shot::Clear)
         .chain((0..inventory.fogs.len()).map(Shot::Fog))
+        .chain(fogged.filter(|_| has_fog).map(Shot::Fogged))
         .collect()
 }
 

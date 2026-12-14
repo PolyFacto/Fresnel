@@ -2,10 +2,11 @@
 // directional light and the point, spot and area lights its tile lists (ADR 0044, ADR 0079), physically based
 // (metallic and roughness: GGX, Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer,
 // multiplied by the exposure; the directional light and the lights casting shadows are kept off what is hidden from
-// them, as the shadow mask says (`shadow_mask.wgsl`); then veiled by the height fog of the volumes where each pixel
-// lies (ADR 0080, `fog_density.wgsl`). Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
-// `gbuffer.wgsl`, `light_tiles.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl`, `shadow_mask.wgsl` and
-// `fog_density.wgsl`; `area_light.wgsl` follows it.
+// them, as the shadow mask says (`shadow_mask.wgsl`); then veiled by the fog of the volumes (ADR 0080,
+// `fog_density.wgsl`): read from the volumetric fog's cells where they were lit this frame (`volumetric_fog.wgsl`),
+// otherwise in closed form, the height fog. Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
+// `gbuffer.wgsl`, `light_tiles.wgsl`, `light_reach.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl`,
+// `shadow_mask.wgsl`, `fog_density.wgsl` and `fog_grid.wgsl`; `area_light.wgsl` follows it.
 //
 // Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
 //
@@ -22,15 +23,24 @@ var<storage, read> lights: array<Light>;
 var<storage, read> light_shapes: array<LightShape>;
 @group(2) @binding(3)
 var<storage, read> tile_lights: array<u32>;
-// The area lights' tables are bound at bindings 4 to 6 (`area_light.wgsl`).
+// The area lights' tables are bound at bindings 4 and 5 (`area_light.wgsl`), read through this sampler, which reads
+// the volumetric fog's cells too.
+@group(2) @binding(6)
+var linear_sampler: sampler;
 // The frame's fog: the volumes carrying it in view (`fog_density.wgsl`).
 @group(2) @binding(7)
 var<uniform> fog: Fog;
+// The volumetric fog's grid, the depths it spans and what its cells send towards the camera
+// (`volumetric_fog.wgsl`).
+@group(2) @binding(8)
+var<uniform> fog_grid: FogGrid;
+@group(2) @binding(9)
+var<storage, read> shown_depths: ShownDepths;
+@group(2) @binding(10)
+var fog_accumulated: texture_3d<f32>;
 // Where the shadows are bound
 // (`shadow_mask.wgsl`), after the frame's lights.
 const SHADOW_MASK_GROUP: u32 = 3u;
-
-const PI: f32 = 3.14159265358979;
 
 // Roughness below which GGX's highlight becomes a speck too small to stay steady: polished, not mirror-like.
 const MIN_ROUGHNESS: f32 = 0.045;
@@ -51,9 +61,6 @@ const ENVIRONMENT_FIT_C0: vec4<f32> = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
 const ENVIRONMENT_FIT_C1: vec4<f32> = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
 const ENVIRONMENT_FIT_FRESNEL: f32 = -9.28;
 const ENVIRONMENT_FIT_SCALE: vec2<f32> = vec2<f32>(-1.04, 1.04);
-// The least sine of the camera's elevation the height fog is seen through: a camera looking along the horizon sees
-// through as much mist as one 0.6° above it, not through endless mist.
-const MIN_VIEW_ELEVATION_SINE: f32 = 0.01;
 
 // A surface as lighting sees it.
 struct Shading {
@@ -140,68 +147,78 @@ fn shadow_visibility(mask: vec4<f32>, channel: u32) -> f32 {
     return mask[channel];
 }
 
-// The share of its light a spot of `shape` lets out towards `-direction` (from the light, a unit vector): Blender's
-// edge (`SpotCone::mask` in `light.rs`).
-fn spot_cone(shape: LightShape, direction: vec3<f32>) -> f32 {
-    let edge = saturate((dot(shape.first.xyz, -direction) - shape.first.w) * shape.second.x);
-    return edge * edge * (3.0 - 2.0 * edge);
+// What a light brings a pixel: the luminance its surface sends to the camera, and the light it brings the air just
+// before the surface from all around (an illuminance with no cosine), which lights the volumetric fog there. A
+// surface facing away from a light hides it from that air too.
+struct PixelLight {
+    luminance: vec3<f32>,
+    in_air: vec3<f32>,
 }
 
-// The fade of a light reaching `range_squared` at `distance_squared` from it: inverse square, faded smoothly to
-// nothing at the range (Karis, "Real Shading in Unreal Engine 4", 2013), squared.
-fn range_fade(distance_squared: f32, range_squared: f32) -> f32 {
-    let reach = distance_squared / range_squared;
-    let fade = saturate(1.0 - reach * reach);
-    return fade * fade;
+// What the area `light` of `shape` brings `surface` at `position`, `mask` being the pixel's shadow mask; its light in
+// the air only when the volumetric fog reads it.
+fn area_pixel_light(
+    surface: Shading,
+    position: vec3<f32>,
+    light: Light,
+    shape: LightShape,
+    mask: vec4<f32>,
+) -> PixelLight {
+    let luminance = area_light(surface, position, light, shape, mask);
+    if fog_grid.is_enabled == 0u || !faces(surface, normalize(light.position - position)) {
+        return PixelLight(luminance, vec3<f32>(0.0));
+    }
+    let visibility = shadow_visibility(mask, light_shadow_channel(light));
+    return PixelLight(luminance, area_light_around(position, light, shape) * visibility);
 }
 
-// Luminance sent to the camera by `surface`, at `position`, under the light of index `index`, `mask` being the
-// pixel's shadow mask: a point light, a spot light (the point light its cone masks) or, `has_area_lights`, an area
-// light.
+// What the light of index `index` brings `surface` at `position`, `mask` being the pixel's shadow mask: a point
+// light, a spot light (the point light its cone masks) or, `has_area_lights`, an area light.
 fn light_at(
     surface: Shading,
     position: vec3<f32>,
     index: u32,
     mask: vec4<f32>,
     has_area_lights: bool,
-) -> vec3<f32> {
+) -> PixelLight {
+    let none = PixelLight(vec3<f32>(0.0), vec3<f32>(0.0));
     let light = lights[index];
     let kind = light_kind(light);
     if has_area_lights && kind == LIGHT_AREA {
-        return area_light(surface, position, light, light_shapes[index], mask);
+        return area_pixel_light(surface, position, light, light_shapes[index], mask);
     }
     let to_light = light.position - position;
     let distance_squared = dot(to_light, to_light);
     let range_squared = light.range_m * light.range_m;
     if distance_squared >= range_squared {
-        return vec3<f32>(0.0);
+        return none;
     }
     let near_squared = max(distance_squared, MIN_LIGHT_DISTANCE_SQUARED_M2);
     let direction = to_light * inverseSqrt(near_squared);
     if !faces(surface, direction) {
-        return vec3<f32>(0.0);
+        return none;
     }
     var cone = 1.0;
     if kind == LIGHT_SPOT {
         cone = spot_cone(light_shapes[index], direction);
         if cone <= 0.0 {
-            return vec3<f32>(0.0);
+            return none;
         }
     }
     let visibility = shadow_visibility(mask, light_shadow_channel(light));
     let fade = range_fade(distance_squared, range_squared);
     let illuminance = light.intensity_cd * (fade * cone * visibility) / near_squared;
-    return direct_light(surface, direction, illuminance);
+    return PixelLight(direct_light(surface, direction, illuminance), illuminance);
 }
 
-// Luminance sent to the camera by `surface` under the directional light, `mask` being the pixel's shadow mask.
-fn sun_light(surface: Shading, mask: vec4<f32>) -> vec3<f32> {
+// What the directional light brings `surface`, `mask` being the pixel's shadow mask.
+fn sun_light(surface: Shading, mask: vec4<f32>) -> PixelLight {
     let direction = lighting.sun_direction.xyz;
     if !faces(surface, direction) || all(lighting.sun_illuminance.rgb == vec3<f32>(0.0)) {
-        return vec3<f32>(0.0);
+        return PixelLight(vec3<f32>(0.0), vec3<f32>(0.0));
     }
-    let visibility = shadow_visibility(mask, lighting.sun_shadow_channel);
-    return direct_light(surface, direction, lighting.sun_illuminance.rgb * visibility);
+    let illuminance = lighting.sun_illuminance.rgb * shadow_visibility(mask, lighting.sun_shadow_channel);
+    return PixelLight(direct_light(surface, direction, illuminance), illuminance);
 }
 
 // The illuminance from the sky and the ground of a surface facing `direction`, blended over directions within
@@ -234,12 +251,36 @@ fn height_fog(luminance: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
         return luminance;
     }
     let values = fog_at(at);
-    let elevation_sine = max(-view.forward.z, MIN_VIEW_ELEVATION_SINE);
-    let optical_depth = fog_density(values, at.z) * fog_falloff(values) / elevation_sine;
-    let transmittance = exp(-optical_depth);
-    // The mean radiance of a sky and a ground of uniform radiance (their illuminance over π), over the sphere.
-    let ambient = (lighting.sky_illuminance.rgb + lighting.ground_illuminance.rgb) / (2.0 * PI);
-    return mix(values.color * ambient, luminance, transmittance);
+    let transmittance = exp(-fog_depth_above(values, at.z, view_elevation_sine()));
+    return mix(values.color * mist_ambient_radiance(), luminance, transmittance);
+}
+
+// `exposed`, the light sent towards the camera from `at` times the exposure, as it reaches the camera through the
+// volumetric fog, `at` showing at `uv` of the screen (0 to 1 across it and down it), of depth buffer value `depth`.
+// Above the grid, the height fog's closed form, lit by the ambient and directional lights unshadowed; then the grid,
+// read a little in front of the surface (`fog_surface_slices`), where the cells it blends lie above it, filtered
+// across the slices so that nothing steps from one to the next; then, from that point down to `at`, the mist lit as
+// the surface is (`in_air`, the lights' light there, shadowed as the pixel), through the fog's values at `at`, in
+// closed form: the same as the height fog where only the ambient light lights the mist, and the fog is the same along
+// the way. The mist lying on a floor, most of it within that stretch, so gets the floor's light and shadows to the
+// pixel, not the cells'.
+fn volumetric_fog(exposed: vec3<f32>, in_air: vec3<f32>, at: vec3<f32>, uv: vec2<f32>, depth: f32) -> vec3<f32> {
+    let span = fog_span(shown_depths);
+    let slices = f32(fog_grid.cells.z);
+    let slice = clamp(fog_slice_of(span, depth), 0.0, slices);
+    let read_slice = max(slice - fog_surface_slices(span), 0.0);
+    let read_at = (read_slice + 0.5) / slices;
+    let top = fog_world_position(uv, span.near);
+    let top_values = fog_at(top);
+    let above = exp(-fog_depth_above(top_values, top.z, view_elevation_sine()));
+    let above_light = top_values.color * mist_open_air_radiance() * (lighting.exposure * (1.0 - above));
+    let before = textureSampleLevel(fog_accumulated, linear_sampler, vec3<f32>(uv, read_at), 0.0);
+    let start = fog_world_position(uv, fog_slice_depth(span, read_slice));
+    let values = fog_at(at);
+    let through = exp(-fog_stretch_depth(values, at.z, start.z - at.z, distance(start, at)));
+    let mist_light = values.color * (mist_ambient_radiance() + in_air * ISOTROPIC_PHASE) * lighting.exposure;
+    let near_surface = mist_light * (1.0 - through) + exposed * through;
+    return above_light + above * (before.rgb + before.a * near_surface);
 }
 
 // The light buffer's value at `position`, a pixel's center; `has_area_lights` if the frame has some.
@@ -258,21 +299,29 @@ fn lit_pixel(position: vec4<f32>, has_area_lights: bool) -> vec4<f32> {
     let size = vec2<f32>(textureDimensions(depth_target));
     let at = world_position(position.xy, size, depth);
     let mask = shadow_mask(pixel, depth);
-    var luminance = surface.emission + ambient_light(shaded, surface.ambient_occlusion);
-    luminance += sun_light(shaded, mask);
+    var lit = sun_light(shaded, mask);
+    lit.luminance += surface.emission + ambient_light(shaded, surface.ambient_occlusion);
     if lighting.culls_lights != 0u {
         // The lights the tile lists, in the order of `lights`: the sum is the same as over every light.
         let list = tile_list(vec2<u32>(pixel));
         let count = min(tile_light_count(list), lighting.max_lights_per_tile);
         for (var rank = 0u; rank < count; rank += 1u) {
-            luminance += light_at(shaded, at, tile_light(list, rank), mask, has_area_lights);
+            let light = light_at(shaded, at, tile_light(list, rank), mask, has_area_lights);
+            lit.luminance += light.luminance;
+            lit.in_air += light.in_air;
         }
     } else {
         for (var index = 0u; index < lighting.light_count; index += 1u) {
-            luminance += light_at(shaded, at, index, mask, has_area_lights);
+            let light = light_at(shaded, at, index, mask, has_area_lights);
+            lit.luminance += light.luminance;
+            lit.in_air += light.in_air;
         }
     }
-    return vec4<f32>(height_fog(luminance, at) * lighting.exposure, 1.0);
+    if fog_grid.is_enabled != 0u {
+        let exposed = lit.luminance * lighting.exposure;
+        return vec4<f32>(volumetric_fog(exposed, lit.in_air, at, position.xy / size, depth), 1.0);
+    }
+    return vec4<f32>(height_fog(lit.luminance, at) * lighting.exposure, 1.0);
 }
 
 // The lighting of a frame without area lights.

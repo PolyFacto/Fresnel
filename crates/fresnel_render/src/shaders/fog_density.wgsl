@@ -1,7 +1,8 @@
 // The fog's density field (`fog.rs`, `gpu_fog.rs`, ADR 0080): the volumes carrying `Fog` in view, their shapes and
 // blend margins, blended at any point of the world as `fresnel_volumes` blends volumes at the reference point (the
 // same distances, fade and order, checked against its Rust by `gpu_fog.rs`' tests), and the density at a height.
-// The height fog of the lighting (`lighting.wgsl`) reads it; the volumetric lighting will.
+// The height fog of the lighting (`lighting.wgsl`) and the volumetric fog (`volumetric_fog.wgsl`) read it, and the
+// optical depth of the mist along the view, which the density's exponential profile gives in closed form.
 //
 // Reads `fog`, a `Fog` uniform, which the shader including this file declares where it binds it.
 
@@ -25,6 +26,9 @@ const MIN_FOG_FALLOFF_M: f32 = 0.01;
 // The largest exponent the density grows by below its height: e^80, far beyond any light's reach through it, and
 // within a float.
 const MAX_FOG_EXPONENT: f32 = 80.0;
+// Below this rise of a stretch of the view over the falloff, the density is taken as even along it: the closed form
+// would divide two nearly equal numbers.
+const MIN_FOG_RISE_OVER_FALLOFF: f32 = 1e-4;
 
 // A volume carrying fog (`GpuFogVolume` in `gpu_fog.rs`).
 struct FogVolume {
@@ -157,4 +161,22 @@ fn fog_density(values: FogValues, z: f32) -> f32 {
     }
     let exponent = min((values.height_m - z) / fog_falloff(values), MAX_FOG_EXPONENT);
     return values.density * exp(exponent);
+}
+
+// The optical depth of the fog of `values` along the view from far above down to the height `z`, the view going down
+// by `elevation_sine` per meter: `density × falloff / sin(elevation) × exp(−(z − height_m) / falloff)`.
+fn fog_depth_above(values: FogValues, z: f32, elevation_sine: f32) -> f32 {
+    return fog_density(values, z) * fog_falloff(values) / elevation_sine;
+}
+
+// The optical depth of the fog of `values` along a stretch of the view `length_m` long, its lower end at the height
+// `low_z`, its upper end `rise_m` higher: what `fog_depth_above` gives between both ends, written so that it neither
+// overflows below the mist's height nor divides by zero along a level view.
+fn fog_stretch_depth(values: FogValues, low_z: f32, rise_m: f32, length_m: f32) -> f32 {
+    let rise = max(rise_m, 0.0) / fog_falloff(values);
+    var share = 1.0 - 0.5 * rise;
+    if rise > MIN_FOG_RISE_OVER_FALLOFF {
+        share = (1.0 - exp(-rise)) / rise;
+    }
+    return fog_density(values, low_z) * share * length_m;
 }
