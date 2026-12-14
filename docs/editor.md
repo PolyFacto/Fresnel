@@ -477,7 +477,8 @@ inspector edits ([issue #73](https://github.com/PolyFacto/Fresnel/issues/73),
   **uncompressed** (`albedo`, `orm`, `emission`); what casts its **shadows**, a choice of `object`, `collision` and
   `screen_space` ([ADR 0073](decisions/0073-shadow-casting-setting.md)); whether it **takes decals**, its model's
   default unless **Own** is ticked; whether it **is a decal**'s image, rendered from above
-  ([ADR 0081](decisions/0081-deferred-decals.md)). A model without the file opens on the defaults; saving writes it.
+  ([ADR 0081](decisions/0081-deferred-decals.md)); its **tile**, the two sides in meters once **Laid edge to edge**
+  is ticked ([ADR 0085](decisions/0085-tiles.md)). A model without the file opens on the defaults; saving writes it.
 - **Any change says what it means**: pack the sprite again (`fresnel_tools pack <rendered directory> --output
   <its directory in the content> --project <file>`), and render it first when its directions or its shadows change; logged again
   once saved. Nothing changes in the open editor: the packed sprite reloads once packed again.

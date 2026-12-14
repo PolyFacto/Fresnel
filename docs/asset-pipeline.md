@@ -62,6 +62,11 @@ PackSettings(
 )
 ```
 
+```ron
+// A floor's tile, laid on a 2 m grid.
+PackSettings(tile_m: (2.0, 2.0))
+```
+
 | Setting | Meaning | Accepted | Default |
 |---|---|---|---|
 | `directions` | Directions the sprite is rendered from, evenly spread around it | At least 1 | The project's `sprite_directions` |
@@ -70,18 +75,20 @@ PackSettings(
 | `shadow` | What casts the shadows of a static model ([Shadow mesh](#shadow-mesh)) | `object`, `collision`, `screen_space` | `object` |
 | `decals` | Whether [decals](architecture/rendering.md#decals) land on the sprite | `true`, `false` | `true` for a static model, `false` for one rendered with animations (characters) |
 | `decal` | Whether the model is a decal's image ([Decals](#decals)) | `true`, `false` | `false` |
+| `tile_m` | The tile the model covers of a grid of its like, its sides along X and Y in meters ([Tiles](#tiles)) | Two sides above 0 | None: the model is not laid edge to edge |
 
 - **When to use them**: fewer directions for a prop that never turns, or only by quarter turns (4); fewer mipmap
   levels for a sprite always seen up close (none at all saves a third of its memory, and narrows its gutters); a
   layer uncompressed when the pack's log shows it losing too much (fine text, sharp detail), at four times its
   memory; `shadow: collision` for decor whose shadow a simple stand-in should cast, exactly and out of view;
   `decals: false` for a prop that must stay clean (a sign to read), `decals: true` for an animated one that should
-  keep its marks (a door).
+  keep its marks (a door); `tile_m` for every model laid edge to edge with others of its like (a floor's tile, a
+  wall's stretch, a lane's piece).
 - **Mistakes are reported**, as the project settings' are: an unknown field or layer stops the tools with the file,
   line and column; a value out of range names its setting: `` `mipmaps` is 3, expected between 0 and 2 ``. A layer
   listed twice is kept once.
 - **`render`** renders the sprite's directions and casts its shadows as `shadow` says. **`pack`** packs its mipmaps
-  and formats, and refuses a sprite rendered from other directions than its settings, or the project's, ask for:
+  and formats, stores what it shows beyond its tile behind its neighbors, and refuses a sprite rendered from other directions than its settings, or the project's, ask for:
   `` `target/sign` was rendered from 8 directions, where `art/sign.pack.ron` asks for 1: render it again ``; and a
   static sprite rendered casting its shadows otherwise than `shadow` says, likewise.
 - **How the tools find them**: `render` passes the model's path from the game's root (the directory of
@@ -192,6 +199,27 @@ fresnel_tools ltc-fit <directory>
 A model without armature or action (a crate, a tree) gives one animation, `static`, of one frame, seen from every
 direction: games play it as `PackedSprite::STATIC_ANIMATION`. Cameras and lights of the file are ignored. The frame rate is the file's (*Output Properties › Frame Rate*).
 
+### Tiles
+
+Implemented ([issue #226](https://github.com/PolyFacto/Fresnel/issues/226)), following
+[ADR 0085](decisions/0085-tiles.md). A model laid edge to edge with others of its like, on a grid (a floor's tile, a
+lane's piece), follows two rules:
+
+| Rule | Why |
+|---|---|
+| The model **reaches 5 cm or more beyond its tile** on every side a neighbor stands, its pattern going on | Two sprites drawn at positions between pixels would leave a gap of a pixel between them; how the model ends there does not matter |
+| Its pack settings give **its tile**: `tile_m: (2.0, 2.0)`, the sides along X and Y, centered on the origin | `pack` stores what the model shows more than 2 cm beyond its tile 5 cm farther from the camera: it never shows before the neighbor it reaches under |
+
+- **Without `tile_m`**, the faces ending what reaches under a neighbor touch the neighbor's surface at its very
+  depth, and win a pixel here and there, depths being compressed ([GPU compression](#gpu-compression)): dotted
+  lines of wrong normals along the seams, faint in the picture, plain in the **Normal** debug view and in a polished
+  floor's reflections.
+- **Only the depth layers change**, at packing: a model given its tile is packed again, not rendered again. `pack`
+  logs the tile it packs for.
+- **Where there is no neighbor** (a floor's outer edge), what reaches beyond the tile shows, 5 cm deeper than
+  modeled: its last 3 cm.
+- A tile is a rectangle along the model's axes. A decal's image has none: `tile_m` is ignored for it.
+
 ### How it renders
 
 - Cycles on the CPU, 64 samples per packed pixel for a smooth ambient occlusion (16 per rendered pixel); no
@@ -262,8 +290,9 @@ as the camera moved, [issue #91](https://github.com/PolyFacto/Fresnel/issues/91)
 
 - **The ground tiles seamlessly**: its stones repeat every 2 m, their grain too (a noise taken on a torus), and
   tiles placed on a 2 m grid continue each other. Each tile reaches 5 cm under its neighbors (about 6 pixels), so
-  that no gap shows between tiles drawn at positions between pixels: what overlaps is the same stone in both. The
-  tile's edges cut through flags, never along a joint, whose ambient occlusion would change where its other side
+  that no gap shows between tiles drawn at positions between pixels: what overlaps is the same stone in both, and
+  its pack settings, `ground.pack.ron`, written next to it, give its [tile](#tiles) (`tile_m: (2.0, 2.0)`), which
+  keeps it behind the neighbor. The tile's edges cut through flags, never along a joint, whose ambient occlusion would change where its other side
   is missing. A floor tiled from it shows no seam (checked on the albedo, normal and ORM layers). The faces its cut
   leaves on its sides are flat: at the floor's outer edge, two tiles' sides overlap at the same depth and must agree,
   or they show a speckled notch at each joint ([issue #96](https://github.com/PolyFacto/Fresnel/issues/96)). Every
@@ -431,7 +460,9 @@ draws each piece's collision over its sprite, colored by surface, and a shot's p
 The physics' tests keep the pieces' collision files as Blender exported them (`crates/fresnel_physics/tests/kit`):
 built and rendered again, they are copied there from `target/minigolf_kit/content/sprites/<piece>/collision.fcol`.
 Each piece is written with its [pack settings](#pack-settings), `<piece>.pack.ron`: **4 directions**, since pieces
-turn by quarter turns only, where the project renders 8; half the frames, half the memory.
+turn by quarter turns only, where the project renders 8; half the frames, half the memory; and its **[tile](#tiles)**
+of 1 m (`tile_m`), which keeps what it reaches under a neighbor behind it: the fall alone left a dotted column on a
+lane's side at every joint ([issue #226](https://github.com/PolyFacto/Fresnel/issues/226)).
 
 Beside the pieces, the kit builds a **`tree`**, a fir to place beside a course: its trunk and three cones of foliage
 in `Decor`, the same shapes 2 cm inside them in `Collision`, and `shadow: collision` in its pack settings

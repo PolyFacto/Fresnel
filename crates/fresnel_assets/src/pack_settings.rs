@@ -9,6 +9,7 @@
 //!     uncompressed: [albedo], // none when left out
 //!     shadow: collision,      // object, collision or screen_space; object when left out
 //!     decals: false,          // whether decals land on it: static models only when left out
+//!     tile_m: (2.0, 2.0),     // the tile it covers of a grid of its like: none when left out
 //! )
 //! ```
 //!
@@ -37,7 +38,7 @@ const DEFAULT_MIPMAPS: u32 = 2;
 ///
 /// It may hold values out of their range, which [`SettingsFile::problem`] names, and which neither
 /// [`PackSettings::load`] nor [`SettingsFile::save`] accept.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PackSettings {
     /// Directions the sprite is rendered from, evenly spread around it: `None` for the project's
     /// `sprite_directions`. At least 1.
@@ -58,6 +59,12 @@ pub struct PackSettings {
     /// Whether the model is a decal's texture (ADR 0081): rendered from straight above, from one direction, its
     /// albedo's alpha graded; drawn by decals, never as a sprite.
     pub decal: bool,
+    /// The tile the model covers of a grid of its like (a floor's flags, a lane's piece): its sides along the
+    /// model's X and Y, in meters, centered on its origin, each above 0. `None` for a model that is not laid edge
+    /// to edge with others. What the model shows beyond its tile, so that no gap opens between two of them, is
+    /// packed a little farther from the camera, and never shows before the neighbor it reaches under
+    /// (`docs/asset-pipeline.md#tiles`).
+    pub tile_m: Option<(f32, f32)>,
 }
 
 impl Default for PackSettings {
@@ -71,6 +78,7 @@ impl Default for PackSettings {
             shadow: ShadowCasting::default(),
             decals: None,
             decal: false,
+            tile_m: None,
         }
     }
 }
@@ -170,6 +178,7 @@ impl PackSettings {
             PackSetting::Shadow => Some(self.shadow.name().to_owned()),
             PackSetting::Decals => self.decals.map(|decals| decals.to_string()),
             PackSetting::Decal => self.decal.then(|| self.decal.to_string()),
+            PackSetting::Tile => self.tile_m.map(|(x, y)| format!("({x:?}, {y:?})")),
         }
     }
 }
@@ -209,6 +218,9 @@ impl SettingsFile for PackSettings {
                 .all(|layer| Self::COMPRESSED_COLOR_LAYERS.contains(layer)),
             // Every way to cast is valid: the file names only those it can read; so is either truth.
             PackSetting::Shadow | PackSetting::Decals | PackSetting::Decal => true,
+            PackSetting::Tile => self
+                .tile_m
+                .is_none_or(|(x, y)| [x, y].iter().all(|side| side.is_finite() && *side > 0.0)),
         };
         (!is_valid).then(|| SettingsProblem::OutOfRange {
             setting,
@@ -251,17 +263,20 @@ pub enum PackSetting {
     Decals,
     /// Whether the model is a decal's texture.
     Decal,
+    /// The tile the model covers of a grid of its like.
+    Tile,
 }
 
 impl PackSetting {
     /// Every setting, in the order the file writes them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Directions,
         Self::Mipmaps,
         Self::Uncompressed,
         Self::Shadow,
         Self::Decals,
         Self::Decal,
+        Self::Tile,
     ];
 }
 
@@ -274,6 +289,7 @@ impl FileSetting for PackSetting {
             Self::Shadow => "shadow",
             Self::Decals => "decals",
             Self::Decal => "decal",
+            Self::Tile => "tile_m",
         }
     }
 
@@ -303,6 +319,10 @@ impl FileSetting for PackSetting {
                 "Whether the model is a decal's texture: rendered from straight above, from one direction, its \
                  alpha graded."
             }
+            Self::Tile => {
+                "The tile the model covers of a grid of its like, its sides along X and Y in meters, centered on \
+                 its origin: what it shows beyond never shows before its neighbors. None when left out."
+            }
         }
     }
 
@@ -313,6 +333,7 @@ impl FileSetting for PackSetting {
             Self::Uncompressed => "among albedo, orm and emission",
             Self::Shadow => "object, collision or screen_space",
             Self::Decals | Self::Decal => "true or false",
+            Self::Tile => "two sides above 0",
         }
     }
 }
@@ -334,6 +355,8 @@ struct WrittenSettings {
     decals: Option<bool>,
     #[serde(default)]
     decal: bool,
+    #[serde(default)]
+    tile_m: Option<(f32, f32)>,
 }
 
 fn default_mipmaps() -> u32 {
@@ -379,6 +402,7 @@ fn parse(text: &str) -> Result<PackSettings, SettingsProblem<PackSetting>> {
         shadow: written.shadow,
         decals: written.decals,
         decal: written.decal,
+        tile_m: written.tile_m,
     };
     for layer in written.uncompressed {
         settings.set_uncompressed(layer.into(), true);
@@ -439,6 +463,7 @@ out.
                 shadow: ShadowCasting::Collision,
                 decals: Some(false),
                 decal: false,
+                tile_m: None,
             }
         );
         assert_eq!(settings.first_problem(), None);
@@ -522,6 +547,25 @@ out.
         assert!(decal.body().contains("decal: true"), "{}", decal.body());
         let sprite = PackSettings::default();
         assert!(!sprite.body().contains("decal"), "{}", sprite.body());
+    }
+
+    #[test]
+    fn a_tile_is_read_written_back_and_refused_without_two_sides_above_zero() {
+        let tile = parse_ok("(tile_m: (2.0, 1.5))");
+        assert_eq!(tile.tile_m, Some((2.0, 1.5)));
+        assert_eq!(tile.first_problem(), None);
+        assert!(
+            tile.body().contains("tile_m: (2.0, 1.5)"),
+            "{}",
+            tile.body()
+        );
+        assert_eq!(parse_ok(&tile.body()), tile);
+        assert!(!PackSettings::default().body().contains("tile_m"));
+        let flat = parse_ok("(tile_m: (2.0, 0.0))");
+        assert_eq!(
+            flat.first_problem().map(|problem| problem.to_string()),
+            Some("`tile_m` is (2.0, 0.0), expected two sides above 0".to_owned())
+        );
     }
 
     #[test]

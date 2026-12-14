@@ -9,7 +9,8 @@ Each prop is written to its own Blender file in the directory, `<prop>.blend`, s
 whole file as one model. Every prop follows its conventions: it stands on the origin, without armature or action,
 so that it renders as one animation of one frame (`static`).
 
-- `ground`: a tile of rough stone flags, which tiles seamlessly on a grid of `TILE_PERIOD_M`.
+- `ground`: a tile of rough stone flags, which tiles seamlessly on a grid of `TILE_PERIOD_M`. Its pack settings,
+  `ground.pack.ron`, written next to it, give its tile: what it reaches under its neighbors is packed behind them.
 - `pillar`: a fluted stone column with a chipped plinth: its grooves show the normals and the ambient occlusion.
 - `brazier`: a bowl of worn metal on a tripod, holding embers and an emissive fire. The flames are in the `Decor`
   collection: a game's light amid them, the fire's, would be closed in by them in the shadow mesh; they cast on the
@@ -63,7 +64,8 @@ SEED = 7
 # Ground: square flags in rows, each row shifted by half a flag. The pattern repeats every `TILE_PERIOD_M`, and the
 # tile is that square, centered on the origin: tiles placed on a grid of that period continue each other. Each tile
 # reaches `TILE_BLEED_M` under its neighbors on every side, so that no gap shows between two tiles drawn at
-# positions between pixels; what overlaps is the same stone in both. The pattern is shifted by a quarter of a flag
+# positions between pixels; what overlaps is the same stone in both, and the tile's pack settings (`tile_m`) keep it
+# behind the neighbor, the faces its cut leaves included (issue #226). The pattern is shifted by a quarter of a flag
 # along the rows, so that the tile's edges cut through flags, never along a joint: the ambient occlusion of a joint
 # would change where its other side is missing.
 TILE_PERIOD_M = 2.0
@@ -199,6 +201,13 @@ SCORCH_EMBERS_EDGE = (0.62, 0.7)
 SCORCH_GRAIN_PER_M = 9.0
 SCORCH_GRAIN_OCTAVES = 3.0
 SCORCH_BUMP_M = 0.01
+# The pack settings written next to the ground's file: its tile, of the pattern's period.
+GROUND_PACK_SETTINGS = """// Written by the test scene's script (docs/asset-pipeline.md#the-test-scene).
+PackSettings(
+    // The ground is a tile of a floor: what it reaches under its neighbors never shows before them.
+    tile_m: ({tile_m}, {tile_m}),
+)
+""".format(tile_m=TILE_PERIOD_M)
 # The pack settings written next to each decal's file.
 DECAL_PACK_SETTINGS = "// A decal's texture: rendered from straight above (ADR 0081).\nPackSettings(decal: true)\n"
 
@@ -264,9 +273,10 @@ def main():
     # Each prop its own generator, seeded alike: changing one prop leaves the others as they were.
     builders = [(name, functools.partial(build, random.Random(SEED))) for name, build in props]
     write_models(directory, builders, "test scene")
-    for decal in ("scorch", "puddle"):
-        with open(os.path.join(directory, f"{decal}.pack.ron"), "w", encoding="utf-8", newline="\n") as file:
-            file.write(DECAL_PACK_SETTINGS)
+    pack_settings = {"ground": GROUND_PACK_SETTINGS, "scorch": DECAL_PACK_SETTINGS, "puddle": DECAL_PACK_SETTINGS}
+    for prop, settings in pack_settings.items():
+        with open(os.path.join(directory, f"{prop}.pack.ron"), "w", encoding="utf-8", newline="\n") as file:
+            file.write(settings)
 
 
 # Props.

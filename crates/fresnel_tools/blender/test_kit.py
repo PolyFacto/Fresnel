@@ -135,8 +135,10 @@ PACK_SETTINGS = """// Written by the test kit's script (docs/asset-pipeline.md#t
 PackSettings(
     // Pieces turn by quarter turns only: four directions show every way they face.
     directions: 4,
+    // A piece is a tile of a course: what it reaches under its neighbors never shows before them.
+    tile_m: ({tile_m}, {tile_m}),
 )
-"""
+""".format(tile_m=TILE_M)
 # The tree's: the pieces' directions, and its shadow cast through the stand-in in its collision.
 TREE_PACK_SETTINGS = """// Written by the test kit's script (docs/asset-pipeline.md#the-test-kit).
 PackSettings(
