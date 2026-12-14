@@ -10,6 +10,7 @@ use wgpu::{
     RenderPipeline, Sampler, SamplerBindingType, ShaderStages, TextureFormat, TextureView,
 };
 
+use crate::fog_noise::FogNoise;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_fog::GpuFogBuffer;
 use crate::gpu_lights::{GpuLights, LightBuffer, lights_entries, lights_layout_entries};
@@ -77,9 +78,10 @@ const AREA_LIGHT_TABLE_SIZE: u32 = 64;
 const AREA_LIGHT_TABLE_BINDINGS: [u32; 2] = [4, 5];
 const LINEAR_SAMPLER_BINDING: u32 = 6;
 /// Where the lighting shader binds the frame's fog (`fog` in `shaders/lighting.wgsl`), after the sampler, then the
-/// volumetric fog's grid and cells from the next binding on.
+/// volumetric fog's grid and cells from the next binding on, then the fog's noise and its sampler.
 const FOG_BINDING: u32 = 7;
 const FOG_GRID_BINDING: u32 = FOG_BINDING + 1;
+const FOG_NOISE_BINDING: u32 = FOG_GRID_BINDING + 3;
 
 /// The area lights' tables on the GPU, and the sampler filtering between their cells.
 struct AreaLightTables {
@@ -222,6 +224,8 @@ fn create_layout(device: &Device) -> BindGroupLayout {
     let fog = GpuFogBuffer::layout_entry(FOG_BINDING, ShaderStages::FRAGMENT);
     let [grid, shown_depths, accumulated] =
         VolumetricFogPass::lighting_layout_entries(FOG_GRID_BINDING);
+    let [noise, noise_sampler] =
+        FogNoise::layout_entries(FOG_NOISE_BINDING, ShaderStages::FRAGMENT);
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("render.lighting"),
         entries: &[
@@ -236,6 +240,8 @@ fn create_layout(device: &Device) -> BindGroupLayout {
             grid,
             shown_depths,
             accumulated,
+            noise,
+            noise_sampler,
         ],
     })
 }
@@ -257,6 +263,7 @@ fn create_bind_group(
         resource: BindingResource::Sampler(&tables.sampler),
     };
     let [grid, shown_depths, accumulated] = reads.grid.lighting_entries(FOG_GRID_BINDING);
+    let [noise, noise_sampler] = reads.fog.noise().entries(FOG_NOISE_BINDING);
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("render.lighting"),
         layout,
@@ -272,6 +279,8 @@ fn create_bind_group(
             grid,
             shown_depths,
             accumulated,
+            noise,
+            noise_sampler,
         ],
     })
 }
@@ -329,6 +338,8 @@ mod tests {
                 FOG_GRID_BINDING + 2,
                 "var fog_accumulated: texture_3d<f32>;",
             ),
+            (FOG_NOISE_BINDING, "var fog_noise: texture_3d<f32>;"),
+            (FOG_NOISE_BINDING + 1, "var fog_noise_sampler: sampler;"),
         ] {
             assert!(
                 shader.contains(&format!("@group(2) @binding({binding})\n{declaration}")),

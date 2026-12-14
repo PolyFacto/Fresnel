@@ -38,6 +38,11 @@ var<uniform> fog_grid: FogGrid;
 var<storage, read> shown_depths: ShownDepths;
 @group(2) @binding(10)
 var fog_accumulated: texture_3d<f32>;
+// The noise breaking the fog up, and its sampler, repeating it (`fog_density.wgsl`).
+@group(2) @binding(11)
+var fog_noise: texture_3d<f32>;
+@group(2) @binding(12)
+var fog_noise_sampler: sampler;
 // Where the shadows are bound
 // (`shadow_mask.wgsl`), after the frame's lights.
 const SHADOW_MASK_GROUP: u32 = 3u;

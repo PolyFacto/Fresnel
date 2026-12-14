@@ -244,12 +244,16 @@ pub fn scorch(world: &mut World, sprite: Handle<PackedSprite>) {
 }
 
 /// The mist of the nave (`--fog`): lying on the floor, thick at it, nearly gone half a meter up, a little blue, as a
-/// cold stone hall's. The fires light it below them, the moon's light falls on it between the pillars.
+/// cold stone hall's; its surface rising and sinking by up to 15 cm, its density from clear patches to nearly twice
+/// as thick, in swirls of 1.5 m. The fires light it below them, the moon's light falls on it between the pillars.
 const MIST: Fog = Fog {
     density: Some(1.5),
     height_m: Some(0.0),
     falloff_m: Some(0.2),
     color: Some(Color::new(0.85, 0.9, 1.0)),
+    height_variation_m: Some(0.15),
+    density_variation: Some(0.9),
+    swirl_size_m: Some(1.5),
 };
 
 /// Lays mist on the nave's floor: one fog volume everywhere (`--fog`).

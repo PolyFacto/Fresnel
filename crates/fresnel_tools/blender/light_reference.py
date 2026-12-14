@@ -30,7 +30,9 @@ Fresnel's vignette and film grain have no node: Blender renders without them.
 The fog volumes that are on (ADR 0080) become one volume, a box around the view filled with a *Principled Volume*:
 its density and color blended at each point from the engine's defaults by each fog volume in the order they apply,
 by its weight there (1 in its shape, a smoothstep down to 0 across its margin), as Fresnel's GPU blends them; the
-density at a height `density × exp(−(z − height) / falloff)`. The *Principled Volume*'s *Color* is the mist's albedo
+density at a height `density × exp(−(z − height) / falloff)`; its height and density moved by noise as Fresnel's
+(ADR 0082), its octaves Blender's *Noise Texture* nodes, one a size, weighed as Fresnel weighs its own: the same
+swirls' size and contrast, another pattern. The *Principled Volume*'s *Color* is the mist's albedo
 and its *Absorption Color* black: it takes out `density` of the light per meter, scatters back `color` of it.
 
 As in Fresnel: point and spot lights are points (no radius, no soft falloff), no light bounces (Fresnel has no global
@@ -92,6 +94,15 @@ FOG_DOMAIN_TOP_M = 15.0
 # The least falloff and the largest exponent the density is read with, as Fresnel's (`shaders/fog_density.wgsl`).
 MIN_FOG_FALLOFF_M = 0.01
 MAX_FOG_EXPONENT = 80.0
+# The fog's noise, as Fresnel's (`shaders/fog_density.wgsl`): its octaves at a whole power of two, how much weaker
+# each is than the one before, the least size of its swirls and its contrast.
+SWIRL_OCTAVES = 3
+SWIRL_ROUGHNESS = 0.5
+MIN_SWIRL_SIZE_M = 0.01
+SWIRL_CONTRAST = 2.5
+# Where the height's noise is read on the ground, away from the density's: Fresnel uses another lattice, which
+# Blender's noise has no seed for.
+HEIGHT_NOISE_OFFSET_M = (57.3, -31.9, 0.0)
 # The distance below which a point stands in a shape without a margin: rounding.
 INSIDE_M = 1e-6
 
@@ -364,6 +375,8 @@ def fog(scene, shot):
     height = graph.value(defaults["height_m"])
     falloff = graph.value(defaults["falloff_m"])
     color = graph.color(defaults["color"])
+    varied = {field: graph.value(defaults[field]) for field in ("height_variation_m", "density_variation",
+                                                                 "swirl_size_m")}
     for index, volume in enumerate(volumes):
         weight = graph.weight(index, volume)
         named = volume["fog"]
@@ -375,8 +388,18 @@ def fog(scene, shot):
             falloff = graph.mix(falloff, graph.value(named["falloff_m"]), weight)
         if named["color"] is not None:
             color = graph.mix(color, graph.color(named["color"]), weight, "RGBA")
+        for field, value in varied.items():
+            if named[field] is not None:
+                varied[field] = graph.mix(value, graph.value(named[field]), weight)
+    position = graph.node("ShaderNodeNewGeometry").outputs["Position"]
+    x, y, z = graph.separate(position)
+    ground = graph.vector_math("ADD", graph.combine(x, y), HEIGHT_NOISE_OFFSET_M)
+    swirl_size = varied["swirl_size_m"]
+    height = graph.math("ADD", height, graph.math("MULTIPLY", varied["height_variation_m"],
+                                                  graph.swirls(ground, swirl_size)))
+    varying = graph.math("MULTIPLY", varied["density_variation"], graph.swirls(position, swirl_size))
+    density = graph.math("MULTIPLY", density, graph.math("MAXIMUM", graph.math("ADD", varying, 1.0), 0.0))
     # density × exp(min((height − z) / max(falloff, least), largest)).
-    z = graph.separate(graph.node("ShaderNodeNewGeometry").outputs["Position"])[2]
     exponent = graph.math("DIVIDE", graph.math("SUBTRACT", height, z), graph.math("MAXIMUM", falloff, MIN_FOG_FALLOFF_M))
     at_height = graph.math("MULTIPLY", density, graph.math("EXPONENT", graph.math("MINIMUM", exponent, MAX_FOG_EXPONENT)))
     volume = graph.node("ShaderNodeVolumePrincipled")
@@ -460,6 +483,37 @@ class FogGraph:
         self.links.new(value, first)
         self.links.new(towards, second)
         return [socket for socket in node.outputs if socket.enabled][0]
+
+    def swirls(self, point, swirl_size):
+        """The noise at `point` in swirls of `swirl_size`, from −1 to 1, as Fresnel's `fog_swirls`: octaves of whole
+        powers of two in size, from the power above the size, faded in as it grows towards it, down to the power
+        `SWIRL_OCTAVES` below it, faded out; normalized to vary as much at any size, times `SWIRL_CONTRAST`."""
+        level = self.math("LOGARITHM", self.math("MAXIMUM", swirl_size, MIN_SWIRL_SIZE_M), 2.0)
+        whole = self.math("FLOOR", level)
+        between = self.math("SUBTRACT", level, whole)
+        whole_strengths = [SWIRL_ROUGHNESS ** octave for octave in range(SWIRL_OCTAVES)]
+        whole_sum = sum(whole_strengths)
+        whole_squares = sum(strength * strength for strength in whole_strengths)
+        total = 0.0
+        squares = 0.0
+        for octave in range(SWIRL_OCTAVES + 1):
+            weight = self.math("POWER", SWIRL_ROUGHNESS, self.math("ADD", between, octave - 1.0))
+            if octave == 0:
+                weight = self.math("MULTIPLY", weight, between)
+            elif octave == SWIRL_OCTAVES:
+                weight = self.math("MULTIPLY", weight, self.math("SUBTRACT", 1.0, between))
+            # Swirls of 2^(whole + 1 − octave) meters: the noise's lattice that many meters wide.
+            scale = self.math("POWER", 2.0, self.math("SUBTRACT", octave - 1.0, whole))
+            noise = self.node("ShaderNodeTexNoise", noise_dimensions="3D", normalize=True)
+            self.links.new(point, noise.inputs["Vector"])
+            self.links.new(scale, noise.inputs["Scale"])
+            noise.inputs["Detail"].default_value = 0.0
+            signed = self.math("SUBTRACT", self.math("MULTIPLY", noise.outputs["Fac"], 2.0), 1.0)
+            total = self.math("ADD", total, self.math("MULTIPLY", weight, signed))
+            squares = self.math("ADD", squares, self.math("MULTIPLY", weight, weight))
+        evenness = self.math("SQRT", self.math("DIVIDE", whole_squares, squares))
+        normalized = self.math("MULTIPLY", total, self.math("DIVIDE", evenness, whole_sum))
+        return self.math("MAXIMUM", self.math("MINIMUM", self.math("MULTIPLY", normalized, SWIRL_CONTRAST), 1.0), -1.0)
 
     def weight(self, index, volume):
         """How much each point stands in `volume`: 1 for a global volume, else 1 in its shape, a smoothstep down

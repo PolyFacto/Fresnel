@@ -327,7 +327,9 @@ laid on its surfaces ([ADR 0081](decisions/0081-deferred-decals.md)) are drawn i
   balance 6,500 K, saturation 1, no fog…), which changes nothing until it is moved; unticked, the field falls to
   the volumes around. The white balance is in kelvins, from a candle's 1,800 K to a blue sky's 100,000 K, and its
   tint from −150 to 150, as Blender's node takes them; the color balance's lift, gamma and gain are each Blender's
-  base value and its color; the saturation, the bloom, the vignette and the film grain are sliders.
+  base value and its color; the saturation, the bloom, the vignette and the film grain are sliders. The fog's
+  density varies by a slider from 0 to 1, its height's variation is never negative and its swirls are no smaller
+  than 25 cm, smaller ones shimmering in the volumetric fog ([#220](https://github.com/PolyFacto/Fresnel/issues/220)).
 - **Live preview**: while editing, the volumes are weighed at the center of the view: panning into a crypt shows its
   mood as the player would see it there, fading across its margin. While playing, the game's camera decides, as in
   the game.

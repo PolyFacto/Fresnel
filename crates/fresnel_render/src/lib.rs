@@ -107,6 +107,7 @@ mod error;
 mod exposure;
 mod film_grain;
 mod fog;
+mod fog_noise;
 mod frame_buffer;
 #[cfg(feature = "dev")]
 mod frame_capture;

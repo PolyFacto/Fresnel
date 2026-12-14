@@ -557,10 +557,20 @@
             Position: (2.8, -1.4, 0.8),
         ),
         // A mist lying on the floor around the barrel and the pillar, right of the camera's target, which stays clear:
-        // thick at the floor, gone a meter up, fading in over a meter around a box turned askew to the floor's tiles.
+        // thick at the floor, gone a meter up, fading in over a meter around a box turned askew to the floor's tiles;
+        // broken up by noise, its surface rising and sinking by up to 15 cm, its density from clear patches to twice
+        // as thick, in swirls of a meter.
         121: (
             Volume: (shape: Box(size_m: (2.6, 3.4, 1.0), heading_deg: 30.0), margin_m: 1.0, priority: 1),
-            Fog: (density: 0.6, height_m: 0.1, falloff_m: 0.35, color: (red: 0.85, green: 0.9, blue: 1.0)),
+            Fog: (
+                density: 0.6,
+                height_m: 0.1,
+                falloff_m: 0.35,
+                color: (red: 0.85, green: 0.9, blue: 1.0),
+                height_variation_m: 0.15,
+                density_variation: 0.8,
+                swirl_size_m: 1.0,
+            ),
             Position: (1.7, -1.0, 0.5),
         ),
         // A haze everywhere, thinning slowly upwards.

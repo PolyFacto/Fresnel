@@ -164,7 +164,7 @@ impl Renderer {
         let decals = DecalPass::new(&gpu.device, &view, &pages);
         let lights = GpuLights::new(&gpu.device, gbuffer.size());
         let shadows = ShadowPass::new(&gpu.device, &view, &gbuffer, &textures, &pages);
-        let fog = GpuFogBuffer::new(&gpu.device);
+        let fog = GpuFogBuffer::new(&gpu.device, &gpu.queue);
         let volumetric_fog = VolumetricFogPass::new(
             &gpu.device,
             (&view, &gbuffer),
