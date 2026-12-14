@@ -136,7 +136,8 @@ impl fmt::Display for ShadowQuality {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShadowResolution {
     /// Half of the screen's width and height: a quarter of the cost; the casters thinner than two pixels count
-    /// as two pixels wide.
+    /// as two pixels wide, and the shadows within a pixel or two of a silhouette change a little as the camera moves
+    /// (`docs/architecture/rendering.md#steadiness`).
     #[default]
     Half,
     /// The screen's: every pixel looks towards the lights.

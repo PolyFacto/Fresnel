@@ -636,6 +636,71 @@ What it means for the games:
 - **The picture is 4 % softer**, and what changes without moving takes about twenty frames to show in full instead
   of ten: trails are judged by eye in the test scene and the showcase.
 
+### Shadows' steadiness ([#229](https://github.com/PolyFacto/Fresnel/issues/229), December 2026)
+
+The review of 2026-12-14 found that shadows leave pixels varying along silhouettes as the camera pans. Measured,
+explained, and left as it is: nothing in the renderer changed
+([ADR 0053](decisions/0053-shadow-pass.md#amendment-2026-12-14-issue-229)).
+
+**Steadiness**, same machine, 2026-12-14: the light test's view 11 (every light under the low sun), 1280 × 720, 32
+frames captured 7 frames apart (`cargo run -p fresnel_platform --example light_test --release --features
+dev,profiling -- --capture-run=11 --preset=<preset> [--pan-px=1] [--anti-aliasing=off] [--no-shadows]`, then
+`cargo run -p fresnel_tools --release -- steadiness target/light_test/run [--pan-px 1]`;
+[how it works](architecture/rendering.md#steadiness)). The share of the pixels whose luma varies by 4 levels of 255
+or more, then by 16 or more.
+
+| No anti-aliasing | Still | Panning a pixel between two captures | Panning two pixels |
+|---|---|---|---|
+| No shadows | 0.00 % | 0.01 %, 0.00 % | 0.01 %, 0.00 % |
+| Low (half resolution, 8 steps) | 0.01 %, 0.00 % | 0.75 %, 0.02 % | |
+| Medium (half, 12 steps) | 0.01 %, 0.00 % | 0.97 %, 0.02 % | |
+| High (half, 16 steps) | 0.02 %, 0.00 % | 0.98 %, 0.02 % | 0.08 %, 0.00 % |
+| Ultra (full, 24 steps) | 0.03 %, 0.00 % | 0.07 %, 0.00 % | |
+| High's shadows at full resolution (tried) | 0.01 %, 0.00 % | 0.04 %, 0.00 % | |
+
+| Temporal anti-aliasing, panning a pixel | By 4 levels or more | By 16 or more |
+|---|---|---|
+| No shadows | 2.66 % | 0.15 % |
+| Shadows at half resolution (Medium's, with TAA) | 2.04 % | 0.15 % |
+| Shadows at full resolution (High's, tried) | 1.78 % | 0.13 % |
+
+- **The half resolution is the cause, not the history**: the pixels vary at half resolution only, and only when
+  the grid of the shadows moves across the picture; panning two pixels between two captures, which leaves the grid
+  where it was, they do not. 99 % of the pixels varying flip between two values, one for odd captures and one for
+  even ones, without noise from a frame to the next (0.7 level within each); the history loses nothing there.
+- **Where**: the pixel or two beside a silhouette or a crease, some by 13 levels (a wall beside a pillar), a few
+  by 60 (the floor between the test model's arm and its body). Turning off in turn what a pixel of the shadows
+  finds: the march across the screen and the hidden layer change nothing (0.92 % and 0.98 %); the meshes' shadow
+  map of the directional light alone, and counting surfaces facing away from a light as lit, bring it to 0.6 %
+  each. Each is found at one point and with one normal for 2 × 2 pixels.
+- **Reading the shadows more strictly does not help**: weighing the four pixels of the shadows by their normals
+  too when bringing them to the screen (`shadow_mask.wgsl`), 1.24 % and 0.06 % at Medium, worse: with fewer
+  pixels of the shadows to blend, a pixel of the screen reads its shadows farther from where it stands. Looking
+  farther where none of the four shows the pixel's surface changed nothing: 3 % of the pixels varying are read so.
+- **Under the temporal anti-aliasing it does not show in the measure**: the resolve's own shimmer while panning
+  covers it, and the picture varies less with shadows than without, being darker.
+
+**Cost of full resolution at High** (tried, not kept), the shadows bench's series (`cargo run -p fresnel_platform
+--example shadows --release --features dev,profiling -- --size=<width>x<height> --measure`), one series each, in
+milliseconds:
+
+| Resolution | `render.shadows`, High at half → at full | GPU frame | Ultra's `render.shadows` |
+|---|---|---|---|
+| 1920×1080 | 0.355 → 1.417 | 1.018 → 2.002 | 1.329 and 1.481 |
+| 3840×2160 | 1.301 → 4.975 | 3.547 → 7.050 | 5.608 and 5.599 |
+
+What it means for the games:
+
+- **With a still camera, shadows are steady at every preset.** With a moving one and no temporal anti-aliasing
+  (Low, Medium, or a player turning it off), a thin line beside silhouettes shimmers: 1 % of the picture, mostly by
+  less than 8 levels.
+- **Full resolution removes it, for four times the shadows' cost**: twice the whole GPU frame of this bench at
+  High, for a gain the temporal anti-aliasing High comes with hides. High stays at half resolution; a player who
+  wants it sets the shadows' resolution to `Full`, or takes Ultra.
+- **Fixing it at half resolution** means moving the grid of the shadows from frame to frame and letting the
+  history average its positions ([issue #239](https://github.com/PolyFacto/Fresnel/issues/239)): to do
+  if it shows in a game.
+
 ### Quality presets ([#81](https://github.com/PolyFacto/Fresnel/issues/81), December 2026)
 
 Same machine (Intel Core i9-9900K, NVIDIA GeForce RTX 4070 Ti through Vulkan, driver 616.92, Windows 11, rustc
