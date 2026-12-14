@@ -319,7 +319,8 @@ laid on its surfaces ([ADR 0081](decisions/0081-deferred-decals.md)) are drawn i
 - **New volume ›** (Edit menu, the entity list's right click): a box (4 × 4 × 3 m), a cylinder (2 m across, 3 m
   high) or a sphere (2 m across), standing on the grid's plane at the center of the view, with a 1 m blend margin;
   or a global volume, standing nowhere (its icon goes to the row along the view's top edge), the scene's own look.
-  Each carries a `PostProcess` and a `Fog` naming nothing, selected for the inspector.
+  The new entity holds its position and its `Volume` alone, selected: what the place changes is added in the
+  inspector (**Add component**: `PostProcess`, `Fog`).
 - **The inspector**: the volume's shape is picked in a list (Box, Cylinder, Sphere, Everywhere), each starting at
   the new one's size; its margin and sizes are never negative; a higher `priority` wins where volumes overlap. Each
   field of its look and its fog has a box: ticked, the volume sets it, starting from the engine's default (white

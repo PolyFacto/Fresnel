@@ -99,10 +99,7 @@ fn new_volume(
     at: Vec3,
     volume: NewVolume,
 ) -> Result<(Edit, u32), String> {
-    let registry = world
-        .resource::<SceneRegistry>()
-        .ok_or("the game registered no scene component")?;
-    let components = volume.components(registry)?;
+    let components = volume.components()?;
     let standing = volume.rise_m().map(|rise| at + Vec3::Z * rise);
     new_holding(world, scene, standing, components)
 }

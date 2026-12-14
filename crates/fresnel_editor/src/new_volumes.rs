@@ -1,10 +1,9 @@
 //! The volumes the menus make (New volume, ADR 0080): a new entity holding a volume of a room's size, standing on the
-//! grid's plane at the scene view's center, with a margin to fade its mood in, and a look and a fog naming nothing
-//! yet, for the inspector to tick what the place changes. A global volume stands nowhere: the scene's look.
+//! grid's plane at the scene view's center, with a margin to fade its mood in; what the place changes (a look, a fog)
+//! is added in the inspector. A global volume stands nowhere: the scene's look.
 
-use fresnel_assets::{BlankForm, SceneComponent, SceneRegistry, SceneValue};
+use fresnel_assets::{SceneComponent, SceneValue};
 use fresnel_core::math::Vec3;
-use fresnel_render::{Fog, PostProcess};
 use fresnel_volumes::{SavedVolume, Volume, VolumeShape};
 
 use crate::history::Components;
@@ -71,13 +70,12 @@ impl NewVolume {
         }
     }
 
-    /// Its components, by name, with their saved forms, as `registry` makes them: the volume, then a look and a fog
-    /// naming nothing.
+    /// Its component, by name, with its saved form: the volume alone, its look and its fog added in the inspector.
     ///
     /// # Errors
     ///
-    /// Why they cannot be made: the game registered no look or no fog.
-    pub(crate) fn components(self, registry: &SceneRegistry) -> Result<Components, String> {
+    /// Why its saved form cannot be written.
+    pub(crate) fn components(self) -> Result<Components, String> {
         let margin_m = match self {
             Self::Global => 0.0,
             Self::Box | Self::Cylinder | Self::Sphere => MARGIN_M,
@@ -86,14 +84,10 @@ impl NewVolume {
             margin_m,
             ..Volume::new(self.shape())
         };
-        let mut components = vec![(Volume::NAME, SceneValue::of(&SavedVolume::from(&volume))?)];
-        for name in [PostProcess::NAME, Fog::NAME] {
-            let blank = registry
-                .blank(name, BlankForm::Empty)
-                .ok_or_else(|| format!("the game registered no `{name}`"))??;
-            components.push((name, blank));
-        }
-        Ok(components)
+        Ok(vec![(
+            Volume::NAME,
+            SceneValue::of(&SavedVolume::from(&volume))?,
+        )])
     }
 }
 
@@ -104,18 +98,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_new_volume_stands_on_the_ground_with_a_margin_and_names_nothing_yet() {
-        let mut registry = SceneRegistry::new();
-        registry.register::<PostProcess>().register::<Fog>();
+    fn a_new_volume_stands_on_the_ground_with_a_margin_and_holds_nothing_else() {
         for kind in NewVolume::ALL {
-            let components = kind.components(&registry).expect("registered");
+            let components = kind.components().expect("written");
             let names: Vec<_> = components.iter().map(|(name, _)| *name).collect();
-            assert_eq!(names, [Volume::NAME, PostProcess::NAME, Fog::NAME]);
+            assert_eq!(names, [Volume::NAME]);
             let volume = volume_of(&components[0].1).expect("a volume");
             assert_eq!(volume.shape, kind.shape());
             assert_eq!(volume.margin_m > 0.0, kind.rise_m().is_some(), "{kind:?}");
         }
         assert_eq!(NewVolume::Box.rise_m(), Some(1.5));
-        assert!(NewVolume::Box.components(&SceneRegistry::new()).is_err());
     }
 }
