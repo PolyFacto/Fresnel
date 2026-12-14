@@ -2,18 +2,22 @@
 //! found in a grid of cells over the view (`shaders/fog_grid.wgsl`), at the [`VolumetricFogQuality`] the player chose.
 //!
 //! Each frame, after the light culling (which finds the depths the frame shows, the grid's span, and lists the
-//! lights reaching each column of cells) and the shadow maps, one compute pass (`shaders/volumetric_fog.wgsl`), a
-//! workgroup per column, lights each cell, blends it with the previous frame's cells found where they stood, then
-//! accumulates the slices towards the camera. The lighting reads both, in place of the height fog's closed form
-//! (`shaders/lighting.wgsl`). The cells alternate between two textures: one frame writes the one the previous frame
-//! read.
+//! lights reaching each column of cells) and the shadow maps, one compute pass, a workgroup per column, twice: the
+//! first lights each cell (`shaders/volumetric_fog.wgsl`), the second blends it with the previous frame's cells found
+//! where they stood, within what the first found around it, then accumulates the slices towards the camera
+//! (`shaders/volumetric_fog_blend.wgsl`). The lighting reads the result, in place of the height fog's closed form
+//! (`shaders/lighting.wgsl`). The blended cells alternate between two textures: one frame writes the one the previous
+//! frame read.
+//!
+//! The grid is anchored to the world (`shaders/fog_grid.wgsl`): [`VolumetricFogPass::prepare`] finds where the screen
+//! stands over cells that keep their place as the camera pans.
 
 use std::mem::size_of;
 use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use fresnel_core::log::Level;
-use fresnel_core::math::{UVec2, UVec3, Vec2};
+use fresnel_core::math::{DVec3, UVec2, UVec3, Vec2, Vec3};
 use fresnel_core::{debug, log_every};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
@@ -42,7 +46,8 @@ use crate::volumetric_fog::VolumetricFogQuality;
 
 /// The compute pass lighting the cells. Also its name in the GPU timings.
 const FOG_PASS: &str = "render.volumetric_fog";
-/// The fog's shader: a workgroup per column of cells, reading the frame's lights, its fog and the shadow maps.
+/// The shader lighting the cells: a workgroup per column of cells, reading the frame's lights, its fog and the shadow
+/// maps.
 const SHADER: &str = with_view!(
     "shaders/octahedral.wgsl",
     "shaders/gbuffer.wgsl",
@@ -51,35 +56,59 @@ const SHADER: &str = with_view!(
     "shaders/light_reach.wgsl",
     "shaders/fog_density.wgsl",
     "shaders/fog_grid.wgsl",
+    "shaders/fog_light.wgsl",
     "shaders/shadow_settings.wgsl",
     "shaders/shadow_meshes.wgsl",
     "shaders/volumetric_fog.wgsl"
 );
-/// Where the fog's shader binds the shadow maps (`shaders/shadow_meshes.wgsl`), after its own group.
+/// The shader blending the cells with the previous frame's and accumulating them: a workgroup per column of cells.
+const BLEND_SHADER: &str = with_view!("shaders/fog_grid.wgsl", "shaders/volumetric_fog_blend.wgsl");
+/// The shaders' entry points.
+const LIGHT_ENTRY: &str = "light_cells";
+const BLEND_ENTRY: &str = "blend_cells";
+/// Where the shader lighting the cells binds the shadow maps (`shaders/shadow_meshes.wgsl`), after its own group.
 const MAPS_GROUP: u32 = LIGHTS_GROUP + 1;
+/// Where the shader blending the cells binds its group, after the view.
+const BLEND_GROUP: u32 = 1;
 /// The cells' format: half floats, as the light buffer's values (exposed) and a meter's extinction need.
 const CELL_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 /// Interval between two warnings about a grid too large for the GPU, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
-/// What the frame's jitter grows by each frame, modulo 1: the golden ratio's fraction, which spreads the sample
-/// points of any run of frames evenly along their slices (Roberts' sequence).
-const JITTER_STEP: f32 = 0.618_034;
-/// Where the jitter starts: the slices' middles.
-const FIRST_JITTER: f32 = 0.5;
+/// What the frame's jitter grows by each frame across a cell, down it and along the view, modulo 1: the first three
+/// powers of the inverse of the root of x⁴ = x + 1, the golden ratio's kin in three dimensions, which spread the
+/// sample points of any run of frames evenly through their cells (Roberts' sequence).
+const JITTER_STEP: DVec3 = DVec3::new(
+    0.819_172_513_396_164_5,
+    0.671_043_606_703_789_3,
+    0.549_700_477_901_970_3,
+);
+/// Where the jitter starts: the cells' middles.
+const FIRST_JITTER: f64 = 0.5;
+/// The screen's top-left corner in clip space, at the nearest depth.
+const TOP_LEFT_CLIP: Vec3 = Vec3::new(-1.0, 1.0, 0.0);
+/// Columns, rows and slices the grid holds beyond those the screen spans: a column and a row, so that cells anchored
+/// to the world cover the screen wherever it stands over them.
+const ANCHORING_CELLS: UVec3 = UVec3::new(1, 1, 0);
 
-/// The fog's shader's bindings in its group (`shaders/volumetric_fog.wgsl`): the frame's lighting, lights and shapes
-/// from 0, then these.
+/// The bindings of the shader lighting the cells in its group (`shaders/volumetric_fog.wgsl`): the frame's lighting,
+/// lights and shapes from 0, then these.
 const LISTS_BINDING: u32 = 3;
 const FOG_BINDING: u32 = 4;
 const SHADOW_BINDING: u32 = 5;
 const GRID_BINDING: u32 = 6;
-const SHOWN_DEPTHS_BINDING: u32 = 7;
-const PREVIOUS_DEPTHS_BINDING: u32 = 8;
-const PREVIOUS_CELLS_BINDING: u32 = 9;
-const SAMPLER_BINDING: u32 = 10;
-const CELLS_BINDING: u32 = 11;
-const ACCUMULATED_BINDING: u32 = 12;
-const FOG_NOISE_BINDING: u32 = 13;
+const SPAN_BINDING: u32 = 7;
+const LIT_CELLS_BINDING: u32 = 8;
+const FOG_NOISE_BINDING: u32 = 9;
+
+/// The bindings of the shader blending the cells in its group (`shaders/volumetric_fog_blend.wgsl`).
+const BLEND_GRID_BINDING: u32 = 0;
+const BLEND_SPAN_BINDING: u32 = 1;
+const BLEND_PREVIOUS_SPAN_BINDING: u32 = 2;
+const BLEND_LIT_CELLS_BINDING: u32 = 3;
+const BLEND_PREVIOUS_CELLS_BINDING: u32 = 4;
+const BLEND_SAMPLER_BINDING: u32 = 5;
+const BLEND_CELLS_BINDING: u32 = 6;
+const BLEND_ACCUMULATED_BINDING: u32 = 7;
 
 /// The frame's lights the fog's shader reads, from binding 0 on; the columns' lists follow, laid out as the tiles'.
 const LIGHT_BUFFERS: [LightBuffer; 3] = [
@@ -92,34 +121,41 @@ const LIGHT_BUFFERS: [LightBuffer; 3] = [
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 struct GpuFogGrid {
-    /// Columns, rows and slices.
+    /// Columns, rows and slices: a column and a row more than the screen spans.
     cells: UVec3,
-    /// The share of a slice the frame's sample points are moved along the view.
-    jitter: f32,
-    /// Meters a cell spans across the screen and up it.
-    cell_size_m: Vec2,
     /// What turns the previous frame's exposed light into this frame's.
     history_scale: f32,
+    /// The share of a cell the frame's sample points are moved across it, down it and along the view.
+    jitter: Vec3,
     /// 1 when the previous frame's cells hold the fog.
     has_history: u32,
+    /// Meters a cell spans across the screen and up it.
+    cell_size_m: Vec2,
+    /// Where the screen's top-left corner stands in the grid, in cells: within its first cell.
+    origin: Vec2,
+    /// [`origin`](Self::origin) at the previous frame.
+    previous_origin: Vec2,
     /// 1 when the grid is lit this frame.
     is_enabled: u32,
     /// Rounds the size up to a multiple of 16 bytes, as uniform buffers need.
-    padding: [u32; 3],
+    padding: u32,
 }
 
 /// Bytes of the grid in its buffer.
 const GRID_SIZE: BufferAddress = size_of::<GpuFogGrid>() as BufferAddress;
-/// Bytes of the depths the frame shows (`ShownDepths` in `shaders/fog_grid.wgsl`): two `u32`.
+/// Bytes of the depths the frame shows (`ShownDepthsFound` in `shaders/light_culling.wgsl`): two `u32`.
 const SHOWN_DEPTHS_SIZE: BufferAddress = 2 * size_of::<u32>() as BufferAddress;
+/// Bytes of the depths the grid spans (`FogSpan` in `shaders/fog_grid.wgsl`): two `f32`.
+const SPAN_SIZE: BufferAddress = 2 * size_of::<f32>() as BufferAddress;
 /// Bytes of a value of the columns' lists (a count or a light's index).
 const LIST_VALUE_SIZE: BufferAddress = size_of::<u32>() as BufferAddress;
 
-/// The cells on the GPU: two textures, one written by each frame, which the next reads; and what reaches the camera
-/// down to each slice.
+/// The cells on the GPU: as each frame lights them; blended with the previous frames', two textures, one written by
+/// each frame, which the next reads; and what reaches the camera down to each slice.
 struct GridTextures {
     /// Columns, rows and slices.
     size: UVec3,
+    lit: TextureView,
     cells: [TextureView; 2],
     accumulated: TextureView,
 }
@@ -152,6 +188,7 @@ impl GridTextures {
         );
         Self {
             size,
+            lit: create("render.volumetric_fog.lit_cells"),
             cells: [
                 create("render.volumetric_fog.cells"),
                 create("render.volumetric_fog.cells"),
@@ -174,23 +211,28 @@ pub(crate) struct FogGridFrame<'a> {
     pub(crate) has_fog: bool,
 }
 
-/// What the fog's shader reads besides its own: the frame's lights, its fog, the shadows' settings.
+/// What the shader lighting the cells reads besides the pass's own: the frame's lights, its fog, the shadows'
+/// settings.
 pub(crate) struct FogInputs<'a> {
     pub(crate) lights: &'a GpuLights,
     pub(crate) fog: &'a GpuFogBuffer,
     pub(crate) shadows: &'a ShadowPass,
 }
 
-/// What the fog's shader binds of its own: its buffers, its cells, its sampler.
+/// What the fog's shaders bind of the pass's own: its buffers, its cells, its sampler.
 struct FogResources {
+    /// How the shader lighting the cells declares its group, and the shader blending them its own.
     layout: BindGroupLayout,
+    blend_layout: BindGroupLayout,
     sampler: Sampler,
     /// The grid's settings (`GpuFogGrid`).
     grid: Buffer,
-    /// The depths this frame shows, which the light culling finds, and the previous frame's, copied after the
-    /// cells are lit.
+    /// The depths this frame shows, which the light culling finds.
     shown_depths: Buffer,
-    previous_depths: Buffer,
+    /// The depths the grid spans this frame, which the light culling finds from those, and the previous frame's,
+    /// copied after the cells are lit.
+    span: Buffer,
+    previous_span: Buffer,
     /// The columns' lists of lights, which the light culling fills.
     lists: Buffer,
     /// Bytes of [`lists`](Self::lists).
@@ -199,13 +241,9 @@ struct FogResources {
 }
 
 impl FogResources {
-    /// The group writing the cells of texture `written` and reading the other, with `inputs`.
-    fn group(&self, device: &Device, inputs: &FogInputs<'_>, written: usize) -> BindGroup {
+    /// The group lighting the cells, with `inputs`.
+    fn light_group(&self, device: &Device, inputs: &FogInputs<'_>) -> BindGroup {
         let [lighting, lights, shapes] = lights_entries(0, inputs.lights, LIGHT_BUFFERS);
-        let view = |binding, view| BindGroupEntry {
-            binding,
-            resource: BindingResource::TextureView(view),
-        };
         let [noise, noise_sampler] = inputs.fog.noise().entries(FOG_NOISE_BINDING);
         device.create_bind_group(&BindGroupDescriptor {
             label: Some(FOG_PASS),
@@ -218,34 +256,61 @@ impl FogResources {
                 inputs.fog.entry(FOG_BINDING),
                 inputs.shadows.settings_entry(SHADOW_BINDING),
                 buffer_binding(GRID_BINDING, &self.grid),
-                buffer_binding(SHOWN_DEPTHS_BINDING, &self.shown_depths),
-                buffer_binding(PREVIOUS_DEPTHS_BINDING, &self.previous_depths),
-                view(PREVIOUS_CELLS_BINDING, &self.textures.cells[1 - written]),
-                BindGroupEntry {
-                    binding: SAMPLER_BINDING,
-                    resource: BindingResource::Sampler(&self.sampler),
-                },
-                view(CELLS_BINDING, &self.textures.cells[written]),
-                view(ACCUMULATED_BINDING, &self.textures.accumulated),
+                buffer_binding(SPAN_BINDING, &self.span),
+                view_binding(LIT_CELLS_BINDING, &self.textures.lit),
                 noise,
                 noise_sampler,
             ],
         })
     }
 
-    /// Both groups, one writing each texture of cells.
-    fn groups(&self, device: &Device, inputs: &FogInputs<'_>) -> [BindGroup; 2] {
-        [0, 1].map(|written| self.group(device, inputs, written))
+    /// The group blending the lit cells into the texture `written`, reading the other.
+    fn blend_group(&self, device: &Device, written: usize) -> BindGroup {
+        let textures = &self.textures;
+        device.create_bind_group(&BindGroupDescriptor {
+            label: Some(FOG_PASS),
+            layout: &self.blend_layout,
+            entries: &[
+                buffer_binding(BLEND_GRID_BINDING, &self.grid),
+                buffer_binding(BLEND_SPAN_BINDING, &self.span),
+                buffer_binding(BLEND_PREVIOUS_SPAN_BINDING, &self.previous_span),
+                view_binding(BLEND_LIT_CELLS_BINDING, &textures.lit),
+                view_binding(BLEND_PREVIOUS_CELLS_BINDING, &textures.cells[1 - written]),
+                BindGroupEntry {
+                    binding: BLEND_SAMPLER_BINDING,
+                    resource: BindingResource::Sampler(&self.sampler),
+                },
+                view_binding(BLEND_CELLS_BINDING, &textures.cells[written]),
+                view_binding(BLEND_ACCUMULATED_BINDING, &textures.accumulated),
+            ],
+        })
+    }
+
+    /// The group lighting the cells with `inputs`, and those blending them, one writing each texture of cells.
+    fn groups(&self, device: &Device, inputs: &FogInputs<'_>) -> FogGroups {
+        FogGroups {
+            light: self.light_group(device, inputs),
+            blend: [0, 1].map(|written| self.blend_group(device, written)),
+        }
     }
 }
 
-/// The volumetric fog's pipeline, its grid and cells, and what the light culling fills for it.
+/// The groups of the fog's shaders.
+struct FogGroups {
+    /// Lights the cells.
+    light: BindGroup,
+    /// For each of the two textures of blended cells, the group writing it and reading the other.
+    blend: [BindGroup; 2],
+}
+
+/// The volumetric fog's pipelines, its grid and cells, and what the light culling fills for it.
 pub(crate) struct VolumetricFogPass {
-    pipeline: ComputePipeline,
+    /// Lights the cells, then blends and accumulates them.
+    light_pipeline: ComputePipeline,
+    blend_pipeline: ComputePipeline,
     resources: FogResources,
-    /// For each of the two textures of cells, the group writing it and reading the other.
-    groups: [BindGroup; 2],
-    /// The texture of cells this frame writes.
+    groups: FogGroups,
+    /// The texture of blended cells this frame writes.
     written: usize,
     /// Frames lit, for the jitter.
     frame: u32,
@@ -253,6 +318,8 @@ pub(crate) struct VolumetricFogPass {
     is_enabled: bool,
     /// The previous frame's exposure, which its cells' light was multiplied by.
     previous_exposure: f32,
+    /// Where the screen's top-left corner stood in the previous frame's grid, in cells.
+    previous_origin: Vec2,
 }
 
 impl VolumetricFogPass {
@@ -265,6 +332,7 @@ impl VolumetricFogPass {
         inputs: &FogInputs<'_>,
     ) -> Self {
         let layout = create_layout(device);
+        let blend_layout = create_blend_layout(device);
         let buffer = |label, size, usage| {
             device.create_buffer(&BufferDescriptor {
                 label: Some(label),
@@ -278,16 +346,17 @@ impl VolumetricFogPass {
             GRID_SIZE,
             BufferUsages::UNIFORM,
         );
-        let depths = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
         let shown_depths = buffer(
             "render.volumetric_fog.shown_depths",
             SHOWN_DEPTHS_SIZE,
-            depths,
+            BufferUsages::STORAGE,
         );
-        let previous_depths = buffer(
-            "render.volumetric_fog.previous_depths",
-            SHOWN_DEPTHS_SIZE,
-            depths,
+        let span_usages = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+        let span = buffer("render.volumetric_fog.span", SPAN_SIZE, span_usages);
+        let previous_span = buffer(
+            "render.volumetric_fog.previous_span",
+            SPAN_SIZE,
+            span_usages,
         );
         let list_bytes = LIST_VALUE_SIZE;
         let lists = buffer(
@@ -299,16 +368,24 @@ impl VolumetricFogPass {
             sampler: create_sampler(device, FilterMode::Linear),
             textures: GridTextures::new(device, UVec3::ONE),
             layout,
+            blend_layout,
             grid,
             shown_depths,
-            previous_depths,
+            span,
+            previous_span,
             lists,
             list_bytes,
         };
         Self {
-            pipeline: create_pipeline(
+            light_pipeline: create_pipeline(
                 device,
+                (SHADER, LIGHT_ENTRY),
                 &[view.layout(), gbuffer.layout(), &resources.layout, maps],
+            ),
+            blend_pipeline: create_pipeline(
+                device,
+                (BLEND_SHADER, BLEND_ENTRY),
+                &[view.layout(), &resources.blend_layout],
             ),
             groups: resources.groups(device, inputs),
             resources,
@@ -316,6 +393,7 @@ impl VolumetricFogPass {
             frame: 0,
             is_enabled: false,
             previous_exposure: 1.0,
+            previous_origin: Vec2::ZERO,
         }
     }
 
@@ -326,8 +404,8 @@ impl VolumetricFogPass {
     }
 
     /// Sets the grid of `frame`: makes the cells again when their count changes and the columns' lists when their
-    /// length does, and moves the sample points along the view. Returns whether it made something again, in which
-    /// case the passes reading it must bind it again.
+    /// length does, finds where the screen stands over the cells, and moves the sample points within them. Returns
+    /// whether it made something again, in which case the passes reading it must bind it again.
     pub(crate) fn prepare(
         &mut self,
         device: &Device,
@@ -338,7 +416,7 @@ impl VolumetricFogPass {
         let is_made = self.resources.textures.size != UVec3::ONE;
         let cells = frame
             .quality
-            .map(VolumetricFogQuality::cells)
+            .map(|quality| quality.cells() + ANCHORING_CELLS)
             .filter(|_| frame.has_fog || is_made)
             .filter(|cells| Self::fits(device, *cells, frame.max_lights_per_tile));
         let size = cells.unwrap_or(UVec3::ONE);
@@ -366,17 +444,23 @@ impl VolumetricFogPass {
             self.written = 1 - self.written;
             self.frame = self.frame.wrapping_add(1);
         }
+        let screen_cells = (size - ANCHORING_CELLS).max(UVec3::ONE).truncate();
+        let cell_size_m = frame.camera.visible_size_m() / screen_cells.as_vec2();
+        let origin = grid_origin(frame.camera, cell_size_m);
         let grid = GpuFogGrid {
             cells: size,
-            jitter: (FIRST_JITTER + self.frame as f32 * JITTER_STEP).fract(),
-            cell_size_m: frame.camera.visible_size_m() / size.truncate().as_vec2(),
             history_scale: frame.exposure / self.previous_exposure,
+            jitter: jitter(self.frame),
             has_history: u32::from(has_history && self.is_enabled),
+            cell_size_m,
+            origin,
+            previous_origin: self.previous_origin,
             is_enabled: u32::from(self.is_enabled),
-            padding: [0; 3],
+            padding: 0,
         };
         queue.write_buffer(&self.resources.grid, 0, bytemuck::bytes_of(&grid));
         self.previous_exposure = frame.exposure;
+        self.previous_origin = origin;
         is_remade
     }
 
@@ -398,9 +482,9 @@ impl VolumetricFogPass {
         bytes <= most
     }
 
-    /// Records into `encoder` the lighting of the cells, timed by `timer`, reading `view` and the shadow maps of
-    /// `maps` (a [`ShadowPass::maps_group`]), then keeps the depths the frame shows for the next: nothing while the
-    /// fog is off.
+    /// Records into `encoder` the lighting of the cells, reading `view` and the shadow maps of `maps` (a
+    /// [`ShadowPass::maps_group`]), and their blending, both timed by `timer`, then keeps the depths the grid spans
+    /// for the next frame: nothing while the fog is off.
     pub(crate) fn record(
         &self,
         encoder: &mut CommandEncoder,
@@ -416,20 +500,23 @@ impl VolumetricFogPass {
                 label: Some(FOG_PASS),
                 timestamp_writes: timer.compute_pass(FOG_PASS),
             });
-            pass.set_pipeline(&self.pipeline);
+            let columns = self.columns();
+            pass.set_pipeline(&self.light_pipeline);
             pass.set_bind_group(0, view.bind_group(), &[]);
             pass.set_bind_group(GBUFFER_GROUP, gbuffer.bind_group(), &[]);
-            pass.set_bind_group(LIGHTS_GROUP, &self.groups[self.written], &[]);
+            pass.set_bind_group(LIGHTS_GROUP, &self.groups.light, &[]);
             pass.set_bind_group(MAPS_GROUP, maps, &[]);
-            let columns = self.columns();
+            pass.dispatch_workgroups(columns.x, columns.y, 1);
+            pass.set_pipeline(&self.blend_pipeline);
+            pass.set_bind_group(BLEND_GROUP, &self.groups.blend[self.written], &[]);
             pass.dispatch_workgroups(columns.x, columns.y, 1);
         }
         encoder.copy_buffer_to_buffer(
-            &self.resources.shown_depths,
+            &self.resources.span,
             0,
-            &self.resources.previous_depths,
+            &self.resources.previous_span,
             0,
-            SHOWN_DEPTHS_SIZE,
+            SPAN_SIZE,
         );
     }
 
@@ -438,8 +525,8 @@ impl VolumetricFogPass {
         self.is_enabled
     }
 
-    /// Columns across the screen and rows down it: the workgroups of the culling of their lights and of their
-    /// lighting.
+    /// Columns across the grid and rows down it: the workgroups of the culling of their lights, of their lighting
+    /// and of their blending.
     pub(crate) fn columns(&self) -> UVec2 {
         self.resources.textures.size.truncate()
     }
@@ -467,9 +554,20 @@ impl VolumetricFogPass {
         buffer_entry(binding, visibility, BufferBindingType::Uniform, GRID_SIZE)
     }
 
-    /// How a shader seen by `visibility` declares the depths the frame shows at `binding`, read, or written as the
+    /// How the light culling declares the depths the frame shows at `binding`, which it writes.
+    pub(crate) fn shown_depths_layout_entry(binding: u32) -> BindGroupLayoutEntry {
+        let ty = BufferBindingType::Storage { read_only: false };
+        buffer_entry(binding, ShaderStages::COMPUTE, ty, SHOWN_DEPTHS_SIZE)
+    }
+
+    /// The depths the grid spans, which the light culling writes, bound at `binding`.
+    pub(crate) fn span_entry(&self, binding: u32) -> BindGroupEntry<'_> {
+        buffer_binding(binding, &self.resources.span)
+    }
+
+    /// How a shader seen by `visibility` declares the depths the grid spans at `binding`, read, or written as the
     /// light culling does.
-    pub(crate) fn shown_depths_layout_entry(
+    pub(crate) fn span_layout_entry(
         binding: u32,
         visibility: ShaderStages,
         is_written: bool,
@@ -477,31 +575,55 @@ impl VolumetricFogPass {
         let ty = BufferBindingType::Storage {
             read_only: !is_written,
         };
-        buffer_entry(binding, visibility, ty, SHOWN_DEPTHS_SIZE)
+        buffer_entry(binding, visibility, ty, SPAN_SIZE)
     }
 
     /// How the lighting declares what it reads of the fog, from binding `first` on (`fog_grid` to `fog_accumulated`
-    /// in `shaders/lighting.wgsl`): the grid, the depths the frame shows, the cells and what they send.
+    /// in `shaders/lighting.wgsl`): the grid, the depths it spans, what its cells send.
     pub(crate) fn lighting_layout_entries(first: u32) -> [BindGroupLayoutEntry; 3] {
         let visibility = ShaderStages::FRAGMENT;
         [
             Self::grid_layout_entry(first, visibility),
-            Self::shown_depths_layout_entry(first + 1, visibility, false),
+            Self::span_layout_entry(first + 1, visibility, false),
             sampled_cells_entry(first + 2, visibility),
         ]
     }
 
-    /// What the lighting reads of the fog when the cells of texture `written` were written, from binding `first` on,
-    /// as [`lighting_layout_entries`](Self::lighting_layout_entries) declares it.
+    /// What the lighting reads of the fog, from binding `first` on, as
+    /// [`lighting_layout_entries`](Self::lighting_layout_entries) declares it.
     pub(crate) fn lighting_entries(&self, first: u32) -> [BindGroupEntry<'_>; 3] {
         [
             self.grid_entry(first),
-            buffer_binding(first + 1, &self.resources.shown_depths),
-            BindGroupEntry {
-                binding: first + 2,
-                resource: BindingResource::TextureView(&self.resources.textures.accumulated),
-            },
+            self.span_entry(first + 1),
+            view_binding(first + 2, &self.resources.textures.accumulated),
         ]
+    }
+}
+
+/// The share of a cell the sample points of the frame of rank `frame` are moved across it, down it and along the
+/// view.
+fn jitter(frame: u32) -> Vec3 {
+    (DVec3::splat(FIRST_JITTER) + f64::from(frame) * JITTER_STEP)
+        .fract_gl()
+        .as_vec3()
+}
+
+/// Where the top-left corner of the screen `camera` shows stands in a grid of cells of `cell_size_m` anchored to the
+/// world's origin, in cells from the corner of the cell holding it: from 0 to 1 across the screen and down it.
+fn grid_origin(camera: &CameraView, cell_size_m: Vec2) -> Vec2 {
+    let corner = camera
+        .inverse_view_projection()
+        .project_point3(TOP_LEFT_CLIP);
+    let axes = camera.axes();
+    let across_and_down = Vec2::new(corner.dot(axes.right), -corner.dot(axes.up));
+    (across_and_down / cell_size_m).fract_gl()
+}
+
+/// `view` bound at `binding`.
+fn view_binding(binding: u32, view: &TextureView) -> BindGroupEntry<'_> {
+    BindGroupEntry {
+        binding,
+        resource: BindingResource::TextureView(view),
     }
 }
 
@@ -528,7 +650,21 @@ fn sampled_cells_entry(binding: u32, visibility: ShaderStages) -> BindGroupLayou
     }
 }
 
-/// How the fog's shader declares its group.
+/// How a shader declares cells it writes, at `binding`.
+fn written_cells_entry(binding: u32) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::StorageTexture {
+            access: StorageTextureAccess::WriteOnly,
+            format: CELL_FORMAT,
+            view_dimension: TextureViewDimension::D3,
+        },
+        count: None,
+    }
+}
+
+/// How the shader lighting the cells declares its group.
 fn create_layout(device: &Device) -> BindGroupLayout {
     let compute = ShaderStages::COMPUTE;
     let [lighting, lights, shapes, lists] = lights_layout_entries(
@@ -541,16 +677,6 @@ fn create_layout(device: &Device) -> BindGroupLayout {
             LightBuffer::Tiles { is_written: false },
         ],
     );
-    let written = |binding| BindGroupLayoutEntry {
-        binding,
-        visibility: compute,
-        ty: BindingType::StorageTexture {
-            access: StorageTextureAccess::WriteOnly,
-            format: CELL_FORMAT,
-            view_dimension: TextureViewDimension::D3,
-        },
-        count: None,
-    };
     let [noise, noise_sampler] = FogNoise::layout_entries(FOG_NOISE_BINDING, compute);
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some(FOG_PASS),
@@ -562,31 +688,49 @@ fn create_layout(device: &Device) -> BindGroupLayout {
             GpuFogBuffer::layout_entry(FOG_BINDING, compute),
             ShadowPass::settings_layout_entry(SHADOW_BINDING, compute),
             VolumetricFogPass::grid_layout_entry(GRID_BINDING, compute),
-            VolumetricFogPass::shown_depths_layout_entry(SHOWN_DEPTHS_BINDING, compute, false),
-            VolumetricFogPass::shown_depths_layout_entry(PREVIOUS_DEPTHS_BINDING, compute, false),
-            sampled_cells_entry(PREVIOUS_CELLS_BINDING, compute),
-            BindGroupLayoutEntry {
-                binding: SAMPLER_BINDING,
-                visibility: compute,
-                ty: BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            written(CELLS_BINDING),
-            written(ACCUMULATED_BINDING),
+            VolumetricFogPass::span_layout_entry(SPAN_BINDING, compute, false),
+            written_cells_entry(LIT_CELLS_BINDING),
             noise,
             noise_sampler,
         ],
     })
 }
 
-/// The fog's pipeline, binding `bind_groups` from group 0.
-fn create_pipeline(device: &Device, bind_groups: &[&BindGroupLayout]) -> ComputePipeline {
-    let (shader, layout) = shader_and_layout(device, FOG_PASS, SHADER, bind_groups);
+/// How the shader blending the cells declares its group.
+fn create_blend_layout(device: &Device) -> BindGroupLayout {
+    let compute = ShaderStages::COMPUTE;
+    device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some(FOG_PASS),
+        entries: &[
+            VolumetricFogPass::grid_layout_entry(BLEND_GRID_BINDING, compute),
+            VolumetricFogPass::span_layout_entry(BLEND_SPAN_BINDING, compute, false),
+            VolumetricFogPass::span_layout_entry(BLEND_PREVIOUS_SPAN_BINDING, compute, false),
+            sampled_cells_entry(BLEND_LIT_CELLS_BINDING, compute),
+            sampled_cells_entry(BLEND_PREVIOUS_CELLS_BINDING, compute),
+            BindGroupLayoutEntry {
+                binding: BLEND_SAMPLER_BINDING,
+                visibility: compute,
+                ty: BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            written_cells_entry(BLEND_CELLS_BINDING),
+            written_cells_entry(BLEND_ACCUMULATED_BINDING),
+        ],
+    })
+}
+
+/// The pipeline running the entry point `entry` of `shader`, binding `bind_groups` from group 0.
+fn create_pipeline(
+    device: &Device,
+    (shader, entry): (&str, &str),
+    bind_groups: &[&BindGroupLayout],
+) -> ComputePipeline {
+    let (shader, layout) = shader_and_layout(device, FOG_PASS, shader, bind_groups);
     device.create_compute_pipeline(&ComputePipelineDescriptor {
         label: Some(FOG_PASS),
         layout: Some(&layout),
         module: &shader,
-        entry_point: Some("light_cells"),
+        entry_point: Some(entry),
         compilation_options: PipelineCompilationOptions::default(),
         cache: None,
     })
@@ -595,21 +739,23 @@ fn create_pipeline(device: &Device, bind_groups: &[&BindGroupLayout]) -> Compute
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::Camera;
     use crate::view_uniform::assert_shader_is_valid;
 
     #[test]
-    fn shader_compiles() {
+    fn shaders_compile() {
         assert_shader_is_valid(SHADER);
+        assert_shader_is_valid(BLEND_SHADER);
     }
 
     #[test]
     fn the_grid_s_layout_matches_the_shader() {
-        // A `vec3<u32>` and an `f32`, a `vec2<f32>`, an `f32` and two `u32`, padded to 16 bytes.
-        assert_eq!(GRID_SIZE, 48);
+        // A `vec3<u32>` and an `f32`, a `vec3<f32>` and a `u32`, three `vec2<f32>` and a `u32`, padded to 16 bytes.
+        assert_eq!(GRID_SIZE, 64);
     }
 
     #[test]
-    fn the_bindings_are_the_shader_s() {
+    fn the_bindings_are_the_shaders() {
         let shader = include_str!("shaders/volumetric_fog.wgsl");
         for binding in 0..=FOG_NOISE_BINDING + 1 {
             assert!(
@@ -621,6 +767,16 @@ mod tests {
         assert!(
             include_str!("shaders/shadow_meshes.wgsl").contains(&format!("@group({MAPS_GROUP})"))
         );
+        let blend = include_str!("shaders/volumetric_fog_blend.wgsl");
+        for binding in 0..=BLEND_ACCUMULATED_BINDING {
+            assert!(
+                blend.contains(&format!("@group({BLEND_GROUP}) @binding({binding})")),
+                "{binding}"
+            );
+        }
+        for (shader, entry) in [(shader, LIGHT_ENTRY), (blend, BLEND_ENTRY)] {
+            assert!(shader.contains(&format!("fn {entry}(")));
+        }
     }
 
     #[test]
@@ -630,13 +786,46 @@ mod tests {
     }
 
     #[test]
-    fn the_jitter_spreads_the_sample_points_along_their_slices() {
-        let mut jitters: Vec<f32> = (0..8)
-            .map(|frame| (FIRST_JITTER + frame as f32 * JITTER_STEP).fract())
-            .collect();
-        jitters.sort_by(f32::total_cmp);
-        for pair in jitters.windows(2) {
-            assert!(pair[1] - pair[0] > 0.05, "{jitters:?}");
+    fn the_jitter_spreads_the_sample_points_through_their_cells() {
+        // Cells repeat: two points near opposite faces of a cell are near each other.
+        let apart = |a: Vec3, b: Vec3| {
+            let off = (a - b).fract_gl();
+            off.min(Vec3::ONE - off).length()
+        };
+        let jitters: Vec<Vec3> = (0..8).map(jitter).collect();
+        for (rank, &first) in jitters.iter().enumerate() {
+            assert!(first.cmpge(Vec3::ZERO).all() && first.cmplt(Vec3::ONE).all());
+            for &second in &jitters[rank + 1..] {
+                assert!(apart(first, second) > 0.2, "{jitters:?}");
+            }
         }
+    }
+
+    #[test]
+    fn the_jitter_stays_spread_after_days_of_frames() {
+        let late = u32::MAX - 1;
+        let step = (jitter(late + 1) - jitter(late)).as_dvec3() - JITTER_STEP;
+        let off = step.fract_gl();
+        assert!(off.min(DVec3::ONE - off).max_element() < 1e-6, "{off}");
+    }
+
+    #[test]
+    fn the_grid_stays_in_place_as_the_camera_pans() {
+        let viewport = UVec2::new(1920, 1080);
+        let mut camera = Camera::default();
+        let view = camera.view(viewport);
+        let cell_size_m = view.visible_size_m() / Vec2::new(160.0, 90.0);
+        let origin = grid_origin(&view, cell_size_m);
+        assert!(origin.cmpge(Vec2::ZERO).all() && origin.cmplt(Vec2::ONE).all());
+        // A third of a cell to the right of the screen and a whole one down it: the screen stands a third of a cell
+        // farther across the grid, and where it stood down it.
+        let axes = view.axes();
+        camera.target += (axes.right / 3.0) * cell_size_m.x - axes.up * cell_size_m.y;
+        let moved = grid_origin(&camera.view(viewport), cell_size_m);
+        let off = (moved - origin - Vec2::new(1.0 / 3.0, 0.0)).fract_gl();
+        assert!(
+            off.min(Vec2::ONE - off).max_element() < 1e-3,
+            "{origin} {moved}"
+        );
     }
 }

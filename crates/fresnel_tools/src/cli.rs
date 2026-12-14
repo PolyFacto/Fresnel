@@ -30,10 +30,12 @@ pub(crate) const USAGE: &str = "usage:
       Renders in Blender what the light test demo captured (each subdirectory holding a `shot.json`), with
       the models' Blender files of the directory `--models` names (`<model>.blend`), and compares each
       render with the demo's frame.
-  fresnel_tools steadiness <frames directory> [--pan-px <pixels>] [--heatmap <file.png>]
+  fresnel_tools steadiness <frames directory> [--pan-px <pixels>] [--region <x>,<y>,<width>,<height>]
+                           [--heatmap <file.png>]
       Measures how much a run of frames captured from a demo (the light test's `--capture-run`) varies where
       nothing should: the frames are the directory's PNG files, the camera panning `--pan-px` whole pixels to the
-      right between two (0 by default). `--heatmap` writes a picture of where they vary.
+      right between two (0 by default). `--heatmap` writes a picture of where they vary. `--region` measures a
+      rectangle of that picture alone, in its pixels from its top-left corner.
   fresnel_tools ltc-fit <directory>
       Fits the tables through which area lights light polished surfaces to the lighting's BRDF, and writes them
       into the directory: `crates/fresnel_render/src/ltc` of the engine's repository, whenever the BRDF changes.
@@ -91,8 +93,33 @@ pub(crate) struct SteadinessRequest {
     pub(crate) frames: PathBuf,
     /// Whole pixels the camera panned to the right between two frames.
     pub(crate) pan_px: u32,
+    /// The part of what every frame shows that is measured, if the command line names one: all of it otherwise.
+    pub(crate) region: Option<Region>,
     /// The file the heat map is written into, if the command line names one.
     pub(crate) heatmap: Option<PathBuf>,
+}
+
+/// A rectangle of a picture, in its pixels from its top-left corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Region {
+    pub(crate) x: u32,
+    pub(crate) y: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+impl Region {
+    /// The region `text` names: `<x>,<y>,<width>,<height>`, whole numbers of pixels, some along each side.
+    fn parse(text: &str) -> Option<Self> {
+        let mut numbers = text.split(',').map(|number| number.trim().parse().ok());
+        let region = Self {
+            x: numbers.next()??,
+            y: numbers.next()??,
+            width: numbers.next()??,
+            height: numbers.next()??,
+        };
+        (numbers.next().is_none() && region.width > 0 && region.height > 0).then_some(region)
+    }
 }
 
 /// What `render` renders, where to, and how.
@@ -173,14 +200,24 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Com
         Some("steadiness") => {
             let pan_px = arguments.option("--pan-px")?;
             let heatmap = arguments.option("--heatmap")?;
+            let region = arguments.option("--region")?;
             let frames = arguments.finish("<frames directory>")?;
             let pan_px = pan_px.map_or(Ok(0), |pixels| {
                 let pixels = pixels.to_str().and_then(|pixels| pixels.parse().ok());
                 pixels.ok_or_else(|| usage("`--pan-px` needs a whole number of pixels"))
             })?;
+            let region = region
+                .map(|region| {
+                    let region = region.to_str().and_then(Region::parse);
+                    region.ok_or_else(|| {
+                        usage("`--region` needs `<x>,<y>,<width>,<height>`, in whole pixels")
+                    })
+                })
+                .transpose()?;
             Ok(Command::Steadiness(SteadinessRequest {
                 frames,
                 pan_px,
+                region,
                 heatmap,
             }))
         }
@@ -384,17 +421,31 @@ mod tests {
             Command::Steadiness(SteadinessRequest {
                 frames: "target/light_test/run".into(),
                 pan_px: 0,
+                region: None,
                 heatmap: None,
             })
         );
         assert_eq!(
-            parse_line("steadiness run --heatmap heat.png --pan-px 1").expect("the line is valid"),
+            parse_line("steadiness run --heatmap heat.png --pan-px 1 --region 210,250,160,270")
+                .expect("the line is valid"),
             Command::Steadiness(SteadinessRequest {
                 frames: "run".into(),
                 pan_px: 1,
+                region: Some(Region {
+                    x: 210,
+                    y: 250,
+                    width: 160,
+                    height: 270,
+                }),
                 heatmap: Some("heat.png".into()),
             })
         );
+        for region in ["1,2,3", "1,2,3,4,5", "1,2,0,4", "1,2,3,-4", "a,b,c,d"] {
+            assert_eq!(
+                usage_problem(&format!("steadiness run --region {region}")),
+                "`--region` needs `<x>,<y>,<width>,<height>`, in whole pixels"
+            );
+        }
         assert_eq!(
             usage_problem("steadiness run --pan-px 0.5"),
             "`--pan-px` needs a whole number of pixels"

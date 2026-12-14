@@ -34,6 +34,7 @@ const SHADER: &str = with_view!(
     "shaders/shadow_mask.wgsl",
     "shaders/fog_density.wgsl",
     "shaders/fog_grid.wgsl",
+    "shaders/fog_light.wgsl",
     "shaders/lighting.wgsl",
     "shaders/area_light.wgsl"
 );
@@ -223,8 +224,7 @@ fn create_layout(device: &Device) -> BindGroupLayout {
         count: None,
     };
     let fog = GpuFogBuffer::layout_entry(FOG_BINDING, ShaderStages::FRAGMENT);
-    let [grid, shown_depths, accumulated] =
-        VolumetricFogPass::lighting_layout_entries(FOG_GRID_BINDING);
+    let [grid, span, accumulated] = VolumetricFogPass::lighting_layout_entries(FOG_GRID_BINDING);
     let [noise, noise_sampler] =
         FogNoise::layout_entries(FOG_NOISE_BINDING, ShaderStages::FRAGMENT);
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -239,7 +239,7 @@ fn create_layout(device: &Device) -> BindGroupLayout {
             sampler,
             fog,
             grid,
-            shown_depths,
+            span,
             accumulated,
             noise,
             noise_sampler,
@@ -263,7 +263,7 @@ fn create_bind_group(
         binding: LINEAR_SAMPLER_BINDING,
         resource: BindingResource::Sampler(&tables.sampler),
     };
-    let [grid, shown_depths, accumulated] = reads.grid.lighting_entries(FOG_GRID_BINDING);
+    let [grid, span, accumulated] = reads.grid.lighting_entries(FOG_GRID_BINDING);
     let [noise, noise_sampler] = reads.fog.noise().entries(FOG_NOISE_BINDING);
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("render.lighting"),
@@ -278,7 +278,7 @@ fn create_bind_group(
             sampler,
             reads.fog.entry(FOG_BINDING),
             grid,
-            shown_depths,
+            span,
             accumulated,
             noise,
             noise_sampler,
@@ -333,7 +333,7 @@ mod tests {
             (FOG_GRID_BINDING, "var<uniform> fog_grid: FogGrid;"),
             (
                 FOG_GRID_BINDING + 1,
-                "var<storage, read> shown_depths: ShownDepths;",
+                "var<storage, read> fog_span: FogSpan;",
             ),
             (
                 FOG_GRID_BINDING + 2,
