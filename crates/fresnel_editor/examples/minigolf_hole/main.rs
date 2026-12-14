@@ -1,26 +1,19 @@
-//! The engine's editor binary, on the test kit's hole (M6's mini golf demo, `fresnel_platform`'s
-//! `examples/minigolf_hole`): the hole's scene in the scene view, lit as the game lights it, with the editor's panels
-//! around it (ADR 0065).
+//! The engine's editor binary, on the test kit's holes (`fresnel_platform`'s `examples/minigolf_hole`): the crypt's
+//! scene in the scene view, lit as the game lights it, with the editor's panels around it (ADR 0065).
 //!
 //! A game builds its editor the same way: the app as the game makes it, its components known to scene files, then
 //! `fresnel_editor::run`. Here, the pieces' collision and the tags the hole's scripts find them by. Play (Ctrl+P)
 //! plays the scene as edited in the hole's game, made by the demo's own `game.rs`: the ball, its aim, the camera,
 //! the rules, the lights and the sounds, which play quietly (mind the volume in headphones).
 //!
-//! The pieces are not in the repository: build, render and pack them first, as the kit demo explains
-//! (`crates/fresnel_platform/examples/minigolf_kit/main.rs`). Then run
+//! The pieces and the props are not in the repository: build, render and pack them first, as the hole demo explains
+//! (`crates/fresnel_platform/examples/minigolf_hole/main.rs`). Then run
 //! `cargo run -p fresnel_editor --example minigolf_hole --release [-- <content directory>]`: the packed pieces are
-//! read from `target/minigolf_kit/content` unless another directory is given. The layout of the panels is kept in
-//! `target/minigolf_hole_editor/layout.ron`.
+//! read from `target/minigolf_kit/content` unless another directory is given, the test scene's props from
+//! `target/test_scene/content`. The layout of the panels is kept in `target/minigolf_hole_editor/layout.ron`.
 //!
-//! To lay decals, pack the test scene's scorch mark into the kit's content too, after building the test scene's
-//! models as `crates/fresnel_platform/examples/test_scene/main.rs` explains: it shows in the content browser, under
-//! `sprites/scorch`, and dragging it into the scene view lays it as a decal (docs/editor.md#volumes-and-decals).
-//!
-//! ```text
-//! cargo run -p fresnel_tools -- render target/test_scene/scorch.blend --output target/test_scene/scorch --project crates/fresnel_platform/examples/test_content/project.ron
-//! cargo run -p fresnel_tools -- pack target/test_scene/scorch --output target/minigolf_kit/content/sprites/scorch --project crates/fresnel_platform/examples/test_content/project.ron
-//! ```
+//! The content browser shows the test scene's props under `sprites` with the kit's pieces: dragging one into the scene
+//! view places it; dragging `scorch` or `puddle`, decals' images, lays a decal (docs/editor.md#volumes-and-decals).
 //!
 //! File › Project settings… edits the kit's project settings
 //! (`crates/fresnel_platform/examples/test_content/project.ron`), which the pieces are rendered with.
@@ -28,8 +21,9 @@
 //! Blender model (`target/minigolf_kit/models/<piece>.pack.ron`): four directions, the kit's pieces turning by quarter
 //! turns only.
 //!
-//! The hole's scene file (`crates/fresnel_platform/examples/minigolf_hole/content/scenes/course.scene.ron`), saved
-//! by hand while the editor runs, changes in the view.
+//! The crypt's scene file (`crates/fresnel_platform/examples/minigolf_hole/content/scenes/crypt.scene.ron`), saved
+//! by hand while the editor runs, changes in the view. File › Open scene opens the hole in the dark,
+//! `course.scene.ron`.
 
 #[path = "../../../fresnel_platform/examples/minigolf_kit/aim.rs"]
 mod aim;

@@ -947,13 +947,15 @@ color 1 it sends 1, at 1 m from a point of 1 W it sends 1/(4π²) within 1 %: th
 
 **Results** (December 2026: Blender 4.5.17, captures at 1280 × 720, High preset, AgX, bloom off; again with the
 three pillars for #198, which made the ambient light's shots 2 levels brighter than Cycles' than before: the pillars
-hide the sky from the floor around them in Cycles, the engine's ambient occlusion being each model's own):
+hide the sky from the floor around them in Cycles, the engine's ambient occlusion being each model's own; again at
+the end of M8, [#190](https://github.com/PolyFacto/Fresnel/issues/190), every shot within 0.1 level of the run
+before, the fog's noise moving the fog shots by that much):
 
 | Shot | Mean | Mean absolute | ≥ 8 levels |
 |---|---|---|---|
 | Ambient | +4.4 | 9.1 | 32 % |
 | Low sun | +2.0 | 4.8 | 10 % |
-| Noon sun | +2.7 | 3.4 | 7 % |
+| Noon sun | +2.6 | 3.5 | 7 % |
 | Moon | +1.9 | 3.7 | 8 % |
 | Point light near the wall | −0.6 | 2.4 | 6 % |
 | Point light, high and bright | +0.4 | 4.4 | 10 % |
@@ -962,23 +964,23 @@ hide the sky from the floor around them in Cycles, the engine's ambient occlusio
 | Area light | −0.3 | 4.4 | 12 % |
 | Emission | −1.7 | 1.7 | 6 % |
 | Everything, low sun | +1.5 | 4.3 | 10 % |
-| Everything, noon sun | +2.6 | 3.5 | 7 % |
+| Everything, noon sun | +2.7 | 3.5 | 7 % |
 | Everything, moon | +0.3 | 4.0 | 12 % |
 | Everything, low sun, in the cold volume (−3 m) | +0.2 | 2.4 | 6 % |
 | Everything, low sun, its margin (−1.5 m) | +0.6 | 2.8 | 7 % |
 | Everything, low sun, the warm volume's margin (+1.5 m) | +1.3 | 4.0 | 10 % |
 | Everything, low sun, in the warm volume (+3 m) | +0.8 | 3.8 | 10 % |
 | Ambient light, the mist on the floor ([#197](https://github.com/PolyFacto/Fresnel/issues/197)) | +6.2 | 10.2 | 41 % |
-| Ambient light, the haze everywhere | +10.1 | 10.9 | 56 % |
-| Low sun in both fog volumes ([#198](https://github.com/PolyFacto/Fresnel/issues/198)) | +1.0 | 3.5 | 7 % |
-| Noon sun in them | +1.5 | 2.2 | 5 % |
-| Moon in them | +0.6 | 2.4 | 6 % |
+| Ambient light, the haze everywhere | +10.0 | 10.9 | 56 % |
+| Low sun in both fog volumes ([#198](https://github.com/PolyFacto/Fresnel/issues/198)) | +1.0 | 3.6 | 8 % |
+| Noon sun in them | +1.5 | 2.3 | 6 % |
+| Moon in them | +0.6 | 2.5 | 6 % |
 | Point light near the wall in them | −1.7 | 3.4 | 7 % |
-| Point light, high and bright, in them | −2.6 | 5.9 | 17 % |
+| Point light, high and bright, in them | −2.5 | 5.9 | 17 % |
 | Point light of short range in them | −1.2 | 1.3 | 1 % |
-| Spot light in them | +1.3 | 2.4 | 5 % |
-| Area light in them | +0.1 | 4.6 | 14 % |
-| Everything, low sun, in them | +1.5 | 3.5 | 7 % |
+| Spot light in them | +1.3 | 2.5 | 6 % |
+| Area light in them | +0.1 | 4.7 | 15 % |
+| Everything, low sun, in them | +1.5 | 3.4 | 8 % |
 
 The graded shots ([#188](https://github.com/PolyFacto/Fresnel/issues/188)) stand as close to Cycles as the ungraded
 ones: the grading adds no difference of its own; what differs is the light's, as in every shot.
@@ -1013,6 +1015,14 @@ The spot light moved in [#184](https://github.com/PolyFacto/Fresnel/issues/184) 
 sun); the falloff of point lights (the same gradient over the wall); spot lights' cones (the edge in the same
 place, as soft, the light inside within 1 level); area lights (the soft light over the floor and the wall, and the
 panel's rectangle mirrored in the polished ball, of the same size and brightness); the lights' colors (within 2 levels per channel); the exposure and AgX; the shadows of static models, through their shadow meshes, in shape and place, under the spot light too (the pillar's, the ball's on its pedestal, the barrel's).
+
+**At the end of M8** ([#190](https://github.com/PolyFacto/Fresnel/issues/190)): every light of the engine (the
+ambient light, the directional light, point, spot and area lights, emission), alone and together, with and without
+the fog, under the grading of the places it crosses, is on average within 3 levels of Cycles (its absolute
+difference within 6), apart from the ambient light (+4.4, the ambient occlusion being each model's own) and thick
+mist (+6 to +10, the mist not shadowing itself): what differs more than a level or two locally is one of the
+differences below, none of them a fault to fix.
+M8's demo, the crypt of `examples/minigolf_hole`, uses them all together ([Verification](#verification)).
 
 **What differs, by design**:
 
@@ -1726,7 +1736,7 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
   off must change nothing on screen but the frame time; F3's overlay counts the lights and the overflowing tiles;
   F4 shows the heat map, red along the silhouettes, with magenta tiles and a warning from about 4,096 sparks.
 - `cargo run -p fresnel_platform --example showcase --release --features dev,profiling [-- <content directory>]
-  [--size=WxH] [--measure] [--decals]`: the first stylish render and the [quality presets](#quality-presets). The test model
+  [--size=WxH] [--measure] [--decals] [--fog] [--lights] [--graded]`: the first stylish render and the [quality presets](#quality-presets). The test model
   walks through a long, dark nave built from the test scene's props (two rows of pillars, four braziers whose fires
   and flames flicker together, barrels, polished metal balls on their pedestals, a faint moon), the camera following
   it, and fires glowing orbs (the test scene's `orb`, white at its heart and blue at its rim) that light what they
@@ -1740,7 +1750,16 @@ once off, [performance.md](../performance.md#anti-aliasing-91-december-2026),
   and light the floor, the pillars and the metal in cold blue against the fires' orange; every preset and option
   must switch at once, without a pause or a black frame. `--decals` covers the floor with 256 scorch marks, the
   test scene's `scorch`, to measure the [decals](#decals)
-  ([performance.md](../performance.md#decals-102-december-2026)).
+  ([performance.md](../performance.md#decals-102-december-2026)); `--fog` lays mist on it; `--lights` hangs a lamp
+  (a spot light) over each metal ball and sets four panels of light (area lights) on the walls, all casting shadows;
+  `--graded` grades the middle of the nave: the four together measure M8's additions at once
+  ([performance.md](../performance.md#m8-together-190-december-2026)).
+- `cargo run -p fresnel_platform --example minigolf_hole --release --features dev [-- <content directory>]`: M8's
+  demo, a mini golf hole in a crypt lit by every light of the engine (commands and layout at the top of
+  `examples/minigolf_hole/main.rs`). The doorway's cold light must lie over the tee, the moon's cone light up over
+  the cup when the ball enters the sanctuary, seen in the haze, the braziers light up as the ball passes, flicker
+  and cast shadows, the sanctuary's mist glow around its fires and its grading turn colder and greener as the view
+  enters it, the puddles catch the fires' glints, soot lie under the braziers.
 - `cargo run -p fresnel_platform --example decals --release --features dev,profiling [-- <content directory>]`: the
   [decals](#decals). The test scene's hall at night, its back walls standing, lit by the braziers; the test model
   walks back and forth through a pillar. A click lays a scorch mark under the cursor (30 seconds, then a 2-second

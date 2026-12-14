@@ -22,6 +22,9 @@ so that it renders as one animation of one frame (`static`).
 - `scorch`: a decal's texture (ADR 0081), a scorch mark: a square lying on the ground around the origin, charred
   black at its heart with a few embers glowing, sooty and fading out towards a ragged edge, a little relief. Its pack
   settings, `scorch.pack.ron`, written next to it, say it is a decal.
+- `puddle`: a decal's texture, a puddle of still water: a flat, smooth, dark film of ragged, oval outline, a wet rim
+  where it thins out. Laid with little of its color, it keeps the floor's and brings its smoothness and its flat
+  normal: glossy under the lights. Its pack settings, `puddle.pack.ron`, say it is a decal.
 """
 
 import functools
@@ -196,8 +199,17 @@ SCORCH_EMBERS_EDGE = (0.62, 0.7)
 SCORCH_GRAIN_PER_M = 9.0
 SCORCH_GRAIN_OCTAVES = 3.0
 SCORCH_BUMP_M = 0.01
-# The pack settings written next to the scorch's file.
-SCORCH_PACK_SETTINGS = "// A decal's texture: rendered from straight above (ADR 0081).\nPackSettings(decal: true)\n"
+# The pack settings written next to each decal's file.
+DECAL_PACK_SETTINGS = "// A decal's texture: rendered from straight above (ADR 0081).\nPackSettings(decal: true)\n"
+
+# Puddle: a square this wide, lying at z = 0 around the origin; the water thins out between two distances from its
+# center, measured on an oval this many times longer along Y than along X, its edge moved in and out by a noise.
+PUDDLE_SIZE_M = 2.2
+PUDDLE_FADE_M = (0.5, 0.6)
+PUDDLE_STRETCH = 1.4
+PUDDLE_EDGE_PER_M = 1.8
+PUDDLE_EDGE_OCTAVES = 3.0
+PUDDLE_EDGE_REACH_M = 0.15
 
 # Materials: colors are linear RGB.
 FLAGSTONE = {"light": (0.34, 0.34, 0.35), "dark": (0.18, 0.18, 0.19), "roughness": (0.75, 0.95)}
@@ -228,6 +240,9 @@ EMBER_GLOW_EDGE = (0.45, 0.65)
 # The scorch, from its heart (0) to where it fades out (1): char, then soot.
 SCORCH = ((0.0, (0.012, 0.011, 0.01)), (0.55, (0.03, 0.025, 0.02)), (1.0, (0.09, 0.07, 0.055)))
 SCORCH_ROUGHNESS = 0.95
+# Still water over stone: dark, nearly a mirror.
+PUDDLE = (0.03, 0.035, 0.04)
+PUDDLE_ROUGHNESS = 0.04
 # The orb's glow, from its heart (seen face on, Layer Weight's facing at 0) to its rim (seen edge on, at 1).
 # Facing stays low over most of the disc: the white heart is its middle fifth, the rest goes blue.
 ORB_GLOW = ((0.0, (1.0, 1.0, 1.0)), (0.1, (0.55, 0.8, 1.0)), (0.4, (0.1, 0.35, 1.0)))
@@ -244,12 +259,14 @@ def main():
         ("orb", build_orb),
         ("wall", build_wall),
         ("scorch", build_scorch),
+        ("puddle", build_puddle),
     )
     # Each prop its own generator, seeded alike: changing one prop leaves the others as they were.
     builders = [(name, functools.partial(build, random.Random(SEED))) for name, build in props]
     write_models(directory, builders, "test scene")
-    with open(os.path.join(directory, "scorch.pack.ron"), "w", encoding="utf-8", newline="\n") as file:
-        file.write(SCORCH_PACK_SETTINGS)
+    for decal in ("scorch", "puddle"):
+        with open(os.path.join(directory, f"{decal}.pack.ron"), "w", encoding="utf-8", newline="\n") as file:
+            file.write(DECAL_PACK_SETTINGS)
 
 
 # Props.
@@ -453,11 +470,21 @@ def build_wall(_rng):
 
 def build_scorch(_rng):
     """A square lying on the ground, the mark painted on it: what lies beyond the mark is transparent."""
+    add_object("scorch", ground_square(SCORCH_SIZE_M), scorch_material(), smooth=False)
+
+
+def build_puddle(_rng):
+    """A square lying on the ground, the water painted on it: what lies beyond the water is transparent."""
+    add_object("puddle", ground_square(PUDDLE_SIZE_M), puddle_material(), smooth=False)
+
+
+def ground_square(size):
+    """A square `size` wide lying at z = 0 around the origin, facing up: a decal's canvas."""
     mesh = bmesh.new()
-    half = SCORCH_SIZE_M / 2
+    half = size / 2
     corners = [mesh.verts.new((x * half, y * half, 0.0)) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
     mesh.faces.new(corners)
-    add_object("scorch", mesh, scorch_material(), smooth=False)
+    return mesh
 
 
 def build_barrel(rng):
@@ -598,6 +625,25 @@ def scorch_material():
     heart = shader.map_range(distance.outputs["Value"], (0.0, SCORCH_EMBERS_REACH_M), (1.0, 0.0))
     shader.set("Emission Color", (*EMBER_GLOW, 1.0))
     shader.set("Emission Strength", shader.math("MULTIPLY", embers, heart))
+    return shader.material
+
+
+def puddle_material():
+    """Still water: dark, smooth, flat, of a ragged oval outline, thinning out into a wet rim."""
+    shader = Shader("puddle")
+    coordinates = shader.coordinates()
+    oval = shader.node("ShaderNodeVectorMath", operation="MULTIPLY")
+    shader.link(coordinates, oval.inputs[0])
+    oval.inputs[1].default_value = (1.0, 1.0 / PUDDLE_STRETCH, 1.0)
+    distance = shader.node("ShaderNodeVectorMath", operation="LENGTH")
+    shader.link(oval.outputs["Vector"], distance.inputs[0])
+    edge = shader.noise(coordinates, PUDDLE_EDGE_PER_M, PUDDLE_EDGE_OCTAVES)
+    wobble = shader.map_range(edge, NOISE_RANGE, (-PUDDLE_EDGE_REACH_M, PUDDLE_EDGE_REACH_M))
+    reach = shader.math("ADD", distance.outputs["Value"], wobble)
+    shader.set("Alpha", shader.map_range(reach, PUDDLE_FADE_M, (1.0, 0.0)))
+    shader.set("Base Color", (*PUDDLE, 1.0))
+    shader.set("Roughness", PUDDLE_ROUGHNESS)
+    shader.set("Metallic", 0.0)
     return shader.material
 
 

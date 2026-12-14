@@ -30,8 +30,8 @@ settings.grid = GridSettings { step_m: 1.0, height_step_m: 0.1 };   // the kit's
 fresnel_editor::run(&mut app, &jobs, settings)?;
 ```
 
-The engine's own editor opens the test kit's hole: build, render and pack the kit first
-(`crates/fresnel_platform/examples/minigolf_kit/main.rs`), then
+The engine's own editor opens the test kit's crypt hole (M8's demo): build, render and pack the kit and the test
+scene's props first (`crates/fresnel_platform/examples/minigolf_hole/main.rs`), then
 `cargo run -p fresnel_editor --example minigolf_hole --release`.
 
 ## The shell

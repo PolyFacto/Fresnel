@@ -12,11 +12,13 @@
 //! ```
 //!
 //! Then run `cargo run -p fresnel_platform --example showcase --release --features dev,profiling [-- <content
-//! directory>] [--size=<width>x<height>] [--measure] [--decals] [--fog]`: the content is read from
-//! `target/test_scene/content` unless another directory is given; `--measure` measures every preset at once;
+//! directory>] [--size=<width>x<height>] [--measure] [--decals] [--fog] [--lights] [--graded]`: the content is read
+//! from `target/test_scene/content` unless another directory is given; `--measure` measures every preset at once;
 //! `--decals` lays 256 scorch marks over the nave's floor (the test scene's `scorch`, packed as
 //! `examples/decals/main.rs` explains), to measure the decals' cost (docs/performance.md); `--fog` lays mist on the
-//! nave's floor, the fires lighting it.
+//! nave's floor, the fires lighting it; `--lights` hangs a lamp, a spot light, over each metal ball and sets four
+//! panels of cold light, area lights, high on the walls, all casting shadows; `--graded` gives the middle of the nave
+//! its own grading, every effect on. All four together measure M8's additions at once.
 //!
 //! | Key | Does |
 //! |---|---|
@@ -92,18 +94,37 @@ const VIEW_HEIGHT_M: f32 = 9.0;
 /// The command line's flags.
 const SIZE_FLAG: &str = "--size=";
 const MEASURE_FLAG: &str = "--measure";
-const DECALS_FLAG: &str = "--decals";
-const FOG_FLAG: &str = "--fog";
+
+/// What the command line adds to the nave, each by its flag.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Addition {
+    /// `--decals`: its floor covered with scorch marks.
+    Decals,
+    /// `--fog`: mist on its floor.
+    Fog,
+    /// `--lights`: lamps over the metal balls and panels of light on the walls.
+    Lights,
+    /// `--graded`: a place of it with its own grading.
+    Graded,
+}
+
+impl Addition {
+    /// Each addition by its flag.
+    const FLAGS: [(&'static str, Self); 4] = [
+        ("--decals", Self::Decals),
+        ("--fog", Self::Fog),
+        ("--lights", Self::Lights),
+        ("--graded", Self::Graded),
+    ];
+}
 
 /// What the command line asks for.
 struct Options {
     /// The window's size, logical pixels.
     size: (u32, u32),
     is_measuring: bool,
-    /// Whether the nave's floor is covered with scorch marks.
-    has_decals: bool,
-    /// Whether the nave is filled with mist.
-    has_fog: bool,
+    /// What it adds to the nave.
+    additions: Vec<Addition>,
 }
 
 impl Options {
@@ -114,8 +135,7 @@ impl Options {
                 WindowSettings::DEFAULT_HEIGHT,
             ),
             is_measuring: false,
-            has_decals: false,
-            has_fog: false,
+            additions: Vec::new(),
         };
         for arg in std::env::args().skip(1) {
             if let Some(size) = arg.strip_prefix(SIZE_FLAG) {
@@ -123,13 +143,18 @@ impl Options {
                 options.size = (width.parse()?, height.parse()?);
             } else if arg == MEASURE_FLAG {
                 options.is_measuring = true;
-            } else if arg == DECALS_FLAG {
-                options.has_decals = true;
-            } else if arg == FOG_FLAG {
-                options.has_fog = true;
+            } else if let Some(&(_, addition)) =
+                Addition::FLAGS.iter().find(|(flag, _)| arg == *flag)
+            {
+                options.additions.push(addition);
             }
         }
         Ok(options)
+    }
+
+    /// Whether the command line adds `addition` to the nave.
+    fn adds(&self, addition: Addition) -> bool {
+        self.additions.contains(&addition)
     }
 }
 
@@ -181,11 +206,17 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let world = app.world_mut();
     nave::spawn(world, &props);
-    if options.has_decals {
+    if options.adds(Addition::Decals) {
         nave::scorch(world, scorch::load(&mut sprites, &content)?);
     }
-    if options.has_fog {
+    if options.adds(Addition::Fog) {
         nave::lay_mist(world);
+    }
+    if options.adds(Addition::Lights) {
+        nave::light_up(world);
+    }
+    if options.adds(Addition::Graded) {
+        nave::grade(world);
     }
     player::spawn(world, model, false);
     world.insert_resource(OrbSprite::new(props.still(Prop::Orb, 0.0)));

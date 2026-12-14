@@ -1,0 +1,832 @@
+(
+    entities: {
+        1: (
+            AmbientLight: (
+                sky: (
+                    red: 0.35,
+                    green: 0.45,
+                    blue: 0.9,
+                ),
+                ground: (
+                    red: 0.2,
+                    green: 0.2,
+                    blue: 0.25,
+                ),
+                illuminance_lux: 0.2,
+            ),
+        ),
+        2: (
+            Position: (0.0, -0.2, 0.15),
+            Tags: [
+                "tee",
+            ],
+        ),
+        3: (
+            AnimatedSprite: (
+                sprite: "sprites/end/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, -1.0, 0.0),
+            StaticCollider: "sprites/end/collision.fcol",
+            Turn: 2,
+        ),
+        4: (
+            AnimatedSprite: (
+                sprite: "sprites/start/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, 0.0, 0.0),
+            StaticCollider: "sprites/start/collision.fcol",
+            Turn: 0,
+        ),
+        5: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, 1.0, 0.0),
+            StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 0,
+        ),
+        6: (
+            AnimatedSprite: (
+                sprite: "sprites/ramp/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, 2.0, 0.0),
+            StaticCollider: "sprites/ramp/collision.fcol",
+            Turn: 0,
+        ),
+        7: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, 3.0, 0.0),
+            StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 0,
+        ),
+        8: (
+            AnimatedSprite: (
+                sprite: "sprites/turn/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, 4.0, 0.0),
+            StaticCollider: "sprites/turn/collision.fcol",
+            Turn: 0,
+        ),
+        9: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
+            Position: (1.0, 4.0, 0.0),
+            StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 1,
+        ),
+        10: (
+            AnimatedSprite: (
+                sprite: "sprites/slope/sprite.ron",
+                animation: "static",
+            ),
+            Position: (2.0, 4.0, 0.0),
+            StaticCollider: "sprites/slope/collision.fcol",
+            Turn: 3,
+        ),
+        11: (
+            AnimatedSprite: (
+                sprite: "sprites/slope/sprite.ron",
+                animation: "static",
+            ),
+            Position: (3.0, 4.0, 0.0),
+            StaticCollider: "sprites/slope/collision.fcol",
+            Turn: 1,
+        ),
+        12: (
+            AnimatedSprite: (
+                sprite: "sprites/turn/sprite.ron",
+                animation: "static",
+            ),
+            Position: (4.0, 4.0, 0.0),
+            StaticCollider: "sprites/turn/collision.fcol",
+            Turn: 2,
+        ),
+        13: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
+            Position: (4.0, 5.0, 0.0),
+            StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 0,
+        ),
+        14: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
+            Position: (4.0, 6.0, 0.0),
+            StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 0,
+        ),
+        15: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
+            Position: (4.0, 7.0, 0.0),
+            StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 0,
+        ),
+        16: (
+            AnimatedSprite: (
+                sprite: "sprites/turn/sprite.ron",
+                animation: "static",
+            ),
+            Position: (4.0, 8.0, 0.0),
+            StaticCollider: "sprites/turn/collision.fcol",
+            Turn: 3,
+        ),
+        17: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
+            Position: (3.0, 8.0, 0.0),
+            StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 1,
+        ),
+        18: (
+            AnimatedSprite: (
+                sprite: "sprites/straight/sprite.ron",
+                animation: "static",
+            ),
+            Position: (2.0, 8.0, 0.0),
+            StaticCollider: "sprites/straight/collision.fcol",
+            Turn: 1,
+        ),
+        19: (
+            AnimatedSprite: (
+                sprite: "sprites/cup/sprite.ron",
+                animation: "static",
+            ),
+            Position: (1.0, 8.0, 0.0),
+            StaticCollider: "sprites/cup/collision.fcol",
+            Turn: 1,
+        ),
+        20: (
+            AnimatedSprite: (
+                sprite: "sprites/end/sprite.ron",
+                animation: "static",
+            ),
+            Position: (0.0, 8.0, 0.0),
+            StaticCollider: "sprites/end/collision.fcol",
+            Turn: 1,
+        ),
+        21: (
+            Position: (1.0, 8.0, 0.0),
+            Tags: [
+                "cup",
+            ],
+            Trigger: (
+                size_m: (0.5, 0.5, 0.4),
+            ),
+        ),
+        22: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.85,
+                    blue: 0.6,
+                ),
+                intensity_lm: 4.0,
+                range_m: 2.0,
+                casts_shadows: false,
+            ),
+            Position: (1.0, 8.0, 0.7),
+            Tags: [
+                "flag",
+            ],
+        ),
+        23: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (-1.0, -1.0, 0.0),
+        ),
+        24: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (-1.0, 1.0, 0.0),
+        ),
+        25: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (-1.0, 3.0, 0.0),
+        ),
+        26: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (-1.0, 5.0, 0.0),
+        ),
+        27: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (-1.0, 7.0, 0.0),
+        ),
+        28: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (-1.0, 9.0, 0.0),
+        ),
+        29: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (1.0, -1.0, 0.0),
+        ),
+        30: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (1.0, 1.0, 0.0),
+        ),
+        31: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (1.0, 3.0, 0.0),
+        ),
+        32: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (1.0, 5.0, 0.0),
+        ),
+        33: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (1.0, 7.0, 0.0),
+        ),
+        34: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (1.0, 9.0, 0.0),
+        ),
+        35: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (3.0, -1.0, 0.0),
+        ),
+        36: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (3.0, 1.0, 0.0),
+        ),
+        37: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (3.0, 3.0, 0.0),
+        ),
+        38: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (3.0, 5.0, 0.0),
+        ),
+        39: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (3.0, 7.0, 0.0),
+        ),
+        40: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (3.0, 9.0, 0.0),
+        ),
+        41: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (5.0, -1.0, 0.0),
+        ),
+        42: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (5.0, 1.0, 0.0),
+        ),
+        43: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (5.0, 3.0, 0.0),
+        ),
+        44: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (5.0, 5.0, 0.0),
+        ),
+        45: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (5.0, 7.0, 0.0),
+        ),
+        46: (
+            AnimatedSprite: (
+                sprite: "sprites/ground/sprite.ron",
+                animation: "static",
+            ),
+            Position: (5.0, 9.0, 0.0),
+        ),
+        47: (
+            AnimatedSprite: (
+                sprite: "sprites/wall/sprite.ron",
+                animation: "static",
+                heading_deg: 180.0,
+            ),
+            Position: (0.0, 10.1, 0.0),
+        ),
+        48: (
+            AnimatedSprite: (
+                sprite: "sprites/wall/sprite.ron",
+                animation: "static",
+                heading_deg: 180.0,
+            ),
+            Position: (4.0, 10.1, 0.0),
+        ),
+        49: (
+            AnimatedSprite: (
+                sprite: "sprites/wall/sprite.ron",
+                animation: "static",
+                heading_deg: 270.0,
+            ),
+            Position: (6.1, 0.0, 0.0),
+        ),
+        50: (
+            AnimatedSprite: (
+                sprite: "sprites/wall/sprite.ron",
+                animation: "static",
+                heading_deg: 270.0,
+            ),
+            Position: (6.1, 4.0, 0.0),
+        ),
+        51: (
+            AnimatedSprite: (
+                sprite: "sprites/wall/sprite.ron",
+                animation: "static",
+                heading_deg: 270.0,
+            ),
+            Position: (6.1, 8.0, 0.0),
+        ),
+        52: (
+            AnimatedSprite: (
+                sprite: "sprites/pillar/sprite.ron",
+                animation: "static",
+                heading_deg: 225.0,
+            ),
+            Position: (5.4, 1.0, 0.0),
+        ),
+        53: (
+            AnimatedSprite: (
+                sprite: "sprites/pillar/sprite.ron",
+                animation: "static",
+                heading_deg: 225.0,
+            ),
+            Position: (5.4, 5.0, 0.0),
+        ),
+        54: (
+            AnimatedSprite: (
+                sprite: "sprites/pillar/sprite.ron",
+                animation: "static",
+                heading_deg: 225.0,
+            ),
+            Position: (5.4, 9.0, 0.0),
+        ),
+        55: (
+            AnimatedSprite: (
+                sprite: "sprites/ball/sprite.ron",
+                animation: "static",
+                heading_deg: 225.0,
+            ),
+            Position: (1.0, 9.35, 0.0),
+        ),
+        56: (
+            AnimatedSprite: (
+                sprite: "sprites/barrel/sprite.ron",
+                animation: "static",
+                heading_deg: 270.0,
+            ),
+            Position: (5.5, 6.6, 0.0),
+        ),
+        57: (
+            AnimatedSprite: (
+                sprite: "sprites/barrel/sprite.ron",
+                animation: "static",
+                heading_deg: 200.0,
+            ),
+            Position: (5.6, 7.3, 0.0),
+        ),
+        58: (
+            AnimatedSprite: (
+                sprite: "sprites/barrel/sprite.ron",
+                animation: "static",
+                heading_deg: 300.0,
+            ),
+            Position: (5.0, 7.0, 0.0),
+        ),
+        59: (
+            AnimatedSprite: (
+                sprite: "sprites/barrel/sprite.ron",
+                animation: "static",
+                heading_deg: 250.0,
+            ),
+            Position: (5.5, 2.0, 0.0),
+        ),
+        60: (
+            AnimatedSprite: (
+                sprite: "sprites/barrel/sprite.ron",
+                animation: "static",
+                heading_deg: 180.0,
+            ),
+            Position: (-1.4, 9.5, 0.0),
+        ),
+        61: (
+            AnimatedSprite: (
+                sprite: "sprites/brazier/sprite.ron",
+                animation: "static",
+                heading_deg: 225.0,
+                emission_nits: 60.0,
+            ),
+            Position: (1.0, 1.4, 0.0),
+            Tags: [
+                "lantern",
+            ],
+        ),
+        62: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.3,
+                ),
+                intensity_lm: 120.0,
+                range_m: 4.0,
+                casts_shadows: true,
+            ),
+            Position: (1.0, 1.4, 1.2),
+            Tags: [
+                "torch",
+            ],
+            Trigger: (
+                size_m: (2.4, 2.4, 2.6),
+            ),
+        ),
+        63: (
+            AnimatedSprite: (
+                sprite: "sprites/brazier/sprite.ron",
+                animation: "static",
+                heading_deg: 225.0,
+                emission_nits: 60.0,
+            ),
+            Position: (5.1, 3.0, 0.0),
+            Tags: [
+                "lantern",
+            ],
+        ),
+        64: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.3,
+                ),
+                intensity_lm: 120.0,
+                range_m: 4.0,
+                casts_shadows: true,
+            ),
+            Position: (5.1, 3.0, 1.2),
+            Tags: [
+                "torch",
+            ],
+            Trigger: (
+                size_m: (2.4, 2.4, 2.6),
+            ),
+        ),
+        65: (
+            AnimatedSprite: (
+                sprite: "sprites/brazier/sprite.ron",
+                animation: "static",
+                heading_deg: 225.0,
+                emission_nits: 60.0,
+            ),
+            Position: (3.0, 7.0, 0.0),
+            Tags: [
+                "lantern",
+            ],
+        ),
+        66: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.3,
+                ),
+                intensity_lm: 120.0,
+                range_m: 4.0,
+                casts_shadows: true,
+            ),
+            Position: (3.0, 7.0, 1.2),
+            Tags: [
+                "torch",
+            ],
+            Trigger: (
+                size_m: (2.4, 2.4, 2.6),
+            ),
+        ),
+        67: (
+            AnimatedSprite: (
+                sprite: "sprites/brazier/sprite.ron",
+                animation: "static",
+                heading_deg: 225.0,
+                emission_nits: 60.0,
+            ),
+            Position: (2.5, 9.2, 0.0),
+            Tags: [
+                "lantern",
+            ],
+        ),
+        68: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.3,
+                ),
+                intensity_lm: 120.0,
+                range_m: 4.0,
+                casts_shadows: true,
+            ),
+            Position: (2.5, 9.2, 1.2),
+            Tags: [
+                "torch",
+            ],
+            Trigger: (
+                size_m: (2.4, 2.8, 2.6),
+            ),
+        ),
+        69: (
+            AnimatedSprite: (
+                sprite: "sprites/brazier/sprite.ron",
+                animation: "static",
+                heading_deg: 225.0,
+                emission_nits: 60.0,
+            ),
+            Position: (-0.5, 9.2, 0.0),
+            Tags: [
+                "lantern",
+            ],
+        ),
+        70: (
+            PointLight: (
+                color: (
+                    red: 1.0,
+                    green: 0.6,
+                    blue: 0.3,
+                ),
+                intensity_lm: 120.0,
+                range_m: 4.0,
+                casts_shadows: true,
+            ),
+            Position: (-0.5, 9.2, 1.2),
+            Tags: [
+                "torch",
+            ],
+            Trigger: (
+                size_m: (2.4, 2.8, 2.6),
+            ),
+        ),
+        71: (
+            Position: (1.0, 8.0, 6.5),
+            SpotLight: (
+                color: (
+                    red: 0.65,
+                    green: 0.75,
+                    blue: 1.0,
+                ),
+                intensity_lm: 8000.0,
+                range_m: 10.0,
+                cone_angle_deg: 28.0,
+                cone_blend: 0.3,
+                aim_heading_deg: 0.0,
+                aim_elevation_deg: -90.0,
+                casts_shadows: true,
+            ),
+            Tags: [
+                "beam",
+            ],
+            Trigger: (
+                size_m: (7.0, 2.0, 13.2),
+            ),
+        ),
+        72: (
+            AreaLight: (
+                color: (
+                    red: 0.6,
+                    green: 1.0,
+                    blue: 0.85,
+                ),
+                intensity_lm: 120.0,
+                range_m: 6.0,
+                width_m: 1.4,
+                height_m: 0.7,
+                aim_heading_deg: 0.0,
+                aim_elevation_deg: -90.0,
+                casts_shadows: true,
+            ),
+            Position: (1.0, 8.3, 3.0),
+        ),
+        73: (
+            AreaLight: (
+                color: (
+                    red: 0.7,
+                    green: 0.8,
+                    blue: 1.0,
+                ),
+                intensity_lm: 60.0,
+                range_m: 8.0,
+                width_m: 1.2,
+                height_m: 2.0,
+                aim_heading_deg: 0.0,
+                aim_elevation_deg: -10.0,
+                casts_shadows: true,
+            ),
+            Position: (0.0, -2.1, 1.1),
+        ),
+        74: (
+            Decal: (
+                sprite: "sprites/scorch/sprite.ron",
+                aim_heading_deg: 111.2,
+                scale: 0.7,
+            ),
+            Position: (1.0, 1.4, 0.0),
+        ),
+        75: (
+            Decal: (
+                sprite: "sprites/scorch/sprite.ron",
+                aim_heading_deg: 347.7,
+                scale: 0.7,
+            ),
+            Position: (5.1, 3.0, 0.0),
+        ),
+        76: (
+            Decal: (
+                sprite: "sprites/scorch/sprite.ron",
+                aim_heading_deg: 122.0,
+                scale: 0.7,
+            ),
+            Position: (3.0, 7.0, 0.0),
+        ),
+        77: (
+            Decal: (
+                sprite: "sprites/scorch/sprite.ron",
+                aim_heading_deg: 220.1,
+                scale: 0.7,
+            ),
+            Position: (2.5, 9.2, 0.0),
+        ),
+        78: (
+            Decal: (
+                sprite: "sprites/scorch/sprite.ron",
+                aim_heading_deg: 109.1,
+                scale: 0.7,
+            ),
+            Position: (-0.5, 9.2, 0.0),
+        ),
+        79: (
+            Decal: (
+                sprite: "sprites/scorch/sprite.ron",
+                aim_heading_deg: 120.0,
+                scale: 0.8,
+                emission_nits: 40.0,
+            ),
+            Position: (-1.0, 6.6, 0.0),
+        ),
+        80: (
+            Decal: (
+                sprite: "sprites/puddle/sprite.ron",
+                aim_heading_deg: 30.0,
+                layers: (
+                    albedo: 0.4,
+                    normal: 1.0,
+                    orm: 1.0,
+                ),
+            ),
+            Position: (1.5, 5.5, 0.0),
+        ),
+        81: (
+            Decal: (
+                sprite: "sprites/puddle/sprite.ron",
+                aim_heading_deg: 290.0,
+                scale: 0.6,
+                layers: (
+                    albedo: 0.4,
+                    normal: 1.0,
+                    orm: 1.0,
+                ),
+            ),
+            Position: (-1.4, 7.7, 0.0),
+        ),
+        82: (
+            Fog: (
+                density: 0.04,
+                height_m: 0.0,
+                falloff_m: 2.5,
+                color: (
+                    red: 0.8,
+                    green: 0.85,
+                    blue: 1.0,
+                ),
+            ),
+            PostProcess: (
+                exposure_ev100: 0.0,
+                bloom_intensity: 0.08,
+                vignette: 0.3,
+            ),
+            Volume: (
+                shape: Everywhere,
+            ),
+        ),
+        83: (
+            Fog: (
+                density: 0.7,
+                height_m: 0.1,
+                falloff_m: 0.35,
+                color: (
+                    red: 0.8,
+                    green: 0.95,
+                    blue: 0.9,
+                ),
+                height_variation_m: 0.15,
+                density_variation: 0.8,
+                swirl_size_m: 1.0,
+            ),
+            Position: (1.5, 8.8, 0.5),
+            PostProcess: (
+                temperature_k: 4800.0,
+                tint: -15.0,
+                gamma_color: (
+                    red: 0.97,
+                    green: 1.0,
+                    blue: 1.04,
+                ),
+                saturation: 0.8,
+            ),
+            Volume: (
+                shape: Box(
+                    size_m: (7.0, 2.6, 1.0),
+                    heading_deg: 0.0,
+                ),
+                margin_m: 1.2,
+                priority: 1,
+            ),
+        ),
+    },
+)

@@ -13,7 +13,8 @@ use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, Color, DirectionalLight, Fog, PointLight, PostProcess,
+    AmbientLight, AnimatedSprite, AreaLight, Color, DirectionalLight, Fog, PointLight, PostProcess,
+    SpotLight,
 };
 use fresnel_volumes::{Volume, VolumeShape};
 
@@ -260,6 +261,82 @@ const MIST: Fog = Fog {
 pub fn lay_mist(world: &mut World) {
     world.spawn((Volume::new(VolumeShape::Everywhere), MIST));
     info!("the nave: mist on the floor");
+}
+
+/// A lamp hanging over each metal ball (`--lights`): this high above the floor, a warm cone of 40° blended over a
+/// third, casting shadows.
+const LAMP_HEIGHT_M: f32 = 3.5;
+const LAMP: SpotLight = SpotLight::new(Color::new(1.0, 0.85, 0.65), 6000.0, 6.0)
+    .with_cone(40_f32.to_radians(), 0.3)
+    .with_shadows();
+/// Panels of cold light high on the side walls (`--lights`), tilted down into the nave, casting shadows: the rows
+/// they stand at, this high, and how far down they tilt.
+const PANEL_ROWS: [i32; 4] = [3, 6, 9, 12];
+const PANEL_HEIGHT_M: f32 = 2.5;
+const PANEL_TILT_DEG: f32 = -35.0;
+const PANEL: AreaLight =
+    AreaLight::new(Color::new(0.7, 0.85, 1.0), 600.0, 6.0, 1.2, 0.6).with_shadows();
+
+/// Hangs a lamp over each metal ball and sets panels of light on the side walls (`--lights`): the spot and area
+/// lights' measurement (docs/performance.md).
+pub fn light_up(world: &mut World) {
+    let balls: Vec<Vec2> = LAYOUT
+        .into_iter()
+        .filter(|(prop, _, _)| *prop == Prop::Ball)
+        .map(|(_, tile, _)| tile_center(CORNER, tile))
+        .collect();
+    for ball in &balls {
+        world.spawn((Position::new(ball.extend(LAMP_HEIGHT_M)), LAMP));
+    }
+    let width = COLUMNS as f32 * TILE_M;
+    // Along each side wall, facing across the nave: its X, and the heading into the nave.
+    let walls = [(CORNER.x, 90_f32), (CORNER.x + width, 270.0)];
+    for (index, row) in PANEL_ROWS.into_iter().enumerate() {
+        let (x, heading_deg) = walls[index % walls.len()];
+        let y = tile_center(CORNER, (0, row)).y;
+        let panel = PANEL.aimed(heading_deg.to_radians(), PANEL_TILT_DEG.to_radians());
+        world.spawn((Position::new(Vec3::new(x, y, PANEL_HEIGHT_M)), panel));
+    }
+    info!(
+        "the nave: {} lamps over the metal balls, {} panels of light on the walls",
+        balls.len(),
+        PANEL_ROWS.len()
+    );
+}
+
+/// A cold place in the middle of the nave (`--graded`): a sphere of 2 m with a margin of 3 m, colder, paler, darker
+/// at its edges and grainy, over the global volume's exposure: the post-processing's measurement.
+const COLD_PLACE_RADIUS_M: f32 = 2.0;
+const COLD_PLACE_MARGIN_M: f32 = 3.0;
+const COLD_PLACE_ROW: i32 = 8;
+
+/// The cold place's look: every effect of the grading on.
+fn cold_place() -> PostProcess {
+    PostProcess {
+        temperature_k: Some(4500.0),
+        tint: Some(0.0),
+        lift_base: Some(0.02),
+        gamma_base: Some(1.1),
+        gain_base: Some(0.9),
+        saturation: Some(0.8),
+        vignette: Some(0.3),
+        film_grain: Some(0.05),
+        ..PostProcess::default()
+    }
+}
+
+/// Grades a place of the nave (`--graded`).
+pub fn grade(world: &mut World) {
+    let center = tile_center(CORNER, (COLUMNS / 2, COLD_PLACE_ROW)).extend(0.0);
+    let volume = Volume {
+        margin_m: COLD_PLACE_MARGIN_M,
+        priority: 1,
+        ..Volume::new(VolumeShape::Sphere {
+            radius_m: COLD_PLACE_RADIUS_M,
+        })
+    };
+    world.spawn((Position::new(center), volume, cold_place()));
+    info!("the nave: a cold place in its middle");
 }
 
 /// Where the walker enters: the middle of the nave's first row.
