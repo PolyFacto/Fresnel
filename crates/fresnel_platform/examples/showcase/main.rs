@@ -12,13 +12,16 @@
 //! ```
 //!
 //! Then run `cargo run -p fresnel_platform --example showcase --release --features dev,profiling [-- <content
-//! directory>] [--size=<width>x<height>] [--measure] [--decals] [--fog] [--lights] [--graded]`: the content is read
-//! from `target/test_scene/content` unless another directory is given; `--measure` measures every preset at once;
+//! directory>] [--size=<width>x<height>] [--measure] [--decals] [--wet] [--fog] [--lights] [--graded]`: the content
+//! is read from `target/test_scene/content` unless another directory is given; `--measure` measures every preset at
+//! once;
 //! `--decals` lays 256 scorch marks over the nave's floor (the test scene's `scorch`, packed as
 //! `examples/decals/main.rs` explains), to measure the decals' cost (docs/performance.md); `--fog` lays mist on the
 //! nave's floor, the fires lighting it; `--lights` hangs a lamp, a spot light, over each metal ball and sets four
 //! panels of cold light, area lights, high on the walls, all casting shadows; `--graded` gives the middle of the nave
-//! its own grading, every effect on. All four together measure M8's additions at once.
+//! its own grading, every effect on. All four together measure M8's additions at once. `--wet` covers the floor with
+//! puddles (the test scene's `puddle`, packed as the scorch mark): the fires, the orbs and the pillars show in them,
+//! and nearly every pixel of the floor asks for a reflection, the most the screen-space reflections can cost.
 //!
 //! | Key | Does |
 //! |---|---|
@@ -100,6 +103,8 @@ const MEASURE_FLAG: &str = "--measure";
 enum Addition {
     /// `--decals`: its floor covered with scorch marks.
     Decals,
+    /// `--wet`: its floor under puddles.
+    Wet,
     /// `--fog`: mist on its floor.
     Fog,
     /// `--lights`: lamps over the metal balls and panels of light on the walls.
@@ -110,8 +115,9 @@ enum Addition {
 
 impl Addition {
     /// Each addition by its flag.
-    const FLAGS: [(&'static str, Self); 4] = [
+    const FLAGS: [(&'static str, Self); 5] = [
         ("--decals", Self::Decals),
+        ("--wet", Self::Wet),
         ("--fog", Self::Fog),
         ("--lights", Self::Lights),
         ("--graded", Self::Graded),
@@ -208,6 +214,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     nave::spawn(world, &props);
     if options.adds(Addition::Decals) {
         nave::scorch(world, scorch::load(&mut sprites, &content)?);
+    }
+    if options.adds(Addition::Wet) {
+        nave::wet(
+            world,
+            sprites.load(&content, &VirtualPath::new(nave::PUDDLE)?),
+        );
     }
     if options.adds(Addition::Fog) {
         nave::lay_mist(world);

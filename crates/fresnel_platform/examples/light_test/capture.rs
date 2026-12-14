@@ -2,7 +2,8 @@
 //! shows, `--capture-all` saves every shot, then every light panned across the grading volumes, then quits. Each capture is a directory of the output, named after what
 //! is on: `fresnel.png`, the frame as the window showed it, and `shot.json`, what Blender needs to render the same
 //! view (`fresnel_tools light-reference`): the camera, the exposure and the grading the volumes blend there, the
-//! lights that are on, the fog volumes that are on and the sprites.
+//! lights that are on, the fog volumes that are on, the sprites, the decals, and whether the screen-space reflections
+//! were on, for Blender to render one glossy bounce.
 //!
 //! Before a capture, the text leaves the screen and the frames settle (the temporal anti-aliasing's and the shadows'
 //! histories), then the window's frame is copied back (`Renderer::capture_next_frame`).
@@ -21,8 +22,8 @@ use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::{Host, HostFlow};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, AreaLight, BlendedFog, Camera, Color, DirectionalLight, Fog,
-    FramePostProcess, PointLight, Renderer, SpotLight, Texture, Tonemapping,
+    AmbientLight, AnimatedSprite, AreaLight, BlendedFog, Camera, Color, Decal, DirectionalLight,
+    Fog, FramePostProcess, PointLight, RenderQuality, Renderer, SpotLight, Texture, Tonemapping,
 };
 use fresnel_volumes::{Volume, VolumeShape};
 use winit::event::WindowEvent;
@@ -143,11 +144,16 @@ pub fn request(
 pub fn describe(
     time: Res<FrameTime>,
     mut captures: ResMut<Captures>,
-    view: (Res<Camera>, Res<FramePostProcess>, Res<Tonemapping>),
+    view: (
+        Res<Camera>,
+        Res<FramePostProcess>,
+        Res<Tonemapping>,
+        Res<RenderQuality>,
+    ),
     models: (Res<ProjectSettings>, Res<Assets<PackedSprite>>),
     sky: (Query<&AmbientLight>, Query<&DirectionalLight>),
     bulbs: (Query<Bulb>, Query<FogVolume>),
-    sprites: Query<(&AnimatedSprite, &Position)>,
+    sprites: (Query<Placed<AnimatedSprite>>, Query<Placed<Decal>>),
 ) {
     let (bulbs, fogs) = bulbs;
     let Step::Settling { name, left_secs } = &mut captures.step else {
@@ -157,7 +163,7 @@ pub fn describe(
     if *left_secs > 0.0 {
         return;
     }
-    let (camera, frame, tonemapping) = view;
+    let (camera, frame, tonemapping, quality) = view;
     let (project, packed) = models;
     let mut json = String::from("{\n");
     let _ = writeln!(
@@ -171,6 +177,11 @@ pub fn describe(
     let _ = writeln!(json, "  \"exposure_ev100\": {},", frame.exposure_ev100);
     let _ = writeln!(json, "  \"tonemapping\": \"{:?}\",", *tonemapping);
     let _ = writeln!(json, "  \"bloom_intensity\": {},", frame.bloom_intensity);
+    let _ = writeln!(
+        json,
+        "  \"reflections\": {},",
+        quality.reflections.is_some()
+    );
     describe_grading(&mut json, &frame);
     let _ = writeln!(
         json,
@@ -179,14 +190,35 @@ pub fn describe(
     );
     describe_lights(&mut json, &sky.0, &sky.1, &bulbs);
     describe_fogs(&mut json, &fogs);
+    // The model a packed sprite was rendered from: `sprites/ball/sprite.ron` is the model `ball`.
+    let model = |sprite| {
+        let directory = packed.path(sprite)?.parent();
+        let model = directory.as_str().strip_prefix(SPRITES_DIRECTORY)?;
+        Some(model.trim_start_matches('/').to_owned())
+    };
+    let (sprites, decals) = sprites;
+    let decals: Vec<String> = decals
+        .iter()
+        .filter_map(|(decal, position)| {
+            Some(format!(
+                "    {{\"model\": \"{}\", \"position\": {}, \"aim_heading_rad\": {}, \"aim_elevation_rad\": {}, \
+                 \"scale\": {}}}",
+                model(decal.sprite)?,
+                vector(position.current),
+                decal.aim_heading,
+                decal.aim_elevation,
+                decal.scale
+            ))
+        })
+        .collect();
+    let _ = writeln!(json, "  \"decals\": [\n{}\n  ],", decals.join(",\n"));
     let sprites: Vec<String> = sprites
         .iter()
         .filter_map(|(sprite, position)| {
-            let model = packed.path(sprite.sprite)?.parent();
-            let model = model.as_str().strip_prefix(SPRITES_DIRECTORY)?.trim_start_matches('/');
             Some(format!(
-                "    {{\"model\": \"{model}\", \"animation\": \"{}\", \"position\": {}, \"heading_rad\": {}, \
+                "    {{\"model\": \"{}\", \"animation\": \"{}\", \"position\": {}, \"heading_rad\": {}, \
                  \"emission_nits\": {}}}",
+                model(sprite.sprite)?,
                 sprite.animation,
                 vector(position.current),
                 sprite.heading,
@@ -202,6 +234,9 @@ pub fn describe(
         description: json,
     };
 }
+
+/// Something of the scene and its place.
+type Placed<T> = (&'static T, &'static Position);
 
 /// Writes the grading of `frame` into `json`, as Blender's compositor nodes name it: the Color Balance's white point
 /// and lift, gamma and gain, the saturation, the vignette and the film grain.

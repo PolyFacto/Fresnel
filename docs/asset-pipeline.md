@@ -75,6 +75,7 @@ PackSettings(tile_m: (2.0, 2.0))
 | `shadow` | What casts the shadows of a static model ([Shadow mesh](#shadow-mesh)) | `object`, `collision`, `screen_space` | `object` |
 | `decals` | Whether [decals](architecture/rendering.md#decals) land on the sprite | `true`, `false` | `true` for a static model, `false` for one rendered with animations (characters) |
 | `decal` | Whether the model is a decal's image ([Decals](#decals)) | `true`, `false` | `false` |
+| `flattens` | Whether the decal flattens what it lies on: its relief replaces the surface's, as still water levels the stone under it, so that it [reflects](architecture/rendering.md#reflections) as a flat surface ([Decals](#decals)) | `true` for a decal's image only, `false` | `false` |
 | `tile_m` | The tile the model covers of a grid of its like, its sides along X and Y in meters ([Tiles](#tiles)) | Two sides above 0 | None: the model is not laid edge to edge |
 
 - **When to use them**: fewer directions for a prop that never turns, or only by quarter turns (4); fewer mipmap
@@ -260,7 +261,12 @@ own whose pack settings say `decal: true`: `PackSettings(decal: true)`, in `<mod
   plane; the depth and back depth flat). Nothing of it collides nor casts a shadow. A decal's model with animations
   is refused.
 - **`pack`** packs it as a sprite, its albedo's alpha **graded**, averaged over each pixel, not cut at one half. The
-  description records `decal: true`.
+  description records `decal: true`, and `flattens: true` if its pack settings say so.
+- **Laid over the relief, or flattening it**: a decal's relief is laid over the surface's, so that a scorch mark
+  keeps the grain of the stone under it. Still water does not: `PackSettings(decal: true, flattens: true)` makes the
+  decal's normals stand on its own plane, whatever lies under it, where it covers. A puddle needs it to mirror what
+  stands around it: over a bumpy floor's relief, its reflection blurs away
+  ([rendering.md](architecture/rendering.md#reflections)). Changing it needs `pack` again, not `render`.
 - **The engine** draws it with the `Decal` component only ([rendering.md](architecture/rendering.md#decals)): an
   `AnimatedSprite` showing it draws nothing, with a warning, and the reverse.
 
@@ -279,9 +285,10 @@ as one model; each is static.
 | `ball` | A ball of polished metal (roughness 0.1) on a stone pedestal | 336 × 336 px |
 | `barrel` | Wooden staves of varied shades, worn metal hoops with rust: roughness and metal varying over one surface | 260 × 260 px |
 | `wall` | A 4 × 2.5 m wall of matte grey plaster (roughness 0.9), 20 cm thick: a plain surface for the [light test](architecture/rendering.md#light-test) to show falloff and shadows on | 822 × 822 px |
+| `slab` | A 2.4 × 2 m slab of polished dark stone (roughness 0.1, no metal), 6 cm thick: a flat mirror for the [reflections](architecture/rendering.md#reflections) of what stands on and behind it | 404 × 404 px |
 | `orb` | A 24 cm ball of light, the showcase's projectile: emission alone, white at its heart and blue at its rim; centered on the origin, not standing on it, since it flies | 112 × 112 px |
 | `scorch` | A [decal](#decals)'s image, a scorch mark 2.4 m wide: charred black at its heart, soot towards a ragged edge fading out, matte, a few embers glowing; its pack settings, `scorch.pack.ron`, written next to it, say `decal: true` | 438 × 438 px, from above |
-| `puddle` | A [decal](#decals)'s image, a puddle of still water on a 2.2 m square: dark, smooth (roughness 0.04), flat, of a ragged oval outline; laid with little of its color, it keeps the floor's and brings its smoothness and flat normal, glossy under the lights; `puddle.pack.ron` says `decal: true` | 402 × 402 px, from above |
+| `puddle` | A [decal](#decals)'s image, a puddle of still water on a 2.2 m square: dark, smooth (roughness 0.04), flat, of a ragged oval outline; laid with little of its color, it keeps the floor's and brings its smoothness and flat normal, glossy under the lights; `puddle.pack.ron` says `decal: true, flattens: true`: it levels the flags' relief under it, and mirrors what stands around it | 402 × 402 px, from above |
 
 The demos render them, and the test model, at 128 pixels per meter (`examples/test_content/project.ron`), twice
 the default: the test scene's camera shows about 100 pixels per meter at 1080p, so that sprites are drawn a little
@@ -616,7 +623,8 @@ PackedSprite(
   sprite's [pack settings](#pack-settings) through it.
 - `decals`, after it: whether [decals](architecture/rendering.md#decals) land on the sprite (`decals: Some(false)`),
   as its pack settings said or its model's default; left out by sprites packed before it, which then take decals if
-  their one animation is `static`. `decal: true` marks a [decal](#decals)'s image, which records no `decals`.
+  their one animation is `static`. `decal: true` marks a [decal](#decals)'s image, which records no `decals`, and
+  `flattens: true` one flattening what it lies on.
 - The type is `PackedSprite` (`fresnel_assets`), refusing unknown fields. The engine loads it as an asset, checking
   it ([assets.md](architecture/assets.md#packed-sprites)), and draws it with the `AnimatedSprite` component
   ([rendering.md](architecture/rendering.md#animated-sprites), [issue #60](https://github.com/PolyFacto/Fresnel/issues/60)):

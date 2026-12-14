@@ -19,6 +19,9 @@ pub enum Pass {
     Shadows,
     /// The volumetric fog's cells, lit.
     VolumetricFog,
+    /// The screen-space reflections' rays, then their gathering at the screen's resolution.
+    ReflectionRays,
+    ReflectionGathering,
     Lighting,
     /// The temporal anti-aliasing (before the bloom) or the edge anti-aliasing (after the output): one or the other
     /// runs.
@@ -28,12 +31,14 @@ pub enum Pass {
 }
 
 impl Pass {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::GBuffer,
         Self::Decals,
         Self::LightCulling,
         Self::Shadows,
         Self::VolumetricFog,
+        Self::ReflectionRays,
+        Self::ReflectionGathering,
         Self::Lighting,
         Self::AntiAliasing,
         Self::Bloom,
@@ -48,6 +53,8 @@ impl Pass {
             Self::LightCulling => &["render.light_culling"],
             Self::Shadows => &["render.shadows"],
             Self::VolumetricFog => &["render.volumetric_fog"],
+            Self::ReflectionRays => &["render.reflections.trace"],
+            Self::ReflectionGathering => &["render.reflections.gather"],
             Self::Lighting => &["render.lighting"],
             Self::AntiAliasing => &["render.taa", "render.anti_aliasing"],
             Self::Bloom => &["render.bloom"],
@@ -63,6 +70,8 @@ impl Pass {
             Self::LightCulling => "`render.light_culling` (ms)",
             Self::Shadows => "`render.shadows` (ms)",
             Self::VolumetricFog => "`render.volumetric_fog` (ms)",
+            Self::ReflectionRays => "`render.reflections.trace` (ms)",
+            Self::ReflectionGathering => "`render.reflections.gather` (ms)",
             Self::Lighting => "`render.lighting` (ms)",
             Self::AntiAliasing => "`render.taa` or `render.anti_aliasing` (ms)",
             Self::Bloom => "`render.bloom` (ms)",

@@ -179,7 +179,8 @@ up to 30 % between runs on this barely loaded GPU; each figure is the mean of th
 
 - **No new layer, no wet mask**: a surface reflects by its roughness and metallic, which the G-buffer holds. A wet
   floor is a decal lowering the roughness and flattening the normal ([ADR 0081](0081-deferred-decals.md)), as the
-  test scene's `puddle` already does.
+  test scene's `puddle` does. #193 found that a decal's relief is laid over the surface's, never replacing it: a
+  decal's pack settings gained `flattens: true`, which makes its normals stand on its own plane (still water, ice).
 - **The scene's look**: a `Reflections` resource, as `Shadows` is: `reach_m`, how far a ray goes. An unknown
   thickness is the shadows' (`Shadows::thickness_m`). The roughness at which reflections fade is the engine's.
 - **A debug view**, `Reflections`: the gathered reflections alone, grey where no ray found anything.

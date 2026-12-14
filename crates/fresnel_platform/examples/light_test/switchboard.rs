@@ -1,12 +1,12 @@
 //! The lights of the light test, switched on and off by the keys or by the shots, the exposure, metered from the
-//! lights that are on, the fog volumes, and the camera, panned across the scene's grading volumes
+//! lights that are on, the fog volumes, the screen-space reflections, and the camera, panned across the scene's grading volumes
 //! (docs/architecture/rendering.md#light-test).
 //!
 //! The scene's lights are taken stock of once its entities are spawned: its ambient light, its directional lights (one
 //! at a time is on: the renderer uses a single one), its point lights, its spot lights, its area lights, what glows
 //! (every animated sprite's emission) and its fog volumes. A light or a fog volume switched off loses its component,
 //! kept here until it is switched on again; the ambient light goes dark instead, the renderer lighting a world without
-//! one with a white one.
+//! one with a white one. The reflections are the quality's, kept here: switched off, the world's quality loses them.
 
 use std::f32::consts::PI;
 
@@ -46,6 +46,7 @@ const SWITCH_AMBIENT: ButtonAction = ButtonAction::new("demo.switch_ambient");
 const SWITCH_SUN: ButtonAction = ButtonAction::new("demo.switch_sun");
 const SWITCH_EMISSION: ButtonAction = ButtonAction::new("demo.switch_emission");
 const SWITCH_FOG: ButtonAction = ButtonAction::new("demo.switch_fog");
+const SWITCH_REFLECTIONS: ButtonAction = ButtonAction::new("demo.switch_reflections");
 const NEXT_SUN: ButtonAction = ButtonAction::new("demo.next_sun");
 const BRIGHTER: ButtonAction = ButtonAction::new("demo.brighter");
 const DARKER: ButtonAction = ButtonAction::new("demo.darker");
@@ -78,7 +79,7 @@ const LIGHT_KEYS: [KeyCode; 6] = [
 pub const FIRST_LIGHT_KEY: usize = 4;
 
 /// Binds the keys, by their place on the keyboard (the digits' row, and letters at the same place on QWERTY and
-/// AZERTY keyboards): Space, 0 to 9, S, P, T, B and the arrows.
+/// AZERTY keyboards): Space, 0 to 9, S, R, P, T, B and the arrows.
 pub fn bind(bindings: &mut Bindings) {
     for (action, key) in [
         (NEXT_SHOT, KeyCode::Space),
@@ -86,6 +87,7 @@ pub fn bind(bindings: &mut Bindings) {
         (SWITCH_SUN, KeyCode::Digit2),
         (SWITCH_EMISSION, KeyCode::Digit3),
         (SWITCH_FOG, KeyCode::Digit0),
+        (SWITCH_REFLECTIONS, KeyCode::KeyR),
         (NEXT_SUN, KeyCode::KeyS),
         (BRIGHTER, KeyCode::ArrowUp),
         (DARKER, KeyCode::ArrowDown),
@@ -102,8 +104,8 @@ pub fn bind(bindings: &mut Bindings) {
     }
 }
 
-/// A view of the scene to compare with Blender's: lights in clear air, a fog volume under the ambient light, or lights
-/// in every fog volume.
+/// A view of the scene to compare with Blender's: lights in clear air, a fog volume under the ambient light, lights
+/// in every fog volume, or lights and what the polished surfaces reflect of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shot {
     /// The lights of a shot in clear air.
@@ -112,6 +114,8 @@ pub enum Shot {
     Fog(usize),
     /// The lights of a shot in every fog volume: the light they scatter towards the camera.
     Fogged(Lit),
+    /// The lights of a shot in clear air, with the screen-space reflections: Blender renders one glossy bounce.
+    Reflected(Lit),
 }
 
 /// The lights of a [`Shot`]: one light alone, or every light under one of the directional lights.
@@ -212,10 +216,15 @@ pub struct MeteredLook;
 
 impl Component for MeteredLook {}
 
-/// The demo's lights: what the scene holds, what is on, the shot shown, and where the camera is panned.
-#[derive(Default)]
+/// The demo's lights: what the scene holds, what is on, the shot shown, the quality chosen, and where the camera is
+/// panned.
 pub struct Switchboard {
     inventory: Option<Inventory>,
+    /// The quality the command line and the preset key chose: the world's, but for the reflections, which the
+    /// switches turn off.
+    quality: RenderQuality,
+    /// Whether the screen-space reflections are on, where the quality has them.
+    reflects: bool,
     switches: Switches,
     shots: Vec<Shot>,
     /// The index of the shot the switches were last set to.
@@ -229,6 +238,30 @@ pub struct Switchboard {
 impl Resource for Switchboard {}
 
 impl Switchboard {
+    /// The board of a scene not yet taken stock of, drawn at `quality`.
+    pub fn new(quality: RenderQuality) -> Self {
+        Self {
+            inventory: None,
+            quality,
+            reflects: false,
+            switches: Switches::default(),
+            shots: Vec::new(),
+            shot: 0,
+            is_changed: false,
+            pan_steps: 0,
+        }
+    }
+
+    /// The quality the command line and the preset key chose, its reflections whether they are switched on or not.
+    pub fn quality(&self) -> &RenderQuality {
+        &self.quality
+    }
+
+    /// Whether the screen-space reflections are switched on.
+    pub fn reflects(&self) -> bool {
+        self.reflects
+    }
+
     /// Whether the scene's lights have been taken stock of.
     pub fn is_ready(&self) -> bool {
         self.inventory.is_some()
@@ -277,10 +310,13 @@ impl Switchboard {
         }
     }
 
-    /// What the view shows, as a name for a file: what is on ([`Switches::slug`]), then the pan, if any:
-    /// `ambient+sun1+emission_pan-1.5m`.
+    /// What the view shows, as a name for a file: what is on ([`Switches::slug`]), the reflections if they are, then
+    /// the pan, if any: `ambient+sun1+emission+reflections_pan-1.5m`.
     pub fn view_slug(&self) -> String {
-        let lights = self.switches.slug();
+        let mut lights = self.switches.slug();
+        if self.reflects {
+            lights.push_str("+reflections");
+        }
         if self.pan_steps == 0 {
             lights
         } else {
@@ -297,7 +333,7 @@ impl Switchboard {
         let shot = self.shots[self.shot];
         let fogs = inventory.fogs.len();
         let (lit, fogs) = match shot {
-            Shot::Clear(lit) => (lit, vec![false; fogs]),
+            Shot::Clear(lit) | Shot::Reflected(lit) => (lit, vec![false; fogs]),
             Shot::Fog(fog) => (Lit::Ambient, (0..fogs).map(|index| index == fog).collect()),
             Shot::Fogged(lit) => (lit, vec![true; fogs]),
         };
@@ -319,6 +355,7 @@ impl Switchboard {
             fogs,
             compensation_ev: 0.0,
         };
+        self.reflects = matches!(shot, Shot::Reflected(_));
         self.is_changed = true;
     }
 
@@ -328,6 +365,7 @@ impl Switchboard {
             Shot::Clear(lit) => lit.name(),
             Shot::Fog(fog) => format!("fog volume {} under the ambient light", fog + 1),
             Shot::Fogged(lit) => format!("{} in every fog volume", lit.name()),
+            Shot::Reflected(lit) => format!("{} with reflections", lit.name()),
         }
     }
 
@@ -436,7 +474,8 @@ fn counted(count: usize, noun: &str) -> String {
 /// Every shot of a scene holding `inventory`: each light alone, then every light under each directional light, then
 /// each fog volume under the ambient light; then, if it has fog volumes, each light but the ambient one and the
 /// emission (the fog volumes' own shots show the first, the second lights nothing) alone in every fog volume, then
-/// every light under the first directional light in them.
+/// every light under the first directional light in them; then, with reflections, the emission alone, and every light
+/// under each directional light.
 fn shots(inventory: &Inventory) -> Vec<Shot> {
     let suns = 0..inventory.suns.len();
     let lights = || {
@@ -448,16 +487,19 @@ fn shots(inventory: &Inventory) -> Vec<Shot> {
     };
     let fogged = lights().chain(suns.clone().take(1).map(Lit::All));
     let has_fog = !inventory.fogs.is_empty();
+    let emission = (!inventory.emitters.is_empty()).then_some(Lit::Emission);
+    let reflected = emission.into_iter().chain(suns.clone().map(Lit::All));
     inventory
         .ambient
         .iter()
         .map(|_| Lit::Ambient)
         .chain(lights())
-        .chain((!inventory.emitters.is_empty()).then_some(Lit::Emission))
+        .chain(emission)
         .chain(suns.clone().map(Lit::All))
         .map(Shot::Clear)
         .chain((0..inventory.fogs.len()).map(Shot::Fog))
         .chain(fogged.filter(|_| has_fog).map(Shot::Fogged))
+        .chain(reflected.map(Shot::Reflected))
         .collect()
 }
 
@@ -465,7 +507,6 @@ fn shots(inventory: &Inventory) -> Vec<Shot> {
 pub fn control(
     actions: Res<Actions>,
     mut board: ResMut<Switchboard>,
-    mut quality: ResMut<RenderQuality>,
     mut tonemapping: ResMut<Tonemapping>,
     mut camera: ResMut<Camera>,
     mut looks: Query<&mut PostProcess, With<MeteredLook>>,
@@ -509,12 +550,20 @@ pub fn control(
     if *switches != before {
         board.is_changed = true;
     }
+    if actions.just_pressed(SWITCH_REFLECTIONS) {
+        board.reflects = !board.reflects;
+        board.is_changed = true;
+    }
     if actions.just_pressed(NEXT_PRESET) {
-        let next = quality.preset().map_or(QualityPreset::DEFAULT, |preset| {
-            let index = QualityPreset::ALL.iter().position(|p| *p == preset);
-            QualityPreset::ALL[index.map_or(0, |index| (index + 1) % QualityPreset::ALL.len())]
-        });
-        *quality = next.quality();
+        let next = board
+            .quality
+            .preset()
+            .map_or(QualityPreset::DEFAULT, |preset| {
+                let index = QualityPreset::ALL.iter().position(|p| *p == preset);
+                QualityPreset::ALL[index.map_or(0, |index| (index + 1) % QualityPreset::ALL.len())]
+            });
+        board.quality = next.quality();
+        board.is_changed = true;
         info!("quality preset: {next:?}");
     }
     if actions.just_pressed(NEXT_TONEMAPPING) {
@@ -546,9 +595,11 @@ pub fn control(
 }
 
 /// Gives the lights and fog volumes that are on their component, takes it from the others, sets the sprites'
-/// emission and the exposure, metered at [`CAMERA_TARGET`] wherever the camera is panned, when the switches changed (presentation).
+/// emission, the quality (its reflections if they are on) and the exposure, metered at [`CAMERA_TARGET`] wherever the
+/// camera is panned, when the switches changed (presentation).
 pub fn apply(
     mut board: ResMut<Switchboard>,
+    mut quality: ResMut<RenderQuality>,
     mut looks: Query<&mut PostProcess, With<MeteredLook>>,
     positions: Query<(Entity, &Position)>,
     mut sprites: Query<(Entity, &mut AnimatedSprite)>,
@@ -561,6 +612,10 @@ pub fn apply(
         return;
     };
     let switches = &board.switches;
+    *quality = RenderQuality {
+        reflections: board.quality.reflections.filter(|_| board.reflects),
+        ..board.quality
+    };
     if let Some((entity, ambient)) = inventory.ambient {
         // Without an ambient light, the renderer lights with a white one: off, it is dark instead.
         let dark = AmbientLight {

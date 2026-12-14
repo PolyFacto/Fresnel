@@ -251,7 +251,9 @@ drawn:
    visibility, Schlick's Fresnel; roughness at least 0.045.
 3. **Ambient light**: the hemisphere of sky and ground, scattered according to the normal, and reflected along the
    reflected direction (a sharp horizon on polished surfaces, blurred on rough ones, weighted by Karis's fit of
-   the environment's reflection), so that metal never goes black; both times the ambient occlusion.
+   the environment's reflection), so that metal never goes black; both times the ambient occlusion. Where the
+   [screen-space reflections](#reflections) found what the surface mirrors, their light stands for the reflected
+   one, by how far it can be trusted.
 4. The **directional light**, then **the lights its tile lists** ([Light culling](#light-culling)): inverse square
    of the distance, faded to nothing at the range (`(1 − (d/r)⁴)²`), never closer than 1 cm; a spot's times its
    cone's edge, a pixel outside the cone going no further; an **area light** as described below, faded from the
@@ -667,6 +669,77 @@ casts in screen space, its mesh not following its animation. Costs:
 [performance.md](../performance.md#hidden-layer-108-december-2026), and for the shadow maps
 [performance.md](../performance.md#shadow-meshes-126-december-2026).
 
+### Reflections
+
+Implemented ([issue #193](https://github.com/PolyFacto/Fresnel/issues/193),
+[ADR 0084](../decisions/0084-reflections.md)). Polished and wet surfaces show what stands on and around them, where
+the screen holds it: **screen-space reflections**, two passes before the lighting (`reflection_pass.rs`).
+
+A surface reflects by its **roughness** and **metallic** alone, which the G-buffer holds: no layer, no mask. Polished
+metal mirrors the scene at full strength; a polished non-metal (wet stone, water) sends back about 7 % of it from the
+usual angle, so that in a dark place only what glows or is brightly lit shows in it. A wet floor is a
+[decal](#decals) lowering the roughness and flattening the relief under it (pack setting `flattens: true`), as the
+test scene's `puddle`: laid over a bumpy floor's relief instead, its reflection would blur away.
+
+1. **The rays** (`shaders/reflection_trace.wgsl`, `render.reflections.trace`), at the screen's resolution or half of
+   it. Each pixel smoother than a roughness of 0.6 reflects the view about its normal and walks that way through the
+   G-buffer's depth: the camera being orthographic, a straight way in the world is straight on the screen and in
+   depth, and the ray is plain interpolation. It starts 2 cm off the surface, goes `Reflections::reach_m` (12 m) or to
+   the screen's edge in `steps` depths, crowded near the pixel (the `n`-th of `N` at `(n / N)^1.6` of the way) so that
+   a prop's reflection touches its foot. A step lying behind what the screen shows by more than 2 cm has **entered
+   it** if it lies before its back: the thickness the G-buffer holds ([Shadows](#shadows)), `Shadows::thickness_m`
+   where it is unknown, and at least one and a half times the step's length; five halvings then find where. Behind
+   it by more, the ray goes on behind it. Where it entered, it takes **the light buffer as the previous frame left
+   it**, found through the motion the G-buffer holds there, and brought under this frame's exposure: no copy, the
+   reflections of reflections for free, and under the temporal anti-aliasing a light already steadied. Reflections
+   are a frame late. A ray leaving the screen, entering nothing, or hitting what was off the screen at the previous
+   frame finds nothing. Each ray keeps how far it went and how far it can be **trusted** (0 to 1): fading over the
+   last 8 % of the screen before each edge, and from a roughness of 0.4 to nothing at 0.6.
+2. **A surface's fine relief is smoothed for its reflection**: the ray reflects about the mean of the normals of
+   the 3 × 3 pixels around, two pixels apart, that face the same way, and their spread widens the lobe (Kaplanyan and
+   Hill, 2016). A stone floor's bumps, a pixel wide, would otherwise break a fire's reflection into sparks that
+   flicker as the camera moves. A bumpy polished floor's reflection reads as blurred, not rippled.
+3. **The gathering** (`shaders/reflection_gather.wgsl`, `render.reflections.gather`), at the screen's resolution.
+   Each pixel takes the rays of twelve pixels around it and its nearest, over a disk as wide as its roughness'
+   lobe is at the distance the rays went (`0.57 × alpha × distance`, in pixels: a meter is as many pixels anywhere on
+   an orthographic screen), among those started from its own surface (within 5 cm of its plane, told from the depths
+   alone, and their normals within 26° of its own): a foot's reflection is sharp where it touches the floor and blurs
+   away from it. A ray far brighter than the others weighs no more than they do. Where the disk is under half a pixel
+   of the rays, the nearest rays alone, blended by how near each starts: one ray at full resolution, four at half.
+   **No noise, no history**: a still picture does not change.
+4. **The lighting** ([Lighting pass](#lighting-pass)) takes the result as its environment's reflection, by how far
+   it can be trusted, in place of the ambient light's reflected term, weighed as that term is (Karis's fit, the
+   surface's reflectance); the ambient occlusion dims the ambient light's part only. Direct light and its highlights
+   do not change; the fog and the exposure apply after, as to the rest of the lighting.
+
+```rust
+// The game's look: how far a ray goes.
+world.insert_resource(Reflections { reach_m: 6.0 });
+// The player's settings: what they may cost, or `None` for the ambient light's reflection alone.
+world.insert_resource(RenderQuality {
+    reflections: Some(ReflectionQuality { resolution: ReflectionResolution::Full, steps: 32 }),
+    ..QualityPreset::High.quality()
+});
+```
+
+**Images**, made when the reflections turn on and with the window's size and the resolution, freed while they are
+off (the lighting then reads one texel standing for nothing): the rays' light and trust (`Rgba16Float`) and their
+length and widened roughness (`Rg16Float`), 12 bytes a pixel of the rays; the gathered reflections (`Rgba16Float`),
+8 bytes a pixel of the screen. 23 MB at 1080p and 90 MB at 4K at half resolution, 41 MB and 166 MB at full.
+
+| Debug | Shows |
+|---|---|
+| `Reflections` | The gathered reflections alone, tonemapped, blended over grey by how far they are trusted: grey where no ray found anything, and everywhere while they are off |
+| `Roughness` | What reflects: black polished, white matte |
+
+**Limits, by design** ([ADR 0084](../decisions/0084-reflections.md)): what the camera does not see is not reflected,
+neither what is off the screen (a reflection fades out where its source nears the screen's edge; tall things near the
+top lose theirs first), nor what stands behind something else, nor the far side and the underside of things (what a
+ray enters away from its front gives its front's light: right for what glows evenly, plausible elsewhere). The
+ambient light's reflection stands wherever a ray found nothing. Reflections are a frame late, and take the fog
+between what they show and the camera, not the fog between it and the surface. Low has none. Costs and steadiness:
+[performance.md](../performance.md#screen-space-reflections-193-december-2026).
+
 ### Bloom
 
 Implemented ([issue #80](https://github.com/PolyFacto/Fresnel/issues/80),
@@ -889,7 +962,7 @@ over the pixel's area, as a still image rendered at many times the resolution wo
 
 With the `dev` feature, **F4** in the windowed runner (`Renderer::show_next_debug_view`) shows, instead of the
 picture, the light alone, the shadows, the volumes, the decals, the lights per tile, then each layer of the G-buffer in turn,
-the bloom alone, the motion, then the picture again; the editor's View menu picks one directly (`Renderer::set_debug_view`,
+the bloom alone, the motion, the reflections alone, then the picture again; the editor's View menu picks one directly (`Renderer::set_debug_view`,
 from `DebugView::ALL`, each with its `name()`). The view shown is logged (`debug view: Normal`) and written in the
 [profiling overlay](#profiling-overlay) (`View: Normal`). Where nothing was drawn, the layers show black.
 
@@ -911,18 +984,21 @@ from `DebugView::ALL`, each with its `name()`). The view shown is logged (`debug
 | `Emission` | Emitted light, under the exposure, tonemapped |
 | `Bloom` | The bloom alone: the average of its levels, tonemapped; black when it is off |
 | `Motion` | How far each pixel moved on the screen since the previous frame: right as red, down as green, grey for none, full color at 4 pixels a frame |
+| `Reflections` | The [screen-space reflections](#reflections) alone, tonemapped: what each surface mirrors of the screen, grey where no ray found anything or while they are off |
 
 ### Light test
 
 Implemented ([issue #180](https://github.com/PolyFacto/Fresnel/issues/180),
 [ADR 0078](../decisions/0078-light-test-against-blender.md)). Every light of the engine is checked against Cycles'
-render of the same scene, light by light, measured. The scene is reused as lights are added (#182, #183, #190), and
-for the fog (#197, #198).
+render of the same scene, light by light, measured. The scene is reused as lights are added (#182, #183, #190), for
+the fog (#197, #198) and for the reflections (#193).
 
 - **The scene**: `examples/light_test/content/scenes/light_test.scene.ron`, which the editor opens: the test
   scene's props ([asset-pipeline.md](../asset-pipeline.md#the-test-scene)) and its plaster wall on a 20 × 20 m
   floor, the test model standing still, three pillars a meter apart in a row across the low sun's way (#198: its
-  shafts pass between them through the mist); an ambient light (a blue sky, a brown ground, 20 lux), three suns (a low
+  shafts pass between them through the mist), and for the [reflections](#reflections) (#193) a slab of polished dark
+  stone under the test model's feet, before the ball, and a puddle (a decal) on the flags before the pillars; an
+  ambient light (a blue sky, a brown ground, 20 lux), three suns (a low
   sun, 1,000 lux 12° up; the noon sun, 100,000 lux 70° up; the moon, 0.3 lux 35° up), three point lights (800 lm
   near the wall, casting shadows; 1,500 lm warm, high, casting shadows; 400 lm blue, of a 2.5 m range, near the
   floor), a spot light (1,500 lm, warm, of a 20 m range, 3 m up on the left beyond the test model, aimed past it at
@@ -941,17 +1017,19 @@ for the fog (#197, #198).
 - **The demo**, `cargo run -p fresnel_platform --example light_test --release --features dev,profiling`: Space goes
   to the next shot (each light alone, the emission alone, every light under each sun, then each fog volume under the
   ambient light, then each light but the ambient one and the emission alone in both fog volumes, then every light
-  under the low sun in them); 1 switches the ambient light, 2 the sun, 3 the emission, 4 to 9 the point lights, then the spot
+  under the low sun in them, then, with the screen-space reflections, the emission alone and every light under each
+  sun); 1 switches the ambient light, 2 the sun, 3 the emission, 4 to 9 the point lights, then the spot
   lights, then the area lights, 0 the fog volumes; S steps through the suns; the up and down arrows change
   the exposure by half a step; the left and right arrows pan the camera by half a meter, up to 3 m, across the grading
-  volumes; P the quality preset, T the tonemapper, B the bloom (off at first: Blender has none);
+  volumes; R the screen-space reflections (off but in their shots: the other shots compare the direct light); P the
+  quality preset, T the tonemapper, B the bloom (off at first: Blender has none);
   F4 the debug views. The exposure follows a light meter at the camera's target (where it stands unpanned), set on
   the demo's global volume, so that each light alone shows in the middle tones. "Off" for the ambient light is an ambient light of 0 lux: without any, the renderer lights
   with its white default ([Lighting](#lighting)).
 - **Captures**: C, or `--capture-all` (every shot, numbered, then every light under the low sun panned 3 and 1.5 m
   each way, then quits), saves the frame ([Frame capture](#frame-capture)) and a description of it, `shot.json`
-  (camera, exposure, tonemapper, the grading the volumes blended, every light on, the fog volumes on and every
-  sprite, in the world's units), into `target/light_test/<shot>/`.
+  (camera, exposure, tonemapper, the grading the volumes blended, every light on, the fog volumes on, whether the
+  reflections are, every decal and every sprite, in the world's units), into `target/light_test/<shot>/`.
 - **The reference**: `fresnel_tools light-reference target/light_test --models target/test_scene` builds each
   capture's scene in Blender from its description (`blender/light_reference.py`, the models' own Blender files)
   and renders it with Cycles, about 4 s each on the reference GPU, then writes beside it `blender.png` and
@@ -961,7 +1039,8 @@ for the fog (#197, #198).
   differing by 8 levels or more, the mean difference of red, green and blue.
 
 The reference renders what the engine computes, and nothing else: Cycles with **direct light only** (no bounce, no
-caustics), 128 samples and the denoiser, the same orthographic camera, AgX with no look, the same exposure and
+caustics; **one glossy bounce** for a capture taken with the reflections on, below), 128 samples and the denoiser,
+the same orthographic camera, AgX with no look, the same exposure and
 grading, through the compositor as [Post-processing](#post-processing) previews it (the view's own exposure 0). The
 models' `Collision` collections are hidden. Point and spot lights have no size and no soft falloff; area lights
 are unseen by the camera; the sun keeps Blender's
@@ -977,6 +1056,13 @@ pattern); its *Color* the mist's, its *Absorption Color* black, so that it takes
 `density` per meter and scatters back `color` of it. The box casts no shadow, so that the mist dims no light reaching
 a surface, as in the engine, and ends just under the floor: below it, the mist would keep thickening and darken the
 ground's light.
+
+**With the reflections on** (`reflections` in the capture's description), Cycles renders one glossy bounce: polished
+surfaces mirror what stands around them as the direct light shows it, the floor included, which then shows in
+reflections as it does to the camera. **Decals lying flat** (the puddle) are their model's plane laid 2 cm above the
+ground, over the floor's uneven flags, cut out by its material's alpha, casting no shadow. Cycles' reflections show
+what the camera does not see (a light's panel out of view, the far side of things) and ripple with a surface's
+relief; the engine's show the screen alone and smooth the relief.
 
 **Units.** Cycles counts in watts, the engine in lumens and lux; 683 lm/W converts one into the other
 ([ADR 0078](../decisions/0078-light-test-against-blender.md)):
@@ -1167,7 +1253,7 @@ without any single frame looking wrong, so it is measured
 5. **Reflections** ([ADR 0084](../decisions/0084-reflections.md), M9), in a pass before the lighting:
    - **screen-space reflections** for polished and wet floors, puddles and metal: one mirror ray a pixel through
      the screen's depth and the sprites' thickness, reading the previous frame's light, gathered over a disk as wide
-     as the roughness and the distance to what was hit say ([issue #193](https://github.com/PolyFacto/Fresnel/issues/193));
+     as the roughness and the distance to what was hit say. Implemented ([Reflections](#reflections));
    - **the ambient light of the place**, carried by [volumes](volumes.md), where the screen has nothing
      ([issue #194](https://github.com/PolyFacto/Fresnel/issues/194));
    - **water** as a smooth surface under the same rays, once a hole has some
@@ -1533,7 +1619,9 @@ world.spawn((Position::new(Vec3::new(3.0, 1.5, 0.0)), mark));
     alpha is never written;
   - the emission is added, the layer times `emission_nits`;
   - the relief is laid over the surface's normal: `normalize(mix(surface, decal, coverage))`, the decal's normal
-    turned into the world by a frame on the surface. The surface's normal comes from a copy of the normal and
+    turned into the world by a frame on the surface; a decal packed with `flattens: true` (still water) stands
+    on the box's own axes instead, and replaces the surface's relief where it covers
+    ([asset-pipeline.md](../asset-pipeline.md#decals)). The surface's normal comes from a copy of the normal and
     motion target (`Rgba16Float`, 8 bytes a pixel, 17 MB at 1080p), made in the frames drawing a decal and kept
     from the first. The motion is never written: a decal moves with the surface under it.
   
@@ -1931,21 +2019,23 @@ world.insert_resource(quality);
 | `shadows`: resolution, steps, lights | half, 8, 2 | half, 12, 3 | half, 16, 4 | full, 24, 4 |
 | `decal_relief` | `false` | `true` | `true` | `true` |
 | `volumetric_fog`: columns × rows × slices | `None` | 80 × 45 × 32 | 160 × 90 × 64 | 160 × 90 × 64 |
-| GPU memory of these options at 1080p, 4K | 36 MB, 146 MB | 52 MB, 206 MB | 73 MB, 293 MB | 156 MB, 625 MB |
+| `reflections`: resolution, steps | `None` | half, 16 | half, 32 | full, 32 |
+| GPU memory of these options at 1080p, 4K | 36 MB, 146 MB | 75 MB, 296 MB | 96 MB, 383 MB | 197 MB, 791 MB |
 | GPU frame of the showcase, reference GPU, 1080p and 4K | 0.68 ms, 2.29 ms | 0.82 ms, 2.58 ms | 0.88 ms, 2.92 ms | 1.49 ms, 5.44 ms |
 
 - **Presets are values**: `QualityPreset::quality()` gives every option; any can then be changed.
   `RenderQuality::preset()` recognizes a preset, `None` for a custom profile. `Display` writes it as the profiling
   overlay shows it: `High (TAA, bloom 1/2, lights 4096/256)`, `Custom (FXAA, bloom off, lights 1024/64)`; the
-  overlay shows the shadows and the volumetric fog on lines of their own: `Shadows: 1/2, 16 steps, 4 lights`,
-  `Volumetric fog: 160×90×64`.
+  overlay shows the shadows, the volumetric fog and the reflections on lines of their own:
+  `Shadows: 1/2, 16 steps, 4 lights`, `Volumetric fog: 160×90×64`, `Reflections: 1/2, 32 steps`.
 - **Switching** takes effect at the next frame: the renderer makes again what an option needs (the anti-aliasing's
-  images, the bloom's levels, the tiles' lists, the shadows' images), with no pause; switching the anti-aliasing to TAA starts its
+  images, the bloom's levels, the tiles' lists, the shadows' and the reflections' images), with no pause; switching the anti-aliasing to TAA starts its
   history empty, a frame's light alone.
 - **Saving**: `RenderQuality` and its options read and write as RON (serde), options a saved profile lacks taking
   their default. A game keeps the preset's name when `preset()` gives one, a custom profile whole.
 - **Memory**: what the options make besides what every preset pays (the G-buffer, 52 MB at 1080p, and the light
-  buffer, 8 MB): the anti-aliasing's images, the bloom's levels, the tiles' lists and the shadows' images. The
+  buffer, 8 MB): the anti-aliasing's images, the bloom's levels, the tiles' lists, the shadows' images and the
+  reflections' (23 MB at 1080p at half resolution, 41 MB at full). The
   decals' relief adds its copy of the normals, 17 MB at 1080p and 66 MB at 4K, the first frame a decal is drawn:
   not in the row above, which a scene without decals pays. The volumetric fog's cells and lists, 4.6 MB at Medium,
   37 MB at High and 52 MB at Ultra at any resolution, are made the first frame a fog volume is in view, then kept:
@@ -1958,8 +2048,7 @@ world.insert_resource(quality);
   ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
 - **No HDR precision option**: the light buffer stays 11- and 10-bit floats; half floats changed nothing visible
   ([ADR 0051](../decisions/0051-quality-presets.md)).
-- **Effects to come** each bring their option, from their own milestone: global illumination, reflections,
-  particles' density.
+- **Effects to come** each bring their option, from their own milestone: global illumination, particles' density.
 
 ## Rendering milestones (indicative order)
 

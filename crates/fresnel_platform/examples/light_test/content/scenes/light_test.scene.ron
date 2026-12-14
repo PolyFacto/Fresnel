@@ -3,7 +3,8 @@
 // renders the same scene from what the demo captures (docs/architecture/rendering.md#light-test).
 // Entities 1 to 9 are the lights, in the order of the demo's keys; then the wall and the props; then the floor; then
 // two grading volumes the demo's arrows pan the camera across; then two fog volumes, which the demo keeps off but in
-// their own shots (docs/architecture/rendering.md#light-test).
+// their own shots (docs/architecture/rendering.md#light-test); then what reflects the scene (ADR 0084): a polished
+// slab and a puddle.
 (
     entities: {
         // The ambient light: a dusk sky, the ground's bounce warmer and dimmer.
@@ -577,6 +578,21 @@
         122: (
             Volume: (shape: Everywhere),
             Fog: (density: 0.04, height_m: 0.0, falloff_m: 3.0),
+        ),
+        // A slab of polished dark stone before the test model, which stands on it, turned to the screen: the test
+        // model, the ball and the brazier's fire show in it.
+        123: (
+            AnimatedSprite: (
+                sprite: "sprites/slab/sprite.ron",
+                animation: "static",
+                heading_deg: 225.0,
+            ),
+            Position: (-1.56, 0.14, 0.0),
+        ),
+        // A puddle on the flags before the barrel and the pillars, which show in it.
+        124: (
+            Decal: (sprite: "sprites/puddle/sprite.ron", aim_heading_deg: 45.0),
+            Position: (-0.3, -2.0, 0.0),
         ),
     },
 )
