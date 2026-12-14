@@ -8,6 +8,10 @@ use super::{Contact, RayHit, SurfaceId, SweepHit};
 
 /// First bit of [`WorldTriangle::active`] for its corners: corner `i` is bit `CORNER_SHIFT + i`.
 const CORNER_SHIFT: u8 = 3;
+/// Most of its motion a sphere touching a triangle moves into it while sliding along it, as a share of the
+/// motion's length: fifty times what rounding leaves of a motion along the triangle, two parts in ten million at
+/// most over the tests' shots. Moving into it by more, it hits it.
+const SLIDE_APPROACH: f32 = 1e-5;
 
 /// A triangle of the static world, in world space.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,7 +98,7 @@ impl WorldTriangle {
 
     /// The first contact of a sphere of radius `radius_m` centered on `center + motion × t` with the triangle,
     /// for `t` from 0 to 1: only a contact the sphere moves into, against its normal. A sphere already touching
-    /// the triangle and moving into it meets it at 0.
+    /// the triangle and moving into it meets it at 0, unless it slides along it ([`SLIDE_APPROACH`]).
     pub(super) fn sweep(&self, center: Vec3, radius_m: f32, motion: Vec3) -> Option<SweepHit> {
         let start = geometry::closest_point(center, self.corners);
         let separation = center - start.0;
@@ -130,9 +134,20 @@ impl WorldTriangle {
     }
 
     /// The hit at `touch` of a sphere centered on `center` at `time`, if `motion` moves it into the contact.
+    ///
+    /// A sphere touching the triangle from the start, at a `time` of 0, hits it only if it moves into it by more
+    /// than [`SLIDE_APPROACH`] of its motion; under it, it slides along the triangle. A motion along a triangle
+    /// rounds into it as often as away from it: a hit there would stop, try after try, a sphere that has nothing
+    /// to respond to.
     fn moving_into(&self, time: f32, center: Vec3, touch: Touch, motion: Vec3) -> Option<SweepHit> {
         let normal = self.contact_normal(center, touch, motion);
-        (motion.dot(normal) < 0.0).then_some(SweepHit {
+        let approach = -motion.dot(normal);
+        let slide = if time > 0.0 {
+            0.0
+        } else {
+            SLIDE_APPROACH * SLIDE_APPROACH * motion.dot(motion)
+        };
+        (approach > 0.0 && approach * approach > slide).then_some(SweepHit {
             time,
             point: touch.0,
             normal,

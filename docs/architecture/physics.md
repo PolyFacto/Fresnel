@@ -140,6 +140,11 @@ fn roll(world: Res<StaticWorld>, mut balls: Query<&mut Ball>) {
 - **Both sides collide**: whichever way a face was modeled, nothing goes through it.
 - **A sweep reports only what the sphere moves into**: a ball resting on the felt and rolling along it hits
   nothing; touching a triangle and moving into it, it hits it at time 0.
+- **A touching sphere slides within rounding**: at time 0, a motion into the triangle by less than a hundred
+  thousandth of its length (`SLIDE_APPROACH`) is a motion along it, and hits nothing. On a surface off the world's
+  axes, a velocity along it rounds into it as often as away from it (two parts in ten million at most, measured
+  over the tests' shots): hit after hit at time 0, the ball would stand still while keeping its speed. The price:
+  a ball could sink into a wall it grazes under that angle by 10 µm per meter slid at most.
 - **Surfaces** are named as the models' materials name them (`world.surface_name(hit.surface)`,
   `world.surface_names()`); the game's surfaces file gives them their values ([the ball](#the-ball)).
 - `StaticWorld::bake(pieces)` bakes pieces given directly, without the ECS (tests, benchmarks, tools). It returns
@@ -273,6 +278,8 @@ game of balls. Scene files write them `Trigger: (size_m: (0.5, 0.5, 0.4))`; scri
    never hops, whatever the number of substeps): it keeps the surface's restitution of that speed, and the
    surface's friction spins it (a ball rolling into a rail hops a little); a `Contact` event reports it. Slower, it
    slides along the surface. It then moves on for the time left, 4 hits at most: it never goes through a surface.
+   Sliding, it hits that surface no more ([the static world](#the-static-world) lets a touching sphere slide
+   within rounding): on a slope as on the flat, every substep moves it by what its velocity gives.
 
 **Rest**: slower than `rest_speed_m_per_s` for `rest_secs`, on a support whose rolling resistance holds it against
 gravity and the pushes, the ball sleeps, its velocities set to exactly zero, with a `Rest` event; asleep, it costs
@@ -313,9 +320,9 @@ flat felt stops from where physics says.
 | 8 | −2 mm | −3 mm | −4 mm | 3.7 µs |
 
 4 is the default: within 0.4 %, at 1.8 µs a tick, nothing next to a 16.7 ms frame. A path with bounces (the test
-hole's strong shot at 3.5 m/s: the hump, the kicker, the turn's rails) is sensitive: the rest point moves by a few
-centimeters to 10 cm with the number of substeps, as a real ball's would with a hair more speed. A given number
-always gives the same point.
+hole's strong shot at 3.5 m/s: the hump, the kicker, the turn's rails) is more sensitive: the rest point moves by
+2 cm with the number of substeps, as a real ball's would with a hair more speed. A given number always gives the
+same point.
 
 #### Performance
 
@@ -337,6 +344,10 @@ i9-9900K, Windows 11, December 2026.
   time sliding friction gives, then rolls at 5/7 of its speed; on ice it keeps its speed; off a frictionless rail it
   bounces at the angle its restitution gives, with one contact event; at rest it never moves again, bit for bit; a
   slope gentler than the rolling resistance holds it, a steeper one rolls it down at the acceleration physics gives;
+  down slopes made in code (rises of 0.1 to 0.37, with 1, 4 and 8 substeps) and down the kit's slope piece, it
+  covers at every tick what its speed gives, and its energy at the foot is within 2 % of physics; it slides along
+  frictionless rails off the axes without slowing nor leaving them; the strong shot on the test hole covers at
+  every tick without a bounce what its speed gives, over the hump, the kicker and the turn;
   the cup takes slow balls and lets fast ones run over; 20 m/s into a rail never goes through it; a strong
   shot (3.5 m/s) on the test hole rests at a point stored bit for bit, compared on both CI runners (Windows and Linux) and
   in debug and release; a headless app loads the files, rests the ball, and rolls it when shot, through a trigger

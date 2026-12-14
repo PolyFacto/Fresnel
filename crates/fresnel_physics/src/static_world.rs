@@ -310,7 +310,9 @@ impl StaticWorld {
     /// the world, moving into it: nothing if it moves freely, or only along or away from what it touches.
     ///
     /// A sphere starting in contact and moving into the world hits it at once, at a time of 0. A sphere resting
-    /// on the ground and rolling along it hits nothing, seams and the diagonals of quads included.
+    /// on the ground and rolling along it hits nothing, seams and the diagonals of quads included, whichever way
+    /// the ground faces: a motion into what it touches by a rounding error, under a hundred thousandth of its
+    /// length, slides along it.
     #[must_use]
     pub fn sweep_sphere(&self, center: Vec3, radius_m: f32, motion: Vec3) -> Option<SweepHit> {
         profile_scope!("physics.sweep_sphere");
