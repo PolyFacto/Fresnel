@@ -2,14 +2,18 @@
 //! world, and what happens to them reported to the game (ADR 0056).
 
 use fresnel_app::{App, Position, SimulationTime, TickEvents};
-use fresnel_assets::{Asset, Assets, Handle, Surfaces, VirtualPath, load_asset, update_assets};
+use fresnel_assets::{
+    Asset, Assets, CollisionMesh, Handle, LoadState, Surfaces, VirtualPath, load_asset,
+    update_assets,
+};
 use fresnel_ecs::{Entity, Query, Res, ResMut, Resource, World};
 use fresnel_script::{register_component, register_events};
 
 use crate::scripting::{EVENTS, report_events};
 use crate::trigger::cross_triggers;
 use crate::{
-    Ball, BallEvent, BallSettings, BallTuning, StaticWorld, Trigger, TriggerEvent, add_static_world,
+    Ball, BallEvent, BallSettings, BallTuning, StaticCollider, StaticWorld, Trigger, TriggerEvent,
+    add_static_world,
 };
 
 /// Name of the simulation stage keeping the balls' tuning in step with their files and the static world, and of
@@ -43,7 +47,9 @@ pub type BallEvents = TickEvents<(Entity, BallEvent)>;
 /// simulation, on the [`StaticWorld`] ([`add_static_world`], added first if the app lacks it), with a
 /// [`BallTuning`] read from `settings` (the ball's [`BallSettings`], `physics/ball.ron` by convention) and
 /// `surfaces` (the game's [`Surfaces`], `physics/surfaces.ron`), in the app's `VirtualFileSystem`. Both are loaded
-/// and reloaded once per frame; balls wait where they are until both are loaded. What happens to them is in the
+/// and reloaded once per frame; balls wait where they are until both are loaded, and while the collision mesh of
+/// any [`StaticCollider`] is still loading: a ball spawned with its level starts on the level, however long it
+/// takes to load. A mesh that failed to load holds no ball back. What happens to them is in the
 /// [`BallEvents`] resource; the balls entering and leaving [`Trigger`] zones, in the
 /// [`TriggerEvents`](crate::TriggerEvents) resource.
 ///
@@ -93,18 +99,26 @@ fn load<T: Asset>(world: &mut World, path: &VirtualPath) -> Handle<T> {
     load_asset(world, path).expect("add_static_world adds a file system")
 }
 
-/// Keeps the balls' tuning in step with their files and the static world.
+/// Keeps the balls' tuning in step with their files and the static world, and with whether the world's pieces all
+/// have their collision loaded.
 fn update_tuning(
     files: Res<BallFiles>,
     settings: Res<Assets<BallSettings>>,
     surfaces: Res<Assets<Surfaces>>,
-    world: Res<StaticWorld>,
+    (world, meshes): (Res<StaticWorld>, Res<Assets<CollisionMesh>>),
+    colliders: Query<&StaticCollider>,
     mut tuning: ResMut<BallTuning>,
 ) {
+    // A mesh that failed to load is left out of the world for good, with its error logged: only those still
+    // loading are waited for.
+    let is_world_loaded = colliders
+        .iter()
+        .all(|collider| meshes.state(collider.mesh) != Some(LoadState::Loading));
     tuning.update(
         settings.get(files.settings),
         surfaces.get(files.surfaces),
         &world,
+        is_world_loaded,
     );
 }
 

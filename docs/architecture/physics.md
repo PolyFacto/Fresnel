@@ -292,6 +292,13 @@ test kit's cup, shot from 20 cm before it: at 0.6 and 1 m/s it drops in, at 2.5 
 loaded and reloaded once per frame; balls wait where they are until both are loaded. Unknown fields and values out
 of range are refused, the file named, and the previous values kept.
 
+**The start of a level**: balls also wait while the collision mesh of any `StaticCollider` is still loading
+(`BallTuning::is_ready`). A ball spawned at rest on a piece, in the same frame as the piece, stays where it was put,
+however long the level takes to load: the start of a level is reproducible. Without the wait, the world held no
+triangle for the ticks the load took, the ball fell, and rested inside the felt (#230). A mesh that failed to load
+(its error logged) holds no ball back: its piece is left out of the world. Pieces spawned while a game runs (the
+next hole) hold every ball for the frames their collision takes to load.
+
 - `physics/ball.ron` (`BallSettings`):
 
   ```ron
@@ -351,7 +358,8 @@ i9-9900K, Windows 11, December 2026.
   the cup takes slow balls and lets fast ones run over; 20 m/s into a rail never goes through it; a strong
   shot (3.5 m/s) on the test hole rests at a point stored bit for bit, compared on both CI runners (Windows and Linux) and
   in debug and release; a headless app loads the files, rests the ball, and rolls it when shot, through a trigger
-  zone it enters then leaves, its first event `Shot`.
+  zone it enters then leaves, its first event `Shot`; a ball spawned at rest on a piece whose collision loads from
+  its file, 0, 1 or 30 ticks later, rests where it was put, with no contact.
 - Demo: `examples/minigolf_kit`: the ball shot along the hole, its path predicted by `Ball::advance` (P), a shot
   replayed from its command (R) coming to rest at the same point, bit for bit; the tuning files reloaded while it
   runs; the cup's trigger zone lighting the torches through a script.

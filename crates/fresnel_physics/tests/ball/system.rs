@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use fresnel_app::{App, AppSettings, Position, Turn};
-use fresnel_assets::{Assets, CollisionMesh, VirtualFileSystem, VirtualPath};
+use fresnel_assets::{Assets, CollisionMesh, VirtualFileSystem, VirtualPath, load_asset};
 use fresnel_core::math::Vec3;
 use fresnel_ecs::Entity;
 use fresnel_jobs::JobSystem;
@@ -12,14 +12,17 @@ use fresnel_physics::{
     TriggerEvents, add_balls,
 };
 
+use crate::ROUNDING;
 use crate::content::TICK_SECS;
-use crate::kit::BALL_RADIUS_M;
+use crate::kit::{BALL_RADIUS_M, FELT_M};
 use crate::world::floor;
 
 /// The tests' content: their ball and their surfaces.
 const CONTENT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ball/content");
+/// The test kit's collision files.
+const KIT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/kit");
 
-/// Longest wait for the ball's files to load, in real time: they take milliseconds.
+/// Longest wait for the ball's files and the pieces' collision to load, in real time: they take milliseconds.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most frames a ball is given to come to rest.
 const MAX_FRAMES: usize = 600;
@@ -66,21 +69,50 @@ fn center(app: &App, ball: Entity) -> Vec3 {
         .current
 }
 
-#[test]
-fn a_ball_waits_for_its_files_then_rests_and_rolls_when_shot() {
-    let jobs = JobSystem::new().expect("the OS creates the worker threads");
+/// A headless app with balls, their tuning read from the tests' content, and the test kit's collision files.
+fn app_with_balls() -> App {
     let mut app = App::new(AppSettings::new(0));
     let mut content = VirtualFileSystem::new();
     content
         .mount_directory("tests", CONTENT_DIR)
         .expect("the tests' content is in the repository");
+    content
+        .mount_directory("kit", KIT_DIR)
+        .expect("the kit's files are in the repository");
     app.world_mut().insert_resource(content);
-    let path = |path| VirtualPath::new(path).expect("the path is valid");
     add_balls(
         &mut app,
         &path("physics/ball.ron"),
         &path("physics/surfaces.ron"),
     );
+    app
+}
+
+fn path(path: &str) -> VirtualPath {
+    VirtualPath::new(path).expect("the path is valid")
+}
+
+/// Runs frames until balls can roll: their files, and the collision of every piece, are loaded.
+fn until_ready(app: &mut App, jobs: &JobSystem) {
+    let loading = Instant::now();
+    while !app
+        .world()
+        .resource::<BallTuning>()
+        .expect("added by add_balls")
+        .is_ready()
+    {
+        assert!(
+            loading.elapsed() < LOAD_TIMEOUT,
+            "the ball's files never load"
+        );
+        frame(app, jobs);
+    }
+}
+
+#[test]
+fn a_ball_waits_for_its_files_then_rests_and_rolls_when_shot() {
+    let jobs = JobSystem::new().expect("the OS creates the worker threads");
+    let mut app = app_with_balls();
     let world = app.world_mut();
     let mesh = world
         .resource_mut::<Assets<CollisionMesh>>()
@@ -99,19 +131,7 @@ fn a_ball_waits_for_its_files_then_rests_and_rolls_when_shot() {
         Position::new(Vec3::new(0.075, 0.0, 0.0)),
     ));
 
-    let loading = Instant::now();
-    while !app
-        .world()
-        .resource::<BallTuning>()
-        .expect("added by add_balls")
-        .is_ready()
-    {
-        assert!(
-            loading.elapsed() < LOAD_TIMEOUT,
-            "the ball's files never load"
-        );
-        frame(&mut app, &jobs);
-    }
+    until_ready(&mut app, &jobs);
     let settled = until_rest(&mut app, &jobs, ball);
     assert_eq!(center(&app, ball), start);
     assert!(
@@ -138,4 +158,36 @@ fn a_ball_waits_for_its_files_then_rests_and_rolls_when_shot() {
         [crossing(Crossing::Entered), crossing(Crossing::Left)],
         "the ball rolled through the zone"
     );
+}
+
+#[test]
+fn a_ball_spawned_with_its_level_rests_where_it_was_put_however_long_the_level_loads() {
+    let jobs = JobSystem::new().expect("the OS creates the worker threads");
+    // Ticks run before the frame that starts loading the level: a level slower and slower to load.
+    for ticks_before_loading in [0, 1, 30] {
+        let mut app = app_with_balls();
+        // The ball's files first: only the level is waited for.
+        until_ready(&mut app, &jobs);
+        let mesh = load_asset::<CollisionMesh>(app.world_mut(), &path("straight.fcol"))
+            .expect("the app has a file system");
+        let world = app.world_mut();
+        world.spawn((
+            StaticCollider { mesh },
+            Position::new(Vec3::ZERO),
+            Turn::new(0),
+        ));
+        let start = Vec3::new(0.0, 0.0, FELT_M + BALL_RADIUS_M);
+        let ball = world.spawn((Ball::new(), Position::new(start)));
+
+        app.run_ticks(ticks_before_loading, &jobs)
+            .expect("the systems have what they read");
+        until_ready(&mut app, &jobs);
+        let settled = until_rest(&mut app, &jobs, ball);
+        let rest = center(&app, ball);
+        assert!(
+            rest.distance(start) < ROUNDING,
+            "after {ticks_before_loading} ticks without its level, it rests at {rest}, not at {start}"
+        );
+        assert_eq!(settled.balls, [(ball, BallEvent::Rest)]);
+    }
 }
