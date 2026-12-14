@@ -801,7 +801,7 @@ world.insert_resource(RenderQuality { anti_aliasing: AntiAliasing::Fxaa, ..Quali
 |---|---|---|
 | `Smaa` | SMAA 1x (Jimenez et al., "SMAA: Enhanced Subpixel Morphological Antialiasing", 2012), its High preset, ported from the reference implementation (MIT, `smaa/LICENSE.txt`), in three passes (`smaa_pass.rs`, `smaa.wgsl`): the edges found by luma, each edge's shape measured against the precomputed area and search textures (`smaa/area.bin`, `smaa/search.bin`), each pixel blended only across its edge. Silhouettes smooth, the inside of sprites sharp | 0.07 ms, 0.29 ms; 21 MB |
 | `Fxaa` | FXAA (Lottes, 2009), its quality algorithm, in one pass (`fxaa_pass.rs`, `fxaa.wgsl`): each pixel on an edge blended with its neighbor across it, by how far it lies from the edge's ends, searched up to 25 pixels each way. Half SMAA's cost; softens fine detail inside sprites a little. For the Low preset | 0.04 ms, 0.19 ms; 8 MB |
-| `Taa` (default) | Temporal anti-aliasing, before the bloom ([below](#temporal-anti-aliasing)): smooths edges and steadies the detail inside sprites and the thin highlights; softer, and what changes fast may trail for a few frames | 0.09 ms, 0.49 ms; 41 MB, and the G-buffer's motion |
+| `Taa` (default) | Temporal anti-aliasing, before the bloom ([below](#temporal-anti-aliasing)): smooths edges and steadies the detail inside sprites and the thin highlights; softer, and what changes fast may trail for twenty frames or so | 0.09 ms, 0.49 ms; 41 MB, and the G-buffer's motion |
 | `Off` | Nothing: the output draws into the surface, no pass runs | Nothing |
 
 Costs on the reference GPU ([performance.md](../performance.md#anti-aliasing-91-december-2026)).
@@ -826,7 +826,7 @@ Costs on the reference GPU ([performance.md](../performance.md#anti-aliasing-91-
 
 Implemented ([issue #94](https://github.com/PolyFacto/Fresnel/issues/94),
 [ADR 0050](../decisions/0050-temporal-anti-aliasing.md)), the default: `AntiAliasing::Taa` (`taa_pass.rs`, `taa.wgsl`; Karis, "High Quality Temporal Supersampling", 2014; Salvi, "An
-Excursion in Temporal Supersampling", 2016). Each pixel shows an average of the last ten frames or so, each seen
+Excursion in Temporal Supersampling", 2016). Each pixel shows an average of the last twenty frames or so, each seen
 through the camera moved by a different fraction of a pixel: edges and detail thinner than a pixel are averaged
 over the pixel's area, as a still image rendered at many times the resolution would show them.
 
@@ -836,15 +836,23 @@ over the pixel's area, as a still image rendered at many times the resolution wo
 - **Order**: the lighting draws into an image of the pass (`render.taa.lit`, the light buffer's format); the pass
   blends it with the history into the light buffer, which the bloom and the output read as without it, and into the
   next history. The bloom thus spreads steadied highlights. No edge anti-aliasing runs after it.
+- **The frame's light, filtered**: a pixel takes from the frame its 3 × 3 texels, each weighed by its distance to
+  the pixel's center, the jitter included (`exp(−2.29 d²)`, the Gaussian nearest a Blackman-Harris window): the
+  pass is given the jitter in pixels. One texel alone, a point sample the jitter moves, falls on one side of a
+  contrasted edge or the other from frame to frame, and made a still picture pulse
+  ([issue #228](https://github.com/PolyFacto/Fresnel/issues/228)).
 - **Following what moved**: each pixel takes the motion the G-buffer holds ([G-buffer](#g-buffer)) of the nearest of
   its 3 × 3 neighbors, so that an object's edge brings its history along; it reads the history where it stood, with
   a Catmull-Rom filter in five bilinear samples (one bilinear sample would blur it a little more each frame).
 - **Against trails**: the history is clipped, along the line to the mean, into the box the 3 × 3 neighbors' colors
-  fill this frame (their mean plus or minus one standard deviation, in YCoCg): what a pixel no longer shows (a
+  fill this frame (their mean plus or minus 1.25 standard deviations, within their least and most, in YCoCg): what
+  a pixel no longer shows (a
   sprite moved away, an animation's new frame, a light moved) leaves its history within a frame, where colors
   differ. Colors are compressed by their luminance (`c / (1 + luma)`) for the blends, so that a highlight neither
   flickers nor smears. Where the pixel was off the screen, the frame's light alone.
-- **Blend**: a tenth of the frame's light, nine tenths of the history.
+- **Blend**: a twentieth of the frame's light, nineteen twentieths of the history. A tenth, and a box of one
+  standard deviation, left 2.4 % of a still picture's pixels varying by 4 levels of 255 or more; these leave 0.2 %
+  ([Steadiness](#steadiness)).
 - **Images**: the frame's light (4 bytes a pixel) and two histories (half floats, 8 bytes each: the frame reads one
   and writes the other), made again with the window's size, the history empty, and when the method turns on; freed
   when it is off. 20 bytes a pixel, 41 MB at 1080p, 166 MB at 4K.
@@ -1076,6 +1084,30 @@ M8's demo, the crypt of `examples/minigolf_hole`, uses them all together ([Verif
   capital on its shaft under the noon sun, are fainter (the pillar 10 to 30 % brighter).
 - **Matte surfaces are 2 to 3 % brighter**: the engine adds the specular reflection (4 % for non-metals) to the
   whole diffuse light, where Blender's Principled BSDF takes it out of the diffuse.
+
+#### Steadiness
+
+What a still camera shows of a still scene must not change from frame to frame, and what a slowly panning camera
+shows must only move. Temporal methods (the anti-aliasing, the shadows' and the fog's histories) can break that
+without any single frame looking wrong, so it is measured
+([issue #228](https://github.com/PolyFacto/Fresnel/issues/228)):
+
+- **The run**: `cargo run -p fresnel_platform --example light_test --release --features dev,profiling --
+  --capture-run=<view> [--pan-px=<pixels>] [--anti-aliasing=<off|fxaa|smaa|taa>] [--no-shadows]` shows the view
+  `--capture-all` numbers so (11: every light under the low sun), draws 301 frames for the histories to settle,
+  saves 32 frames 7 frames apart into `target/light_test/run/` (`frame_run.rs`), then quits. Seven is no multiple
+  of the jitter's eight positions: the captures see each of them. With `--pan-px`, the camera pans to the right all
+  along, evenly, by that many whole pixels between two captures, so that the frames show the same picture moved by
+  whole pixels. The demo's keys do nothing during a run: nothing changes the scene under it. A capture coming back later than the next is due ends the run with an error.
+- **The measure**: `cargo run -p fresnel_tools --release -- steadiness target/light_test/run [--pan-px <pixels>]
+  [--heatmap <file.png>]` moves each frame back by what the camera panned, then logs, in levels of 255 of luma: the
+  mean, 99th percentile and most of the pixels' standard deviation over the run, the shares of the pixels varying by
+  4, 8, 16 and 32 levels or more, and the mean change from a frame to the next. The heat map shows where: the
+  picture dimmed, red where it varies (full red at 32 levels).
+- **The figure to watch**: the share of the pixels varying by 4 levels or more, still camera, view 11, no shadows,
+  1280 × 720: 0.00 % without anti-aliasing, 0.22 % with the temporal anti-aliasing (2.36 % before #228), and 2.66 %
+  with the camera panning a pixel between two captures (6.78 % before). A change to a temporal method quotes it
+  before and after ([performance.md](../performance.md#temporal-anti-aliasings-steadiness-228-december-2026)).
 
 ## Pipeline stages
 
@@ -1799,7 +1831,7 @@ demos, whose ball shows through the tree and the rails (`examples/minigolf_hole`
   Highlights of polished metal, thinner than a pixel, still shimmer as the camera moves with SMAA and FXAA; the
   temporal anti-aliasing steadies them ([issue #95](https://github.com/PolyFacto/Fresnel/issues/95)).
 - The temporal anti-aliasing softens the image a little, and what changes without moving faster than its history
-  follows (a light switched on, a flash) for a few frames; every draw into the G-buffer must write its motion.
+  follows (a light switched on, a flash) for twenty frames or so; every draw into the G-buffer must write its motion.
 - Sprites are opaque with hard edges, smoothed by the anti-aliasing ([Anti-aliasing](#anti-aliasing)): translucent
   sprites wait for the forward pass.
 - Packed sprites write their own depth, so the GPU shades their hidden pixels before discarding them: overdraw of

@@ -30,6 +30,10 @@ pub(crate) const USAGE: &str = "usage:
       Renders in Blender what the light test demo captured (each subdirectory holding a `shot.json`), with
       the models' Blender files of the directory `--models` names (`<model>.blend`), and compares each
       render with the demo's frame.
+  fresnel_tools steadiness <frames directory> [--pan-px <pixels>] [--heatmap <file.png>]
+      Measures how much a run of frames captured from a demo (the light test's `--capture-run`) varies where
+      nothing should: the frames are the directory's PNG files, the camera panning `--pan-px` whole pixels to the
+      right between two (0 by default). `--heatmap` writes a picture of where they vary.
   fresnel_tools ltc-fit <directory>
       Fits the tables through which area lights light polished surfaces to the lighting's BRDF, and writes them
       into the directory: `crates/fresnel_render/src/ltc` of the engine's repository, whenever the BRDF changes.
@@ -61,6 +65,8 @@ pub(crate) enum Command {
     },
     /// Render the light test's captures in Blender, and compare them with the demo's frames.
     LightReference(LightReferenceRequest),
+    /// Measure how steady a run of captured frames is.
+    Steadiness(SteadinessRequest),
     /// Fit the area lights' tables, and write them into this directory.
     LtcFit(PathBuf),
     /// Show the usage.
@@ -76,6 +82,17 @@ pub(crate) struct LightReferenceRequest {
     pub(crate) models: PathBuf,
     /// Blender's executable, if the command line names one.
     pub(crate) blender: Option<PathBuf>,
+}
+
+/// What `steadiness` measures, and how.
+#[derive(Debug, PartialEq)]
+pub(crate) struct SteadinessRequest {
+    /// The directory of the run's frames.
+    pub(crate) frames: PathBuf,
+    /// Whole pixels the camera panned to the right between two frames.
+    pub(crate) pan_px: u32,
+    /// The file the heat map is written into, if the command line names one.
+    pub(crate) heatmap: Option<PathBuf>,
 }
 
 /// What `render` renders, where to, and how.
@@ -151,6 +168,20 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Com
                 models: models
                     .ok_or_else(|| usage("`light-reference` needs `--models <directory>`"))?,
                 blender,
+            }))
+        }
+        Some("steadiness") => {
+            let pan_px = arguments.option("--pan-px")?;
+            let heatmap = arguments.option("--heatmap")?;
+            let frames = arguments.finish("<frames directory>")?;
+            let pan_px = pan_px.map_or(Ok(0), |pixels| {
+                let pixels = pixels.to_str().and_then(|pixels| pixels.parse().ok());
+                pixels.ok_or_else(|| usage("`--pan-px` needs a whole number of pixels"))
+            })?;
+            Ok(Command::Steadiness(SteadinessRequest {
+                frames,
+                pan_px,
+                heatmap,
             }))
         }
         Some("ltc-fit") => Ok(Command::LtcFit(arguments.finish("<directory>")?)),
@@ -343,6 +374,30 @@ mod tests {
         assert_eq!(
             usage_problem("light-reference target/light_test"),
             "`light-reference` needs `--models <directory>`"
+        );
+    }
+
+    #[test]
+    fn steadiness_reads_the_frames_the_pan_and_the_heat_map() {
+        assert_eq!(
+            parse_line("steadiness target/light_test/run").expect("the line is valid"),
+            Command::Steadiness(SteadinessRequest {
+                frames: "target/light_test/run".into(),
+                pan_px: 0,
+                heatmap: None,
+            })
+        );
+        assert_eq!(
+            parse_line("steadiness run --heatmap heat.png --pan-px 1").expect("the line is valid"),
+            Command::Steadiness(SteadinessRequest {
+                frames: "run".into(),
+                pan_px: 1,
+                heatmap: Some("heat.png".into()),
+            })
+        );
+        assert_eq!(
+            usage_problem("steadiness run --pan-px 0.5"),
+            "`--pan-px` needs a whole number of pixels"
         );
     }
 

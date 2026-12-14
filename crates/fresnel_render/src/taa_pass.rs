@@ -52,8 +52,8 @@ const HISTORY: RenderTarget = RenderTarget {
     format: TextureFormat::Rgba16Float,
 };
 
-/// Positions of the camera within a pixel before they repeat: enough to cover a pixel evenly over the ten frames
-/// or so a pixel's history holds.
+/// Positions of the camera within a pixel before they repeat: enough to cover a pixel evenly, and all within the
+/// twenty frames or so a pixel's history holds. Sixteen were measured less steady (issue #228).
 const JITTER_SAMPLES: u32 = 8;
 
 /// Where the frame's light, the history and the settings are bound (`shaders/taa.wgsl`), in group 0, after the
@@ -66,8 +66,12 @@ const SETTINGS_BINDING: u32 = 3;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct TaaSettings {
+    /// How far the jitter moved the frame, in pixels, right and down ([`jitter`]).
+    jitter_px: Vec2,
     /// 1 when the history holds the previous frame, 0 when it holds nothing yet.
     has_history: u32,
+    /// Rounds the size up to a multiple of the `vec2`'s 8 bytes, as the shader's struct is.
+    padding: u32,
 }
 
 /// Bytes of the settings in their buffer.
@@ -162,12 +166,15 @@ impl TaaPass {
             self.targets = Some(self.create_targets(device, size));
         }
         let targets = self.targets.as_ref().expect("made above");
+        self.sample = (self.sample + 1) % JITTER_SAMPLES;
+        let jitter_px = jitter(self.sample);
         let settings = TaaSettings {
+            jitter_px,
             has_history: u32::from(targets.has_history),
+            padding: 0,
         };
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
-        self.sample = (self.sample + 1) % JITTER_SAMPLES;
-        temporal.jitter = clip_jitter(jitter(self.sample), size);
+        temporal.jitter = clip_jitter(jitter_px, size);
         temporal
     }
 
@@ -338,8 +345,8 @@ mod tests {
 
     #[test]
     fn settings_layout_matches_the_shader() {
-        // A `u32`.
-        assert_eq!(SETTINGS_SIZE, 4);
+        // A `vec2<f32>` and a `u32`, padded to the `vec2`'s 8 bytes.
+        assert_eq!(SETTINGS_SIZE, 16);
     }
 
     #[test]

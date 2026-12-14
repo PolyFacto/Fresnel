@@ -131,7 +131,7 @@ pub(crate) enum Error {
         /// Underlying I/O error.
         source: io::Error,
     },
-    /// The light test's captures cannot be read, or there are none.
+    /// A demo's captures cannot be read, or there are too few.
     ReadCaptures {
         /// The captures' directory.
         path: PathBuf,
