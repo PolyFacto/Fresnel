@@ -26,6 +26,7 @@ const SHADER: &str = with_view!(
     "shaders/octahedral.wgsl",
     "shaders/screen_triangle.wgsl",
     "shaders/gbuffer.wgsl",
+    "shaders/light_records.wgsl",
     "shaders/light_tiles.wgsl",
     "shaders/light_reach.wgsl",
     "shaders/shadow_settings.wgsl",

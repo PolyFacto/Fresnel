@@ -23,7 +23,7 @@ use crate::exposure::Exposure;
 use crate::light::AmbientLight;
 use crate::light_culling::LightCulling;
 use crate::light_list::{GpuLight, GpuLightShape, LightEntry, LightKind, LightList, NO_SHADOW};
-use crate::shadow_casters::{Candidate, ShadowCasters, ShadowLight};
+use crate::shadow_slots::{Candidate, MAX_SHADOW_SLOTS, ShadowLight, ShadowSlots};
 
 /// Pixels along each side of a tile of the light culling, a multiple of the 16 invocations along each side of its
 /// workgroup (`WORKGROUP_SIDE` in `shaders/light_culling.wgsl`). Measured in
@@ -57,8 +57,8 @@ struct GpuLighting {
     tile_columns: u32,
     tile_size: u32,
     max_lights_per_tile: u32,
-    /// The channel of the shadow pass's images holding the directional light's shadows, or [`NO_SHADOW`].
-    sun_shadow_channel: u32,
+    /// The slot of the shadows holding the directional light's shadows, or [`NO_SHADOW`].
+    sun_shadow_slot: u32,
 }
 
 impl GpuLighting {
@@ -80,7 +80,7 @@ impl GpuLighting {
             clear_color: clear_color.0.to_vec4(),
             exposure: exposure.scale(),
             tile_size: LIGHT_TILE_SIZE,
-            sun_shadow_channel: NO_SHADOW,
+            sun_shadow_slot: NO_SHADOW,
             ..Self::default()
         }
     }
@@ -217,8 +217,8 @@ pub(crate) struct GpuLights {
     shows_light_alone: bool,
     /// Whether an area light is among [`in_view`](Self::in_view).
     has_area_lights: bool,
-    /// The lights casting shadows, each in a channel of the shadow pass's images.
-    casters: ShadowCasters,
+    /// The lights casting shadows, each in its slot.
+    shadow_slots: ShadowSlots,
 }
 
 impl GpuLights {
@@ -240,7 +240,7 @@ impl GpuLights {
             in_view: Records::default(),
             shows_light_alone: false,
             has_area_lights: false,
-            casters: ShadowCasters::default(),
+            shadow_slots: ShadowSlots::default(),
         }
     }
 
@@ -289,7 +289,7 @@ impl GpuLights {
         self.gather_in_view(frame);
         self.in_view.write(queue, &self.records);
         let lighting = GpuLighting {
-            sun_shadow_channel: channel_code(self.casters.sun_channel()),
+            sun_shadow_slot: slot_code(self.shadow_slots.sun_slot()),
             light_count: u32::try_from(self.in_view.len()).expect("at most `capacity`"),
             shows_light_alone: u32::from(self.shows_light_alone),
             culls_lights: u32::from(frame.culling.is_enabled),
@@ -302,15 +302,19 @@ impl GpuLights {
     }
 
     /// Keeps the point, spot and area lights of the frame's lights that its camera may show (what they light, against
-    /// the view's box), the brightest first, as many as the buffer holds, and warns when there are more; chooses
-    /// those casting shadows among them and the directional light.
+    /// the view's box), the brightest first, as many as the buffer holds, and warns when there are more; gives a
+    /// shadow slot to the directional light and to those of them casting shadows, while the shadows are on.
     fn gather_in_view(&mut self, frame: &LightFrame<'_>) {
         self.in_view.clear();
-        self.casters.clear();
-        if let Some(sun) = frame.lights.sun() {
-            let illuminance = illuminance(sun.color, sun.illuminance_lux);
-            self.casters
-                .offer(Candidate::sun(sun.direction(), luminance(illuminance)));
+        self.shadow_slots.clear();
+        if let Some(sun) = frame.lights.sun()
+            && frame.casts_shadows
+        {
+            let illuminance = luminance(illuminance(sun.color, sun.illuminance_lux));
+            if illuminance > 0.0 {
+                self.shadow_slots
+                    .offer(Candidate::sun(sun.direction(), illuminance));
+            }
         }
         let mut count = 0_usize;
         for entry in frame.lights.lights() {
@@ -320,12 +324,9 @@ impl GpuLights {
             {
                 count += 1;
                 if self.in_view.len() < self.capacity as usize {
-                    if entry.casts_shadows {
-                        self.casters.offer(Candidate::point(
-                            entry,
-                            self.in_view.len(),
-                            frame.target,
-                        ));
+                    if entry.casts_shadows && frame.casts_shadows {
+                        self.shadow_slots
+                            .offer(Candidate::point(entry, self.in_view.len()));
                     }
                     self.in_view.push(entry);
                 }
@@ -336,12 +337,20 @@ impl GpuLights {
             .lights
             .iter()
             .any(|light| light.kind() == LightKind::Area);
-        self.casters
-            .choose(frame.max_shadowed_lights, frame.shadow_fade);
-        for (channel, light) in self.casters.channels().iter().enumerate() {
-            if let Some(ShadowLight::Point { index, .. }) = light.map(|channel| channel.light) {
-                self.in_view.lights[index].set_shadow_channel(channel_code(Some(channel)));
+        self.shadow_slots.assign();
+        for (slot, held) in self.shadow_slots.slots().iter().enumerate() {
+            if let Some(ShadowLight::Point { index, .. }) = held.map(|held| held.light) {
+                self.in_view.lights[index].set_shadow_slot(slot_code(Some(slot)));
             }
+        }
+        let left_out = self.shadow_slots.left_out();
+        if left_out > 0 {
+            log_every!(
+                REPORT_INTERVAL,
+                Level::Warn,
+                "{left_out} lights casting shadows in view beyond the {MAX_SHADOW_SLOTS} the shadows hold: they \
+                 light without their shadows"
+            );
         }
         profile_set!("render.lights", self.in_view.len() as u64);
         if count > self.in_view.len() {
@@ -369,16 +378,16 @@ impl GpuLights {
         self.grid.max_lights_per_tile
     }
 
-    /// The lights casting shadows this frame, each in its channel.
-    pub(crate) fn casters(&self) -> &ShadowCasters {
-        &self.casters
+    /// The lights casting shadows this frame, each in its slot.
+    pub(crate) fn shadow_slots(&self) -> &ShadowSlots {
+        &self.shadow_slots
     }
 }
 
-/// `channel` as the shaders read it: [`NO_SHADOW`] for none.
-fn channel_code(channel: Option<usize>) -> u32 {
-    channel.map_or(NO_SHADOW, |channel| {
-        u32::try_from(channel).expect("one of a few channels")
+/// `slot` as the shaders read it: [`NO_SHADOW`] for none.
+fn slot_code(slot: Option<usize>) -> u32 {
+    slot.map_or(NO_SHADOW, |slot| {
+        u32::try_from(slot).expect("one of a few slots")
     })
 }
 
@@ -389,15 +398,10 @@ pub(crate) struct LightFrame<'a> {
     pub(crate) camera: &'a CameraView,
     /// The screen's physical pixels.
     pub(crate) size: UVec2,
-    /// Where the camera looks: the lights lighting most there cast shadows.
-    pub(crate) target: Vec3,
     pub(crate) exposure: Exposure,
     pub(crate) clear_color: ClearColor,
-    /// Lights casting shadows at once, at most: 0 for no shadows.
-    pub(crate) max_shadowed_lights: usize,
-    /// The share of a whole fade of a light's shadows the frame lasts
-    /// ([`SHADOW_FADE_SECS`](crate::shadow_casters::SHADOW_FADE_SECS)): 1 or more for none.
-    pub(crate) shadow_fade: f32,
+    /// Whether the shadows are on: the lights casting them take a slot.
+    pub(crate) casts_shadows: bool,
 }
 
 /// A buffer binding of a layout, seen by `visibility`, of `ty`, of `size` bytes at least.

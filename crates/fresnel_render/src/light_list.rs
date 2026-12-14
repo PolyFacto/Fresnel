@@ -22,17 +22,17 @@ use crate::shadow_maps::PointMaps;
 /// Interval between two warnings about the frame's lights, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
-/// The shadow channel of a light casting no shadow this frame, and the directional light's (`NO_SHADOW` in
-/// `shaders/light_tiles.wgsl`).
+/// The shadow slot of a light casting no shadow this frame, and the directional light's (`NO_SHADOW` in
+/// `shaders/light_records.wgsl`).
 pub(crate) const NO_SHADOW: u32 = u32::MAX;
 
-/// Low bits of [`GpuLight::channel_and_kind`] holding the shadow channel, all set for none; the kind lies above
-/// (`CHANNEL_BITS` and `CHANNEL_MASK` in `shaders/light_tiles.wgsl`).
-const CHANNEL_BITS: u32 = 16;
-const CHANNEL_MASK: u32 = (1 << CHANNEL_BITS) - 1;
+/// Low bits of [`GpuLight::slot_and_kind`] holding the shadow slot, all set for none; the kind lies above
+/// (`SLOT_BITS` and `SLOT_MASK` in `shaders/light_records.wgsl`).
+const SLOT_BITS: u32 = 16;
+const SLOT_MASK: u32 = (1 << SLOT_BITS) - 1;
 
 /// The kinds of lights at a place of the world, as the shaders tell them apart (`LIGHT_POINT`, `LIGHT_SPOT` and
-/// `LIGHT_AREA` in `shaders/light_tiles.wgsl`).
+/// `LIGHT_AREA` in `shaders/light_records.wgsl`).
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LightKind {
@@ -41,7 +41,7 @@ pub(crate) enum LightKind {
     Area = 2,
 }
 
-/// What the lighting reads of every light (`Light` in `shaders/light_tiles.wgsl`): 32 bytes.
+/// What the lighting reads of every light (`Light` in `shaders/light_records.wgsl`): 32 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuLight {
@@ -52,9 +52,9 @@ pub(crate) struct GpuLight {
     /// Luminous intensity, candelas, per color component: a spot's before its cone masks it, an area light's along
     /// its normal.
     pub(crate) intensity_cd: Vec3,
-    /// Its [`LightKind`] in the high bits; in the [`CHANNEL_BITS`] low ones, the channel of the shadow pass's images
-    /// holding its shadows this frame, all set for none.
-    channel_and_kind: u32,
+    /// Its [`LightKind`] in the high bits; in the [`SLOT_BITS`] low ones, the slot of the shadows holding its
+    /// shadows this frame, all set for none.
+    slot_and_kind: u32,
 }
 
 impl GpuLight {
@@ -64,36 +64,36 @@ impl GpuLight {
             position,
             range_m,
             intensity_cd,
-            channel_and_kind: ((kind as u32) << CHANNEL_BITS) | CHANNEL_MASK,
+            slot_and_kind: ((kind as u32) << SLOT_BITS) | SLOT_MASK,
         }
     }
 
-    /// Casts its shadows in `channel` this frame ([`NO_SHADOW`] for none).
-    pub(crate) fn set_shadow_channel(&mut self, channel: u32) {
-        self.channel_and_kind = (self.channel_and_kind & !CHANNEL_MASK) | (channel & CHANNEL_MASK);
+    /// Casts its shadows from `slot` this frame ([`NO_SHADOW`] for none).
+    pub(crate) fn set_shadow_slot(&mut self, slot: u32) {
+        self.slot_and_kind = (self.slot_and_kind & !SLOT_MASK) | (slot & SLOT_MASK);
     }
 
     /// Its kind.
     pub(crate) fn kind(&self) -> LightKind {
-        match self.channel_and_kind >> CHANNEL_BITS {
+        match self.slot_and_kind >> SLOT_BITS {
             0 => LightKind::Point,
             1 => LightKind::Spot,
             _ => LightKind::Area,
         }
     }
 
-    /// The channel holding its shadows this frame, or [`NO_SHADOW`].
+    /// The slot holding its shadows this frame, or [`NO_SHADOW`].
     #[cfg(test)]
-    fn shadow_channel(&self) -> u32 {
-        match self.channel_and_kind & CHANNEL_MASK {
-            CHANNEL_MASK => NO_SHADOW,
-            channel => channel,
+    fn shadow_slot(&self) -> u32 {
+        match self.slot_and_kind & SLOT_MASK {
+            SLOT_MASK => NO_SHADOW,
+            slot => slot,
         }
     }
 }
 
 /// A light's shape as the lighting reads it for spots and area lights (`LightShape` in
-/// `shaders/light_tiles.wgsl`): 32 bytes, zeroes for a point light.
+/// `shaders/light_records.wgsl`): 32 bytes, zeroes for a point light.
 ///
 /// A spot's: its axis, the way it shines, and [`SpotCone::cos_half_angle`] in `first`, [`SpotCone::edge_scale`] in
 /// `second.x`. An area light's: half its width and half its height, as vectors of the world from its center, in
@@ -171,7 +171,7 @@ pub(crate) struct LightEntry {
     pub(crate) id: LightId,
     /// Whether it may cast shadows.
     pub(crate) casts_shadows: bool,
-    /// As the GPU reads it, casting no shadow until the renderer gives it a channel.
+    /// As the GPU reads it, casting no shadow until the renderer gives it a shadow slot.
     pub(crate) light: GpuLight,
     pub(crate) shape: GpuLightShape,
     /// A sphere holding what it lights: its center, and its radius in `w`.
@@ -261,20 +261,6 @@ impl LightEntry {
             light: GpuLight::new(id.kind, position, range_m, intensity_cd),
             shape: GpuLightShape::default(),
             sphere: position.extend(range_m),
-        }
-    }
-
-    /// The share of its [`intensity_cd`](GpuLight::intensity_cd) it sends towards `direction`, a unit vector from
-    /// it: 1 for a point light, its cone's mask for a spot, the cosine from its normal for an area light (0 behind
-    /// it).
-    pub(crate) fn share_towards(&self, direction: Vec3) -> f32 {
-        match self.id.kind {
-            LightKind::Point => 1.0,
-            LightKind::Spot => {
-                let (axis, cone) = self.shape.spot_cone();
-                cone.mask(axis.dot(direction))
-            }
-            LightKind::Area => self.shape.area_normal().dot(direction).max(0.0),
         }
     }
 
@@ -517,9 +503,10 @@ mod tests {
         let at = Vec3::new(1.0, 2.0, 3.0);
         let entry = LightEntry::spot(1, &spot, at);
         assert_eq!(entry.light.intensity_cd, spot.intensity_cd());
+        let (axis, cone) = entry.shape.spot_cone();
         for direction in [spot.aim(), Vec3::X, Vec3::new(0.3, 0.2, -0.9).normalize()] {
             assert!(
-                (entry.share_towards(direction) - spot.cone_mask(direction)).abs() < f32::EPSILON
+                (cone.mask(axis.dot(direction)) - spot.cone_mask(direction)).abs() < f32::EPSILON
             );
         }
         let (center, radius) = spot.cone().bounds(at, spot.aim(), 6.0);
@@ -527,7 +514,7 @@ mod tests {
         assert_eq!(entry.culled_sphere(), entry.sphere);
 
         let point = LightEntry::point(2, &torch(5.0), at);
-        assert!((point.share_towards(Vec3::X) - 1.0).abs() < f32::EPSILON);
+        assert_eq!(point.shape, GpuLightShape::default());
         assert_eq!(point.sphere, at.extend(5.0));
     }
 
@@ -540,10 +527,8 @@ mod tests {
         let entry = LightEntry::area(1, &window, at);
         assert_eq!(entry.light.intensity_cd, window.intensity_cd());
         assert_eq!(entry.light.position, at);
-        // Lit on one side, as the cosine from its normal.
-        assert!((entry.share_towards(Vec3::X) - 1.0).abs() < 1e-6);
-        assert!((entry.share_towards(Vec3::new(0.6, 0.8, 0.0)) - 0.6).abs() < 1e-6);
-        assert!(entry.share_towards(Vec3::NEG_X).abs() < f32::EPSILON);
+        // Lit on its +X side.
+        assert!(entry.shape.area_normal().abs_diff_eq(Vec3::X, 1e-6));
         // Its sphere reaches its range beyond its corners, and the culling reads its lit side.
         let half_diagonal = (1.0_f32 + 0.25).sqrt();
         assert!((entry.sphere.w - (3.0 + half_diagonal)).abs() < 1e-6);
@@ -551,14 +536,14 @@ mod tests {
     }
 
     #[test]
-    fn a_light_s_shadow_channel_keeps_its_kind() {
+    fn a_light_s_shadow_slot_keeps_its_kind() {
         let mut light =
             LightEntry::spot(1, &SpotLight::new(Color::WHITE, 1.0, 1.0), Vec3::ZERO).light;
-        assert_eq!(light.shadow_channel(), NO_SHADOW);
-        light.set_shadow_channel(3);
-        assert_eq!(light.shadow_channel(), 3);
-        light.set_shadow_channel(NO_SHADOW);
-        assert_eq!(light.shadow_channel(), NO_SHADOW);
+        assert_eq!(light.shadow_slot(), NO_SHADOW);
+        light.set_shadow_slot(3);
+        assert_eq!(light.shadow_slot(), 3);
+        light.set_shadow_slot(NO_SHADOW);
+        assert_eq!(light.shadow_slot(), NO_SHADOW);
         assert_eq!(light.kind(), LightKind::Spot);
     }
 

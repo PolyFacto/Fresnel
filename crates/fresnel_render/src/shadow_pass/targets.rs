@@ -1,18 +1,18 @@
 //! The shadows' images at one size, and the bind groups their passes read them through.
 //!
-//! The front and back of what the screen shows and the history are kept two by two: each frame writes one and reads
-//! the other, the previous frame's, then the next frame the other way round.
+//! The front and back of what the screen shows, the slots of each pixel and the history are kept two by two: each
+//! frame writes one and reads the other, the previous frame's, then the next frame the other way round.
 
 use fresnel_core::math::UVec2;
 use wgpu::{
-    BindGroup, Buffer, Color, CommandEncoder, Device, LoadOp, Operations, RenderPass,
-    RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp,
-    TextureView,
+    BindGroup, BindingResource, Buffer, Color, CommandEncoder, Device, LoadOp, Operations,
+    RenderPass, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor,
+    StoreOp, TextureView,
 };
 
 use super::{
     DEPTHS, FILTERED, FOUND, FrameReads, GUIDE, HIDDEN, HIDDEN_DEPTH, HISTORY, ROWS, SHADOW_GROUP,
-    SHADOWS_ZONE, Stage, Stages, create_bind_group,
+    SHADOWS_ZONE, SLOTS, Stage, Stages, create_bind_group,
 };
 use crate::gbuffer::FAR_DEPTH;
 use crate::gpu_timer::GpuTimer;
@@ -42,7 +42,7 @@ struct Groups {
     temporal: BindGroup,
     rows: BindGroup,
     columns: BindGroup,
-    /// What the passes after the shadows read: the settings, the smoothed visibility, the front and back.
+    /// What the passes after the shadows read: the settings, the smoothed visibility, the front and back, the slots.
     mask: BindGroup,
 }
 
@@ -52,8 +52,12 @@ pub(super) struct Targets {
     pub(super) screen: UVec2,
     /// Screen pixels along each side of a pixel of the shadows.
     pub(super) scale: u32,
+    /// Pixels of the shadows along each side.
+    size: UVec2,
     /// The front and the back of what the screen shows, this frame's and the previous one's.
     depths: [TextureView; 2],
+    /// The slots of each pixel, this frame's and the previous one's.
+    slots: [TextureView; 2],
     hidden: TextureView,
     hidden_depth: TextureView,
     guide: TextureView,
@@ -63,7 +67,8 @@ pub(super) struct Targets {
     filtered: TextureView,
     /// Reads the settings alone: the first pass reads only the G-buffer.
     depth_group: BindGroup,
-    /// `groups[i]` writes `depths[i]` and `histories[i]`, reading the other ones as the previous frame's.
+    /// `groups[i]` writes `depths[i]`, `slots[i]` and `histories[i]`, reading the other ones as the previous
+    /// frame's.
     groups: [Groups; 2],
     /// The index of the pairs the next frame writes.
     written: usize,
@@ -73,17 +78,18 @@ pub(super) struct Targets {
 
 impl Targets {
     /// The images for a screen of `screen` pixels, at `scale` screen pixels per side of a pixel of the shadows,
-    /// read by `stages` with `settings`; the history empty.
+    /// read by `stages` with `settings`, the march counting its crowded places into `crowded`; the history empty.
     pub(super) fn new(
         device: &Device,
         stages: &Stages,
-        settings: &Buffer,
+        (settings, crowded): (&Buffer, &Buffer),
         screen: UVec2,
         scale: u32,
     ) -> Self {
         let screen_size = screen.max(UVec2::ONE);
         let size = UVec2::new(screen_size.x.div_ceil(scale), screen_size.y.div_ceil(scale));
         let depths = [DEPTHS.create(device, size), DEPTHS.create(device, size)];
+        let slots = [SLOTS.create(device, size), SLOTS.create(device, size)];
         let hidden = HIDDEN.create(device, size);
         let hidden_depth = HIDDEN_DEPTH.create(device, size);
         let guide = GUIDE.create(device, size);
@@ -93,16 +99,25 @@ impl Targets {
         let filtered = FILTERED.create(device, size);
         let groups = [0, 1].map(|written| {
             let read = 1 - written;
-            let bind =
-                |stage: &Stage, textures: &[&TextureView]| stage.bind(device, settings, textures);
+            let bind = |stage: &Stage, views: &[&TextureView]| {
+                stage.bind(device, settings, &resources(views))
+            };
+            let mut march = resources(&[
+                &depths[written],
+                &guide,
+                &hidden,
+                &depths[read],
+                &slots[read],
+            ]);
+            march.push(crowded.as_entire_binding());
             Groups {
                 hidden: create_bind_group(
                     device,
                     &stages.hidden.layout,
                     settings,
-                    &[&depths[written]],
+                    &resources(&[&depths[written]]),
                 ),
-                march: bind(&stages.march, &[&depths[written], &guide, &hidden]),
+                march: stages.march.bind(device, settings, &march),
                 temporal: bind(
                     &stages.temporal,
                     &[
@@ -111,26 +126,38 @@ impl Targets {
                         &depths[written],
                         &depths[read],
                         &guide,
+                        &slots[written],
+                        &slots[read],
                     ],
                 ),
                 rows: bind(
                     &stages.rows,
-                    &[&histories[written], &depths[written], &guide],
+                    &[
+                        &histories[written],
+                        &depths[written],
+                        &guide,
+                        &slots[written],
+                    ],
                 ),
-                columns: bind(&stages.columns, &[&rows, &depths[written], &guide]),
+                columns: bind(
+                    &stages.columns,
+                    &[&rows, &depths[written], &guide, &slots[written]],
+                ),
                 mask: create_bind_group(
                     device,
                     &stages.mask,
                     settings,
-                    &[&filtered, &depths[written]],
+                    &resources(&[&filtered, &depths[written], &slots[written]]),
                 ),
             }
         });
         Self {
             screen,
             scale,
+            size,
             depth_group: stages.depth.bind(device, settings, &[]),
             depths,
+            slots,
             hidden,
             hidden_depth,
             guide,
@@ -142,6 +169,11 @@ impl Targets {
             written: 0,
             has_history: false,
         }
+    }
+
+    /// Pixels of the shadows along each side.
+    pub(super) fn size(&self) -> UVec2 {
+        self.size
     }
 
     /// What the passes after the shadows read of the frame last recorded.
@@ -166,7 +198,11 @@ impl Targets {
             &[&self.depths[written], &self.guide],
         );
         let after_hidden: [Covering<'_>; PASSES - HIDDEN_PASS - 1] = [
-            (&stages.march, &groups.march, &[&self.found]),
+            (
+                &stages.march,
+                &groups.march,
+                &[&self.found, &self.slots[written]],
+            ),
             (
                 &stages.temporal,
                 &groups.temporal,
@@ -263,4 +299,12 @@ fn begin_pass<'a>(
         timestamp_writes: timer.span_pass(SHADOWS_ZONE, index, PASSES),
         ..RenderPassDescriptor::default()
     })
+}
+
+/// `views` as bindings, in order.
+fn resources<'a>(views: &[&'a TextureView]) -> Vec<BindingResource<'a>> {
+    views
+        .iter()
+        .map(|view| BindingResource::TextureView(view))
+        .collect()
 }

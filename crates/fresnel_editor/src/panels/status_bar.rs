@@ -1,6 +1,8 @@
-//! The status bar: the open scene, marked while it has unsaved changes, whether the game plays, and the frame time.
+//! The status bar: the open scene, marked while it has unsaved changes, whether the game plays, a warning while too
+//! many lights casting shadows meet in the scene view (ADR 0083), and the frame time.
 
 use egui::Ui;
+use fresnel_render::MAX_SHADOWED_LIGHTS;
 
 use super::PanelState;
 use crate::play::{PlayControls, Speed};
@@ -13,6 +15,8 @@ pub(crate) const UNSAVED_MARK: &str = "•";
 const NEWEST_FRAME_WEIGHT: f32 = 0.05;
 /// Milliseconds in a second.
 const MILLIS_PER_SEC: f32 = 1000.0;
+/// Percent in a whole.
+const PERCENT: f32 = 100.0;
 
 /// The frame time shown, smoothed over the last frames.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -58,6 +62,11 @@ pub(super) fn show(ui: &mut Ui, state: &PanelState<'_>, controls: &PlayControls)
             };
             ui.colored_label(ui.visuals().selection.bg_fill, shown);
         }
+        if let Some(warning) = crowded_shadows_warning(state.crowded_shadows) {
+            ui.separator();
+            ui.colored_label(ui.visuals().warn_fg_color, "Too many shadowed lights meet")
+                .on_hover_text(warning);
+        }
         ui.separator();
         if let Some(per_second) = state.frame_rate.per_second() {
             ui.label(format!(
@@ -68,9 +77,29 @@ pub(super) fn show(ui: &mut Ui, state: &PanelState<'_>, controls: &PlayControls)
     });
 }
 
+/// What the status bar says, hovered, of a scene view of which `crowded_share` (from 0 to 1) is crowded with lights
+/// casting shadows; `None` while none is.
+fn crowded_shadows_warning(crowded_share: f32) -> Option<String> {
+    (crowded_share > 0.0).then(|| {
+        format!(
+            "More than {MAX_SHADOWED_LIGHTS} lights casting shadows light {:.1} % of the view enough to matter: \
+             the faintest there light without their shadows. View › Show › Shadows stripes those places in red; \
+             move the lights apart, shorten their range, or let some cast no shadows.",
+            crowded_share * PERCENT
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crowded_shadows_are_warned_of_while_there_are_some() {
+        assert_eq!(crowded_shadows_warning(0.0), None);
+        let warning = crowded_shadows_warning(0.125).expect("crowded");
+        assert!(warning.contains("12.5 %"), "{warning}");
+    }
 
     /// Largest rounding error accepted, in seconds.
     const TOLERANCE: f32 = 1e-6;

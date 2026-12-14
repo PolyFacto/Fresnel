@@ -49,8 +49,9 @@ scene's props first (`crates/fresnel_platform/examples/minigolf_hole/main.rs`), 
   ([rendering.md](architecture/rendering.md#debug-view)); then the play bar ([Play mode](#play-mode)).
 - **Tool bar**, under the menus while editing: the grid and what is being placed ([Placement](#placement)).
 - **Entities** (left: see [Selection](#selection)), **Inspector** (right), **Content** (bottom: see
-  [Content browser](#content-browser)), **status bar** (the scene open, marked `•` while it has unsaved changes, and the
-  frame time). A [prefab](#editing-a-prefab) opens in the editor as a scene does. Panels are resized by their edges; their sizes are kept between sessions in the settings' layout
+  [Content browser](#content-browser)), **status bar** (the scene open, marked `•` while it has unsaved changes, a warning
+  while too many lights casting shadows meet somewhere in the scene view, which View › Show › Shadows stripes in red
+  ([rendering.md](architecture/rendering.md#shadows)), and the frame time). A [prefab](#editing-a-prefab) opens in the editor as a scene does. Panels are resized by their edges; their sizes are kept between sessions in the settings' layout
   file.
 - **Edit mode runs no game**: no game system ticks, no rules script runs; the scene shows what its file says, and
   saving the file elsewhere (by hand, from another tool) reloads it in the view. Scripts take effect with

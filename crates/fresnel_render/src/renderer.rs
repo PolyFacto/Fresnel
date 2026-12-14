@@ -4,7 +4,6 @@ use std::sync::Arc;
 #[cfg(feature = "profiling")]
 use std::time::Duration;
 
-use fresnel_app::FrameTime;
 use fresnel_assets::Assets;
 #[cfg(feature = "dev")]
 use fresnel_core::info;
@@ -55,7 +54,6 @@ use crate::profiling_overlay::ProfilingOverlay;
 use crate::quality::RenderQuality;
 use crate::screen_pass::begin_screen_pass;
 use crate::screen_text::{ScreenText, TextLayer};
-use crate::shadow_casters::SHADOW_FADE_SECS;
 use crate::shadow_markers::mark_shadow_casters;
 use crate::shadow_pass::{ShadowFrame, ShadowPass};
 use crate::shadows::{ShadowQuality, Shadows};
@@ -302,6 +300,15 @@ impl Renderer {
         self.output.shown()
     }
 
+    /// The share of the frame, from 0 to 1, where more than [`MAX_SHADOWED_LIGHTS`](crate::MAX_SHADOWED_LIGHTS)
+    /// lights casting shadows meet, enough that the faintest there, left without their shadows, show it: a fault of
+    /// the level (ADR 0083), which the editor warns of and the [`DebugView::Shadows`] view stripes in red. Known a few
+    /// frames late; 0 while the shadows are off.
+    #[must_use]
+    pub fn crowded_shadows(&self) -> f32 {
+        self.shadows.crowded_share()
+    }
+
     /// Shows the profiling overlay over the frames, or hides it. With the `profiling` feature: the windowed
     /// runner calls it when the player presses its key.
     #[cfg(feature = "profiling")]
@@ -438,6 +445,7 @@ impl Renderer {
         self.capture.receive();
         self.timer.read_back();
         self.culling.read_back(self.lights.max_lights_per_tile());
+        self.shadows.read_back();
         {
             profile_scope!("render.submit");
             let target = frame.texture.create_view(&TextureViewDescriptor::default());
@@ -550,15 +558,9 @@ impl Renderer {
                 culling: quality.light_culling,
                 camera: &camera_view,
                 size: self.gbuffer.size(),
-                target: camera.target,
                 exposure: post_process.exposure(),
                 clear_color,
-                max_shadowed_lights: quality
-                    .shadows
-                    .map_or(0, |shadows| shadows.max_lights as usize),
-                shadow_fade: world
-                    .resource::<FrameTime>()
-                    .map_or(1.0, |time| time.frame_secs() / SHADOW_FADE_SECS),
+                casts_shadows: quality.shadows.is_some(),
             },
         );
         self.prepare_shadows(world, quality.shadows, &camera_view);
@@ -716,7 +718,7 @@ impl Renderer {
                 look: world.resource::<Shadows>().copied().unwrap_or_default(),
                 screen: self.gbuffer.size(),
                 depth_per_meter: camera.clip_depth_per_meter(),
-                casters: self.lights.casters(),
+                slots: self.lights.shadow_slots(),
                 meshes: world.resource::<MeshCasters>().unwrap_or(&no_meshes),
             },
         );
@@ -737,7 +739,7 @@ impl Renderer {
                 self.marked_lines.extend_from(lines);
             }
             if shown == DebugView::Shadows {
-                mark_shadow_casters(&mut self.marked_lines, self.lights.casters(), axes);
+                mark_shadow_casters(&mut self.marked_lines, self.lights.shadow_slots(), axes);
             }
             if shown == DebugView::Decals
                 && let Some(decals) = world.resource::<DecalList>()

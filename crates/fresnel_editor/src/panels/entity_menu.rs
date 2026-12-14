@@ -231,6 +231,7 @@ mod tests {
             document,
             entities: &entities,
             debug_view: DebugView::Picture,
+            crowded_shadows: 0.0,
             frame_rate: &frame_rate,
             history: &history,
             hints: &hints,

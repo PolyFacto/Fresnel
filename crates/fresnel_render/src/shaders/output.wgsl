@@ -1,9 +1,9 @@
 // The frame's image (`output_pass.rs`): the light buffer blended with its bloom, graded (`grading.wgsl`), through
 // the tonemapper, or for the debug view, the shadows, the lights per tile, a layer of the G-buffer or the bloom alone;
 // grained and dithered for the 8-bit surface, or sRGB-encoded for the edge anti-aliasing. Follows `octahedral.wgsl`,
-// `screen_triangle.wgsl`, `gbuffer.wgsl`, `light_tiles.wgsl`, `tonemapping.wgsl`, `filters.wgsl`, `dither.wgsl`,
-// `grading.wgsl`, `film_grain.wgsl`, `thickness.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl` and
-// `shadow_mask.wgsl`.
+// `screen_triangle.wgsl`, `gbuffer.wgsl`, `light_records.wgsl`, `light_tiles.wgsl`, `tonemapping.wgsl`,
+// `filters.wgsl`, `dither.wgsl`, `grading.wgsl`, `film_grain.wgsl`, `thickness.wgsl`, `shadow_settings.wgsl`,
+// `shadow_edges.wgsl` and `shadow_mask.wgsl`.
 
 // The lit image, multiplied by the exposure (`lighting_pass.rs`).
 @group(0) @binding(0)
@@ -64,14 +64,21 @@ const SHOW_AMBIENT_OCCLUSION: u32 = 12u;
 const SHOW_BLOOM: u32 = 14u;
 const SHOW_MOTION: u32 = 15u;
 
-// The color each channel of the shadow mask shows its light's shadows in (`SHADOW_CHANNEL_COLORS` in
-// `output_pass.rs`): red, green, blue, yellow.
-const CHANNEL_COLORS: array<vec3<f32>, 4> = array<vec3<f32>, 4>(
+// The colors the lights' shadows show in, slot after slot in turn (`SHADOW_SLOT_COLORS` in `output_pass.rs`).
+const SLOT_COLORS: array<vec3<f32>, 8> = array<vec3<f32>, 8>(
     vec3<f32>(1.0, 0.3, 0.3),
     vec3<f32>(0.3, 1.0, 0.3),
     vec3<f32>(0.3, 0.5, 1.0),
     vec3<f32>(1.0, 0.9, 0.2),
+    vec3<f32>(1.0, 0.4, 1.0),
+    vec3<f32>(0.3, 1.0, 1.0),
+    vec3<f32>(1.0, 0.6, 0.2),
+    vec3<f32>(0.6, 0.4, 1.0),
 );
+// The stripes marking the places where lights are left without their shadows (`CROWDED` in
+// `shadow_settings.wgsl`): screen pixels from one to the next, and their color.
+const CROWDED_STRIPE_SPACING: i32 = 8;
+const CROWDED_COLOR: vec3<f32> = vec3<f32>(1.0, 0.0, 0.0);
 // The shadows view's picture in grey, lifted from black so that the shadows show even in the dark: its least
 // shade.
 const SHADOW_VIEW_FLOOR: f32 = 0.35;
@@ -172,18 +179,24 @@ fn lights_per_tile(pixel: vec2<i32>) -> vec3<f32> {
     return select(shown, shown * TILE_EDGE_SHADE, is_edge);
 }
 
-// The shadows view at `pixel`: the picture in grey, lifted, tinted by each channel's shadow in its color, the
-// tints multiplying where shadows overlap.
+// The shadows view at `pixel`: the picture in grey, lifted, tinted by each light's shadow in its slot's color, the
+// tints multiplying where shadows overlap; striped in red where lights are left without their shadows.
 fn shadows_shown(pixel: vec2<i32>) -> vec3<f32> {
     let grey = mix(SHADOW_VIEW_FLOOR, 1.0, saturate(luminance(tonemapped(pixel))));
     let depth = load_depth(pixel);
-    var mask = vec4<f32>(1.0);
+    var mask = ShadowMask(vec4<f32>(1.0), NO_SLOTS);
     if depth < FAR_DEPTH {
         mask = shadow_mask(pixel, depth);
     }
     var shown = vec3<f32>(grey);
-    for (var channel = 0u; channel < 4u; channel += 1u) {
-        shown *= mix(CHANNEL_COLORS[channel], vec3<f32>(1.0), mask[channel]);
+    for (var channel = 0u; channel < SHADOW_CHANNELS; channel += 1u) {
+        let slot = slot_of(mask.slots, channel);
+        if slot != NO_SLOT {
+            shown *= mix(SLOT_COLORS[slot % 8u], vec3<f32>(1.0), mask.visibility[channel]);
+        }
+    }
+    if (mask.slots & CROWDED) != 0u && (pixel.x + pixel.y) % CROWDED_STRIPE_SPACING == 0 {
+        shown = CROWDED_COLOR;
     }
     return shown;
 }

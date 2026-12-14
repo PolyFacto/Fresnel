@@ -36,6 +36,7 @@ use crate::volumetric_fog_pass::VolumetricFogPass;
 const SHADER: &str = with_view!(
     "shaders/octahedral.wgsl",
     "shaders/gbuffer.wgsl",
+    "shaders/light_records.wgsl",
     "shaders/light_tiles.wgsl",
     "shaders/light_reach.wgsl",
     "shaders/fog_grid.wgsl",

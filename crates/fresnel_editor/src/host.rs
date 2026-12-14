@@ -226,7 +226,12 @@ impl EditorHost {
     }
 
     /// Lays out the frame's interface with egui's `input`; returns egui's output.
-    fn lay_out(&mut self, world: &World, debug_view: DebugView, input: RawInput) -> FullOutput {
+    fn lay_out(
+        &mut self,
+        world: &World,
+        (debug_view, crowded_shadows): (DebugView, f32),
+        input: RawInput,
+    ) -> FullOutput {
         let play = match (&self.playing, &self.make_game) {
             (Some(_), _) => PlayState::Playing,
             (None, Some(_)) => PlayState::Stopped,
@@ -237,6 +242,7 @@ impl EditorHost {
             document: &self.document,
             entities: &self.entities,
             debug_view,
+            crowded_shadows,
             frame_rate: &self.frame_rate,
             history: &self.history,
             hints: &self.hints,
@@ -877,7 +883,8 @@ impl Host for EditorHost {
                 .clipboard_text()
                 .filter(|text| pasted_group(app.world(), text).is_some());
         }
-        let mut output = self.lay_out(app.world(), renderer.debug_view(), egui_input);
+        let shown = (renderer.debug_view(), renderer.crowded_shadows());
+        let mut output = self.lay_out(app.world(), shown, egui_input);
         if let Some(input) = &mut self.input {
             input.handle_platform_output(window, output.platform_output);
         }

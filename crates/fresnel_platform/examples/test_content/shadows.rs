@@ -1,6 +1,6 @@
 //! Keys to change what the shadows may cost, as a game's settings menu would (docs/architecture/rendering.md#shadows):
 //! H turns them off or on, K goes to the next count of depths read along each way, O to the next count of lights
-//! casting shadows at once, J switches between half the screen's resolution and all of it. Each change makes a
+//! casting shadows at one place, J switches between half the screen's resolution and all of it. Each change makes a
 //! custom profile of the `RenderQuality`, and is logged. Shared by the demos lit with shadows.
 
 use fresnel_core::info;

@@ -157,10 +157,10 @@ world.spawn((Volume::new(VolumeShape::Everywhere), PostProcess::with_exposure(1.
 
 | Component | Fields | Meaning |
 |---|---|---|
-| `PointLight` | `color`, `intensity_lm`, `range_m` | A light at its entity's `Position`, moving smoothly between ticks; luminous power in lumens (a candle 12, a 60 W bulb 800, a 100 W one 1,500); lights nothing beyond its range, fading out smoothly before. `casts_shadows` (`with_shadows()`), off by default: whether it may cast [shadows](#shadows), when it brings enough light where the camera looks to take one of the four channels |
+| `PointLight` | `color`, `intensity_lm`, `range_m` | A light at its entity's `Position`, moving smoothly between ticks; luminous power in lumens (a candle 12, a 60 W bulb 800, a 100 W one 1,500); lights nothing beyond its range, fading out smoothly before. `casts_shadows` (`with_shadows()`), off by default: whether it casts [shadows](#shadows), wherever it is among the lights bringing the most light to a place |
 | `SpotLight` | `color`, `intensity_lm`, `range_m`, `cone_angle`, `cone_blend`, `aim_heading`, `aim_elevation`, `casts_shadows` | A light at its entity's `Position` shining into a cone: a point light of the same lumens, range and shadows whose cone masks its light, as Blender's spot (ADR 0079). Along its axis, a spot of 800 lm lights as a bare bulb of 800 lm, and narrowing the cone darkens nothing inside it: its lumens are the bulb's, not the light it lets out. `cone_angle`, the cone's full angle in radians, up to π (Blender's *Spot Size*, 45° by default); `cone_blend`, from 0 (a hard edge) to 1 (Blender's *Blend*, 0.15 by default): the edge is `smoothstep((cos θ − cos(cone_angle / 2)) / ((1 − cos(cone_angle / 2)) · cone_blend))`, θ the angle from the axis. `aim_heading` and `aim_elevation`, the way it shines, in radians, as the sun's (−π/2 straight down, by default); `aim()` gives the unit vector, `cone_mask(direction)` what the cone lets out that way. `with_cone()`, `aimed()`, `with_shadows()`. Its aim is not interpolated between ticks |
 | `AreaLight` | `color`, `intensity_lm`, `range_m`, `width_m`, `height_m`, `aim_heading`, `aim_elevation`, `casts_shadows` | A rectangle lit on one side, centered on its entity's `Position`: a window, a neon strip, a glowing panel, as Blender's area light with *Normalize* on (ADR 0079). `intensity_lm` is what the whole rectangle sends out: its luminance is Φ / (π · `width_m` · `height_m`), `luminance_nits()`, so that enlarging it spreads the same light, and the sprite drawing it can glow as bright (`emission_nits`). Its width stays horizontal, along `right()`, the right of its aim's heading: a window in a wall stands upright, a panel facing down turns with its heading. `aim_heading` and `aim_elevation`, the way its lit side faces, as a spot's (straight down by default); `aim()` gives the unit vector. Its range is measured from the rectangle's nearest point, faded as a point light's; its shadows are cast from its center. Soft light, and on polished surfaces the long highlight of its shape; three times a point light's cost per pixel ([performance.md](../performance.md#area-lights-183-december-2026)). `aimed()`, `with_shadows()` |
-| `DirectionalLight` | `color`, `illuminance_lux`, `heading`, `elevation` | The sun or the moon: illuminance of a surface facing it, in lux (noon sun 100,000, sunset 400, full moon 0.3); where it stands, in radians, heading like the camera's yaw (0 towards +Y, π/2 towards +X), elevation above the horizon. `direction()` gives the unit vector towards it. It casts [shadows](#shadows) when it brings enough light where the camera looks to take one of the four channels, as the point lights do |
+| `DirectionalLight` | `color`, `illuminance_lux`, `heading`, `elevation` | The sun or the moon: illuminance of a surface facing it, in lux (noon sun 100,000, sunset 400, full moon 0.3); where it stands, in radians, heading like the camera's yaw (0 towards +Y, π/2 towards +X), elevation above the horizon. `direction()` gives the unit vector towards it. It casts [shadows](#shadows) wherever it is among the lights bringing the most light to a place, as the point lights do |
 | `AmbientLight` | `sky`, `ground`, `illuminance_lux` | Light from all around: a surface facing up receives `illuminance_lux` of the sky's color, one facing down of the ground's, one facing sideways half of each; darkened by the sprites' ambient occlusion |
 
 | Setting | Meaning | Default |
@@ -197,7 +197,7 @@ many as `max_lights`, in that order.
 
 Every light reaches the GPU in **three records**, at the same index of three buffers, whatever its kind: its
 bounding sphere (16 bytes), which only the culling reads; what the lighting reads of every light (32 bytes:
-position and range; intensity in candelas; its kind and shadow channel); its shape (32 bytes: a spot's axis, the
+position and range; intensity in candelas; its kind and shadow slot); its shape (32 bytes: a spot's axis, the
 cosine of its cone's half angle and one over its edge's width; an area light's half width and half height, vectors
 from its center), which the lighting reads for spots and area lights only, and the culling for area lights. The
 lighting adds them in their order and branches by kind. One 64-byte record for all, as ADR 0079 first had it, slowed
@@ -233,7 +233,7 @@ CPU a few frames later, without waiting (`readback.rs`, shared with the GPU timi
 
 | Buffer | Content | Size |
 |---|---|---|
-| Lights | The point, spot and area lights in view, the brightest first, in three buffers: bounding spheres (culling); position, range, intensity in candelas, kind and shadow channel (lighting); shapes, a spot's cone or an area light's sides (lighting, spots and area lights; culling, area lights) | 16 + 32 + 32 bytes a light, `max_lights`: 320 KB for 4,096 |
+| Lights | The point, spot and area lights in view, the brightest first, in three buffers: bounding spheres (culling); position, range, intensity in candelas, kind and shadow slot (lighting); shapes, a spot's cone or an area light's sides (lighting, spots and area lights; culling, area lights) | 16 + 32 + 32 bytes a light, `max_lights`: 320 KB for 4,096 |
 | Tiles' lists | For each tile, row by row: how many lights touch it (more than it lists when it overflows), then the indices of those it lists | 4 bytes × (`max_lights_per_tile` + 1) a tile: 2 MB at 1080p, 8 MB at 4K for 256; made again with the window's size and when the limits change |
 
 Tiles over a silhouette (a pillar's edge before the floor far behind) have deep boxes and list the most lights:
@@ -424,7 +424,7 @@ sky and the ground; the directional light's illuminance; each light its column l
 intensity over the distance squared (at least half the cell's largest side, so that a cell holding the light gets
 about its mean over the cell, not the infinite light at its center), an area light's luminance times the solid
 angle its rectangle covers (two triangles, Van Oosterom and Strackee), faded from its nearest point as the lighting
-fades it. Each light is kept off by the **shadow maps** of its channel ([Shadows](#shadows)), as strongly as the
+fades it. Each light is kept off by the **shadow maps** of its slot ([Shadows](#shadows)), as strongly as the
 shadows' setting, looked up at four points of the cell (`SHADOW_TAPS`: one per row and per column of a 4 × 4 grid
 across it, spread evenly along its slice from the frame's jitter on): the cell gets the share of it the light
 reaches, and a shadow's edge in the mist fades across a cell. Read at one point, it stepped from a column of cells to
@@ -477,7 +477,7 @@ runs while none is. Cost:
 What it leaves out, by design:
 
 - **Shafts only where the shadow maps have casters**: the static models' shadow meshes. What casts on the screen
-  only (characters, a model's `Decor`) casts nothing in the mist; lights beyond the four channels light the mist
+  only (characters, a model's `Decor`) casts nothing in the mist; lights without `casts_shadows` light the mist
   through walls ([Shadows](#shadows)).
 - **The mist dims no light**: neither the light reaching the surfaces in it, nor the light reaching its own depths
   (it does not shadow itself); thick mist shows brighter than Cycles' ([Light test](#light-test)).
@@ -496,7 +496,9 @@ hidden behind nearer sprites by [issue #108](https://github.com/PolyFacto/Fresne
 [issue #126](https://github.com/PolyFacto/Fresnel/issues/126), [ADR 0061](../decisions/0061-shadow-meshes.md);
 chosen per model by [issue #134](https://github.com/PolyFacto/Fresnel/issues/134),
 [ADR 0073](../decisions/0073-shadow-casting-setting.md); spot and area lights' maps by
-[issue #184](https://github.com/PolyFacto/Fresnel/issues/184), [ADR 0079](../decisions/0079-spot-and-area-lights.md)).
+[issue #184](https://github.com/PolyFacto/Fresnel/issues/184), [ADR 0079](../decisions/0079-spot-and-area-lights.md);
+every light casting them where it lights by [issue #223](https://github.com/PolyFacto/Fresnel/issues/223),
+[ADR 0083](../decisions/0083-shadows-by-place.md)).
 Two ways, per object of a model, decided by its Blender
 collections and its pack settings' `shadow`:
 
@@ -514,14 +516,16 @@ screen's by default), in six steps, after the shadow maps that changed:
 
 0. **Shadow maps** (`shadow_maps.rs`, `shaders/shadow_map.wgsl`): the presentation bakes every entity's shadow
    mesh, placed and turned as its sprite shows it, into one list of world-space triangles (`mesh_casters.rs`),
-   again only when one appears, moves, turns, goes or reloads. Each light holding a channel draws them, depth only
+   again only when one appears, moves, turns, goes or reloads. Each light holding a slot draws them, depth only
    and both sides, into its maps: the directional light into one orthographic map over the box holding every
    caster; a point light into the six faces of a cube around it; a spot light into one perspective frustum over its
-   cone, in the first layer of its channel's cube, unless its cone is wider than 120°; an area light, and a spot
+   cone, one layer, unless its cone is wider than 120°; an area light, and a spot
    wider than 120°, from its center into a cube whose faces wholly behind the way it shines are left blank (cleared,
    not drawn: it lights nothing there), its cube reaching its range plus half its diagonal. A map is drawn again
    only when its casters or its light changed (moved, turned, its cone resized): still torches cost nothing after
-   their first frame, the moving ball draws its six faces each frame, a moving spot its one.
+   their first frame, the moving ball draws its six faces each frame, a moving spot its one. The point, spot and
+   area lights' maps are runs of layers of one array texture, six for a cube, one for a frustum, a run per slot;
+   it grows by doubling, up to 192 layers, every map drawn again when it is packed anew.
 1. **Depth** (`shaders/shadow_depth.wgsl`): for each pixel of the shadows, the front and the back of what its
    screen pixels show, in one texture: the front, the nearest; the back, the nearest's, extended by the others
    whose interval overlaps it (never the farthest of all, which would join a leg to the floor behind it into a
@@ -530,7 +534,8 @@ screen's by default), in six steps, after the shadow maps that changed:
    depth buffer of their own; a sprite's pixel is kept only behind the back of what the screen shows there by more
    than 3 cm. What remains, the nearest, is the **hidden layer**: the front and the back of the nearest surface
    the screen hides there (a pillar behind a character passing in front of it).
-3. **March** (`shaders/shadow_march.wgsl`): first the light's shadow map (`shaders/shadow_meshes.wgsl`), read from
+3. **March** (`shaders/shadow_march.wgsl`): first **which lights** (below): the pixel's slots, written beside its
+   visibility. Then, for each, the light's shadow map (`shaders/shadow_meshes.wgsl`), read from
    the pixel's position nudged 3 cm along its normal and 3 cm towards the light, comparing the four nearest texels;
    where it is dark, nothing more. Elsewhere, the darker of it and the screen's answer: from the pixel's position,
    nudged 3 cm along its normal, a way towards
@@ -543,29 +548,38 @@ screen's by default), in six steps, after the shadow maps that changed:
    facing away from the light is in its own shadow.
 4. **Temporal** (`shaders/shadow_temporal.wgsl`): blended with the shadows' own history (a twentieth of the frame),
    found through the motion where the depth agrees, and kept within the least and the most visibility of the
-   5 × 5 pixels around: no trail behind a moving shadow.
+   5 × 5 pixels around: no trail behind a moving shadow. Each light's history is read from whichever channel the
+   previous frame held it in there, and starts again only for a light new to the place or to its slot.
 5. and 6. **Blur** (`shaders/shadow_blur.wgsl`): along the rows, then the columns, stopping where the depth jumps
-   or the normal turns (`shaders/shadow_edges.wgsl`).
+   or the normal turns (`shaders/shadow_edges.wgsl`), each light's shadows averaged with the neighbors' for the
+   same light.
 
 The lighting, and the shadows' debug view, then bring them to each pixel of the screen
 (`shaders/shadow_mask.wgsl`): the four nearest pixels of the shadows, weighed by how near they stand and how near
-their depth is to the pixel's.
+their depth is to the pixel's, the pixel taking the lights of the one nearest in depth and the others' values for
+the same lights.
 
-**Which lights.** The four channels of the shadows' images hold one light each, a **pool shared by the directional
-light, the point, spot and area lights** whose `casts_shadows` is set (`ShadowQuality::max_lights` of them at most).
-Each frame they go to the lights bringing the most light where the camera looks: the directional light by its
-illuminance, a point light by its intensity over the square of its distance to the camera's target, a spot light
-the same times what its cone lets out towards the target (a spot aimed away from it brings nothing there), an area
-light by its intensity towards the target from its center (Φ / π times the cosine from its normal, over the square of
-the distance). A spot light casts from its position, an area light from its center, and their screen's march is a
-point light's. **An area light's size does not widen its penumbra**: its shadows are as evenly soft as a point
-light's, where Cycles' soften away from what casts them ([Light test](#light-test) measures by how much). A faint
-moon leaves its
-channel to the torches of a cave; the sun outdoors keeps one. A light keeps its channel until another brings twice
-as much; a light giving its channel up while still in view fades its shadows out (0.25 s), then the next fades
-its own in. Lights without a channel light without shadows: give `with_shadows` to the lights that hold the scene
-(fires, lamps), not to those passing quickly near the camera (a projectile), which would take the fires' channels
-for their flight.
+**Which lights.** Every light casting shadows in view casts them, wherever it lights
+([ADR 0083](../decisions/0083-shadows-by-place.md)): the directional light and each point, spot and area light whose
+`casts_shadows` is set holds a **shadow slot** while it stays in view, up to 32 (`shadow_slots.rs`; beyond, the last
+light without shadows, and a warning). Each pixel of the shadows then casts those of the `ShadowQuality::max_lights`
+lights (at most four, one per channel of the shadows' images) bringing it the most light, unshadowed, whichever way
+its surface faces: the directional light by its illuminance; a point light by its intensity, faded by its range, over
+the square of its distance; a spot light the same times what its cone lets out towards the place (a spot aimed away
+brings nothing there); an area light by its intensity times the cosine from its side, its range measured from its
+rectangle. **A light keeps its place until another brings twice as much there** (read from the previous frame's
+choice where the depth agrees): flickering fires and the passing ball do not swap a place's lights. A place lights
+the lights it did not choose without shadows: the choice depends on the place, never on the camera, so walking
+through a level makes no shadow appear or vanish; only a light switched on or off does. A spot light casts from its
+position, an area light from its center, and their screen's march is a point light's. **An area light's size does not
+widen its penumbra**: its shadows are as evenly soft as a point light's, where Cycles' soften away from what casts
+them ([Light test](#light-test) measures by how much).
+
+**More lights at one place than it casts the shadows of is a fault of the level**, as in Unreal: the march marks a
+place where a light left out brings a tenth or more of the light casting shadows there, and counts every eighth
+pixel each way. The `Shadows` debug view stripes those places in red, the log warns every 5 s with their share of
+the screen, the editor's status bar says so, and `Renderer::crowded_shadows` gives the share. Give `casts_shadows`
+to the lights that hold the scene (fires, lamps), not to fill lights overlapping them.
 
 **Thickness.** Packed sprites know theirs: the Blender render script renders, from the far side, the farthest
 surface of the model along the view at each pixel, the **back depth** layer
@@ -594,8 +608,9 @@ world.insert_resource(Shadows { thickness_m: 0.5, sun_reach_m: 6.0 });
 | Normal and motion of the nearest | `Rgba16Float` | 8 bytes |
 | Visibility found, blurred along the rows, then the columns | `Rgba8Unorm` | 12 bytes |
 | History, this frame's and the previous one's | `Rgba16Float` | 16 bytes |
+| The pixel's slots, this frame's and the previous one's: 6 bits a channel, and `CROWDED` | `R32Uint` | 8 bytes |
 
-64 bytes per pixel of the shadows: 33 MB at 1080p at half resolution, 133 MB at 4K (four times as much at full
+72 bytes per pixel of the shadows: 37 MB at 1080p at half resolution, 149 MB at 4K (four times as much at full
 resolution), made again with the window's size and the resolution, freed while the shadows are off.
 
 The shadow maps, `Depth32Float`, while a mesh casts (a texel of each otherwise, and while the shadows are off):
@@ -603,11 +618,11 @@ The shadow maps, `Depth32Float`, while a mesh casts (a texel of each otherwise, 
 | `ShadowQuality` (the player's) | Low | Medium | High | Ultra |
 |---|---|---|---|---|
 | `sun_map_px`: the directional light's map, a side | 1,024 (4 MB) | 2,048 (16 MB) | 2,048 (16 MB) | 4,096 (64 MB) |
-| `point_map_px`: each face of a point light's cube, a side; 24 faces (a spot's frustum takes one of its channel's six) | 256 (6 MB) | 256 (6 MB) | 512 (25 MB) | 512 (25 MB) |
+| `point_map_px`: each face of a point light's cube, a side; six faces a point or area light casting shadows in view, one a spot | 256 (1.5 MB a cube) | 256 (1.5 MB a cube) | 512 (6 MB a cube) | 512 (6 MB a cube) |
 
 | Debug | Shows |
 |---|---|
-| `Shadows` | The picture in grey, each channel's shadows tinted with its color (red, green, blue, yellow), and a circle of that color around each point, spot or area light holding a channel |
+| `Shadows` | The picture in grey, each light's shadows tinted with its slot's color (eight, repeating), a circle of that color around each point, spot or area light holding a slot, and red stripes where more lights casting shadows meet than a place casts the shadows of |
 | `LightAlone` | The picture with white base colors |
 | `Thickness` | The thickness each pixel holds: black none, white 2 m or more, magenta unknown |
 
@@ -616,7 +631,7 @@ The shadow maps, `Depth32Float`, while a mesh casts (a texel of each otherwise, 
 models' meshes, [ADR 0061](../decisions/0061-shadow-meshes.md)): what the camera does not see casts nothing, neither a
 caster out of the screen (pan until a pillar leaves the view: its shadow vanishes) nor one behind two nearer
 surfaces (a character in front of a barrel in front of a pillar: the hidden layer keeps the barrel); a shadow is at
-most `sun_reach_m` long under the directional light; at most four lights cast shadows at once; at half resolution,
+most `sun_reach_m` long under the directional light; at most four lights cast shadows at one place; at half resolution,
 details thinner than two pixels cast soft shadows. The meshes' own: the directional light's map spans every caster,
 its texels growing with the level (8 mm across 16 m at 2,048: a large world would need cascades); an animated model
 casts in screen space, its mesh not following its animation. Costs:
