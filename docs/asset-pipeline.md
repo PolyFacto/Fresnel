@@ -250,6 +250,7 @@ as one model; each is static.
 | `wall` | A 4 × 2.5 m wall of matte grey plaster (roughness 0.9), 20 cm thick: a plain surface for the [light test](architecture/rendering.md#light-test) to show falloff and shadows on | 822 × 822 px |
 | `orb` | A 24 cm ball of light, the showcase's projectile: emission alone, white at its heart and blue at its rim; centered on the origin, not standing on it, since it flies | 112 × 112 px |
 | `scorch` | A [decal](#decals)'s image, a scorch mark 2.4 m wide: charred black at its heart, soot towards a ragged edge fading out, matte, a few embers glowing; its pack settings, `scorch.pack.ron`, written next to it, say `decal: true` | 438 × 438 px, from above |
+| `puddle` | A [decal](#decals)'s image, a puddle of still water on a 2.2 m square: dark, smooth (roughness 0.04), flat, of a ragged oval outline; laid with little of its color, it keeps the floor's and brings its smoothness and flat normal, glossy under the lights; `puddle.pack.ron` says `decal: true` | 402 × 402 px, from above |
 
 The demos render them, and the test model, at 128 pixels per meter (`examples/test_content/project.ron`), twice
 the default: the test scene's camera shows about 100 pixels per meter at 1080p, so that sprites are drawn a little
@@ -270,7 +271,7 @@ as the camera moved, [issue #91](https://github.com/PolyFacto/Fresnel/issues/91)
   50 to 52 dB for the others; to be judged under lighting.
 - The commands that render and pack them are at the top of the demos using them (`examples/test_scene/main.rs`,
   `examples/showcase/main.rs` for the orb, `examples/light_test/main.rs` for the wall, `examples/decals/main.rs` for
-  the scorch).
+  the scorch, `examples/minigolf_hole/main.rs` for the puddle).
 
 ### Collision
 

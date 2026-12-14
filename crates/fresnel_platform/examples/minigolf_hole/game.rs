@@ -6,6 +6,7 @@ use std::error::Error;
 
 use fresnel_app::{App, AppSettings};
 use fresnel_assets::{ProjectSettings, VirtualFileSystem, VirtualPath};
+use fresnel_core::error;
 use fresnel_input::{Bindings, ButtonAction, ButtonInput, GamepadButton, KeyCode};
 use fresnel_render::{Camera, ScreenText, Texture};
 
@@ -14,8 +15,8 @@ use crate::ball::{Shot, TEE};
 use crate::camera::HoleCamera;
 use crate::{aim, aim_view, ball, camera, content, look, scorecard, sounds};
 
-/// The hole's scene.
-pub const HOLE: &str = "scenes/course.scene.ron";
+/// The hole's scene: the crypt, M8's demo. M6's hole in the dark is `scenes/course.scene.ron`.
+pub const HOLE: &str = "scenes/crypt.scene.ron";
 /// Seed of the app: the torches' flicker draws from it.
 const SEED: u64 = 0;
 
@@ -24,6 +25,11 @@ const SEED: u64 = 0;
 const DEFAULT_CONTENT_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../target/minigolf_kit/content"
+);
+/// Where the test scene's props are packed: the crypt's floor, walls, pillars, braziers, barrels and marks.
+const TEST_SCENE_CONTENT_DIR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../target/test_scene/content"
 );
 /// The kit demo's content, in the repository: the ball's and the surfaces' tuning, the mixer, the sounds' script.
 const KIT_CONTENT_DIR: &str = concat!(
@@ -48,10 +54,16 @@ const RESTART: ButtonAction = ButtonAction::new("hole.restart");
 /// The height of the view, in meters: a few tiles around the ball.
 const VIEW_HEIGHT_M: f32 = 5.0;
 
-/// The hole's content: the kit's packed pieces, the hole's sounds (written by [`sounds::write`] first), the kit's
-/// tuning and mixer, the hole and its scripts.
+/// The hole's content: the kit's packed pieces, the test scene's packed props, the hole's sounds (written by
+/// [`sounds::write`] first), the kit's tuning and mixer, the holes and their scripts.
 pub fn content() -> Result<VirtualFileSystem, Box<dyn Error>> {
     let mut content = content::mount(DEFAULT_CONTENT_DIR, "examples/minigolf_kit/main.rs")?;
+    if let Err(problem) = content.mount_directory("test_scene", TEST_SCENE_CONTENT_DIR) {
+        error!(
+            "{problem}: render and pack the test scene's props first, as `examples/minigolf_hole/main.rs` explains"
+        );
+        return Err(problem.into());
+    }
     sounds::mount(&mut content)?;
     content.mount_directory("minigolf_kit", KIT_CONTENT_DIR)?;
     content.mount_directory("minigolf_hole", HOLE_CONTENT_DIR)?;

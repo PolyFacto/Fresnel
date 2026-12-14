@@ -1184,6 +1184,45 @@ What it means for the games:
   this one, the same floor would cost around 2 ms at 1080p, over the 11 ms or so estimated there: within 60 FPS, to
   confirm on the hardware ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
 
+### M8 together ([#190](https://github.com/PolyFacto/Fresnel/issues/190), December 2026)
+
+Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round, VSync
+off), Windows 11, 2026-12-14. Everything M8 added, at once: `--lights` hangs a lamp (a spot light of 6,000 lm, a cone
+of 40°) over each of the three metal balls and sets four panels of cold light (area lights of 1.2 × 0.6 m, 600 lm)
+high on the walls, all casting shadows; `--graded` gives the middle of the nave its own grading, every effect on;
+`--fog` lays mist on the whole floor; `--decals` covers it with 256 scorch marks. About 15 lights in view instead of 8.
+One run each, in milliseconds: the GPU frame without them, with all of them but the decals, with all of them; and the
+passes that changed, with all of them.
+
+| Resolution | Preset | GPU frame: none → M8 but decals → M8 | `render.lighting` | `render.light_culling` | `render.volumetric_fog` | `render.decals` | `render.shadows` |
+|---|---|---|---|---|---|---|---|
+| 1920×1080 | Low | 0.724 → 0.925 → 1.053 | 0.116 → 0.285 | 0.021 → 0.018 | — | 0.117 | 0.199 → 0.221 |
+| 1920×1080 | Medium | 0.839 → 1.324 → 1.479 | 0.119 → 0.407 | 0.018 → 0.050 | 0.105 | 0.201 | 0.221 → 0.172 |
+| 1920×1080 | High | 0.937 → 1.743 → 1.901 | 0.104 → 0.343 | 0.018 → 0.130 | 0.494 | 0.143 | 0.267 → 0.262 |
+| 1920×1080 | Ultra | 1.552 → 2.186 → 2.390 | 0.100 → 0.314 | 0.016 → 0.107 | 0.421 | 0.174 | 0.943 → 0.836 |
+| 3840×2160 | Low | 2.547 → — → 3.384 | 0.413 → 0.921 | 0.123 → 0.108 | — | 0.484 | 0.795 → 0.605 |
+| 3840×2160 | Medium | 2.770 → — → 4.343 | 0.377 → 1.262 | 0.115 → 0.100 | 0.071 | 0.607 | 0.850 → 0.606 |
+| 3840×2160 | High | 3.134 → — → 4.934 | 0.391 → 1.286 | 0.097 → 0.154 | 0.367 | 0.599 | 0.981 → 0.672 |
+| 3840×2160 | Ultra | 5.825 → — → 7.037 | 0.403 → 1.214 | 0.098 → 0.158 | 0.372 | 0.599 | 3.780 → 3.007 |
+
+The shadows took less with M8's lights in some rows: the lamps and panels, brighter where the camera looks, took
+channels from the fires, whose cubes cost more than a spot's frustum. The other passes move by up to 30 % between
+runs, as noted for the presets.
+
+What it means for the games:
+
+- **Everything M8 added costs this GPU 0.3 ms at 1080p at Low, 1 ms at High, 1.8 ms at 4K at High**, in a place
+  stacking them all: half of it the lighting of the new lights (an area light costs about three point lights where
+  it reaches), at High the volumetric fog's grid (0.5 ms), then the decals over the whole floor. The grading adds
+  nothing measurable ([Post-processing](#post-processing-188-december-2026)).
+- **The minimum tier would miss 60 FPS here, by this estimate**: about a twentieth of this GPU
+  ([ADR 0011](decisions/0011-hardware-targets.md)), it would take around 18 ms at 1080p at Low for this place
+  without the decals, 21 ms with them, against 16.7 ms; the nave without M8's additions around 14 ms. The estimate
+  is rough (it scales every pass by compute alone), and no such hardware has measured it yet
+  ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)), but a place lit by many shadowed area lights,
+  misty everywhere and covered with marks, is what a game must keep for its showpieces, not every room. Most of the
+  Low frame's growth is the area lights' lighting: what to cut first at Low if the hardware confirms it.
+
 ## Volumes
 
 The volumes' weights at the reference point, each frame ([volumes.md](architecture/volumes.md#the-weights-each-frame)):

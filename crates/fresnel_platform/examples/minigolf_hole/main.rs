@@ -1,17 +1,29 @@
-//! Mini golf hole demo, M6's playable prototype: one hole in the dark, assembled from the test kit's pieces, played
-//! from the tee to the cup with the mouse or a gamepad (docs/decisions/0055-first-game-mini-golf-in-the-dark.md).
+//! Mini golf hole demo: holes assembled from the test kit's pieces, played from the tee to the cup with the mouse or
+//! a gamepad (docs/decisions/0055-first-game-mini-golf-in-the-dark.md). Two holes, each a scene of
+//! `examples/minigolf_hole/content/scenes`, in the engine's form, as the editor saves it
+//! (`cargo run -p fresnel_editor --example minigolf_hole --release`): they hold no comments. The scripts find the tee,
+//! the cup, the torches, their lanterns and the flag by their tags. Each piece is placed on a grid of 1 m tiles and
+//! turned by quarter turns (`Turn`), with its collision, as in the kit demo (`examples/minigolf_kit`), whose ball,
+//! aim and sounds the holes share.
 //!
-//! The hole is a scene, `examples/minigolf_hole/content/scenes/course.scene.ron`, of the kit's pieces and their
-//! collision, as in the kit demo (`examples/minigolf_kit`), whose ball, aim and sounds it shares, on a grid of 1 m
-//! tiles, each turned by quarter turns (`Turn`). From the tee, the lane runs north past a lantern, over a hump, turns
-//! east past a second lantern and over a kicker, turns north then west, past a third lantern, to the cup. The scripts
-//! find the tee, the cup, the torches and the flag by their tags. The file is in the engine's form, as the editor saves
-//! it (`cargo run -p fresnel_editor --example minigolf_hole --release`): it holds no comments. No sun lights it: the
-//! glowing ball does, its light casting the rails' and the lanterns' shadows as it rolls; three lanterns, whose torches
-//! the ball lights when it passes near them, their light staying on; and a faint light over the cup's flag. A fir
-//! stands inside the last bend, between the second lantern and the cup: its stand-in casts its shadow
-//! (`shadow: collision` in its pack settings, docs/decisions/0073-shadow-casting-setting.md), long across the lanes
-//! from the lights around it.
+//! **The crypt** (`crypt.scene.ron`, played by default; M8's demo, issue #190): a course laid on the stone floor of a
+//! crypt built from the test scene's props, its back walls standing, pillars along them, barrels stored in the
+//! corners, every light of the engine in it. From the tee, the lane runs north over a kicker, turns east over a hump,
+//! north, then west into the sanctuary, to the cup before a relic, a polished ball on its pedestal. Behind the tee,
+//! the doorway lets in the night's cold light, low (an area light); in the middle, the moon falls through a crack in
+//! the vault (a spot light), its cone seen in the haze, onto the rain's puddle; over the sanctuary, a grate lets down
+//! a pale green light (an area light). Five braziers are the torches: lit by the ball as it passes, flickering, their
+//! lights casting shadows, soot under them (decals). The crypt has its global volume, its exposure, bloom, vignette
+//! and a thin haze; the sanctuary its own, a box: mist lying on the floor, broken up by noise, where the torches glow,
+//! and a colder, greener, paler grading. Two puddles (the test scene's `puddle`, a decal keeping most of the floor's
+//! color, bringing its smoothness and flat normal) catch the torches' reflections; an old fire's scorch mark still
+//! glows by the sanctuary.
+//!
+//! **The hole in the dark** (`course.scene.ron`, M6's prototype): no sun lights it but the glowing ball, its light
+//! casting the rails' and the lanterns' shadows as it rolls; three lanterns, whose torches the ball lights when it
+//! passes near them; and a faint light over the cup's flag. A fir stands inside the last bend: its stand-in casts its
+//! shadow (`shadow: collision` in its pack settings, docs/decisions/0073-shadow-casting-setting.md), long across the
+//! lanes from the lights around it.
 //!
 //! | Mouse and keyboard | Gamepad | Does |
 //! |---|---|---|
@@ -37,11 +49,20 @@
 //! the kit demo's (`examples/minigolf_kit/content/physics`, `audio/mixer.ron`), and the sounds' script
 //! (`examples/minigolf_kit/content/scripts/sounds.luau`). The sounds play quietly, but mind the volume in headphones.
 //!
-//! The pieces are not in the repository: build, render and pack them first, as the kit demo explains
-//! (`examples/minigolf_kit/main.rs`). Then run
+//! The pieces and the props are not in the repository: build, render and pack the kit's pieces first, as the kit demo
+//! explains (`examples/minigolf_kit/main.rs`), and the test scene's props, as `examples/test_scene/main.rs` explains,
+//! with the wall (`examples/light_test/main.rs`), the scorch (`examples/decals/main.rs`) and the puddle:
+//!
+//! ```text
+//! cargo run -p fresnel_tools -- render target/test_scene/puddle.blend --output target/test_scene/puddle --project crates/fresnel_platform/examples/test_content/project.ron
+//! cargo run -p fresnel_tools -- pack target/test_scene/puddle --output target/test_scene/content/sprites/puddle --project crates/fresnel_platform/examples/test_content/project.ron
+//! ```
+//!
+//! Then run
 //! `cargo run -p fresnel_platform --example minigolf_hole --release --features dev [-- <content directory>]`: the
-//! packed pieces are read from `target/minigolf_kit/content` unless another directory is given. Another hole of the
-//! content, built in the editor from the kit's prefabs (`content/prefabs`), plays with `--scene=<its path>`:
+//! packed pieces are read from `target/minigolf_kit/content` unless another directory is given, the props from
+//! `target/test_scene/content`. Another hole of the content plays with `--scene=<its path>`: the hole in the dark with
+//! `-- --scene=scenes/course.scene.ron`, one built in the editor from the kit's prefabs (`content/prefabs`) with
 //! `-- --scene=scenes/hole_2.scene.ron`.
 
 #[path = "../minigolf_kit/aim.rs"]
@@ -104,7 +125,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     type_definitions::write(&mut app, DEMO)?;
 
-    info!("a mini golf hole in the dark: from the tee to the cup");
+    info!("a mini golf hole: from the tee to the cup");
     fresnel_platform::run(
         &mut app,
         &jobs,
