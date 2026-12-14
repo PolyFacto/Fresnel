@@ -1,16 +1,16 @@
-// The shadows of the meshes (`shadow_maps.rs`, ADR 0061): how much of a channel's light reaches a point, from the
-// shadow map its light's casters were drawn into. Read by the march (`shadow_march.wgsl`) before it marches through
-// what the screen shows. Follows `shadow_settings.wgsl`.
+// The shadows of the meshes (`shadow_maps.rs`, ADR 0061, ADR 0083): how much of a slot's light reaches a point, from
+// the shadow maps its light's casters were drawn into. Read by the march (`shadow_march.wgsl`) before it marches
+// through what the screen shows, and by the volumetric fog. Follows `shadow_settings.wgsl`.
 
 // `GpuMapSettings` in `shadow_maps.rs`.
 struct MeshShadows {
     // World to the directional light's map, in clip space.
     sun_from_world: mat4x4<f32>,
-    // World to each face of each channel's cube, in clip space: channel `c`'s face `f` at `c * CUBE_FACES + f`.
-    faces_from_world: array<mat4x4<f32>, 24>,
-    // Per channel: `SUN`, `POINT` (a cube) or `FRUSTUM` where its maps were drawn, `NO_LIGHT` where none were (no
-    // light, or no caster).
-    kinds: vec4<u32>,
+    // World to each face of each slot's cube, in clip space; a frustum's in the first.
+    faces_from_world: array<array<mat4x4<f32>, 6>, 32>,
+    // Per slot: in `x`, `SUN`, `POINT` (a cube) or `FRUSTUM` where its maps were drawn, `NO_LIGHT` where none were
+    // (no light, or no caster); in `y`, the layer of `point_maps` its first face lies in.
+    maps: array<vec4<u32>, 32>,
 }
 
 @group(3) @binding(0)
@@ -25,8 +25,7 @@ var map_sampler: sampler_comparison;
 
 // Faces of a point light's cube, in `shadow_maps.rs`'s order: +X, -X, +Y, -Y, +Z, -Z.
 const CUBE_FACES: u32 = 6u;
-// A channel's map is one frustum, a spot's over its cone, in the first layer of its cube (`MapKind` in
-// `shadow_maps.rs`).
+// A slot's map is one frustum, a spot's over its cone, in one layer (`MapKind` in `shadow_maps.rs`).
 const FRUSTUM: u32 = 3u;
 // Meters a point is moved off its surface along its normal before a light is looked for, by the march and here: what
 // the depth of a sprite's own pixels holds of its relief (2 × 2 rendered pixels averaged, a joint between flags) does
@@ -61,11 +60,12 @@ fn cube_face(direction: vec3<f32>) -> u32 {
     return select(5u, 4u, direction.z > 0.0);
 }
 
-// How much of the light of `channel` reaches the point `at`, read from its map, moved off its surface along
-// `normal` and towards the light along `to_light`, a unit direction: 0 in shadow, 1 lit; 1 for a channel without a
-// map, and outside the directional light's or a spot's (which lights nothing there).
-fn mesh_visibility(channel: u32, at: vec3<f32>, normal: vec3<f32>, to_light: vec3<f32>) -> f32 {
-    let kind = mesh_shadows.kinds[channel];
+// How much of the light of `slot` reaches the point `at`, read from its map, moved off its surface along `normal`
+// and towards the light along `to_light`, a unit direction: 0 in shadow, 1 lit; 1 for a slot without a map, and
+// outside the directional light's or a spot's (which lights nothing there).
+fn mesh_visibility(slot: u32, at: vec3<f32>, normal: vec3<f32>, to_light: vec3<f32>) -> f32 {
+    let map = mesh_shadows.maps[slot];
+    let kind = map.x;
     if kind == NO_LIGHT {
         return 1.0;
     }
@@ -78,13 +78,14 @@ fn mesh_visibility(channel: u32, at: vec3<f32>, normal: vec3<f32>, to_light: vec
         // Farther than every caster: behind whatever the map saw there.
         return textureSampleCompareLevel(sun_map, map_sampler, seen.xy, min(seen.z, 1.0));
     }
-    var layer = channel * CUBE_FACES;
+    var face = 0u;
     if kind != FRUSTUM {
-        layer += cube_face(moved - shadow.lights[channel].xyz);
+        face = cube_face(moved - shadow.slots[slot].caster.xyz);
     }
-    let seen = map_point(mesh_shadows.faces_from_world[layer], moved);
+    let seen = map_point(mesh_shadows.faces_from_world[slot][face], moved);
     if kind == FRUSTUM && !is_in_map(seen) {
         return 1.0;
     }
+    let layer = map.y + face;
     return textureSampleCompareLevel(point_maps, map_sampler, seen.xy, layer, clamp(seen.z, 0.0, 1.0));
 }

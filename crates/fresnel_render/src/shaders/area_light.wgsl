@@ -108,7 +108,7 @@ fn area_light(
     position: vec3<f32>,
     light: Light,
     shape: LightShape,
-    mask: vec4<f32>,
+    mask: ShadowMask,
 ) -> vec3<f32> {
     let distance_squared = area_light_distance_squared(position, light, shape);
     let range_squared = light.range_m * light.range_m;
@@ -130,7 +130,7 @@ fn area_light(
     // Schlick's Fresnel over the lobe: the reflectance where Fresnel does not rise, 1 where it does.
     let reflectance = surface.reflectance * (lobe.magnitude - lobe.fresnel) + lobe.fresnel;
     let luminance = area_light_luminance(light, shape);
-    let visibility = shadow_visibility(mask, light_shadow_channel(light));
+    let visibility = shadow_visibility(mask, light_shadow_slot(light));
     let fade = range_fade(distance_squared, range_squared);
     return luminance * (fade * visibility) * (diffuse + reflectance * reflected);
 }

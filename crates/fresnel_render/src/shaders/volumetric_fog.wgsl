@@ -2,8 +2,8 @@
 // ambient light, the directional light and the point, spot and area lights its column lists, kept off where the
 // shadow maps say they are hidden; blended with the previous frame's cells; then accumulated towards the camera, for
 // the lighting to read. A workgroup per column of cells. Follows `view.wgsl`, `octahedral.wgsl`, `gbuffer.wgsl`,
-// `light_tiles.wgsl`, `light_reach.wgsl`, `fog_density.wgsl`, `fog_grid.wgsl`, `shadow_settings.wgsl` and
-// `shadow_meshes.wgsl`.
+// `light_records.wgsl`, `light_tiles.wgsl`, `light_reach.wgsl`, `fog_density.wgsl`, `fog_grid.wgsl`,
+// `shadow_settings.wgsl` and `shadow_meshes.wgsl`.
 //
 // The mist scatters evenly in every direction (Blender's *Principled Volume*, its anisotropy 0): a cell sends towards
 // the camera `color × L / 4π` of each meter's light it takes out, `L` the light reaching it from all around. A cell
@@ -84,17 +84,17 @@ struct ShadowTaps {
     points: array<vec3<f32>, SHADOW_TAPS>,
 }
 
-// How much of the light of the shadow channel `channel` reaches the cell of `taps`, from `to_light`: the mean of its
-// shadow map's answers there, as much as the channel's shadows show; 1 for `NO_SHADOW`, and where no map was drawn.
-fn air_visibility(channel: u32, taps: ShadowTaps, to_light: vec3<f32>) -> f32 {
-    if channel == NO_SHADOW {
+// How much of the light of the shadow slot `slot` reaches the cell of `taps`, from `to_light`: the mean of its
+// shadow map's answers there; 1 for `NO_SHADOW`, and where no map was drawn.
+fn air_visibility(slot: u32, taps: ShadowTaps, to_light: vec3<f32>) -> f32 {
+    if slot == NO_SHADOW {
         return 1.0;
     }
     var lit = 0.0;
     for (var tap = 0u; tap < SHADOW_TAPS; tap += 1u) {
-        lit += mesh_visibility(channel, taps.points[tap], vec3<f32>(0.0), to_light);
+        lit += mesh_visibility(slot, taps.points[tap], vec3<f32>(0.0), to_light);
     }
-    return mix(1.0, lit / f32(SHADOW_TAPS), shadow.strengths[channel]);
+    return lit / f32(SHADOW_TAPS);
 }
 
 // The light from all around `point` the area `light` of `shape` brings (`area_light_around`), kept off what its
@@ -105,7 +105,7 @@ fn area_light_in_air(point: vec3<f32>, taps: ShadowTaps, light: Light, shape: Li
         return around;
     }
     let to_center = normalize(light.position - point);
-    return around * air_visibility(light_shadow_channel(light), taps, to_center);
+    return around * air_visibility(light_shadow_slot(light), taps, to_center);
 }
 
 // The light from all around `point` the light of index `index` brings, integrated over its directions: a point or
@@ -132,7 +132,7 @@ fn light_in_air(point: vec3<f32>, taps: ShadowTaps, index: u32, clearance_square
             return vec3<f32>(0.0);
         }
     }
-    let visibility = air_visibility(light_shadow_channel(light), taps, direction);
+    let visibility = air_visibility(light_shadow_slot(light), taps, direction);
     let fade = range_fade(distance_squared, range_squared);
     return light.intensity_cd * (fade * cone * visibility) / near_squared;
 }
@@ -142,7 +142,7 @@ fn light_in_air(point: vec3<f32>, taps: ShadowTaps, index: u32, clearance_square
 // of each over the sphere; `taps` and `clearance_squared` as `light_in_air`.
 fn air_radiance(point: vec3<f32>, taps: ShadowTaps, list: u32, clearance_squared: f32) -> vec3<f32> {
     let sun_direction = lighting.sun_direction.xyz;
-    let sun_visibility = air_visibility(lighting.sun_shadow_channel, taps, sun_direction);
+    let sun_visibility = air_visibility(lighting.sun_shadow_slot, taps, sun_direction);
     var around = lighting.sun_illuminance.rgb * sun_visibility;
     let count = min(tile_light_count(list), lighting.max_lights_per_tile);
     for (var rank = 0u; rank < count; rank += 1u) {

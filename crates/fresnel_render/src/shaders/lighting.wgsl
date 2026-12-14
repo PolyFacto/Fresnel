@@ -5,8 +5,8 @@
 // them, as the shadow mask says (`shadow_mask.wgsl`); then veiled by the fog of the volumes (ADR 0080,
 // `fog_density.wgsl`): read from the volumetric fog's cells where they were lit this frame (`volumetric_fog.wgsl`),
 // otherwise in closed form, the height fog. Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
-// `gbuffer.wgsl`, `light_tiles.wgsl`, `light_reach.wgsl`, `shadow_settings.wgsl`, `shadow_edges.wgsl`,
-// `shadow_mask.wgsl`, `fog_density.wgsl` and `fog_grid.wgsl`; `area_light.wgsl` follows it.
+// `gbuffer.wgsl`, `light_records.wgsl`, `light_tiles.wgsl`, `light_reach.wgsl`, `shadow_settings.wgsl`,
+// `shadow_edges.wgsl`, `shadow_mask.wgsl`, `fog_density.wgsl` and `fog_grid.wgsl`; `area_light.wgsl` follows it.
 //
 // Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
 //
@@ -143,15 +143,6 @@ fn direct_light(surface: Shading, to_light: vec3<f32>, illuminance: vec3<f32>) -
     return (diffuse + specular) * illuminance * normal_dot_light;
 }
 
-// How much of the light casting shadows in `channel` reaches a pixel of shadow mask `mask`: all of it for
-// `NO_SHADOW`.
-fn shadow_visibility(mask: vec4<f32>, channel: u32) -> f32 {
-    if channel == NO_SHADOW {
-        return 1.0;
-    }
-    return mask[channel];
-}
-
 // What a light brings a pixel: the luminance its surface sends to the camera, and the light it brings the air just
 // before the surface from all around (an illuminance with no cosine), which lights the volumetric fog there. A
 // surface facing away from a light hides it from that air too.
@@ -167,13 +158,13 @@ fn area_pixel_light(
     position: vec3<f32>,
     light: Light,
     shape: LightShape,
-    mask: vec4<f32>,
+    mask: ShadowMask,
 ) -> PixelLight {
     let luminance = area_light(surface, position, light, shape, mask);
     if fog_grid.is_enabled == 0u || !faces(surface, normalize(light.position - position)) {
         return PixelLight(luminance, vec3<f32>(0.0));
     }
-    let visibility = shadow_visibility(mask, light_shadow_channel(light));
+    let visibility = shadow_visibility(mask, light_shadow_slot(light));
     return PixelLight(luminance, area_light_around(position, light, shape) * visibility);
 }
 
@@ -183,7 +174,7 @@ fn light_at(
     surface: Shading,
     position: vec3<f32>,
     index: u32,
-    mask: vec4<f32>,
+    mask: ShadowMask,
     has_area_lights: bool,
 ) -> PixelLight {
     let none = PixelLight(vec3<f32>(0.0), vec3<f32>(0.0));
@@ -210,19 +201,19 @@ fn light_at(
             return none;
         }
     }
-    let visibility = shadow_visibility(mask, light_shadow_channel(light));
+    let visibility = shadow_visibility(mask, light_shadow_slot(light));
     let fade = range_fade(distance_squared, range_squared);
     let illuminance = light.intensity_cd * (fade * cone * visibility) / near_squared;
     return PixelLight(direct_light(surface, direction, illuminance), illuminance);
 }
 
 // What the directional light brings `surface`, `mask` being the pixel's shadow mask.
-fn sun_light(surface: Shading, mask: vec4<f32>) -> PixelLight {
+fn sun_light(surface: Shading, mask: ShadowMask) -> PixelLight {
     let direction = lighting.sun_direction.xyz;
     if !faces(surface, direction) || all(lighting.sun_illuminance.rgb == vec3<f32>(0.0)) {
         return PixelLight(vec3<f32>(0.0), vec3<f32>(0.0));
     }
-    let illuminance = lighting.sun_illuminance.rgb * shadow_visibility(mask, lighting.sun_shadow_channel);
+    let illuminance = lighting.sun_illuminance.rgb * shadow_visibility(mask, lighting.sun_shadow_slot);
     return PixelLight(direct_light(surface, direction, illuminance), illuminance);
 }
 

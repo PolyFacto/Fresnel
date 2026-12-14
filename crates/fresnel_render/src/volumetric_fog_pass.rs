@@ -46,6 +46,7 @@ const FOG_PASS: &str = "render.volumetric_fog";
 const SHADER: &str = with_view!(
     "shaders/octahedral.wgsl",
     "shaders/gbuffer.wgsl",
+    "shaders/light_records.wgsl",
     "shaders/light_tiles.wgsl",
     "shaders/light_reach.wgsl",
     "shaders/fog_density.wgsl",

@@ -27,7 +27,7 @@
 //! | Left mouse button | Fires an orb towards the cursor |
 //! | 1 to 4 | Quality preset: Low, Medium, High, Ultra |
 //! | X, B, L | The anti-aliasing, the bloom, the lights' limits: one effect changed makes a custom profile |
-//! | H, K, O, J | The shadows: off or on, the next steps, the next count of lights casting shadows at once (1 to 4), the other resolution |
+//! | H, K, O, J | The shadows: off or on, the next steps, the next count of lights casting shadows at one place (1 to 4), the other resolution |
 //! | U | Opens or closes the roof: a bright moon, or the faint one |
 //! | T | The other tonemapper (AgX, ACES filmic) |
 //! | V | VSync on or off |

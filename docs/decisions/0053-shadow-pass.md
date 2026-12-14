@@ -1,7 +1,8 @@
 # 0053 — Shadows in a pass of their own: half resolution, smoothed in time and space, a few lights at once
 
 - **Status**: Accepted; a sixth pass, for casters hidden behind nearer sprites, added by
-  [ADR 0054](0054-shadows-of-hidden-casters.md)
+  [ADR 0054](0054-shadows-of-hidden-casters.md); the four channels for the whole screen and their fades superseded by
+  [ADR 0083](0083-shadows-by-place.md)
 - **Date**: 2026-12-10
 
 ## Context

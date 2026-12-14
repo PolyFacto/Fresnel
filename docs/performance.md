@@ -1223,6 +1223,51 @@ What it means for the games:
   misty everywhere and covered with marks, is what a game must keep for its showpieces, not every room. Most of the
   Low frame's growth is the area lights' lighting: what to cut first at Low if the hardware confirms it.
 
+### Shadows by place ([#223](https://github.com/PolyFacto/Fresnel/issues/223), December 2026)
+
+Same machine and demo as [M8 together](#m8-together-190-december-2026) (showcase, `--measure`, every preset over one
+lap of the round, VSync off), Windows 11, 2026-12-14, with `--lights --graded --fog`: the three lamps (spot lights),
+the four panels (area lights) and the fires, every one casting shadows, about 15 lights in view. Every shadowed light
+in view now casts its shadows wherever it lights ([ADR 0083](decisions/0083-shadows-by-place.md)), where before
+only the four (two at Low, three at Medium) brightest where the camera looked did. `main` and this change measured
+one after the other, one run each, in milliseconds: before → after.
+
+| Resolution | Preset | GPU frame | `render.shadows` | `render.lighting` | `render.volumetric_fog` |
+|---|---|---|---|---|---|
+| 1920×1080 | Low | 0.896 → 1.073 | 0.188 → 0.328 | 0.272 → 0.331 | — |
+| 1920×1080 | Medium | 1.297 → 1.372 | 0.332 → 0.333 | 0.315 → 0.415 | 0.081 → 0.122 |
+| 1920×1080 | High | 1.791 → 2.078 | 0.202 → 0.410 | 0.342 → 0.374 | 0.562 → 0.650 |
+| 1920×1080 | Ultra | 2.229 → 2.978 | 0.913 → 1.436 | 0.311 → 0.383 | 0.410 → 0.541 |
+| 3840×2160 | Low | 2.975 → 3.713 | 0.760 → 1.148 | 1.026 → 1.153 | — |
+| 3840×2160 | Medium | 3.808 → 4.483 | 0.817 → 1.204 | 1.229 → 1.487 | 0.086 → 0.103 |
+| 3840×2160 | High | 4.309 → 5.325 | 0.823 → 1.239 | 1.219 → 1.587 | 0.338 → 0.508 |
+| 3840×2160 | Ultra | 6.398 → 8.978 | 3.021 → 5.404 | 1.272 → 1.361 | 0.381 → 0.492 |
+
+The shadow pass's steps timed apart (a temporary change, not kept; 1080p, without the fog), before → after, at Low:
+the march 0.023 → 0.079, the temporal step 0.039 → 0.063, the blur 0.038 → 0.051; at Ultra the march
+0.352 → 0.834, the temporal step 0.164 → 0.269. Of the march's growth at Low, about 0.034 ms is choosing each
+place's lights (weighing every slot, reading the previous frame's choice), the rest marching the lights that now
+light each place instead of the camera's four. A first version, choosing and matching lights through arrays and
+vector components indexed in loops, cost three times as much in the march and the temporal step: the GPU kept those
+arrays in memory, not in registers. Comparing whole vectors instead (`slots_of`, `matched_slot`) brought it down to
+these figures. The volumetric fog grows because every shadowed light now has its maps, which the mist reads: its
+shafts behind every pillar, not only the four channels'.
+
+In the crypt (`minigolf_hole`, 1600×900, High, the profiling overlay's averages at the tee, every brazier lit, one
+run each): `render.shadows` 0.139 → 0.204 ms, `render.lighting` 0.234 → 0.274 ms, the volumetric fog unchanged.
+
+What it means for the games:
+
+- **Every shadowed light casting its shadows wherever it lights costs this GPU 0.1 to 0.3 ms at 1080p** in a place
+  with fifteen lights, eleven of them casting shadows; 0.75 ms at Ultra, whose shadows are found at full resolution,
+  four times the pixels choosing their lights. In the crypt, about 0.1 ms at High.
+- **On the minimum tier, by the usual estimate (twenty times this GPU), about 3.5 ms more at Low** in this
+  showpiece, 21 ms for the frame against 18 before, where 60 FPS asks 16.7: the nave with all of M8 at once was
+  already over. The crypt adds about 2 ms there. Lights given `casts_shadows` are the lever: each costs where it
+  lights, not where the camera looks, so a level's fill lights should cast none.
+- **Memory**: a shadowed point or area light in view holds 6 MB of maps at High and Ultra, 1.5 MB at Low and Medium;
+  the crypt's nine, about 50 MB at High (25 MB before, for four).
+
 ## Volumes
 
 The volumes' weights at the reference point, each frame ([volumes.md](architecture/volumes.md#the-weights-each-frame)):

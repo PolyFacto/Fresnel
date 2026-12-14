@@ -1,12 +1,15 @@
-//! The shadow maps (ADR 0061, ADR 0079): the triangles of the meshes casting shadows (`mesh_casters.rs`) drawn,
-//! depth only, from each light of a channel of the shadows: one map for the directional light, looking along it
-//! over the box holding every caster; six for a point light, the faces of a cube around it; one for a spot light,
+//! The shadow maps (ADR 0061, ADR 0079, ADR 0083): the triangles of the meshes casting shadows (`mesh_casters.rs`)
+//! drawn, depth only, from each light holding a slot of the shadows: one map for the directional light, looking along
+//! it over the box holding every caster; six for a point light, the faces of a cube around it; one for a spot light,
 //! a frustum over its cone, unless its cone is too wide for one; an area light's cube from its center, and a wide
-//! spot's, leaving blank the faces behind the way it shines. The shadows' march then reads them
+//! spot's, leaving blank the faces behind the way it shines. The shadows' march and the volumetric fog then read them
 //! (`shaders/shadow_meshes.wgsl`): a pixel is in shadow where its map saw a caster nearer the light.
 //!
+//! The point lights' maps share one texture of layers, a run of them per slot ([`MapLayers`]), which grows with the
+//! lights casting shadows in view: 4 bytes a texel, a cube of 512 texels a side 6 MB.
+//!
 //! A map is drawn again only when what it shows changed: the casters, or its light (moved, turned, another light
-//! in its channel). Still lights over a still level cost one read per pixel; a light moving among them (the ball's)
+//! in its slot). Still lights over a still level cost one read per pixel; a light moving among them (the ball's)
 //! draws its six faces each frame, a spot its one.
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_3};
@@ -35,8 +38,8 @@ use crate::gbuffer::{DEPTH_FORMAT, FAR_DEPTH};
 use crate::gpu_timer::GpuTimer;
 use crate::mesh_casters::{Bounds, MeshCasters};
 use crate::pipeline::shader_and_layout;
-use crate::shadow_casters::{Channel, SHADOW_CHANNELS, ShadowLight};
 use crate::shadow_pass::LightKind;
+use crate::shadow_slots::{MAX_SHADOW_SLOTS, ShadowLight, Slot};
 use crate::shadows::ShadowQuality;
 
 /// The passes drawing the shadow maps, timed together as one GPU zone.
@@ -45,10 +48,10 @@ const MAPS_ZONE: &str = "render.shadow_maps";
 const DRAW_SHADER: &str = include_str!("shaders/shadow_map.wgsl");
 /// Faces of the cube of maps around a point light: +X, -X, +Y, -Y, +Z, -Z.
 const CUBE_FACES: usize = 6;
-/// The maps of the point lights: a cube per channel, in one texture of layers.
-const POINT_LAYERS: usize = CUBE_FACES * SHADOW_CHANNELS;
-/// The views of the maps, in their buffer: the directional light's, then each point light's faces.
-const VIEW_SLOTS: usize = 1 + POINT_LAYERS;
+/// The most layers of the point lights' maps: a cube per slot.
+const MAX_POINT_LAYERS: usize = CUBE_FACES * MAX_SHADOW_SLOTS;
+/// The views of the maps, in their buffer: the directional light's, then each slot's faces.
+const VIEW_SLOTS: usize = 1 + MAX_POINT_LAYERS;
 /// Where each face of the cube looks from the light, and which way is up in it: any, so long as the march reads
 /// the faces as they were drawn, through the same views.
 const FACES: [(Vec3, Vec3); CUBE_FACES] = [
@@ -93,14 +96,14 @@ const VIEW_BYTES: u64 = size_of::<Mat4>() as u64;
 struct GpuMapSettings {
     /// World to the directional light's map, in clip space.
     sun_from_world: Mat4,
-    /// World to each face of each channel's cube, in clip space: channel `c`'s face `f` at `c × 6 + f`.
-    faces_from_world: [Mat4; POINT_LAYERS],
-    /// Per channel, the [`MapKind`] of its maps; where none is drawn (no light, or no caster), 0, the settings'
-    /// start: [`LightKind::NoLight`].
-    kinds: UVec4,
+    /// World to each face of each slot's cube, in clip space; a frustum's in the first.
+    faces_from_world: [[Mat4; CUBE_FACES]; MAX_SHADOW_SLOTS],
+    /// Per slot: in `x`, the [`MapKind`] of its maps, where none is drawn (no light, or no caster) 0, the settings'
+    /// start: [`LightKind::NoLight`]; in `y`, the first layer of its maps in the point lights' texture.
+    maps: [UVec4; MAX_SHADOW_SLOTS],
 }
 
-/// What a channel's maps are, as the march reads them (`SUN`, `POINT`, `FRUSTUM` in `shaders/shadow_meshes.wgsl`,
+/// What a slot's maps are, as the march reads them (`SUN`, `POINT`, `FRUSTUM` in `shaders/shadow_meshes.wgsl`,
 /// the first two [`LightKind`]'s codes).
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +111,7 @@ enum MapKind {
     Sun = LightKind::Sun as u32,
     /// A cube of six faces around the light.
     Cube = LightKind::Point as u32,
-    /// One frustum, in the first layer of the channel's cube.
+    /// One frustum, in one layer.
     Frustum = LightKind::Point as u32 + 1,
 }
 
@@ -127,7 +130,7 @@ pub(crate) enum PointMaps {
     /// spot's.
     Cube { front: Option<Vec3> },
     /// One frustum along `axis`, a unit vector, holding the cone whose half angle has `cos_half_angle` for
-    /// cosine: a spot's, drawn into the first layer of its channel's cube.
+    /// cosine: a spot's, drawn into one layer.
     Frustum { axis: Vec3, cos_half_angle: f32 },
 }
 
@@ -142,6 +145,14 @@ impl PointMaps {
             }
         } else {
             Self::Cube { front: Some(axis) }
+        }
+    }
+
+    /// The layers of the point lights' texture its maps take.
+    fn layers(self) -> usize {
+        match self {
+            Self::Cube { .. } => CUBE_FACES,
+            Self::Frustum { .. } => 1,
         }
     }
 }
@@ -160,20 +171,24 @@ struct MapKey {
     maps: Option<PointMaps>,
 }
 
-/// A map to draw this frame: the slot of its view, and the layer it is drawn into.
+/// A map to draw this frame: where its view lies in the views' buffer, and the texture and layer it is drawn into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MapLayer {
     Sun,
-    /// A face of a point light's cube: `channel × 6 + face`.
-    Point(usize),
+    /// Face `face` of the maps of slot `slot`, drawn into `layer` of the point lights' texture.
+    Point {
+        slot: usize,
+        face: usize,
+        layer: usize,
+    },
 }
 
 impl MapLayer {
     /// The slot of its view, in the views' buffer.
-    fn slot(self) -> usize {
+    fn view(self) -> usize {
         match self {
             Self::Sun => 0,
-            Self::Point(layer) => 1 + layer,
+            Self::Point { slot, face, .. } => 1 + slot * CUBE_FACES + face,
         }
     }
 }
@@ -186,17 +201,89 @@ struct PendingMap {
     blank: bool,
 }
 
-/// A map of a point light's channel: its view, world to its clip space, and whether it is left blank.
+/// A map of a point light: its view, world to its clip space, and whether it is left blank.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct LayerMap {
     view: Mat4,
     blank: bool,
 }
 
+/// Where each slot's maps lie among the layers of the point lights' texture: a run of layers each, a cube's six or
+/// a frustum's one, kept while its light needs as many, so that its maps are not drawn again. The texture grows when
+/// the runs no longer fit, up to a cube for every slot.
+#[derive(Debug, Default)]
+struct MapLayers {
+    /// Per slot, its first layer and how many it holds.
+    runs: [Option<(usize, usize)>; MAX_SHADOW_SLOTS],
+    /// Layers of the texture.
+    capacity: usize,
+}
+
+impl MapLayers {
+    /// Gives each slot `needs[slot]` layers, keeping the runs of those holding as many already, freeing the others.
+    /// Returns whether every run was laid out again, packed from the first layer and the texture grown if they do
+    /// not fit: their maps must all be drawn again.
+    fn place(&mut self, needs: &[usize; MAX_SHADOW_SLOTS]) -> bool {
+        for (run, &need) in self.runs.iter_mut().zip(needs) {
+            if run.is_some_and(|(_, count)| count != need) {
+                *run = None;
+            }
+        }
+        for (slot, &need) in needs.iter().enumerate() {
+            if need == 0 || self.runs[slot].is_some() {
+                continue;
+            }
+            let Some(first) = self.free_run(need) else {
+                self.pack(needs);
+                return true;
+            };
+            self.runs[slot] = Some((first, need));
+        }
+        false
+    }
+
+    /// The first layer of `need` free ones in a row, if the texture has them.
+    fn free_run(&self, need: usize) -> Option<usize> {
+        let mut first = 0;
+        while first + need <= self.capacity {
+            let overlapping = self
+                .runs
+                .iter()
+                .flatten()
+                .find(|&&(start, count)| start < first + need && first < start + count);
+            match overlapping {
+                Some(&(start, count)) => first = start + count,
+                None => return Some(first),
+            }
+        }
+        None
+    }
+
+    /// Lays every slot's `needs` out from the first layer, in the slots' order, the texture growing to hold them:
+    /// to twice its layers at least, so that lights coming into view one by one do not grow it each time.
+    fn pack(&mut self, needs: &[usize; MAX_SHADOW_SLOTS]) {
+        let mut first = 0;
+        for (run, &need) in self.runs.iter_mut().zip(needs) {
+            *run = (need > 0).then_some((first, need));
+            first += need;
+        }
+        if first > self.capacity {
+            self.capacity = first.max(2 * self.capacity).min(MAX_POINT_LAYERS);
+        }
+    }
+
+    /// The first layer of `slot`'s run, if it has one.
+    fn first(&self, slot: usize) -> Option<usize> {
+        self.runs[slot].map(|(first, _)| first)
+    }
+}
+
 /// The maps' textures at one size.
 struct MapTextures {
     sun_px: u32,
     point_px: u32,
+    /// Layers of the point lights' maps.
+    point_layer_count: usize,
     sun: TextureView,
     /// Each layer of the point lights' maps, to draw into.
     point_layers: Vec<TextureView>,
@@ -223,9 +310,11 @@ pub(crate) struct ShadowMaps {
     sampler: Sampler,
     settings: Buffer,
     textures: MapTextures,
+    /// Where each slot's point maps lie in [`textures`](Self::textures).
+    layers: MapLayers,
     vertices: Option<CasterVertices>,
-    /// What the directional light's map, then each channel's cube, shows: `None` until drawn.
-    drawn: [Option<MapKey>; 1 + SHADOW_CHANNELS],
+    /// What each slot's maps show: `None` until drawn.
+    drawn: [Option<MapKey>; MAX_SHADOW_SLOTS],
     /// The maps the next [`record`](Self::record) draws.
     pending: Vec<PendingMap>,
 }
@@ -284,7 +373,7 @@ impl ShadowMaps {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let textures = MapTextures::new(device, &layout, &settings, &sampler, UVec2::ONE);
+        let textures = MapTextures::new(device, &layout, (&settings, &sampler), UVec2::ONE, 0);
         Self {
             pipeline: create_pipeline(device, &views_layout),
             views,
@@ -294,8 +383,9 @@ impl ShadowMaps {
             sampler,
             settings,
             textures,
+            layers: MapLayers::default(),
             vertices: None,
-            drawn: [None; 1 + SHADOW_CHANNELS],
+            drawn: [None; MAX_SHADOW_SLOTS],
             pending: Vec::with_capacity(VIEW_SLOTS),
         }
     }
@@ -310,52 +400,62 @@ impl ShadowMaps {
         &self.textures.group
     }
 
-    /// Prepares the maps of `channels`' lights for `casters`, at the sizes of `quality`: copies the casters to the
-    /// GPU when they changed, makes the textures again when their size changes, sets the views and the settings,
-    /// and lists the maps that must be drawn again.
+    /// Prepares the maps of `slots`' lights for `casters`, at the sizes of `quality`: copies the casters to the GPU
+    /// when they changed, places each slot's maps among the layers, makes the textures again when their size or
+    /// their layers change, sets the views and the settings, and lists the maps that must be drawn again.
     pub(crate) fn prepare(
         &mut self,
         device: &Device,
         queue: &Queue,
         casters: &MeshCasters,
-        channels: &[Option<Channel>; SHADOW_CHANNELS],
+        slots: &[Option<Slot>; MAX_SHADOW_SLOTS],
         quality: &ShadowQuality,
     ) {
         self.pending.clear();
         self.upload(device, casters);
-        let bounds = casters.bounds();
-        let size = if bounds.is_some() {
-            UVec2::new(quality.sun_map_px, quality.point_map_px).max(UVec2::ONE)
-        } else {
-            UVec2::ONE
-        };
-        if UVec2::new(self.textures.sun_px, self.textures.point_px) != size {
-            self.textures =
-                MapTextures::new(device, &self.layout, &self.settings, &self.sampler, size);
-            self.drawn = [None; 1 + SHADOW_CHANNELS];
-        }
         let mut settings = GpuMapSettings::zeroed();
-        let Some(bounds) = bounds else {
+        let Some(bounds) = casters.bounds() else {
             queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
             return;
         };
+        let needs = slots.map(|slot| match slot.map(|slot| slot.light) {
+            Some(ShadowLight::Point { maps, .. }) => maps.layers(),
+            Some(ShadowLight::Sun { .. }) | None => 0,
+        });
+        if self.layers.place(&needs) {
+            self.drawn = [None; MAX_SHADOW_SLOTS];
+        }
+        let size = UVec2::new(quality.sun_map_px, quality.point_map_px).max(UVec2::ONE);
+        if UVec2::new(self.textures.sun_px, self.textures.point_px) != size
+            || self.textures.point_layer_count != self.layers.capacity
+        {
+            self.textures = MapTextures::new(
+                device,
+                &self.layout,
+                (&self.settings, &self.sampler),
+                size,
+                self.layers.capacity,
+            );
+            self.drawn = [None; MAX_SHADOW_SLOTS];
+        }
         let version = casters.version();
         let mut views = [Mat4::IDENTITY; VIEW_SLOTS];
-        for (channel, light) in channels.iter().enumerate() {
-            let Some(light) = light else {
+        for (slot, held) in slots.iter().enumerate() {
+            let Some(held) = held else {
+                self.drawn[slot] = None;
                 continue;
             };
-            match light.light {
-                ShadowLight::Sun { direction } => {
-                    settings.kinds[channel] = MapKind::Sun.code();
+            match held.light {
+                ShadowLight::Sun { direction, .. } => {
+                    settings.maps[slot].x = MapKind::Sun.code();
                     settings.sun_from_world = sun_view(direction, bounds);
-                    views[MapLayer::Sun.slot()] = settings.sun_from_world;
+                    views[MapLayer::Sun.view()] = settings.sun_from_world;
                     let key = MapKey {
                         casters: version,
                         light: direction.extend(0.0).to_array(),
                         maps: None,
                     };
-                    if self.mark_drawn(0, key) {
+                    if self.mark_drawn(slot, key) {
                         self.pending.push(PendingMap {
                             layer: MapLayer::Sun,
                             blank: false,
@@ -373,16 +473,22 @@ impl ShadowMaps {
                         light: position.extend(range_m).to_array(),
                         maps: Some(maps),
                     };
-                    let is_new = self.mark_drawn(1 + channel, key);
-                    let (kind, layers) = point_views(position, range_m, maps);
-                    settings.kinds[channel] = kind.code();
-                    for (face, map) in layers.into_iter().enumerate() {
+                    let is_new = self.mark_drawn(slot, key);
+                    let first = self.layers.first(slot).expect("placed above");
+                    let (kind, faces) = point_views(position, range_m, maps);
+                    let first_code = u32::try_from(first).expect("a few hundred layers");
+                    settings.maps[slot] = UVec4::new(kind.code(), first_code, 0, 0);
+                    for (face, map) in faces.into_iter().enumerate() {
                         let Some(map) = map else {
                             continue;
                         };
-                        let layer = MapLayer::Point(channel * CUBE_FACES + face);
-                        settings.faces_from_world[channel * CUBE_FACES + face] = map.view;
-                        views[layer.slot()] = map.view;
+                        let layer = MapLayer::Point {
+                            slot,
+                            face,
+                            layer: first + face,
+                        };
+                        settings.faces_from_world[slot][face] = map.view;
+                        views[layer.view()] = map.view;
                         if is_new {
                             self.pending.push(PendingMap {
                                 layer,
@@ -395,11 +501,11 @@ impl ShadowMaps {
         }
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
         for map in self.pending.iter().filter(|map| !map.blank) {
-            let slot = map.layer.slot();
+            let view = map.layer.view();
             queue.write_buffer(
                 &self.views,
-                self.view_stride * slot as u64,
-                bytemuck::bytes_of(&views[slot]),
+                self.view_stride * view as u64,
+                bytemuck::bytes_of(&views[view]),
             );
         }
     }
@@ -414,7 +520,7 @@ impl ShadowMaps {
         for (index, map) in self.pending.iter().enumerate() {
             let target = match map.layer {
                 MapLayer::Sun => &self.textures.sun,
-                MapLayer::Point(layer) => &self.textures.point_layers[layer],
+                MapLayer::Point { layer, .. } => &self.textures.point_layers[layer],
             };
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some(MAPS_ZONE),
@@ -434,8 +540,8 @@ impl ShadowMaps {
                 continue;
             }
             pass.set_pipeline(&self.pipeline);
-            let offset = u32::try_from(self.view_stride * map.layer.slot() as u64)
-                .expect("the views' buffer is a few kilobytes");
+            let offset = u32::try_from(self.view_stride * map.layer.view() as u64)
+                .expect("the views' buffer is some tens of kilobytes");
             pass.set_bind_group(0, &self.views_group, &[offset]);
             pass.set_vertex_buffer(0, vertices.buffer.slice(..));
             pass.draw(0..vertices.corners, 0..1);
@@ -448,23 +554,25 @@ impl ShadowMaps {
     pub(crate) fn release(&mut self, device: &Device) {
         self.vertices = None;
         self.pending.clear();
-        if UVec2::new(self.textures.sun_px, self.textures.point_px) != UVec2::ONE {
+        self.layers = MapLayers::default();
+        if UVec2::new(self.textures.sun_px, self.textures.point_px) != UVec2::ONE
+            || self.textures.point_layer_count != 0
+        {
             self.textures = MapTextures::new(
                 device,
                 &self.layout,
-                &self.settings,
-                &self.sampler,
+                (&self.settings, &self.sampler),
                 UVec2::ONE,
+                0,
             );
         }
-        self.drawn = [None; 1 + SHADOW_CHANNELS];
+        self.drawn = [None; MAX_SHADOW_SLOTS];
     }
 
-    /// Records that map `index` (0 the directional light's, `1 + c` channel `c`'s cube) shows `key`; returns
-    /// whether it did not already, and must be drawn again.
-    fn mark_drawn(&mut self, index: usize, key: MapKey) -> bool {
-        let is_new = self.drawn[index] != Some(key);
-        self.drawn[index] = Some(key);
+    /// Records that the maps of `slot` show `key`; returns whether they did not already, and must be drawn again.
+    fn mark_drawn(&mut self, slot: usize, key: MapKey) -> bool {
+        let is_new = self.drawn[slot] != Some(key);
+        self.drawn[slot] = Some(key);
         is_new
     }
 
@@ -491,14 +599,15 @@ impl ShadowMaps {
 }
 
 impl MapTextures {
-    /// The maps at `size`: the directional light's `x` pixels a side, each face of the point lights' `y`; read by
-    /// the march through `layout`, with `settings` and `sampler`.
+    /// The maps at `size`: the directional light's `x` pixels a side, each face of the point lights' `y`, of which
+    /// there are `point_layer_count` (one at least, a texture holding a layer at least); read by the march through
+    /// `layout`, with `settings` and `sampler`.
     fn new(
         device: &Device,
         layout: &BindGroupLayout,
-        settings: &Buffer,
-        sampler: &Sampler,
+        (settings, sampler): (&Buffer, &Sampler),
         size: UVec2,
+        point_layer_count: usize,
     ) -> Self {
         let create = |label: &str, side: u32, layers: usize| {
             device.create_texture(&TextureDescriptor {
@@ -519,12 +628,16 @@ impl MapTextures {
         };
         let sun = create("render.shadow_maps.sun", size.x, 1)
             .create_view(&TextureViewDescriptor::default());
-        let points = create("render.shadow_maps.points", size.y, POINT_LAYERS);
+        let points = create(
+            "render.shadow_maps.points",
+            size.y,
+            point_layer_count.max(1),
+        );
         let points_view = points.create_view(&TextureViewDescriptor {
             dimension: Some(TextureViewDimension::D2Array),
             ..TextureViewDescriptor::default()
         });
-        let point_layers = (0..POINT_LAYERS as u32)
+        let point_layers = (0..u32::try_from(point_layer_count).expect("a few hundred layers"))
             .map(|layer| {
                 points.create_view(&TextureViewDescriptor {
                     dimension: Some(TextureViewDimension::D2),
@@ -559,6 +672,7 @@ impl MapTextures {
         Self {
             sun_px: size.x,
             point_px: size.y,
+            point_layer_count,
             sun,
             point_layers,
             group,
@@ -766,13 +880,73 @@ mod tests {
 
     #[test]
     fn settings_layout_matches_the_shader() {
-        // A matrix, then 24, then four `u32`.
-        assert_eq!(SETTINGS_SIZE, 64 + 24 * 64 + 16);
+        // A matrix, then six per slot, then four `u32` per slot.
+        let slots = MAX_SHADOW_SLOTS as u64;
+        assert_eq!(
+            SETTINGS_SIZE,
+            64 + slots * CUBE_FACES as u64 * 64 + slots * 16
+        );
         let shader = include_str!("shaders/shadow_meshes.wgsl");
-        assert!(shader.contains(&format!("array<mat4x4<f32>, {POINT_LAYERS}>")));
+        let faces = format!("array<array<mat4x4<f32>, {CUBE_FACES}>, {MAX_SHADOW_SLOTS}>");
+        assert!(shader.contains(&faces));
+        assert!(shader.contains(&format!("array<vec4<u32>, {MAX_SHADOW_SLOTS}>")));
         assert!(shader.contains(&format!("const CUBE_FACES: u32 = {CUBE_FACES}u;")));
         let frustum = MapKind::Frustum.code();
         assert!(shader.contains(&format!("const FRUSTUM: u32 = {frustum}u;")));
+    }
+
+    /// `needs` for the first slots, none for the others.
+    fn needs(first: &[usize]) -> [usize; MAX_SHADOW_SLOTS] {
+        std::array::from_fn(|slot| first.get(slot).copied().unwrap_or(0))
+    }
+
+    #[test]
+    fn slots_keep_their_layers_while_others_come_and_go() {
+        let mut layers = MapLayers::default();
+        assert!(
+            layers.place(&needs(&[6, 1, 6])),
+            "the first lights grow the texture"
+        );
+        assert_eq!(layers.capacity, 13);
+        assert_eq!(
+            [0, 1, 2].map(|slot| layers.first(slot)),
+            [Some(0), Some(6), Some(7)]
+        );
+        // The spot goes; a cube takes slot 3: no room left, all laid out again in a texture twice as large.
+        assert!(layers.place(&needs(&[6, 0, 6, 6])));
+        assert_eq!(layers.capacity, 26);
+        assert_eq!(
+            [0, 2, 3].map(|slot| layers.first(slot)),
+            [Some(0), Some(6), Some(12)]
+        );
+        // Another spot fits in the room left: the others keep theirs.
+        assert!(!layers.place(&needs(&[6, 1, 6, 6])));
+        assert_eq!(layers.first(1), Some(18));
+        assert_eq!(layers.first(3), Some(12));
+        // The first cube goes, a spot taking its slot: it fits where the cube was.
+        assert!(!layers.place(&needs(&[1, 1, 6, 6])));
+        assert_eq!(layers.first(0), Some(0));
+    }
+
+    #[test]
+    fn every_slot_may_hold_a_cube() {
+        let mut layers = MapLayers::default();
+        let mut growing = needs(&[]);
+        for slot in 0..MAX_SHADOW_SLOTS {
+            growing[slot] = CUBE_FACES;
+            layers.place(&growing);
+        }
+        assert!(layers.capacity <= MAX_POINT_LAYERS);
+        let mut runs: Vec<(usize, usize)> = layers.runs.iter().flatten().copied().collect();
+        runs.sort_unstable();
+        assert_eq!(runs.len(), MAX_SHADOW_SLOTS);
+        for pair in runs.windows(2) {
+            assert!(pair[0].0 + pair[0].1 <= pair[1].0, "{pair:?} overlap");
+        }
+        assert!(
+            runs.last()
+                .is_some_and(|(first, count)| first + count <= layers.capacity)
+        );
     }
 
     /// Where `point` falls in the map of `view`: its texture coordinates, and its depth.

@@ -1,14 +1,16 @@
 //! Shadows: the static models' meshes drawn into shadow maps (ADR 0061), and everything else found in screen space:
 //! each pixel looks towards the lights casting shadows through the depth of what the camera sees, and is in shadow
-//! when something stands in front of the way (ADR 0052, ADR 0053).
+//! when something stands in front of the way (ADR 0052, ADR 0053). Every light casting shadows casts them wherever it
+//! lights, each place of the world casting those of the lights lighting it most (ADR 0083).
 
 use std::fmt;
 
 use fresnel_ecs::Resource;
 use serde::{Deserialize, Serialize};
 
-/// The most lights casting shadows at once, the directional light included: one channel each of the shadow pass's
-/// images (`shadow_pass.rs`).
+/// The most lights casting shadows at one place, the directional light included: one channel each of the shadow
+/// pass's images (`shadow_pass.rs`). Any number of them cast shadows on the screen at once, each where it lights
+/// (ADR 0083).
 pub const MAX_SHADOWED_LIGHTS: u32 = 4;
 
 /// How sprites cast shadows, a resource of the game: the look of the shadows of the directional light and of the
@@ -24,7 +26,7 @@ pub const MAX_SHADOWED_LIGHTS: u32 = 4;
 /// a character passing in front of it) still casts its shadow; what the camera does not see further casts nothing
 /// in screen space: something out of the screen, or behind two nearer surfaces.
 ///
-/// What the shadows cost, how many lights cast them at once, and whether the player turned them off, are the
+/// What the shadows cost, how many lights cast them at one place, and whether the player turned them off, are the
 /// player's settings: [`RenderQuality`](crate::RenderQuality)'s `shadows`. Without the resource,
 /// [`Shadows::default`].
 ///
@@ -79,15 +81,16 @@ pub struct ShadowQuality {
     /// Depths read along each way towards a light, at least 1: more finds thinner casters far from what they
     /// shadow, and costs more.
     pub steps: u32,
-    /// Lights casting shadows at once, from 1 to [`MAX_SHADOWED_LIGHTS`], the directional light included: those
-    /// lighting most where the camera looks. Each costs as much as the others; the others' light passes through
-    /// what stands in its way.
+    /// Lights casting shadows at one place, from 1 to [`MAX_SHADOWED_LIGHTS`], the directional light included: those
+    /// lighting it most, unshadowed, whichever way its surfaces face. Each costs as much as the others there; the
+    /// others' light passes through what stands in its way. Every light casting shadows keeps casting them elsewhere,
+    /// wherever it is among a place's strongest (ADR 0083).
     pub max_lights: u32,
     /// Pixels along each side of the directional light's shadow map, which spans every mesh casting shadows: finer
     /// edges, more memory (4 bytes a pixel).
     pub sun_map_px: u32,
     /// Pixels along each side of each of the six faces of a point light's shadow map: finer edges, more memory
-    /// (4 bytes a pixel, for [`MAX_SHADOWED_LIGHTS`] lights).
+    /// (4 bytes a pixel, for each light casting shadows in view: 6 MB a point light at 512).
     pub point_map_px: u32,
 }
 

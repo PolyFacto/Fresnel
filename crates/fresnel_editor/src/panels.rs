@@ -162,6 +162,9 @@ pub(crate) struct PanelState<'a> {
     /// The open scene's entities, or the played scene's while the game plays.
     pub(crate) entities: &'a SceneEntities,
     pub(crate) debug_view: DebugView,
+    /// The share of the scene view where too many lights casting shadows meet
+    /// ([`Renderer::crowded_shadows`](fresnel_render::Renderer::crowded_shadows)).
+    pub(crate) crowded_shadows: f32,
     pub(crate) frame_rate: &'a FrameRate,
     /// The open scene's edits.
     pub(crate) history: &'a History,
@@ -381,6 +384,7 @@ mod tests {
             document: &document,
             entities: &entities,
             debug_view: DebugView::Picture,
+            crowded_shadows: 0.0,
             frame_rate: &frame_rate,
             history: &history,
             hints: &hints,

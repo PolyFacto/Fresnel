@@ -25,7 +25,6 @@ use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_lights::{GpuLights, LightBuffer, lights_entries, lights_layout_entries};
 use crate::post_process::{FramePostProcess, GpuGrading};
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
-use crate::shadow_casters::SHADOW_CHANNELS;
 use crate::tonemapping::Tonemapping;
 
 /// The output shader: a triangle covering the screen, reading the light buffer and its bloom, the shadow mask, the
@@ -34,6 +33,7 @@ const SHADER: &str = concat!(
     include_str!("shaders/octahedral.wgsl"),
     include_str!("shaders/screen_triangle.wgsl"),
     include_str!("shaders/gbuffer.wgsl"),
+    include_str!("shaders/light_records.wgsl"),
     include_str!("shaders/light_tiles.wgsl"),
     include_str!("shaders/tonemapping.wgsl"),
     include_str!("shaders/filters.wgsl"),
@@ -65,14 +65,18 @@ const LIGHT_BUFFERS: [LightBuffer; 2] = [
 const SHADOW_MASK_GROUP: u32 = GBUFFER_GROUP + 1;
 const FILM_GRAIN_GROUP: u32 = SHADOW_MASK_GROUP + 1;
 
-/// The color each channel of the shadow mask shows its light's shadows in, in the [`DebugView::Shadows`] view
-/// (`CHANNEL_COLORS` in `shaders/output.wgsl`), and the color of the markers around the point and
-/// spot lights casting them.
-pub(crate) const SHADOW_CHANNEL_COLORS: [Color; SHADOW_CHANNELS] = [
+/// The colors the lights' shadows show in, in the [`DebugView::Shadows`] view, slot after slot in turn
+/// (`SLOT_COLORS` in `shaders/output.wgsl`), and the colors of the markers around the point, spot and area lights
+/// casting them.
+pub(crate) const SHADOW_SLOT_COLORS: [Color; 8] = [
     Color::new(1.0, 0.3, 0.3),
     Color::new(0.3, 1.0, 0.3),
     Color::new(0.3, 0.5, 1.0),
     Color::new(1.0, 0.9, 0.2),
+    Color::new(1.0, 0.4, 1.0),
+    Color::new(0.3, 1.0, 1.0),
+    Color::new(1.0, 0.6, 0.2),
+    Color::new(0.6, 0.4, 1.0),
 ];
 
 /// What the frame's image shows: the picture, or, to check what the frame is made of, a debug view: the light
@@ -87,8 +91,9 @@ pub enum DebugView {
     Picture,
     /// The light alone: the picture with white base colors and no emission.
     LightAlone,
-    /// The shadows of each light casting them, each tinting the picture in grey in its channel's color; the
-    /// renderer marks the point and spot lights casting them in the same color.
+    /// The shadows of each light casting them, each tinting the picture in grey in its slot's color, and in red
+    /// stripes the places where more lights casting shadows meet than a place casts the shadows of (ADR 0083); the
+    /// renderer circles the point, spot and area lights casting them in the same color.
     Shadows,
     /// The picture, with each volume's shape drawn in lines, and its blend margin fainter around it.
     Volumes,
@@ -482,7 +487,8 @@ mod tests {
     #[test]
     fn the_shadow_view_colors_match_the_markers() {
         let shader = include_str!("shaders/output.wgsl");
-        for color in SHADOW_CHANNEL_COLORS {
+        assert!(shader.contains(&format!("array<vec3<f32>, {}>", SHADOW_SLOT_COLORS.len())));
+        for color in SHADOW_SLOT_COLORS {
             let declared = format!(
                 "vec3<f32>({:?}, {:?}, {:?})",
                 color.red, color.green, color.blue
