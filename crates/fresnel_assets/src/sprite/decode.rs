@@ -307,6 +307,7 @@ mod tests {
             model: None,
             decals: None,
             decal: false,
+            flattens: false,
         }
     }
 

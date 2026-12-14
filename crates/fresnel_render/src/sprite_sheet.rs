@@ -63,6 +63,17 @@ pub(crate) struct SpriteSheet {
     shadow_mesh: Option<Handle<ShadowMesh>>,
     /// Whether it is a decal's image, drawn by a [`Decal`](crate::Decal), never by an [`AnimatedSprite`].
     is_decal: bool,
+    /// Whether, as a decal, it flattens what it lies on.
+    flattens: bool,
+}
+
+/// A decal's image: what a [`Decal`](crate::Decal) showing it lays on the world.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DecalSheet<'a> {
+    /// The image's one frame, as a sprite of it would show.
+    pub(crate) frame: &'a DrawnSprite,
+    /// Whether its relief replaces the surface's (still water), instead of being laid over it.
+    pub(crate) flattens: bool,
 }
 
 /// A mesh casting the shadows of a sprite drawn this frame: the sprite's model, as the direction it is seen from
@@ -127,6 +138,7 @@ impl SpriteSheet {
             animations,
             shadow_mesh,
             is_decal: packed.decal,
+            flattens: packed.flattens,
         }
     }
 
@@ -329,9 +341,9 @@ impl SpriteSheets {
         })
     }
 
-    /// What the decal showing `sprite` lays on the world: the image's one frame, as a sprite of it would show; `None`
-    /// until the packed sprite is ready, if it failed, or if it is not a decal's image, which is reported.
-    pub(crate) fn decal_of(&self, sprite: Handle<PackedSprite>) -> Option<&DrawnSprite> {
+    /// What the decal showing `sprite` lays on the world; `None` until the packed sprite is ready, if it failed, or if
+    /// it is not a decal's image, which is reported.
+    pub(crate) fn decal_of(&self, sprite: Handle<PackedSprite>) -> Option<DecalSheet<'_>> {
         let Some(Mirrored::Ready(sheet)) = self.sheets.get(sprite) else {
             return None;
         };
@@ -345,7 +357,10 @@ impl SpriteSheets {
             return None;
         }
         let animation = sheet.animations.first()?;
-        animation.frames.first()?.as_ref()
+        Some(DecalSheet {
+            frame: animation.frames.first()?.as_ref()?,
+            flattens: sheet.flattens,
+        })
     }
 
     /// The mesh casting the shadows of `sprite`, on an entity turned by `turn` if any, turned as the direction it
@@ -456,6 +471,7 @@ mod tests {
             model: None,
             decals: None,
             decal: false,
+            flattens: false,
         }
     }
 

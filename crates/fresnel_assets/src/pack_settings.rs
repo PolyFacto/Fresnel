@@ -59,6 +59,9 @@ pub struct PackSettings {
     /// Whether the model is a decal's texture (ADR 0081): rendered from straight above, from one direction, its
     /// albedo's alpha graded; drawn by decals, never as a sprite.
     pub decal: bool,
+    /// Whether the decal flattens what it lies on (ADR 0084): its relief replaces the surface's instead of being
+    /// laid over it, as still water levels the stone under it. Only a [decal](Self::decal)'s.
+    pub flattens: bool,
     /// The tile the model covers of a grid of its like (a floor's flags, a lane's piece): its sides along the
     /// model's X and Y, in meters, centered on its origin, each above 0. `None` for a model that is not laid edge
     /// to edge with others. What the model shows beyond its tile, so that no gap opens between two of them, is
@@ -78,6 +81,7 @@ impl Default for PackSettings {
             shadow: ShadowCasting::default(),
             decals: None,
             decal: false,
+            flattens: false,
             tile_m: None,
         }
     }
@@ -178,6 +182,7 @@ impl PackSettings {
             PackSetting::Shadow => Some(self.shadow.name().to_owned()),
             PackSetting::Decals => self.decals.map(|decals| decals.to_string()),
             PackSetting::Decal => self.decal.then(|| self.decal.to_string()),
+            PackSetting::Flattens => self.flattens.then(|| self.flattens.to_string()),
             PackSetting::Tile => self.tile_m.map(|(x, y)| format!("({x:?}, {y:?})")),
         }
     }
@@ -218,6 +223,8 @@ impl SettingsFile for PackSettings {
                 .all(|layer| Self::COMPRESSED_COLOR_LAYERS.contains(layer)),
             // Every way to cast is valid: the file names only those it can read; so is either truth.
             PackSetting::Shadow | PackSetting::Decals | PackSetting::Decal => true,
+            // Only a decal's texture lies on a surface.
+            PackSetting::Flattens => self.decal || !self.flattens,
             PackSetting::Tile => self
                 .tile_m
                 .is_none_or(|(x, y)| [x, y].iter().all(|side| side.is_finite() && *side > 0.0)),
@@ -263,19 +270,22 @@ pub enum PackSetting {
     Decals,
     /// Whether the model is a decal's texture.
     Decal,
+    /// Whether the decal flattens what it lies on.
+    Flattens,
     /// The tile the model covers of a grid of its like.
     Tile,
 }
 
 impl PackSetting {
     /// Every setting, in the order the file writes them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Directions,
         Self::Mipmaps,
         Self::Uncompressed,
         Self::Shadow,
         Self::Decals,
         Self::Decal,
+        Self::Flattens,
         Self::Tile,
     ];
 }
@@ -289,6 +299,7 @@ impl FileSetting for PackSetting {
             Self::Shadow => "shadow",
             Self::Decals => "decals",
             Self::Decal => "decal",
+            Self::Flattens => "flattens",
             Self::Tile => "tile_m",
         }
     }
@@ -319,6 +330,10 @@ impl FileSetting for PackSetting {
                 "Whether the model is a decal's texture: rendered from straight above, from one direction, its \
                  alpha graded."
             }
+            Self::Flattens => {
+                "Whether the decal flattens what it lies on: its relief replaces the surface's, as still water \
+                 levels the stone under it, instead of being laid over it."
+            }
             Self::Tile => {
                 "The tile the model covers of a grid of its like, its sides along X and Y in meters, centered on \
                  its origin: what it shows beyond never shows before its neighbors. None when left out."
@@ -333,6 +348,7 @@ impl FileSetting for PackSetting {
             Self::Uncompressed => "among albedo, orm and emission",
             Self::Shadow => "object, collision or screen_space",
             Self::Decals | Self::Decal => "true or false",
+            Self::Flattens => "true for a decal's texture only",
             Self::Tile => "two sides above 0",
         }
     }
@@ -355,6 +371,8 @@ struct WrittenSettings {
     decals: Option<bool>,
     #[serde(default)]
     decal: bool,
+    #[serde(default)]
+    flattens: bool,
     #[serde(default)]
     tile_m: Option<(f32, f32)>,
 }
@@ -402,6 +420,7 @@ fn parse(text: &str) -> Result<PackSettings, SettingsProblem<PackSetting>> {
         shadow: written.shadow,
         decals: written.decals,
         decal: written.decal,
+        flattens: written.flattens,
         tile_m: written.tile_m,
     };
     for layer in written.uncompressed {
@@ -463,6 +482,7 @@ out.
                 shadow: ShadowCasting::Collision,
                 decals: Some(false),
                 decal: false,
+                flattens: false,
                 tile_m: None,
             }
         );
@@ -547,6 +567,29 @@ out.
         assert!(decal.body().contains("decal: true"), "{}", decal.body());
         let sprite = PackSettings::default();
         assert!(!sprite.body().contains("decal"), "{}", sprite.body());
+    }
+
+    #[test]
+    fn only_a_decal_flattens_what_it_lies_on() {
+        let puddle = parse_ok("(decal: true, flattens: true)");
+        assert!(puddle.flattens);
+        assert_eq!(puddle.first_problem(), None);
+        assert!(
+            puddle.body().contains("flattens: true"),
+            "{}",
+            puddle.body()
+        );
+        let scorch = parse_ok("(decal: true)");
+        assert!(!scorch.flattens);
+        assert!(!scorch.body().contains("flattens"), "{}", scorch.body());
+        let sprite = parse_ok("(flattens: true)");
+        assert!(matches!(
+            sprite.first_problem(),
+            Some(SettingsProblem::OutOfRange {
+                setting: PackSetting::Flattens,
+                ..
+            })
+        ));
     }
 
     #[test]

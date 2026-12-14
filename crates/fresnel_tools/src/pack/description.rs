@@ -1,6 +1,6 @@
 //! The packed sprite's description: where each frame lies in the pages, and its anchor, written as RON.
 
-use fresnel_assets::{PackedAnimation, PackedFrame, PackedSprite};
+use fresnel_assets::{PackSettings, PackedAnimation, PackedFrame, PackedSprite};
 use ron::ser::PrettyConfig;
 
 use super::Frame;
@@ -17,12 +17,13 @@ const LINES_DEPTH: usize = 5;
 
 /// The description of `rendered` packed as `layout` says: `frames` are the rendered sprite's, in the order of
 /// [`RenderedSprite::frames`], with their coverage; `shadow_mesh` says whether its shadow mesh is carried with it;
-/// `decals`, whether decals land on it as its pack settings say, its model's default if they do not.
+/// its pack `settings`, whether decals land on it (its model's default if they do not say) and whether, a decal, it
+/// flattens what it lies on.
 pub(super) fn describe(
     rendered: &RenderedSprite,
     (frames, layout): (&[Frame<'_>], &Layout),
     shadow_mesh: bool,
-    decals: Option<bool>,
+    settings: &PackSettings,
 ) -> PackedSprite {
     let (anchor_x, anchor_y) = rendered.packed_anchor_px();
     let mut packed = frames
@@ -61,8 +62,9 @@ pub(super) fn describe(
         shadow_mesh,
         model: rendered.model.clone(),
         // A decal's texture takes none; a sprite records its model's default, which the engine then needs not guess.
-        decals: (!rendered.decal).then(|| decals.unwrap_or_else(|| rendered.is_static())),
+        decals: (!rendered.decal).then(|| settings.decals.unwrap_or_else(|| rendered.is_static())),
         decal: rendered.decal,
+        flattens: rendered.decal && settings.flattens,
     }
 }
 
@@ -166,7 +168,12 @@ mod tests {
                 }),
             ],
         };
-        let packed = describe(&rendered, (&frames, &layout), false, None);
+        let packed = describe(
+            &rendered,
+            (&frames, &layout),
+            false,
+            &PackSettings::default(),
+        );
         let walk = &packed.animations[0];
         assert_eq!(walk.frames.len(), 2);
         assert_eq!(
@@ -213,7 +220,12 @@ mod tests {
                 frames.len()
             ],
         };
-        let packed = describe(&rendered, (&frames, &layout), false, None);
+        let packed = describe(
+            &rendered,
+            (&frames, &layout),
+            false,
+            &PackSettings::default(),
+        );
         let text = to_text(&packed);
         assert!(text.starts_with(HEADER));
         let frame_lines = text

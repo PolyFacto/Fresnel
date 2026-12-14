@@ -11,8 +11,8 @@ use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
 use crate::color::Color;
 use crate::debug_lines::DebugLines;
 use crate::decal::{Decal, DecalAge, DecalImage};
-use crate::drawn_sprite::{DrawnSprite, SpriteMaterial};
-use crate::sprite_sheet::{SpritePage, SpriteSheets};
+use crate::drawn_sprite::SpriteMaterial;
+use crate::sprite_sheet::{DecalSheet, SpritePage, SpriteSheets};
 
 /// The color of a decal's box in the decals' debug view, linear: an orange seen against most scenes.
 const BOX_COLOR: Color = Color::new(1.0, 0.45, 0.05);
@@ -36,6 +36,9 @@ pub(crate) struct DecalInstance {
     /// How much of the base color, the relief and the ORM it lays, each times its opacity and its fade this frame;
     /// then the luminance of its emission's white, candelas per square meter, times the same.
     pub(crate) weights: [f32; 4],
+    /// 1 if its relief replaces the surface's, standing on the box's own axes (still water); 0 if it is laid over
+    /// the surface's.
+    pub(crate) flatness: f32,
 }
 
 /// Consecutive decals of the frame's list whose image lies on one page: one draw call.
@@ -144,11 +147,12 @@ type PlacedDecal<'a> = (Entity, &'a Decal, &'a Position, Option<&'a DecalAge>);
 /// `decal`, of `entity`, showing `image`, at `position`, aged `age` at the last tick, as the frame drawn at `time`
 /// shows it; `None` if it shows nothing now.
 fn gather(
-    (entity, decal, image): (Entity, &Decal, &DrawnSprite),
+    (entity, decal, sheet): (Entity, &Decal, DecalSheet<'_>),
     position: &Position,
     age: Option<&DecalAge>,
     time: FrameAge,
 ) -> Option<GatheredDecal> {
+    let image = sheet.frame;
     let SpriteMaterial::Packed(page) = image.material else {
         return None;
     };
@@ -185,6 +189,7 @@ fn gather(
                 layers.orm * shown,
                 decal.emission_nits * shown,
             ],
+            flatness: f32::from(u8::from(sheet.flattens)),
         },
     })
 }

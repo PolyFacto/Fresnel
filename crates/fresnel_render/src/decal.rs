@@ -146,8 +146,8 @@ impl DecalImage {
 /// failed, or if it is not a decal's image. What the editor sizes a decal's box from.
 #[must_use]
 pub fn decal_image(world: &World, sprite: Handle<PackedSprite>) -> Option<DecalImage> {
-    let drawn = world.resource::<SpriteSheets>()?.decal_of(sprite)?;
-    Some(DecalImage::of(drawn))
+    let sheet = world.resource::<SpriteSheets>()?.decal_of(sprite)?;
+    Some(DecalImage::of(sheet.frame))
 }
 
 impl Decal {

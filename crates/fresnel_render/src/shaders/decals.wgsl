@@ -66,6 +66,8 @@ struct Instance {
     // The weight of the base color, the relief and the ORM, then the emission's luminance, candelas per square meter,
     // each times the decal's opacity and fade.
     @location(6) weights: vec4<f32>,
+    // 1 if the relief replaces the surface's, 0 if it is laid over it.
+    @location(7) flatness: f32,
 }
 
 struct Fragment {
@@ -82,6 +84,7 @@ struct Fragment {
     // The box's half width and half height on the screen, in pixels: what the mipmap level the page is read at
     // follows.
     @location(7) @interpolate(flat) half_sides_px: vec2<f32>,
+    @location(8) @interpolate(flat) flatness: f32,
 }
 
 // What a decal leaves of a pixel, before the targets blend it.
@@ -158,6 +161,7 @@ fn vertex_box(@builtin(vertex_index) vertex_index: u32, decal: Instance) -> Frag
     fragment.region_min = decal.region_min;
     fragment.region_max = decal.region_max;
     fragment.weights = decal.weights;
+    fragment.flatness = decal.flatness;
     let screen_size = vec2<f32>(textureDimensions(depth_target));
     fragment.half_sides_px = vec2<f32>(
         on_screen_px(decal.half_width, screen_size),
@@ -193,16 +197,18 @@ fn decal_pixel(fragment: Fragment) -> DecalPixel {
         discard;
     }
     // The image's normals: X right, Y up the image, Z out of it towards the projector. On the surface: the box's
-    // width laid on it, the surface's normal out of it.
+    // width laid on it, the surface's normal out of it. A decal flattening the surface (still water) stands on the
+    // box's own axes instead, whatever the relief under it.
     let image_normal = octahedral_decode(textureSampleLevel(normal_texture, sprite_sampler, uv, level).rg);
     let width = normalize(fragment.across_width);
-    let tangent = normalize(width - surface * dot(surface, width));
-    let bitangent = cross(surface, tangent);
+    let out = mix(surface, to_projector, fragment.flatness);
+    let tangent = normalize(width - out * dot(out, width));
+    let bitangent = cross(out, tangent);
     var pixel_out: DecalPixel;
     pixel_out.albedo = albedo.rgb;
     pixel_out.orm = textureSampleLevel(orm_texture, sprite_sampler, uv, level).rgb;
     pixel_out.emission = textureSampleLevel(emission_texture, sprite_sampler, uv, level).rgb;
-    pixel_out.normal = tangent * image_normal.x + bitangent * image_normal.y + surface * image_normal.z;
+    pixel_out.normal = tangent * image_normal.x + bitangent * image_normal.y + out * image_normal.z;
     pixel_out.coverage = coverage;
     return pixel_out;
 }
