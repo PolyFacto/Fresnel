@@ -1,5 +1,7 @@
-//! The worlds and the tuning the ball's tests roll it with: flat floors, a wall, slopes, made in code so that
-//! their figures are simple, and the tests' own ball and surfaces (`content.rs`).
+//! The worlds and the tuning the ball's tests roll it with: flat floors, a wall, a rail, slopes, made in code so
+//! that their figures are simple, and the tests' own ball and surfaces (`content.rs`).
+
+use std::num::NonZeroU32;
 
 use fresnel_app::Turn;
 use fresnel_assets::{CollisionMesh, CollisionTriangle, SurfaceValues};
@@ -36,6 +38,13 @@ pub fn values(name: &str) -> SurfaceValues {
 /// The tuning of the tests' ball on `world`.
 pub fn tuning(world: &StaticWorld) -> BallTuning {
     BallTuning::new(settings(), &surfaces(), world)
+}
+
+/// The tuning of the tests' ball on `world`, its tick cut into `substeps`.
+pub fn tuning_with_substeps(world: &StaticWorld, substeps: u32) -> BallTuning {
+    let mut settings = settings();
+    settings.substeps = NonZeroU32::new(substeps).expect("the tests' substeps are not zero");
+    BallTuning::new(settings, &surfaces(), world)
 }
 
 /// A world of the meshes `meshes`, each at the origin, unturned.
@@ -88,19 +97,29 @@ pub fn flat(surface: &str) -> StaticWorld {
     world_of(&[floor(surface, 0.0)])
 }
 
+/// A wall of `surface` standing on the floor at height 0, from `from` to `to`.
+fn wall(surface: &str, from: Vec3, to: Vec3) -> CollisionMesh {
+    let up = Vec3::new(0.0, 0.0, WALL_HEIGHT_M);
+    quad(surface, [from, to, to + up, from + up])
+}
+
 /// A flat floor of `floor_surface`, at height 0, closed at [`WALL_X_M`] by a wall of `wall_surface` across X.
 pub fn walled(floor_surface: &str, wall_surface: &str) -> StaticWorld {
     let side = FLOOR_HALF_SIDE_M;
-    let wall = quad(
+    let wall = wall(
         wall_surface,
-        [
-            Vec3::new(WALL_X_M, -side, 0.0),
-            Vec3::new(WALL_X_M, side, 0.0),
-            Vec3::new(WALL_X_M, side, WALL_HEIGHT_M),
-            Vec3::new(WALL_X_M, -side, WALL_HEIGHT_M),
-        ],
+        Vec3::new(WALL_X_M, -side, 0.0),
+        Vec3::new(WALL_X_M, side, 0.0),
     );
     world_of(&[floor(floor_surface, 0.0), wall])
+}
+
+/// A flat floor of `floor_surface`, at height 0, with a rail of `rail_surface` through the origin along the
+/// level unit vector `along`: off the world's axes, when `along` is.
+pub fn railed(floor_surface: &str, rail_surface: &str, along: Vec3) -> StaticWorld {
+    let side = FLOOR_HALF_SIDE_M;
+    let rail = wall(rail_surface, along * -side, along * side);
+    world_of(&[floor(floor_surface, 0.0), rail])
 }
 
 /// A floor rising along +X.
@@ -128,4 +147,4 @@ impl Slope {
 
 /// Where the shot of the test hole's determinism test comes to rest, bit for bit: stored from a run on Windows,
 /// compared on every CI runner.
-pub const HOLE_REST_BITS: [u32; 3] = [852_473_054, 1_084_441_208, 1_039_697_497];
+pub const HOLE_REST_BITS: [u32; 3] = [858_065_673, 1_084_086_069, 1_039_697_496];
