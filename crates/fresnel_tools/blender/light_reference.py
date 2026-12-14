@@ -39,7 +39,9 @@ A capture taken with Fresnel's screen-space reflections on (`reflections` in its
 with one glossy bounce: polished surfaces mirror what stands around them, lit directly, and the floor then shows in
 them. The others stay direct light only. The decals lying flat (the test scene's puddle) are their model's plane,
 laid 2 cm above the ground where the decal is, over the floor's uneven flags, cut out by its material's alpha,
-casting no shadow; Fresnel lays them over whatever stands in their box, flags and joints.
+casting no shadow; Fresnel lays them over whatever stands in their box, flags and joints. A decal laid with a share
+of its color (`albedo`, Fresnel's `DecalLayers::albedo`) is that share of its material and, for the rest, a film as
+smooth, which shows the floor under it and mirrors what stands around it.
 
 As in Fresnel: point and spot lights are points (no radius, no soft falloff), no light bounces (Fresnel has no global
 illumination), the model's own `Collision` collection is not rendered, and the floor hides neither the world's ground
@@ -673,6 +675,7 @@ def lay_decals(scene, models, decals):
     """An instance of each decal's model where the decal is, just above the floor, its top towards the decal's
     heading, at its scale, casting no shadow. A decal aimed elsewhere than straight down is left out."""
     loaded = {}
+    shares = {}
     for decal in decals:
         name = decal["model"]
         if abs(decal["aim_elevation_rad"] + math.pi / 2) > FLAT_TOLERANCE_RAD:
@@ -682,6 +685,11 @@ def lay_decals(scene, models, decals):
             loaded[name] = load_model(models, name)["collection"]
             for obj in loaded[name].objects:
                 obj.visible_shadow = False
+            keep_color_under(loaded[name], decal["albedo"])
+            shares[name] = decal["albedo"]
+        elif decal["albedo"] != shares[name]:
+            report("warn", f"the decal `{name}` is laid with several shares of its color: Blender uses its first, "
+                           f"{shares[name]}")
         instance = bpy.data.objects.new(f"{name}_decal", None)
         instance.instance_type = "COLLECTION"
         instance.instance_collection = loaded[name]
@@ -691,6 +699,45 @@ def lay_decals(scene, models, decals):
         instance.rotation_euler = (0.0, 0.0, math.pi - decal["aim_heading_rad"])
         instance.scale = (decal["scale"],) * 3
         scene.collection.objects.link(instance)
+
+
+def keep_color_under(collection, share):
+    """Makes the materials of `collection`, a decal's model, lay `share` of their color only, as Fresnel's
+    `DecalLayers::albedo`: for the rest, a film as smooth as the material, which shows what lies under it and mirrors
+    by Fresnel's law what stands around it, where the material's alpha covers."""
+    if share >= 1.0:
+        return
+    materials = {slot.material for obj in collection.objects for slot in obj.material_slots
+                 if slot.material is not None and slot.material.use_nodes}
+    for material in materials:
+        tree = material.node_tree
+        for surface in [node for node in tree.nodes if node.type == "BSDF_PRINCIPLED" and node.outputs[0].is_linked]:
+            fresnel = tree.nodes.new("ShaderNodeFresnel")
+            fresnel.inputs["IOR"].default_value = surface.inputs["IOR"].default_value
+            mirrored = tree.nodes.new("ShaderNodeMath")
+            mirrored.operation = "MULTIPLY"
+            tree.links.new(fresnel.outputs[0], mirrored.inputs[0])
+            copy_input(tree, surface.inputs["Alpha"], mirrored.inputs[1])
+            gloss = tree.nodes.new("ShaderNodeBsdfAnisotropic")
+            copy_input(tree, surface.inputs["Roughness"], gloss.inputs["Roughness"])
+            film = tree.nodes.new("ShaderNodeMixShader")
+            tree.links.new(mirrored.outputs[0], film.inputs[0])
+            tree.links.new(tree.nodes.new("ShaderNodeBsdfTransparent").outputs[0], film.inputs[1])
+            tree.links.new(gloss.outputs[0], film.inputs[2])
+            laid = tree.nodes.new("ShaderNodeMixShader")
+            laid.inputs[0].default_value = share
+            for link in list(surface.outputs[0].links):
+                tree.links.new(laid.outputs[0], link.to_socket)
+            tree.links.new(film.outputs[0], laid.inputs[1])
+            tree.links.new(surface.outputs[0], laid.inputs[2])
+
+
+def copy_input(tree, source, target):
+    """Gives `target` what `source` receives: its value, or what is linked to it."""
+    if source.is_linked:
+        tree.links.new(source.links[0].from_socket, target)
+    else:
+        target.default_value = source.default_value
 
 
 def pose(collection, animation, scene):

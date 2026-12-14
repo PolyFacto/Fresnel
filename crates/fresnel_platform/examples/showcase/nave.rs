@@ -13,8 +13,8 @@ use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, AreaLight, Color, Decal, DirectionalLight, Fog, PointLight,
-    PostProcess, SpotLight,
+    AmbientLight, AnimatedSprite, AreaLight, Color, Decal, DecalLayers, DirectionalLight, Fog,
+    PointLight, PostProcess, SpotLight,
 };
 use fresnel_volumes::{Volume, VolumeShape};
 
@@ -251,6 +251,8 @@ pub const PUDDLE: &str = "sprites/puddle/sprite.ron";
 const PUDDLE_COLUMNS: u32 = 6;
 const PUDDLE_ROWS: u32 = 10;
 const PUDDLE_SCALE: f32 = 2.4;
+/// How much of its dark color a puddle lays over the floor's: wet stone darkens, and still shows.
+const PUDDLE_COLOR_SHARE: f32 = 0.4;
 
 /// Covers the floor with puddles of `sprite`: nearly all of it then reflects what stands on it, the most the
 /// screen-space reflections can be asked (`--wet`).
@@ -262,6 +264,10 @@ pub fn wet(world: &mut World, sprite: Handle<PackedSprite>) {
             let at = CORNER + (Vec2::new(column as f32, row as f32) + 0.5) * step;
             let puddle = Decal {
                 scale: PUDDLE_SCALE,
+                layers: DecalLayers {
+                    albedo: PUDDLE_COLOR_SHARE,
+                    ..DecalLayers::ALL
+                },
                 ..Decal::new(sprite)
             };
             world.spawn((Position::new(at.extend(0.0)), puddle));

@@ -98,11 +98,8 @@ impl QualityPreset {
         };
         let reflections = match self {
             Self::Low => None,
-            Self::Medium => Some(ReflectionQuality {
-                resolution: ReflectionResolution::Half,
-                steps: 16,
-            }),
-            Self::High => Some(ReflectionQuality {
+            // Fewer steps saved Medium 0.02 ms and misplaced the reflections of what stands high (performance.md).
+            Self::Medium | Self::High => Some(ReflectionQuality {
                 resolution: ReflectionResolution::Half,
                 steps: ReflectionQuality::DEFAULT_STEPS,
             }),

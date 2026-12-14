@@ -202,12 +202,13 @@ pub fn describe(
         .filter_map(|(decal, position)| {
             Some(format!(
                 "    {{\"model\": \"{}\", \"position\": {}, \"aim_heading_rad\": {}, \"aim_elevation_rad\": {}, \
-                 \"scale\": {}}}",
+                 \"scale\": {}, \"albedo\": {}}}",
                 model(decal.sprite)?,
                 vector(position.current),
                 decal.aim_heading,
                 decal.aim_elevation,
-                decal.scale
+                decal.scale,
+                decal.layers.albedo
             ))
         })
         .collect();

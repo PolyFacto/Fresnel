@@ -997,7 +997,8 @@ the fog (#197, #198) and for the reflections (#193).
   scene's props ([asset-pipeline.md](../asset-pipeline.md#the-test-scene)) and its plaster wall on a 20 × 20 m
   floor, the test model standing still, three pillars a meter apart in a row across the low sun's way (#198: its
   shafts pass between them through the mist), and for the [reflections](#reflections) (#193) a slab of polished dark
-  stone under the test model's feet, before the ball, and a puddle (a decal) on the flags before the pillars; an
+  stone under the test model's feet, before the ball, and a puddle (a decal laying 40 % of its dark color, so that
+  the wet stone still shows) on the flags before the pillars; an
   ambient light (a blue sky, a brown ground, 20 lux), three suns (a low
   sun, 1,000 lux 12° up; the noon sun, 100,000 lux 70° up; the moon, 0.3 lux 35° up), three point lights (800 lm
   near the wall, casting shadows; 1,500 lm warm, high, casting shadows; 400 lm blue, of a 2.5 m range, near the
@@ -1060,7 +1061,9 @@ ground's light.
 **With the reflections on** (`reflections` in the capture's description), Cycles renders one glossy bounce: polished
 surfaces mirror what stands around them as the direct light shows it, the floor included, which then shows in
 reflections as it does to the camera. **Decals lying flat** (the puddle) are their model's plane laid 2 cm above the
-ground, over the floor's uneven flags, cut out by its material's alpha, casting no shadow. Cycles' reflections show
+ground, over the floor's uneven flags, cut out by its material's alpha, casting no shadow; one laid with a share of
+its color (`DecalLayers::albedo`) is that share of its material and, for the rest, a film as smooth that shows the
+floor under it. Cycles' reflections show
 what the camera does not see (a light's panel out of view, the far side of things) and ripple with a surface's
 relief; the engine's show the screen alone and smooth the relief.
 
@@ -1234,6 +1237,11 @@ without any single frame looking wrong, so it is measured
   joints) read their shadows from a pixel of the shadows standing a screen pixel elsewhere: they flip between two
   values, without noise. Under the temporal anti-aliasing it is lost in the resolve's own shimmer
   ([performance.md](../performance.md#shadows-steadiness-229-december-2026)).
+- **Reflections at half resolution do the same along the edges of what they mirror**
+  ([issue #193](https://github.com/PolyFacto/Fresnel/issues/193)): view 28 (every light under the moon, with the
+  reflections) against view 13 (without), 0.70 % of the pixels varying by 4 levels or more against 0.19 % with the
+  camera panning and no anti-aliasing, 0.21 % at full resolution (Ultra); nothing more with a still camera
+  ([performance.md](../performance.md#screen-space-reflections-193-december-2026)).
 
 ## Pipeline stages
 
@@ -2019,7 +2027,7 @@ world.insert_resource(quality);
 | `shadows`: resolution, steps, lights | half, 8, 2 | half, 12, 3 | half, 16, 4 | full, 24, 4 |
 | `decal_relief` | `false` | `true` | `true` | `true` |
 | `volumetric_fog`: columns × rows × slices | `None` | 80 × 45 × 32 | 160 × 90 × 64 | 160 × 90 × 64 |
-| `reflections`: resolution, steps | `None` | half, 16 | half, 32 | full, 32 |
+| `reflections`: resolution, steps | `None` | half, 32 | half, 32 | full, 32 |
 | GPU memory of these options at 1080p, 4K | 36 MB, 146 MB | 75 MB, 296 MB | 96 MB, 383 MB | 197 MB, 791 MB |
 | GPU frame of the showcase, reference GPU, 1080p and 4K | 0.68 ms, 2.29 ms | 0.82 ms, 2.58 ms | 0.88 ms, 2.92 ms | 1.49 ms, 5.44 ms |
 

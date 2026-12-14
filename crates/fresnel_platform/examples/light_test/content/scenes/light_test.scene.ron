@@ -591,7 +591,11 @@
         ),
         // A puddle on the flags before the barrel and the pillars, which show in it.
         124: (
-            Decal: (sprite: "sprites/puddle/sprite.ron", aim_heading_deg: 45.0),
+            Decal: (
+                sprite: "sprites/puddle/sprite.ron",
+                aim_heading_deg: 45.0,
+                layers: (albedo: 0.4, normal: 1.0, orm: 1.0),
+            ),
             Position: (-0.3, -2.0, 0.0),
         ),
     },

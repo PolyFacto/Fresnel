@@ -78,12 +78,12 @@ pub struct ReflectionQuality {
 }
 
 impl ReflectionQuality {
-    /// Default [`steps`](Self::steps): High's.
+    /// Default [`steps`](Self::steps): every preset's.
     pub const DEFAULT_STEPS: u32 = 32;
 }
 
 impl Default for ReflectionQuality {
-    /// Half the resolution, [`DEFAULT_STEPS`](Self::DEFAULT_STEPS): High's.
+    /// Half the resolution, [`DEFAULT_STEPS`](Self::DEFAULT_STEPS): Medium's and High's.
     fn default() -> Self {
         Self {
             resolution: ReflectionResolution::default(),

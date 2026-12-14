@@ -167,7 +167,9 @@ up to 30 % between runs on this barely loaded GPU; each figure is the mean of th
   Low keeps the ambient light's reflection alone, as today: on GTX 1050 Ti class hardware, about a twentieth of the
   reference, rays at half resolution would take around 6 ms at 1080p with a whole floor reflecting, more than half of
   what Low's whole frame is thought to take there ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
-  Medium and High share one setting until #193 trims the gathering and measures again.
+  Medium and High share one setting: #193 measured sixteen steps for Medium, which saved 0.02 ms at 1080p and
+  misplaced the reflections of what stands high above a floor
+  ([performance.md](../performance.md#screen-space-reflections-193-december-2026)).
 - **Images**: the rays' light and trust (`Rgba16Float`) and their distance and widened roughness (`Rg16Float`), 12
   bytes a pixel of the rays; the gathered reflections (`Rgba16Float`), 8 bytes a pixel of the screen. 23 MB at
   1080p and 90 MB at 4K at half resolution, 41 MB and 166 MB at full; freed while the reflections are off.
