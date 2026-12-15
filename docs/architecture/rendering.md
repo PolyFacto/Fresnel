@@ -741,7 +741,7 @@ ray enters away from its front gives its front's light: right for what glows eve
 ambient light's reflection stands wherever a ray found nothing. **What is smaller on the screen than a ray's step is
 long (about 30 pixels a meter and a half away) is found by some rays and missed by their neighbors**: a flame's
 reflection breaks into blocks that change as the camera moves, where Cycles shows one soft glow (the light test's
-puddle before the brazier). Not solved yet. Reflections are a frame late, and take the fog
+puddle before the brazier). Not solved yet (#248). Reflections are a frame late, and take the fog
 between what they show and the camera, not the fog between it and the surface. Low has none. Costs and steadiness:
 [performance.md](../performance.md#screen-space-reflections-193-december-2026).
 

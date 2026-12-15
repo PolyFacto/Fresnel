@@ -1493,7 +1493,7 @@ Since then the rays walk each step they may have entered something in, a pixel a
 (what a ray finds no longer depends on where its steps fall, on a wall or a pedestal). Measured again at 1080p, the
 rays' pass alone: 0.10 ms in the nave for 0.06 at Medium and High, 0.32 ms for 0.25 at Ultra; with a wet floor,
 0.14 ms for 0.09, and 0.54 ms for 0.34 at Ultra. The table above and the figures below predate it: about 0.04 ms
-more at 1080p at half resolution, 0.1 to 0.2 ms at full; 4K is to measure again.
+more at 1080p at half resolution, 0.1 to 0.2 ms at full; 4K and steadiness are measured again with #248.
 
 What it means for the games:
 
