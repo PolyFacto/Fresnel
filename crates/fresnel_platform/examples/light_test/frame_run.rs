@@ -3,8 +3,9 @@
 //! `run/000.png`, `run/001.png`, ... of the output, then quits. Nothing moves in the scene, so a steady renderer
 //! gives the same frame every time; `fresnel_tools steadiness` counts the pixels that vary.
 //!
-//! With `--pan-px=<pixels>`, the camera pans to the right all along, evenly, by that many whole pixels from a
-//! capture to the next: the frames then show the same picture moved by whole pixels, which the tool moves back.
+//! With `--pan-px=<pixels>`, the camera pans to the right all along, evenly, by that many pixels from a capture to
+//! the next: the frames then show the same picture moved, which the tool moves back. By whole pixels, exactly; with
+//! a fraction (`--pan-px=1.25`: a drift), the captures also see the picture between two pixels.
 
 use std::fs;
 use std::path::Path;
@@ -20,7 +21,7 @@ use crate::capture::Captures;
 use crate::switchboard::Switchboard;
 
 /// The command line's options: the view to capture a run of, numbered from 1 as `--capture-all` numbers its
-/// captures, and the whole pixels the camera pans between two captures. Each is followed by `=` and its value.
+/// captures, and the pixels the camera pans between two captures. Each is followed by `=` and its value.
 pub const CAPTURE_RUN_OPTION: &str = "--capture-run";
 pub const PAN_OPTION: &str = "--pan-px";
 /// The directory of a run's frames, in the output.
@@ -39,8 +40,8 @@ const SETTLE_INTERVALS: u32 = 43;
 pub struct FrameRun {
     /// The index of the view (`Switchboard::select_view`).
     view: usize,
-    /// Whole pixels the camera pans to the right from a capture to the next.
-    pan_px: u32,
+    /// Pixels the camera pans to the right from a capture to the next.
+    pan_px: f32,
     is_view_selected: bool,
     /// Frames drawn since the view was selected.
     drawn: u32,
@@ -60,7 +61,7 @@ struct NextFrame {
 
 impl FrameRun {
     /// The run of the view numbered `view_number`, from 1, the camera panning `pan_px` pixels between two captures.
-    pub fn new(view_number: usize, pan_px: u32) -> Self {
+    pub fn new(view_number: usize, pan_px: f32) -> Self {
         Self {
             view: view_number.saturating_sub(1),
             pan_px,
@@ -101,7 +102,7 @@ impl FrameRun {
             return None;
         }
         let frame = NextFrame {
-            panned_px: (self.pan_px * self.drawn) as f32 / CAPTURE_INTERVAL as f32,
+            panned_px: self.pan_px * self.drawn as f32 / CAPTURE_INTERVAL as f32,
             is_captured: is_due,
         };
         self.asked += u32::from(is_due);

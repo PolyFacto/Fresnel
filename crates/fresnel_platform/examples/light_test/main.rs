@@ -29,7 +29,8 @@
 //!
 //! **Steadiness.** `--capture-run=<view>` shows the view `--capture-all` numbers so, lets the frames settle, saves 32
 //! frames 7 frames apart into `target/light_test/run/`, then quits; `--pan-px=<pixels>` pans the camera to the right
-//! all along, by that many whole pixels between two captures. `--preset=<low|medium|high|ultra>`,
+//! all along, by that many pixels between two captures (with a fraction, a drift: the captures see the picture
+//! between two pixels too). `--preset=<low|medium|high|ultra>`,
 //! `--anti-aliasing=<off|fxaa|smaa|taa>` and `--no-shadows` change the quality the demo starts at. Then
 //! `cargo run -p fresnel_tools --release -- steadiness target/light_test/run [--pan-px <pixels>]` counts the pixels
 //! that vary over the run, in a rectangle of the picture alone with `--region`
@@ -151,7 +152,7 @@ fn quality() -> Result<RenderQuality, Box<dyn Error>> {
 
 /// What the command line asks to capture: a run of frames, every shot, or what C says.
 fn captures() -> Result<Captures, Box<dyn Error>> {
-    let pan_px = option_value(PAN_OPTION).map_or(Ok(0), |pixels| pixels.parse())?;
+    let pan_px = option_value(PAN_OPTION).map_or(Ok(0.0), |pixels| pixels.parse())?;
     Ok(match option_value(CAPTURE_RUN_OPTION) {
         Some(view) => Captures::run(FrameRun::new(view.parse()?, pan_px)),
         None if std::env::args().any(|argument| argument == CAPTURE_ALL_OPTION) => Captures::all(),

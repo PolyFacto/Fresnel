@@ -1,7 +1,9 @@
 # 0084 — Reflections: mirror rays through the screen, blurred by roughness; the ambient light by place elsewhere
 
 - **Status**: Accepted; how much of a reflection is laid and the roughness reflections fade out at set by place on
-  2026-12-15 ([Amendment](#amendment-2026-12-15-issue-249))
+  2026-12-15 ([Amendment](#amendment-2026-12-15-issue-249)); how a ray is walked, what it takes where it enters
+  from behind, and the thickness of what casts by its mesh changed on 2026-12-15
+  ([Amendment](#amendment-2026-12-15-issue-248))
 - **Date**: 2026-12-14
 
 ## Context
@@ -256,3 +258,37 @@ crypt.
   ambient light is, both passes would read the volumes; no game asks for two places reflecting differently in one
   view.
 - **Not by material or by decal**: the roughness and a decal's layers already say that.
+
+## Amendment (2026-12-15, issue #248)
+
+[Issue #248](https://github.com/PolyFacto/Fresnel/issues/248). A flame's reflection in a puddle came out as blocks
+that changed as the camera moved, where Cycles shows one glow. Two causes, and three points of the decision above
+replaced ("One mirror ray a pixel": the `steps` depths spread along the ray, the thickness of at least one and a
+half times a step; "What a ray entered away from its front gives its front's light"; "Steps hardly count").
+
+- **A ray reads every pixel where it may meet something**, through a pyramid of the nearest depths (up to six
+  levels brought down from the G-buffer's depth each frame, `R32Float`): in front of a square's nearest depth, it
+  crosses the square in one stride; otherwise it reads a level finer, down to the pixels. Depths spread along the
+  ray (32, crowded near the pixel) stood up to 30 pixels apart a meter and a half away: a flame 20 pixels wide was
+  found by some rays and missed by their neighbors, and which ones changed with every pixel the camera moved.
+  Walking every pixel without a pyramid was tried first, to tell the causes apart: as steady, and hundreds of
+  depths a ray.
+- **What casts its shadows by its mesh is as thick as the assumed thickness** (`Shadows::thickness_m`), for the
+  rays. Its thickness is left out of the G-buffer for the shadows' sake ([ADR 0061](0061-shadow-meshes.md)), and the
+  thickness of one and a half times a step, which stood in for it, goes with the steps. This was the second cause:
+  the brazier's bowl was hollow to the rays passing under it, which brought back the fire above. Everything is 10 cm
+  thick at least: the thickness held along a silhouette falls to nothing.
+- **A ray entering something from behind or below takes the light of the edge it went under**, not the light of
+  its front at the pixel it comes into: under a brazier's bowl, the bowl's dark rim instead of the fire seen from
+  above. Cycles shows the underside dark there.
+- **`steps` becomes the most depths a ray reads, 128 on every preset.** Most rays read a few tens; those running
+  along the silhouette of something nearer cannot stride over it and would read hundreds. Past half its depths, a
+  ray hurries: each read takes it at least as far as reaching its end with those left asks, pixels unread, as every
+  ray did before. Without it, whole columns of rays beside a character's arm found nothing on one frame and the
+  wall on the next. Behind something beyond its back, a ray strides a quarter as far as it has gone so.
+- **Refused: keeping the true back of the models casting by their mesh** in this change. It is what would stop an
+  overhanging model's reflection from reaching down to its feet (its back is the assumed half meter), and it
+  changes what the sprites hold and what the shadows read: a change of its own, if a game's props ask for it.
+- **Measured** ([performance.md](../performance.md#reflections-rays-that-skip-nothing-248-december-2026)): the
+  brazier's puddle and the whole picture, still, panning a pixel and drifting a pixel and a quarter between
+  captures, before and after; the cost per preset at 1080p and 4K.

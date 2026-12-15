@@ -745,14 +745,35 @@ test scene's `puddle`: laid over a bumpy floor's relief instead, its reflection 
    it. Each pixel smoother than the place's **max roughness** (0.6 by default, [below](#reflections-by-place))
    reflects the view about its normal and walks that way through the
    G-buffer's depth: the camera being orthographic, a straight way in the world is straight on the screen and in
-   depth, and the ray is plain interpolation. It starts 2 cm off the surface, goes `Reflections::reach_m` (12 m) or to
-   the screen's edge in `steps` depths, crowded near the pixel (the `n`-th of `N` at `(n / N)^1.6` of the way) so that
-   a prop's reflection touches its foot. A step lying behind what the screen shows by more than 2 cm has **entered
-   it** if it lies before its back: the thickness the G-buffer holds ([Shadows](#shadows)), `Shadows::thickness_m`
-   where it is unknown, and at least one and a half times the step's length. The step is then walked again, a pixel
-   of the rays at a time (eight strides at most), for the front the ray passed through, and three halvings find
-   where between two pixels: halving the whole step landed on whichever of a brazier's legs it met first. Behind
-   it by more, the ray goes on behind it. Where it entered, it takes **the light buffer as the previous frame left
+   depth, and the ray is plain interpolation. It starts 2 cm off the surface and goes `Reflections::reach_m` (12 m)
+   or to the screen's edge. **It skips nothing, however small** ([issue #248](https://github.com/PolyFacto/Fresnel/issues/248)):
+   - **The depths are first brought down into a pyramid** (`depth_pyramid.rs`, `shaders/depth_pyramid.wgsl`,
+     `render.reflections.depths`): six levels at most, each holding the nearest depth of the 2 × 2 squares of the
+     finer one (3 wide where a side is odd), down to squares of 64 pixels, in `R32Float`. A ray in front of a
+     square's nearest depth is in front of everything in it and crosses it in one stride, then tries a coarser
+     square as it leaves the one this square is a quarter of; a square it may go behind something in is read a
+     level finer, down to the pixels of the screen. Empty stretches cost a few reads, and every pixel where the ray
+     may meet something is visited. (Thirty-two depths spread along the ray, as before, were up to 30 pixels apart: a
+     flame was found by some rays and missed by their neighbors.)
+   - **Behind what a pixel shows by more than 2 cm, the ray has entered it if it lies before its back**: the
+     thickness the G-buffer holds ([Shadows](#shadows)), 10 cm at least (a silhouette's falls to nothing), and
+     `Shadows::thickness_m` where the G-buffer holds none: plain sprites, and **the static models casting their
+     shadows by their mesh** ([ADR 0061](../decisions/0061-shadow-meshes.md)), whose thickness is left out for the shadows' sake.
+     Those were hollow to the rays: one passing under a brazier's bowl went through it and brought back the fire
+     above, which is what broke a flame's reflection into blocks.
+   - **Entered through its front**, it takes the light where it crossed that front. **Entered from behind or below**
+     (it was already behind the thing, beyond its back, and comes into it: the underside of a bowl, which the camera
+     does not see), it takes the light of the edge it went under, the nearest the screen shows of that underside,
+     not the light of what stands above.
+   - **Behind something beyond its back, the ray goes on behind it**, a pixel at a time at first, then by strides a
+     quarter as long as it has gone so: what shows past something whose back is a guess need not be found to the
+     pixel.
+   - **`steps` is the most depths a ray reads** (128 on every preset). Most rays read a few tens. One that has
+     read half of them (along the silhouette of something nearer, which the pyramid cannot stride over) hurries:
+     each read then takes it at least as far as reaching its end with those left asks, pixels unread, as all rays
+     did before. It still finds the wall behind a character's arm, and may miss something small on the way.
+
+   Where it entered, it takes **the light buffer as the previous frame left
    it**, found through the motion the G-buffer holds there, and brought under this frame's exposure: no copy, the
    reflections of reflections for free, and under the temporal anti-aliasing a light already steadied. Reflections
    are a frame late. A ray leaving the screen, entering nothing, or hitting what was off the screen at the previous
@@ -782,7 +803,7 @@ test scene's `puddle`: laid over a bumpy floor's relief instead, its reflection 
 world.insert_resource(Reflections { reach_m: 6.0 });
 // The player's settings: what they may cost, or `None` for the ambient light's reflection alone.
 world.insert_resource(RenderQuality {
-    reflections: Some(ReflectionQuality { resolution: ReflectionResolution::Full, steps: 32 }),
+    reflections: Some(ReflectionQuality { resolution: ReflectionResolution::Full, steps: 128 }),
     ..QualityPreset::High.quality()
 });
 ```
@@ -815,7 +836,8 @@ nothing to see.
 **Images**, made when the reflections turn on and with the window's size and the resolution, freed while they are
 off (the lighting then reads one texel standing for nothing): the rays' light and trust (`Rgba16Float`) and their
 length and widened roughness (`Rg16Float`), 12 bytes a pixel of the rays; the gathered reflections (`Rgba16Float`),
-8 bytes a pixel of the screen. 23 MB at 1080p and 90 MB at 4K at half resolution, 41 MB and 166 MB at full.
+8 bytes a pixel of the screen; the depth pyramid (`R32Float`), 4 bytes for a third of the screen's pixels. 26 MB at
+1080p and 101 MB at 4K at half resolution, 44 MB and 177 MB at full.
 
 | Debug | Shows |
 |---|---|
@@ -825,13 +847,13 @@ length and widened roughness (`Rg16Float`), 12 bytes a pixel of the rays; the ga
 **Limits, by design** ([ADR 0084](../decisions/0084-reflections.md)): what the camera does not see is not reflected,
 neither what is off the screen (a reflection fades out where its source nears the screen's edge; tall things near the
 top lose theirs first), nor what stands behind something else, nor the far side and the underside of things (what a
-ray enters away from its front gives its front's light: right for what glows evenly, plausible elsewhere). The
-ambient light's reflection stands wherever a ray found nothing. **What is smaller on the screen than a ray's step is
-long (about 30 pixels a meter and a half away) is found by some rays and missed by their neighbors**: a flame's
-reflection breaks into blocks that change as the camera moves, where Cycles shows one soft glow (the light test's
-puddle before the brazier). Not solved yet (#248). Reflections are a frame late, and take the fog
-between what they show and the camera, not the fog between it and the surface. Low has none. Costs and steadiness:
-[performance.md](../performance.md#screen-space-reflections-193-december-2026).
+ray enters from behind or below gives the light of the edge it went under: dark under a bowl, as it is, and a guess
+elsewhere). The ambient light's reflection stands wherever a ray found nothing. **A static model's back is a guess**
+(`Shadows::thickness_m`, half a meter): a ray passing under something that overhangs (a brazier's bowl on its legs)
+by less counts as entering it, so its dark reflection reaches down to its feet where Cycles shows the floor between
+them; what shows through the gaps of such a model is not reflected. Reflections are a frame late: read through the motion the G-buffer holds, they stay in place as the camera pans
+(measured at a pixel a frame, no pixel behind), and take the fog between what they show and the camera, not the fog between it and the surface. Low has none. Costs
+and steadiness: [performance.md](../performance.md#reflections-rays-that-skip-nothing-248-december-2026).
 
 ### Bloom
 
@@ -1325,10 +1347,13 @@ without any single frame looking wrong, so it is measured
   `--capture-all` numbers so (11: every light under the low sun), draws 301 frames for the histories to settle,
   saves 32 frames 7 frames apart into `target/light_test/run/` (`frame_run.rs`), then quits. Seven is no multiple
   of the jitter's eight positions: the captures see each of them. With `--pan-px`, the camera pans to the right all
-  along, evenly, by that many whole pixels between two captures, so that the frames show the same picture moved by
-  whole pixels. The demo's keys do nothing during a run: nothing changes the scene under it. A capture coming back later than the next is due ends the run with an error.
+  along, evenly, by that many pixels between two captures, so that the frames show the same picture moved: by whole
+  pixels, or with a fraction (`--pan-px=1.25`, a **drift**), which also shows the picture between two pixels, where
+  what is drawn at half resolution falls on other pixels each time. The demo's keys do nothing during a run: nothing changes the scene under it. A capture coming back later than the next is due ends the run with an error.
 - **The measure**: `cargo run -p fresnel_tools --release -- steadiness target/light_test/run [--pan-px <pixels>]
-  [--region <x>,<y>,<width>,<height>] [--heatmap <file.png>]` moves each frame back by what the camera panned, then
+  [--region <x>,<y>,<width>,<height>] [--heatmap <file.png>]` moves each frame back by what the camera panned
+  (between its pixels for a drift, blending the two nearest: every edge of the picture then varies a little of its
+  own, and a drifting run is read against another drifting run, never against a whole-pixel one), then
   logs, in levels of 255 of luma: the mean, 99th percentile and most of the pixels' standard deviation over the
   run, the shares of the pixels varying by 4, 8, 16 and 32 levels or more, and the mean change from a frame to the
   next. The heat map shows where: the picture dimmed, red where it varies (full red at 32 levels). `--region`
@@ -2148,7 +2173,7 @@ world.insert_resource(quality);
   `RenderQuality::preset()` recognizes a preset, `None` for a custom profile. `Display` writes it as the profiling
   overlay shows it: `High (TAA, bloom 1/2, lights 4096/256)`, `Custom (FXAA, bloom off, lights 1024/64)`; the
   overlay shows the shadows, the volumetric fog and the reflections on lines of their own:
-  `Shadows: 1/2, 16 steps, 4 lights`, `Volumetric fog: 160×90×64`, `Reflections: 1/2, 32 steps`.
+  `Shadows: 1/2, 16 steps, 4 lights`, `Volumetric fog: 160×90×64`, `Reflections: 1/2, 128 steps`.
 - **Switching** takes effect at the next frame: the renderer makes again what an option needs (the anti-aliasing's
   images, the bloom's levels, the tiles' lists, the shadows' and the reflections' images), with no pause; switching the anti-aliasing to TAA starts its
   history empty, a frame's light alone.

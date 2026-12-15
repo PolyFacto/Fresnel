@@ -5,11 +5,12 @@
 struct ReflectionSettings {
     // Screen pixels along each side of a pixel of the rays: 1 or 2.
     scale: u32,
-    // Depths read along a ray.
+    // The most depths read along a ray.
     steps: u32,
     // Meters a ray goes.
     reach_m: f32,
-    // Meters behind its front a surface of unknown thickness is taken to fill (`Shadows::thickness_m`).
+    // Meters behind its front a surface is taken to fill where the G-buffer holds no thickness
+    // (`Shadows::thickness_m`).
     thickness_m: f32,
     // Screen pixels a meter across the screen spans.
     pixels_per_meter: f32,

@@ -98,7 +98,7 @@ impl QualityPreset {
         };
         let reflections = match self {
             Self::Low => None,
-            // Fewer steps saved Medium 0.02 ms and misplaced the reflections of what stands high (performance.md).
+            // Fewer depths a ray saved Medium 0.03 ms and lost what shows past a character (performance.md).
             Self::Medium | Self::High => Some(ReflectionQuality {
                 resolution: ReflectionResolution::Half,
                 steps: ReflectionQuality::DEFAULT_STEPS,

@@ -141,25 +141,42 @@ pub(crate) fn sampled_layout(
     label: &str,
     texture_bindings: &[u32],
 ) -> BindGroupLayout {
+    sampled_and_loaded_layout(device, label, texture_bindings, &[])
+}
+
+/// How a screen pass's shader declares, in group 0, a filtering sampler at [`SAMPLER_BINDING`], filterable textures
+/// at `sampled_bindings`, and at `loaded_bindings` textures it reads texel by texel, which no sampler filters (32-bit
+/// floats).
+pub(crate) fn sampled_and_loaded_layout(
+    device: &Device,
+    label: &str,
+    sampled_bindings: &[u32],
+    loaded_bindings: &[u32],
+) -> BindGroupLayout {
     let sampler = BindGroupLayoutEntry {
         binding: SAMPLER_BINDING,
         visibility: ShaderStages::FRAGMENT,
         ty: BindingType::Sampler(SamplerBindingType::Filtering),
         count: None,
     };
-    let textures = texture_bindings
+    let texture = |binding: &u32, filterable| BindGroupLayoutEntry {
+        binding: *binding,
+        visibility: ShaderStages::FRAGMENT,
+        ty: BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable },
+            view_dimension: TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let sampled = sampled_bindings
         .iter()
-        .map(|&binding| BindGroupLayoutEntry {
-            binding,
-            visibility: ShaderStages::FRAGMENT,
-            ty: BindingType::Texture {
-                sample_type: TextureSampleType::Float { filterable: true },
-                view_dimension: TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        });
-    let entries: Vec<BindGroupLayoutEntry> = [sampler].into_iter().chain(textures).collect();
+        .map(|binding| texture(binding, true));
+    let loaded = loaded_bindings
+        .iter()
+        .map(|binding| texture(binding, false));
+    let entries: Vec<BindGroupLayoutEntry> =
+        [sampler].into_iter().chain(sampled).chain(loaded).collect();
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some(label),
         entries: &entries,
@@ -167,7 +184,7 @@ pub(crate) fn sampled_layout(
 }
 
 /// The bind group giving `sampler` and `textures`, each at its binding, to shaders declaring `layout` (a
-/// [`sampled_layout`]).
+/// [`sampled_layout`] or a [`sampled_and_loaded_layout`]).
 pub(crate) fn sampled_bind_group(
     device: &Device,
     label: &str,

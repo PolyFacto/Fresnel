@@ -33,9 +33,10 @@ pub(crate) const USAGE: &str = "usage:
   fresnel_tools steadiness <frames directory> [--pan-px <pixels>] [--region <x>,<y>,<width>,<height>]
                            [--heatmap <file.png>]
       Measures how much a run of frames captured from a demo (the light test's `--capture-run`) varies where
-      nothing should: the frames are the directory's PNG files, the camera panning `--pan-px` whole pixels to the
-      right between two (0 by default). `--heatmap` writes a picture of where they vary. `--region` measures a
-      rectangle of that picture alone, in its pixels from its top-left corner.
+      nothing should: the frames are the directory's PNG files, the camera panning `--pan-px` pixels to the right
+      between two (0 by default; with a fraction, a drift, the frames are moved back between their pixels).
+      `--heatmap` writes a picture of where they vary. `--region` measures a rectangle of that picture alone, in
+      its pixels from its top-left corner.
   fresnel_tools ltc-fit <directory>
       Fits the tables through which area lights light polished surfaces to the lighting's BRDF, and writes them
       into the directory: `crates/fresnel_render/src/ltc` of the engine's repository, whenever the BRDF changes.
@@ -91,8 +92,8 @@ pub(crate) struct LightReferenceRequest {
 pub(crate) struct SteadinessRequest {
     /// The directory of the run's frames.
     pub(crate) frames: PathBuf,
-    /// Whole pixels the camera panned to the right between two frames.
-    pub(crate) pan_px: u32,
+    /// Pixels the camera panned to the right between two frames: a whole number, or with a fraction for a drift.
+    pub(crate) pan_px: f32,
     /// The part of what every frame shows that is measured, if the command line names one: all of it otherwise.
     pub(crate) region: Option<Region>,
     /// The file the heat map is written into, if the command line names one.
@@ -202,9 +203,12 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Com
             let heatmap = arguments.option("--heatmap")?;
             let region = arguments.option("--region")?;
             let frames = arguments.finish("<frames directory>")?;
-            let pan_px = pan_px.map_or(Ok(0), |pixels| {
-                let pixels = pixels.to_str().and_then(|pixels| pixels.parse().ok());
-                pixels.ok_or_else(|| usage("`--pan-px` needs a whole number of pixels"))
+            let pan_px = pan_px.map_or(Ok(0.0), |pixels| {
+                let pixels = pixels
+                    .to_str()
+                    .and_then(|pixels| pixels.parse::<f32>().ok());
+                let pixels = pixels.filter(|pixels| pixels.is_finite() && *pixels >= 0.0);
+                pixels.ok_or_else(|| usage("`--pan-px` needs a number of pixels, zero or more"))
             })?;
             let region = region
                 .map(|region| {
@@ -420,7 +424,7 @@ mod tests {
             parse_line("steadiness target/light_test/run").expect("the line is valid"),
             Command::Steadiness(SteadinessRequest {
                 frames: "target/light_test/run".into(),
-                pan_px: 0,
+                pan_px: 0.0,
                 region: None,
                 heatmap: None,
             })
@@ -430,7 +434,7 @@ mod tests {
                 .expect("the line is valid"),
             Command::Steadiness(SteadinessRequest {
                 frames: "run".into(),
-                pan_px: 1,
+                pan_px: 1.0,
                 region: Some(Region {
                     x: 210,
                     y: 250,
@@ -447,9 +451,20 @@ mod tests {
             );
         }
         assert_eq!(
-            usage_problem("steadiness run --pan-px 0.5"),
-            "`--pan-px` needs a whole number of pixels"
+            parse_line("steadiness run --pan-px 1.25").expect("the line is valid"),
+            Command::Steadiness(SteadinessRequest {
+                frames: "run".into(),
+                pan_px: 1.25,
+                region: None,
+                heatmap: None,
+            })
         );
+        for pan in ["-1", "many", "inf"] {
+            assert_eq!(
+                usage_problem(&format!("steadiness run --pan-px {pan}")),
+                "`--pan-px` needs a number of pixels, zero or more"
+            );
+        }
     }
 
     #[test]

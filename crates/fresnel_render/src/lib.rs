@@ -104,6 +104,7 @@ mod debug_lines;
 mod decal;
 mod decal_list;
 mod decal_pass;
+mod depth_pyramid;
 mod drawn_sprite;
 mod error;
 mod exposure;
