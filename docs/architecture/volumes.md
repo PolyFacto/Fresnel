@@ -68,7 +68,7 @@ Other components on the volume's entity; `fresnel_volumes` knows shapes and weig
 | `PostProcess` | At the reference point | Exposure (EV100), bloom intensity, white balance (temperature, tint), color balance (lift, gamma, gain, as Blender's), saturation, vignette, film grain | Implemented, #188 ([rendering.md](rendering.md#post-processing)) |
 | `Fog` | At each fogged point, on the GPU | `density` at `height_m`, `falloff_m` (exponential, denser below), `color` | Height fog implemented, #197 ([rendering.md](rendering.md#height-fog)); volumetric lighting #198 |
 | Reverb, filtering (muffled sounds), see [audio.md](audio.md) | At the listener | | Later |
-| `AmbientLight` | At each lit point, on the GPU | Sky, ground, illuminance: what the place is lit by from all around, and what its polished surfaces reflect where the screen has nothing ([ADR 0084](../decisions/0084-reflections.md)) | M9, #194 |
+| `AmbientLight` | At each lit point, on the GPU | `sky`, `ground`, `illuminance_lux`: what the place is lit by from all around, what its polished surfaces reflect where the screen has nothing, and what lights its mist ([ADR 0084](../decisions/0084-reflections.md)). Without a `Volume`, the scene's: the light of everywhere a volume says nothing | Implemented, #194 ([rendering.md](rendering.md#the-ambient-light-by-place)) |
 | Environment map (reflections) | | | Later, when a game needs one ([ADR 0084](../decisions/0084-reflections.md)) |
 
 **Blending**: each field starts from the engine's default; each volume naming it, in priority order, moves it towards
@@ -82,6 +82,11 @@ self.field, weight)` for each optional field (a value implementing `Mix`: `f32`,
 something and carrying the component, in the order they apply. Tested: priorities, equal priorities, nested volumes,
 a field named by one volume only, two global volumes.
 
+What is blended on the GPU (`Fog`, `AmbientLight`) is gathered the same way, by `fresnel_render`'s
+`PlacedVolumes<T>`: each volume carrying the component, at its position between ticks, in the order they apply; the
+renderer copies those the camera may show into a buffer, shapes and margins with them, and the shaders share the
+shapes' distances and the fade (`shaders/volume_shape.wgsl`).
+
 ## Trigger zones stay apart
 
 Gameplay triggers (enter and exit events: a hole's cup, a checkpoint, a boss area) are **trigger zones**
@@ -93,12 +98,13 @@ takes the volumes' ([ADR 0080](../decisions/0080-volumes-and-post-processing.md#
 ## Scene files
 
 ```ron
-// The crypt: colder, darker, its own mist.
+// The crypt: colder, darker, its own mist, lit by a twentieth of the light outside.
 (
     Position: (15.0, 6.0, 1.5),
     Volume: (shape: Box(size_m: (6.0, 4.0, 3.0), heading_deg: 30.0), margin_m: 1.0, priority: 1),
     PostProcess: (exposure_ev100: -0.5, temperature_k: 4500.0, saturation: 0.8),
     Fog: (density: 0.4, height_m: 0.3, falloff_m: 0.8),
+    AmbientLight: (illuminance_lux: 1.0),
 )
 // The scene's look: a global volume, without a position.
 (
@@ -108,8 +114,9 @@ takes the volumes' ([ADR 0080](../decisions/0080-volumes-and-post-processing.md#
 
 `Volume` is an engine component of scene files ([scenes.md](scenes.md)): `shape` is `Box(size_m, heading_deg)`,
 `Cylinder(radius_m, height_m)`, `Sphere(radius_m)` or `Everywhere`; a heading, a margin and a priority of 0 are left
-out. `PostProcess` and `Fog` are `fresnel_render`'s ([Post-processing](rendering.md#post-processing),
-[Height fog](rendering.md#height-fog)), every field left out when not named.
+out. `PostProcess`, `Fog` and `AmbientLight` are `fresnel_render`'s ([Post-processing](rendering.md#post-processing),
+[Height fog](rendering.md#height-fog), [The ambient light by place](rendering.md#the-ambient-light-by-place)),
+every field left out when not named.
 
 ## From Luau
 
@@ -147,8 +154,8 @@ Volumes are made from Edit › New volume › and drawn and edited directly in t
 ([editor.md](../editor.md#volumes-and-decals), #189), as trigger zones are: veiled faces, the footprint on the
 ground; each shape's handles (a box's faces, turned by the selection's ring; a cylinder's radius and ends; a
 sphere's radius); the margin as a fainter outline with its own knob. A global volume has no handle: its icon stands
-in the view's top row. The inspector picks the shape in a list and ticks which fields a volume names, each starting
-at the engine's default. While editing, the view's center is the reference point: the editor lends its camera to the
+in the view's top row. The inspector picks the shape in a list and ticks which fields a volume names (its look, its
+fog, its ambient light), each starting at the engine's default. While editing, the view's center is the reference point: the editor lends its camera to the
 edited world, and panning into a volume previews its mood. View › Volumes draws every volume.
 
 ## Performance

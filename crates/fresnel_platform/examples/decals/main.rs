@@ -93,11 +93,8 @@ const MOON: DirectionalLight = DirectionalLight {
     heading: 1.2,
     elevation: 0.9,
 };
-const NIGHT: AmbientLight = AmbientLight {
-    sky: Color::new(0.3, 0.4, 0.7),
-    ground: Color::new(0.2, 0.2, 0.2),
-    illuminance_lux: 1.5,
-};
+const NIGHT: AmbientLight =
+    AmbientLight::new(Color::new(0.3, 0.4, 0.7), Color::new(0.2, 0.2, 0.2), 1.5);
 /// The exposure of the hall at night, at ISO 100: set for the fires.
 const EV100: f32 = 1.5;
 

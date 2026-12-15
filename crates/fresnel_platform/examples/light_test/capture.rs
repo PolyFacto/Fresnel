@@ -2,7 +2,8 @@
 //! shows, `--capture-all` saves every shot, then every light panned across the grading volumes, then quits. Each capture is a directory of the output, named after what
 //! is on: `fresnel.png`, the frame as the window showed it, and `shot.json`, what Blender needs to render the same
 //! view (`fresnel_tools light-reference`): the camera, the exposure and the grading the volumes blend there, the
-//! lights that are on, the fog volumes that are on, the sprites, the decals, and whether the screen-space reflections
+//! lights that are on (the ambient light as it is at the camera's target, or in the place of a place's shot), the
+//! fog volumes that are on, the sprites, the decals, and whether the screen-space reflections
 //! were on, for Blender to render one glossy bounce.
 //!
 //! Before a capture, the text leaves the screen and the frames settle (the temporal anti-aliasing's and the shadows'
@@ -22,8 +23,9 @@ use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_platform::{Host, HostFlow};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, AreaLight, BlendedFog, Camera, Color, Decal, DirectionalLight,
-    Fog, FramePostProcess, PointLight, RenderQuality, Renderer, SpotLight, Texture, Tonemapping,
+    AnimatedSprite, AreaLight, BlendedAmbientLight, BlendedFog, Camera, Color, Decal,
+    DirectionalLight, Fog, FramePostProcess, PointLight, RenderQuality, Renderer, SpotLight,
+    Texture, Tonemapping,
 };
 use fresnel_volumes::{Volume, VolumeShape};
 use winit::event::WindowEvent;
@@ -151,7 +153,7 @@ pub fn describe(
         Res<RenderQuality>,
     ),
     models: (Res<ProjectSettings>, Res<Assets<PackedSprite>>),
-    sky: (Query<&AmbientLight>, Query<&DirectionalLight>),
+    sky: (Res<Switchboard>, Query<&DirectionalLight>),
     bulbs: (Query<Bulb>, Query<FogVolume>),
     sprites: (Query<Placed<AnimatedSprite>>, Query<Placed<Decal>>),
 ) {
@@ -188,7 +190,8 @@ pub fn describe(
         "  \"sprite_directions\": {},",
         project.sprite_directions
     );
-    describe_lights(&mut json, &sky.0, &sky.1, &bulbs);
+    let ambient = sky.0.reference_ambient(camera.target);
+    describe_lights(&mut json, ambient, &sky.1, &bulbs);
     describe_fogs(&mut json, &fogs);
     // The model a packed sprite was rendered from: `sprites/ball/sprite.ron` is the model `ball`.
     let model = |sprite| {
@@ -269,26 +272,21 @@ type Bulb = (
     &'static Position,
 );
 
-/// Writes the lights that are on into `json`: the ambient light, the directional light, the point, spot and area
-/// lights (`bulbs`).
+/// Writes the lights that are on into `json`: the `ambient` light Blender's world stands for, the directional light,
+/// the point, spot and area lights (`bulbs`).
 fn describe_lights(
     json: &mut String,
-    ambients: &Query<&AmbientLight>,
+    ambient: BlendedAmbientLight,
     suns: &Query<&DirectionalLight>,
     bulbs: &Query<Bulb>,
 ) {
-    let ambient = ambients.iter().next().map_or_else(
-        || "null".to_owned(),
-        |ambient| {
-            format!(
-                "{{\"sky\": {}, \"ground\": {}, \"illuminance_lux\": {}}}",
-                color(ambient.sky),
-                color(ambient.ground),
-                ambient.illuminance_lux
-            )
-        },
+    let _ = writeln!(
+        json,
+        "  \"ambient\": {{\"sky\": {}, \"ground\": {}, \"illuminance_lux\": {}}},",
+        color(ambient.sky),
+        color(ambient.ground),
+        ambient.illuminance_lux
     );
-    let _ = writeln!(json, "  \"ambient\": {ambient},");
     let sun = suns.iter().next().map_or_else(
         || "null".to_owned(),
         |sun| {

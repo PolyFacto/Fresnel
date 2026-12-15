@@ -81,11 +81,8 @@ const OPEN_MOON: DirectionalLight = DirectionalLight {
 };
 const SWITCH_MOON: ButtonAction = ButtonAction::new("demo.switch_moon");
 /// A dark night sky through the windows, and the stone floor's reflection of it.
-const NIGHT: AmbientLight = AmbientLight {
-    sky: Color::new(0.3, 0.4, 0.7),
-    ground: Color::new(0.2, 0.2, 0.2),
-    illuminance_lux: 0.4,
-};
+const NIGHT: AmbientLight =
+    AmbientLight::new(Color::new(0.3, 0.4, 0.7), Color::new(0.2, 0.2, 0.2), 0.4);
 /// The exposure of the nave, at ISO 100: set for the fires, the dark between them stays dark.
 const EV100: f32 = 1.0;
 

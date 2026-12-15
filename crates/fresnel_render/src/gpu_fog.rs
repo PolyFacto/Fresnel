@@ -1,5 +1,5 @@
 //! The frame's fog on the GPU (ADR 0080): the volumes carrying [`Fog`](crate::Fog) the camera may show, their
-//! shapes, margins and fog values, in a uniform buffer the lighting and the volumetric fog read
+//! shapes and margins (`gpu_volumes.rs`) and their fog values, in a uniform buffer the lighting and the volumetric fog read
 //! (`shaders/fog_density.wgsl`), blending them at each fogged point; and the noise breaking it up (ADR 0082,
 //! [`FogNoise`]).
 
@@ -8,9 +8,8 @@ use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use fresnel_core::log::Level;
-use fresnel_core::math::{Vec3, Vec4};
+use fresnel_core::math::Vec3;
 use fresnel_core::{log_every, profile_set};
-use fresnel_volumes::{VolumeShape, heading_axes};
 use wgpu::{
     BindGroupEntry, BindGroupLayoutEntry, Buffer, BufferAddress, BufferBindingType,
     BufferDescriptor, BufferUsages, Device, Queue, ShaderStages,
@@ -20,6 +19,7 @@ use crate::camera::CameraView;
 use crate::fog::{BlendedFog, FogVolume, FogVolumes};
 use crate::fog_noise::FogNoise;
 use crate::gpu_lights::buffer_entry;
+use crate::gpu_volumes::{GpuVolumeShape, gather_in_view, named_flags};
 
 /// The most volumes carrying fog a frame draws (`MAX_FOG_VOLUMES` in `shaders/fog_density.wgsl`): a level holds a
 /// few. Beyond, those of the lowest priorities are left out, those the others cover.
@@ -27,19 +27,6 @@ pub(crate) const MAX_FOG_VOLUMES: usize = 32;
 
 /// Interval between two warnings about too many fog volumes in view, which may repeat every frame.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
-
-/// Half of a whole: a box's half size, a cylinder's half height.
-const HALF: f32 = 0.5;
-
-/// A volume's shape as the shader reads it (`SHAPE_*` in `shaders/fog_density.wgsl`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
-enum GpuShape {
-    Box = 0,
-    Cylinder = 1,
-    Sphere = 2,
-    Everywhere = 3,
-}
 
 /// The fields a volume names (`NAMES_*` in `shaders/fog_density.wgsl`).
 const NAMES_DENSITY: u32 = 1;
@@ -54,16 +41,7 @@ const NAMES_SWIRL_SIZE: u32 = 64;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 struct GpuFogVolume {
-    /// Where it stands, in meters.
-    position: Vec3,
-    /// A [`GpuShape`].
-    shape: u32,
-    /// A box's half size along its own axes; a cylinder's radius (`x`) and half height (`z`); a sphere's radius
-    /// (`x`).
-    extent: Vec3,
-    margin_m: f32,
-    /// A box's own x axis (`xy`) and y axis (`zw`) on the ground.
-    axes: Vec4,
+    shape: GpuVolumeShape,
     /// The fields it names, as [`named`](Self::named) says; zero for the others.
     color: Vec3,
     density: f32,
@@ -78,50 +56,27 @@ struct GpuFogVolume {
 }
 
 impl GpuFogVolume {
-    /// `fog` as the shader reads it; at the origin without a position (a global volume's, which needs none).
-    fn new(fog: &FogVolume) -> Self {
-        let (shape, extent, axes) = match fog.volume.shape {
-            VolumeShape::Box { size_m, heading } => {
-                let [right, forward] = heading_axes(heading);
-                let axes = Vec4::new(right.x, right.y, forward.x, forward.y);
-                (GpuShape::Box, size_m * HALF, axes)
-            }
-            VolumeShape::Cylinder { radius_m, height_m } => (
-                GpuShape::Cylinder,
-                Vec3::new(radius_m, radius_m, height_m * HALF),
-                Vec4::ZERO,
-            ),
-            VolumeShape::Sphere { radius_m } => {
-                (GpuShape::Sphere, Vec3::splat(radius_m), Vec4::ZERO)
-            }
-            VolumeShape::Everywhere => (GpuShape::Everywhere, Vec3::ZERO, Vec4::ZERO),
-        };
-        let named = [
-            (fog.fog.density.is_some(), NAMES_DENSITY),
-            (fog.fog.height_m.is_some(), NAMES_HEIGHT),
-            (fog.fog.falloff_m.is_some(), NAMES_FALLOFF),
-            (fog.fog.color.is_some(), NAMES_COLOR),
-            (fog.fog.height_variation_m.is_some(), NAMES_HEIGHT_VARIATION),
-            (fog.fog.density_variation.is_some(), NAMES_DENSITY_VARIATION),
-            (fog.fog.swirl_size_m.is_some(), NAMES_SWIRL_SIZE),
-        ]
-        .into_iter()
-        .filter(|(is_named, _)| *is_named)
-        .fold(0, |named, (_, flag)| named | flag);
+    /// `placed` as the shader reads it.
+    fn new(placed: &FogVolume) -> Self {
+        let fog = &placed.carried;
         Self {
-            position: fog.position.unwrap_or(Vec3::ZERO),
-            shape: shape as u32,
-            extent,
-            margin_m: fog.volume.margin_m,
-            axes,
-            color: fog.fog.color.map_or(Vec3::ZERO, |color| color.to_vec3()),
-            density: fog.fog.density.unwrap_or_default(),
-            height_m: fog.fog.height_m.unwrap_or_default(),
-            falloff_m: fog.fog.falloff_m.unwrap_or_default(),
-            named,
-            height_variation_m: fog.fog.height_variation_m.unwrap_or_default(),
-            density_variation: fog.fog.density_variation.unwrap_or_default(),
-            swirl_size_m: fog.fog.swirl_size_m.unwrap_or_default(),
+            shape: GpuVolumeShape::new(&placed.volume, placed.position),
+            color: fog.color.map_or(Vec3::ZERO, |color| color.to_vec3()),
+            density: fog.density.unwrap_or_default(),
+            height_m: fog.height_m.unwrap_or_default(),
+            falloff_m: fog.falloff_m.unwrap_or_default(),
+            named: named_flags([
+                (fog.density.is_some(), NAMES_DENSITY),
+                (fog.height_m.is_some(), NAMES_HEIGHT),
+                (fog.falloff_m.is_some(), NAMES_FALLOFF),
+                (fog.color.is_some(), NAMES_COLOR),
+                (fog.height_variation_m.is_some(), NAMES_HEIGHT_VARIATION),
+                (fog.density_variation.is_some(), NAMES_DENSITY_VARIATION),
+                (fog.swirl_size_m.is_some(), NAMES_SWIRL_SIZE),
+            ]),
+            height_variation_m: fog.height_variation_m.unwrap_or_default(),
+            density_variation: fog.density_variation.unwrap_or_default(),
+            swirl_size_m: fog.swirl_size_m.unwrap_or_default(),
             unused: [0; 2],
         }
     }
@@ -177,16 +132,9 @@ impl GpuFog {
     /// The fog of `volumes`, in the order they apply, the camera may show (`may_show`): the last
     /// [`MAX_FOG_VOLUMES`], of the highest priorities. Returns how many it may show.
     fn gather(&mut self, volumes: &[FogVolume], may_show: impl Fn(&FogVolume) -> bool) -> usize {
-        let shown = volumes.iter().filter(|fog| may_show(fog));
-        let count = shown.clone().count();
-        let kept = shown.skip(count.saturating_sub(MAX_FOG_VOLUMES));
-        let mut stored = 0;
-        for (slot, fog) in self.volumes.iter_mut().zip(kept) {
-            *slot = GpuFogVolume::new(fog);
-            stored += 1;
-        }
-        self.count = u32::try_from(stored).expect("at most `MAX_FOG_VOLUMES`");
-        count
+        let gathered = gather_in_view(&mut self.volumes, volumes, may_show, GpuFogVolume::new);
+        self.count = gathered.stored;
+        gathered.in_view
     }
 }
 
@@ -264,7 +212,7 @@ mod shader_check;
 #[cfg(test)]
 mod tests {
     use fresnel_ecs::{Entity, World};
-    use fresnel_volumes::Volume;
+    use fresnel_volumes::{Volume, VolumeShape};
 
     use super::*;
     use crate::color::Color;
@@ -284,16 +232,6 @@ mod tests {
     fn the_shader_s_constants_are_the_engine_s() {
         let constants = [
             format!("const MAX_FOG_VOLUMES: u32 = {MAX_FOG_VOLUMES}u;"),
-            format!("const SHAPE_BOX: u32 = {}u;", GpuShape::Box as u32),
-            format!(
-                "const SHAPE_CYLINDER: u32 = {}u;",
-                GpuShape::Cylinder as u32
-            ),
-            format!("const SHAPE_SPHERE: u32 = {}u;", GpuShape::Sphere as u32),
-            format!(
-                "const SHAPE_EVERYWHERE: u32 = {}u;",
-                GpuShape::Everywhere as u32
-            ),
             format!("const NAMES_DENSITY: u32 = {NAMES_DENSITY}u;"),
             format!("const NAMES_HEIGHT: u32 = {NAMES_HEIGHT}u;"),
             format!("const NAMES_FALLOFF: u32 = {NAMES_FALLOFF}u;"),
@@ -316,7 +254,7 @@ mod tests {
                     priority,
                     ..Volume::new(VolumeShape::Sphere { radius_m: 1.0 })
                 },
-                fog: Fog {
+                carried: Fog {
                     density: Some(priority as f32),
                     ..Fog::default()
                 },
@@ -335,7 +273,10 @@ mod tests {
         assert_eq!(fog.volumes[0].density, 8.0, "the 8 lowest left out");
         assert_eq!(fog.volumes[MAX_FOG_VOLUMES - 1].density, 39.0);
         // Those out of view are not counted.
-        assert_eq!(fog.gather(&volumes, |fog| fog.fog.density < Some(3.0)), 3);
+        assert_eq!(
+            fog.gather(&volumes, |fog| fog.carried.density < Some(3.0)),
+            3
+        );
         assert_eq!(fog.count, 3);
         assert_eq!(fog.volumes[2].density, 2.0);
     }
@@ -349,7 +290,7 @@ mod tests {
                 radius_m: 2.0,
                 height_m: 3.0,
             }),
-            fog: Fog {
+            carried: Fog {
                 height_m: Some(0.5),
                 color: Some(Color::new(0.1, 0.2, 0.3)),
                 swirl_size_m: Some(3.0),
@@ -359,7 +300,7 @@ mod tests {
         });
         assert_eq!(volume.named, NAMES_HEIGHT | NAMES_COLOR | NAMES_SWIRL_SIZE);
         assert_eq!(volume.swirl_size_m, 3.0);
-        assert_eq!(volume.extent, Vec3::new(2.0, 2.0, 1.5));
+        assert_eq!(volume.shape.extent, Vec3::new(2.0, 2.0, 1.5));
         assert_eq!(volume.height_m, 0.5);
         assert_eq!(volume.color, Vec3::new(0.1, 0.2, 0.3));
     }

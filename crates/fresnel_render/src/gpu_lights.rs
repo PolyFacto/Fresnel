@@ -20,7 +20,6 @@ use crate::camera::CameraView;
 use crate::clear_color::ClearColor;
 use crate::color::{Color, luminance};
 use crate::exposure::Exposure;
-use crate::light::AmbientLight;
 use crate::light_culling::LightCulling;
 use crate::light_list::{GpuLight, GpuLightShape, LightEntry, LightKind, LightList, NO_SHADOW};
 use crate::shadow_slots::{Candidate, MAX_SHADOW_SLOTS, ShadowLight, ShadowSlots};
@@ -41,10 +40,6 @@ struct GpuLighting {
     sun_direction: Vec4,
     /// Illuminance of a surface facing the directional light, lux, per color component; zero without one.
     sun_illuminance: Vec4,
-    /// Illuminance of a surface facing up, from the sky, lux.
-    sky_illuminance: Vec4,
-    /// Illuminance of a surface facing down, from the ground, lux.
-    ground_illuminance: Vec4,
     /// Where nothing was drawn, linear, as shown.
     clear_color: Vec4,
     /// [`Exposure::scale`].
@@ -67,16 +62,9 @@ impl GpuLighting {
         let (sun_direction, sun_illuminance) = lights.sun().map_or((Vec3::Z, Vec3::ZERO), |sun| {
             (sun.direction(), illuminance(sun.color, sun.illuminance_lux))
         });
-        let AmbientLight {
-            sky,
-            ground,
-            illuminance_lux,
-        } = *lights.ambient();
         Self {
             sun_direction: sun_direction.extend(0.0),
             sun_illuminance: sun_illuminance.extend(0.0),
-            sky_illuminance: illuminance(sky, illuminance_lux).extend(0.0),
-            ground_illuminance: illuminance(ground, illuminance_lux).extend(0.0),
             clear_color: clear_color.0.to_vec4(),
             exposure: exposure.scale(),
             tile_size: LIGHT_TILE_SIZE,
@@ -555,8 +543,8 @@ mod tests {
 
     #[test]
     fn layouts_match_the_shader() {
-        // Five `vec4<f32>`, an `f32` and seven `u32`.
-        assert_eq!(LIGHTING_SIZE, 112);
+        // Three `vec4<f32>`, an `f32` and seven `u32`.
+        assert_eq!(LIGHTING_SIZE, 80);
         // A `vec4<f32>`.
         assert_eq!(SPHERE_SIZE, 16);
         // A `vec3<f32>` and an `f32`, then a `vec3<f32>` and a `u32`.
@@ -629,11 +617,6 @@ mod tests {
         let lights = LightList::default();
         let lighting = GpuLighting::new(&lights, Exposure::default(), ClearColor::default());
         assert_eq!(lighting.sun_illuminance, Vec4::ZERO, "no sun");
-        let ambient = AmbientLight::default();
-        assert_eq!(
-            lighting.sky_illuminance.truncate(),
-            Vec3::splat(ambient.illuminance_lux)
-        );
 
         let sun = DirectionalLight {
             color: Color::new(1.0, 0.5, 0.0),

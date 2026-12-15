@@ -7,25 +7,19 @@ use std::f32::consts::FRAC_PI_6;
 
 use fresnel_core::math::{Vec3, Vec4};
 use fresnel_ecs::World;
-use fresnel_volumes::{Volume, VolumeEffect, VolumeShape};
-use wgpu::util::DeviceExt;
-use wgpu::{
-    BindGroupDescriptor, BindGroupLayout, BindGroupLayoutDescriptor, BufferBindingType,
-    BufferDescriptor, BufferUsages, CommandEncoderDescriptor, ComputePassDescriptor,
-    ComputePipeline, ComputePipelineDescriptor, Device, MapMode, PipelineLayoutDescriptor,
-    PollType, ShaderModuleDescriptor, ShaderSource, ShaderStages,
-};
+use fresnel_volumes::{Volume, VolumeShape};
+use wgpu::ShaderStages;
 
-use super::{GpuFog, GpuFogBuffer, GpuFogVolume};
+use super::{GpuFog, GpuFogVolume};
 use crate::color::Color;
-use crate::fog::{BlendedFog, Fog, FogVolume};
+use crate::fog::{BlendedFog, Fog, FogVolume, FogVolumes};
 use crate::fog_noise::FogNoise;
-use crate::gpu_lights::buffer_entry;
-use crate::test_support::gpu_device;
+use crate::test_support::{FIRST_FREE_BINDING, PointsShader, gpu_device, points_around_the_origin};
 
 /// The shader blending the fog at each point given (`blend_at_points`), or reading its noise there
 /// (`noise_at_points`), into [`VECTORS_PER_POINT`] vectors a point.
 const SHADER: &str = concat!(
+    include_str!("../shaders/volume_shape.wgsl"),
     include_str!("../shaders/fog_density.wgsl"),
     r"
 @group(0) @binding(0)
@@ -72,9 +66,7 @@ fn noise_at_points(@builtin(global_invocation_id) id: vec3<u32>) {
 /// Vectors the shader writes a point.
 const VECTORS_PER_POINT: usize = 3;
 /// Where the shader binds the fog's noise, then its sampler.
-const NOISE_BINDING: u32 = 3;
-/// Invocations of a workgroup of the shader.
-const WORKGROUP_SIZE: u32 = 64;
+const NOISE_BINDING: u32 = FIRST_FREE_BINDING;
 /// Largest difference accepted between the GPU's values and the Rust's: rounding.
 const TOLERANCE: f32 = 1e-4;
 
@@ -88,7 +80,7 @@ fn volumes(world: &mut World) -> Vec<FogVolume> {
             margin_m,
             priority,
         },
-        fog,
+        carried: fog,
         position,
     };
     vec![
@@ -150,148 +142,30 @@ fn volumes(world: &mut World) -> Vec<FogVolume> {
     ]
 }
 
-/// Points all around the volumes, inside, across their margins and beyond: a grid off their centers.
-fn points() -> Vec<Vec4> {
-    const STEPS: [i32; 2] = [-9, 9];
-    const SPACING_M: f32 = 0.43;
-    let mut points = Vec::new();
-    for x in STEPS[0]..=STEPS[1] {
-        for y in STEPS[0]..=STEPS[1] {
-            for z in -4..=6 {
-                let at = Vec3::new(x as f32, y as f32, z as f32) * SPACING_M + 0.01;
-                points.push(at.extend(0.0));
-            }
-        }
-    }
-    points
-}
-
 /// The fog at `point`, as the Rust blends it: each volume weighing something there, in the order they apply.
 fn blended_in_rust(volumes: &[FogVolume], point: Vec3) -> BlendedFog {
-    let mut blended = BlendedFog::default();
-    for fog in volumes {
-        let weight = fog.volume.weight(fog.position, point);
-        if weight > 0.0 {
-            fog.fog.blend_into(&mut blended, weight);
-        }
-    }
-    blended
-}
-
-/// The pipeline running the entry point `entry` of [`SHADER`], and the layout of its group, laid out in full: an
-/// entry point not reading the noise still binds it.
-fn create_pipeline(device: &Device, entry: &str) -> (ComputePipeline, BindGroupLayout) {
-    let module = device.create_shader_module(ShaderModuleDescriptor {
-        label: Some("test.fog_density"),
-        source: ShaderSource::Wgsl(SHADER.into()),
-    });
-    let storage = |binding, read_only| {
-        buffer_entry(
-            binding,
-            ShaderStages::COMPUTE,
-            BufferBindingType::Storage { read_only },
-            0,
-        )
-    };
-    let [noise_texture, noise_sampler] =
-        FogNoise::layout_entries(NOISE_BINDING, ShaderStages::COMPUTE);
-    let group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-        label: Some("test.fog_density"),
-        entries: &[
-            GpuFogBuffer::layout_entry(0, ShaderStages::COMPUTE),
-            storage(1, true),
-            storage(2, false),
-            noise_texture,
-            noise_sampler,
-        ],
-    });
-    let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-        label: Some("test.fog_density"),
-        bind_group_layouts: &[Some(&group_layout)],
-        immediate_size: 0,
-    });
-    let pipeline = device.create_compute_pipeline(&ComputePipelineDescriptor {
-        label: Some("test.fog_density"),
-        layout: Some(&layout),
-        module: &module,
-        entry_point: Some(entry),
-        compilation_options: wgpu::PipelineCompilationOptions::default(),
-        cache: None,
-    });
-    (pipeline, group_layout)
+    let mut list = FogVolumes::default();
+    list.gather(volumes.iter().copied());
+    list.blended_at(point)
 }
 
 /// What the entry point `entry` of [`SHADER`] writes for the fog of `fog` at each of `points`: [`VECTORS_PER_POINT`]
 /// vectors each.
 fn run_on_the_gpu(fog: &GpuFog, points: &[Vec4], entry: &str) -> Vec<Vec4> {
     let (device, queue) = gpu_device();
-    let (pipeline, group_layout) = create_pipeline(&device, entry);
-    let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("test.fog"),
-        contents: bytemuck::bytes_of(fog),
-        usage: BufferUsages::UNIFORM,
-    });
-    let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("test.points"),
-        contents: bytemuck::cast_slice(points),
-        usage: BufferUsages::STORAGE,
-    });
-    let size = (points.len() * VECTORS_PER_POINT * size_of::<Vec4>()) as u64;
-    let output = device.create_buffer(&BufferDescriptor {
-        label: Some("test.blended"),
-        size,
-        usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    });
-    let readback = device.create_buffer(&BufferDescriptor {
-        label: Some("test.readback"),
-        size,
-        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
     let noise = FogNoise::new(&device, &queue);
-    let [noise_texture, noise_sampler] = noise.entries(NOISE_BINDING);
-    let bind_group = device.create_bind_group(&BindGroupDescriptor {
-        label: Some("test.fog_density"),
-        layout: &group_layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: input.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: output.as_entire_binding(),
-            },
-            noise_texture,
-            noise_sampler,
-        ],
-    });
-    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-    {
-        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor::default());
-        pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        let count = u32::try_from(points.len()).expect("some thousands of points");
-        pass.dispatch_workgroups(count.div_ceil(WORKGROUP_SIZE), 1, 1);
-    }
-    encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, size);
-    queue.submit([encoder.finish()]);
-    readback.slice(..).map_async(MapMode::Read, |result| {
-        result.expect("the readback buffer maps");
-    });
-    device
-        .poll(PollType::wait_indefinitely())
-        .expect("the GPU finishes");
-    let mapped = readback
-        .slice(..)
-        .get_mapped_range()
-        .expect("the readback buffer is mapped");
-    bytemuck::cast_slice(&mapped).to_vec()
+    let layouts = FogNoise::layout_entries(NOISE_BINDING, ShaderStages::COMPUTE);
+    let shader = PointsShader {
+        source: SHADER,
+        entry,
+        uniform: bytemuck::bytes_of(fog),
+        vectors_per_point: VECTORS_PER_POINT,
+        reads: layouts
+            .into_iter()
+            .zip(noise.entries(NOISE_BINDING))
+            .collect(),
+    };
+    shader.run(&device, &queue, points)
 }
 
 #[test]
@@ -300,7 +174,7 @@ fn the_gpu_blends_the_fog_as_the_rust_does() {
     let volumes = volumes(&mut world);
     let mut fog = GpuFog::default();
     fog.gather(&volumes, |_| true);
-    let points = points();
+    let points = points_around_the_origin();
     let gpu = run_on_the_gpu(&fog, &points, "blend_at_points");
     let mut fogged = 0;
     for (index, point) in points.iter().enumerate() {
@@ -357,7 +231,7 @@ fn a_turned_box_is_turned_as_in_rust() {
             size_m: Vec3::new(1.0, 6.0, 1.0),
             heading: std::f32::consts::FRAC_PI_2,
         }),
-        fog: Fog {
+        carried: Fog {
             density: Some(1.0),
             ..Fog::default()
         },
@@ -366,9 +240,11 @@ fn a_turned_box_is_turned_as_in_rust() {
     let gpu = GpuFogVolume::new(&volume);
     // Its right along the world's −y, its front along x.
     assert!(
-        gpu.axes.abs_diff_eq(Vec4::new(0.0, -1.0, 1.0, 0.0), 1e-6),
+        gpu.shape
+            .axes
+            .abs_diff_eq(Vec4::new(0.0, -1.0, 1.0, 0.0), 1e-6),
         "{}",
-        gpu.axes
+        gpu.shape.axes
     );
     let mut fog = GpuFog::default();
     fog.gather(&[volume], |_| true);
@@ -388,7 +264,7 @@ fn varying_fog(density_variation: f32, height_variation_m: f32) -> GpuFog {
     let volume = FogVolume {
         entity: world.spawn(()),
         volume: Volume::new(VolumeShape::Everywhere),
-        fog: Fog {
+        carried: Fog {
             density: Some(DENSITY),
             height_m: Some(HEIGHT_M),
             density_variation: Some(density_variation),

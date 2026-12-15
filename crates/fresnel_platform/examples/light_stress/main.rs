@@ -66,11 +66,8 @@ const MEASURE_FLAG: &str = "--measure";
 const SPOTS_FLAG: &str = "--spots";
 const AREAS_FLAG: &str = "--areas";
 /// A moonless night: a faint blue sky, so that the sparks light the hall.
-const NIGHT: AmbientLight = AmbientLight {
-    sky: Color::new(0.3, 0.4, 0.7),
-    ground: Color::new(0.2, 0.2, 0.2),
-    illuminance_lux: 0.5,
-};
+const NIGHT: AmbientLight =
+    AmbientLight::new(Color::new(0.3, 0.4, 0.7), Color::new(0.2, 0.2, 0.2), 0.5);
 /// The exposure of the night, at ISO 100.
 const NIGHT_EV100: f32 = 1.5;
 /// VSync off and no frame rate limit: frames go as fast as the machine can make them.

@@ -1,10 +1,12 @@
 //! The hints of volumes and of what they carry (ADR 0080). A volume's shape is picked in a list, its sizes and its
-//! margin never negative. Each field of a look (`PostProcess`) or a fog (`Fog`) a volume names starts, when its box
-//! is ticked, from the engine's default, which changes nothing until it is moved; the white balance takes Blender's
+//! margin never negative. Each field of a look (`PostProcess`), a fog (`Fog`) or an ambient light (`AmbientLight`) a
+//! volume names starts, when its box is ticked, from the engine's default, which changes nothing until it is moved; the white balance takes Blender's
 //! ranges, the shares their own as sliders.
 
 use fresnel_assets::{SceneComponent, SceneValue, ValueStep};
-use fresnel_render::{BlendedFog, Fog, FramePostProcess, PostProcess};
+use fresnel_render::{
+    AmbientLight, BlendedAmbientLight, BlendedFog, Fog, FramePostProcess, PostProcess,
+};
 use fresnel_volumes::{SavedVolume, Volume, VolumeShape};
 
 use super::InspectorHints;
@@ -34,7 +36,7 @@ const LEAST_SWIRL_SIZE_M: f64 = 0.25;
 /// How much a fog's density varies, as a slider: from even to clear patches.
 const DENSITY_VARIATION: (f64, f64) = (0.0, 1.0);
 
-/// Adds the hints of volumes, looks and fogs to `hints`.
+/// Adds the hints of volumes, looks, fogs and ambient lights to `hints`.
 pub(super) fn add(hints: &mut InspectorHints) {
     for field in VOLUME_SIZES {
         hints.field(Volume::NAME, field).range(0.0, f64::INFINITY);
@@ -46,6 +48,10 @@ pub(super) fn add(hints: &mut InspectorHints) {
             SceneValue::of(&PostProcess::from(FramePostProcess::DEFAULT)),
         ),
         (Fog::NAME, SceneValue::of(&Fog::from(BlendedFog::DEFAULT))),
+        (
+            AmbientLight::NAME,
+            SceneValue::of(&AmbientLight::from(BlendedAmbientLight::default())),
+        ),
     ];
     for (component, named) in defaults {
         if let Ok(named) = named {
@@ -152,5 +158,12 @@ mod tests {
             Some(SceneValue::Number(Number::F32(1.0)))
         );
         assert!(start(PostProcess::NAME, "gain_color").is_some(), "white");
+        assert_eq!(
+            start(AmbientLight::NAME, "illuminance_lux"),
+            Some(SceneValue::Number(Number::F32(
+                BlendedAmbientLight::default().illuminance_lux
+            )))
+        );
+        assert!(start(AmbientLight::NAME, "sky").is_some(), "white");
     }
 }

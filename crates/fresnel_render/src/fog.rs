@@ -1,15 +1,14 @@
 //! Height fog by place (ADR 0080): what volumes carry to lay a mist in the world, thick in a pit and none in a
 //! clearing. Unlike post-processing, fog is blended where each fogged point lies, on the GPU (`gpu_fog.rs`): the
-//! presentation gathers the volumes carrying it each frame, in the order they apply.
+//! presentation gathers the volumes carrying it each frame, in the order they apply (`placed_volume.rs`).
 
 use fresnel_app::{FrameTime, Position};
-use fresnel_core::math::Vec3;
-use fresnel_ecs::{Component, Entity, Query, Res, ResMut, Resource};
+use fresnel_ecs::{Component, Entity, Query, Res, ResMut};
 use fresnel_volumes::{Volume, VolumeEffect, mix_field};
 use serde::{Deserialize, Serialize};
 
-use crate::camera::CameraView;
 use crate::color::Color;
+use crate::placed_volume::{PlacedVolume, PlacedVolumes};
 
 /// The mist a volume lays where it stands (ADR 0080): denser below a height, thinner above it, exponentially, so
 /// that what lies low sinks into it. A component, next to a [`Volume`] on the same entity.
@@ -169,50 +168,11 @@ impl VolumeEffect for Fog {
 }
 
 /// A volume carrying a [`Fog`], where the frame draws it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FogVolume {
-    pub(crate) entity: Entity,
-    pub(crate) volume: Volume,
-    pub(crate) fog: Fog,
-    /// Its interpolated position; `None` for a global volume without one.
-    pub(crate) position: Option<Vec3>,
-}
+pub(crate) type FogVolume = PlacedVolume<Fog>;
 
-impl FogVolume {
-    /// Whether some of it may show through `camera`: a global volume always, a shaped one without a position never.
-    pub(crate) fn may_show(&self, camera: &CameraView) -> bool {
-        let reach = self.volume.shape.bounding_radius() + self.volume.margin_m.max(0.0);
-        reach.is_infinite()
-            || self
-                .position
-                .is_some_and(|position| camera.may_show_sphere(position, reach))
-    }
-}
-
-/// Every volume carrying a [`Fog`] the frame draws, in the order they apply (by priority, the lowest first, then
-/// by entity), a resource the presentation's `render.fog` fills each frame, its storage reused.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct FogVolumes {
-    volumes: Vec<FogVolume>,
-}
-
-impl Resource for FogVolumes {}
-
-impl FogVolumes {
-    /// Replaces the volumes with `volumes`, put in the order they apply. Allocates nothing once its storage holds as
-    /// many.
-    fn gather(&mut self, volumes: impl IntoIterator<Item = FogVolume>) {
-        self.volumes.clear();
-        self.volumes.extend(volumes);
-        self.volumes
-            .sort_unstable_by_key(|fog| (fog.volume.priority, fog.entity));
-    }
-
-    /// The volumes, in the order they apply.
-    pub(crate) fn as_slice(&self) -> &[FogVolume] {
-        &self.volumes
-    }
-}
+/// Every volume carrying a [`Fog`] the frame draws, in the order they apply, a resource the presentation's
+/// `render.fog` fills each frame.
+pub(crate) type FogVolumes = PlacedVolumes<Fog>;
 
 /// The presentation system `render.fog`: fills the [`FogVolumes`] with the world's volumes carrying a [`Fog`], at
 /// their interpolated position.
@@ -228,7 +188,7 @@ pub(crate) fn prepare_fog(
             .map(|(entity, volume, fog, position)| FogVolume {
                 entity,
                 volume: *volume,
-                fog: *fog,
+                carried: *fog,
                 position: position.map(|position| position.interpolated(interpolation)),
             }),
     );
@@ -236,10 +196,11 @@ pub(crate) fn prepare_fog(
 
 #[cfg(test)]
 mod tests {
+    use fresnel_core::math::Vec3;
     use fresnel_volumes::VolumeShape;
 
     use super::*;
-    use crate::camera::{Camera, CameraAngle};
+    use crate::camera::CameraAngle;
     use crate::test_support::{HALF_TICK, app, frame, jobs};
 
     #[test]
@@ -283,40 +244,6 @@ mod tests {
             [(haze, None), (pit, Some(Vec3::new(3.0, 0.0, 0.0)))],
             "the pit drawn halfway between two ticks"
         );
-    }
-
-    #[test]
-    fn a_fog_volume_may_show_if_its_margin_reaches_the_view() {
-        let entity = fresnel_ecs::World::new().spawn(());
-        let camera = Camera {
-            target: Vec3::ZERO,
-            ..Camera::default()
-        }
-        .view(fresnel_core::math::UVec2::new(1280, 720));
-        let volume = |x: f32, margin_m: f32| FogVolume {
-            entity,
-            volume: Volume {
-                margin_m,
-                ..Volume::new(VolumeShape::Sphere { radius_m: 1.0 })
-            },
-            fog: Fog::default(),
-            position: Some(Vec3::new(x, -x, 0.0)),
-        };
-        assert!(volume(0.0, 0.0).may_show(&camera));
-        let far = 100.0;
-        assert!(!volume(far, 0.0).may_show(&camera));
-        assert!(volume(far, far * 2.0).may_show(&camera), "its margin");
-        let global = FogVolume {
-            volume: Volume::new(VolumeShape::Everywhere),
-            position: None,
-            ..volume(far, 0.0)
-        };
-        assert!(global.may_show(&camera));
-        let lost = FogVolume {
-            position: None,
-            ..volume(0.0, 0.0)
-        };
-        assert!(!lost.may_show(&camera), "a shape needs a place");
     }
 
     #[test]

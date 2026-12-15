@@ -1,9 +1,11 @@
 // The volumetric fog's cells, lit (`volumetric_fog_pass.rs`, ADR 0080): each cell of the grid (`fog_grid.wgsl`) lit by
-// the ambient light, the directional light and the point, spot and area lights its column lists, kept off where the
-// shadow maps say they are hidden. `volumetric_fog_blend.wgsl` then blends the cells with the previous frames' and
-// accumulates them towards the camera, for the lighting to read. A workgroup per column of cells. Follows `view.wgsl`,
+// the ambient light of its place (ADR 0084), the directional light and the point, spot and area lights its column
+// lists, kept off where the shadow maps say they are hidden. `volumetric_fog_blend.wgsl` then blends the cells with
+// the previous frames' and accumulates them towards the camera, for the lighting to read. A workgroup per column of
+// cells. Follows `view.wgsl`,
 // `octahedral.wgsl`, `gbuffer.wgsl`, `light_records.wgsl`, `light_tiles.wgsl`, `light_reach.wgsl`,
-// `fog_density.wgsl`, `fog_grid.wgsl`, `fog_light.wgsl`, `shadow_settings.wgsl` and `shadow_meshes.wgsl`.
+// `volume_shape.wgsl`, `fog_density.wgsl`, `ambient_light.wgsl`, `fog_grid.wgsl`, `fog_light.wgsl`,
+// `shadow_settings.wgsl` and `shadow_meshes.wgsl`.
 //
 // The mist scatters evenly in every direction (Blender's *Principled Volume*, its anisotropy 0): a cell sends towards
 // the camera `color × L / 4π` of each meter's light it takes out, `L` the light reaching it from all around. A cell
@@ -36,6 +38,9 @@ var lit_cells: texture_storage_3d<rgba16float, write>;
 var fog_noise: texture_3d<f32>;
 @group(2) @binding(10)
 var fog_noise_sampler: sampler;
+// The frame's ambient light: the scene's and the volumes carrying one in view (`ambient_light.wgsl`).
+@group(2) @binding(11)
+var<uniform> ambient: Ambient;
 
 // Invocations of a workgroup: each lights the slices of its column of rank `invocation`, `invocation + 64`, ...
 const WORKGROUP_SIZE: u32 = 64u;
@@ -124,20 +129,20 @@ fn light_in_cell(cell: CellPoints, index: u32, clearance_squared: f32) -> vec3<f
     return around / f32(CELL_SAMPLES);
 }
 
-// The light the cell of `cell` scatters towards the camera per unit of what the mist there scatters: the ambient
-// light's, then the directional light's and those of the lights the column's list at `list` holds, an even quarter
-// of each over the sphere; `clearance_squared` as `point_light_in_air`.
-fn cell_radiance(cell: CellPoints, list: u32, clearance_squared: f32) -> vec3<f32> {
+// The light the cell of `cell` scatters towards the camera per unit of what the mist there scatters: that of the
+// ambient light `around` it, then the directional light's and those of the lights the column's list at `list` holds,
+// an even quarter of each over the sphere; `clearance_squared` as `point_light_in_air`.
+fn cell_radiance(cell: CellPoints, around: AmbientLight, list: u32, clearance_squared: f32) -> vec3<f32> {
     var sun_visibility = 0.0;
     for (var sample = 0u; sample < CELL_SAMPLES; sample += 1u) {
         sun_visibility += air_visibility(lighting.sun_shadow_slot, cell.points[sample], lighting.sun_direction.xyz);
     }
-    var around = lighting.sun_illuminance.rgb * (sun_visibility / f32(CELL_SAMPLES));
+    var lit = lighting.sun_illuminance.rgb * (sun_visibility / f32(CELL_SAMPLES));
     let count = min(tile_light_count(list), lighting.max_lights_per_tile);
     for (var rank = 0u; rank < count; rank += 1u) {
-        around += light_in_cell(cell, tile_light(list, rank), clearance_squared);
+        lit += light_in_cell(cell, tile_light(list, rank), clearance_squared);
     }
-    return mist_ambient_radiance() + around * ISOTROPIC_PHASE;
+    return mist_ambient_radiance(around) + lit * ISOTROPIC_PHASE;
 }
 
 // Where the point at the shares `within` of the cell `slice` of the column `column` (across it, down it and along
@@ -147,11 +152,12 @@ fn cell_point(column: vec2<u32>, slice: u32, within: vec3<f32>) -> vec3<f32> {
 }
 
 // The cell `slice` of the column `column`, this frame: its light, exposed, times the mist's color, the mean of what
-// reaches its `SAMPLE_SPREAD` points, moved by the frame's jitter; and its mean extinction over its stretch of the
-// view, from the fog's values at one point of it, the jitter's.
+// reaches its `SAMPLE_SPREAD` points, moved by the frame's jitter, and of the ambient light of one point of it, the
+// jitter's; and its mean extinction over its stretch of the view, from the fog's values at that point.
 fn light_cell(column: vec2<u32>, slice: u32) -> vec4<f32> {
     let jitter = fog_grid.jitter;
-    let values = fog_at(cell_point(column, slice, jitter));
+    let at = cell_point(column, slice, jitter);
+    let values = fog_at(at);
     let near_end = cell_point(column, slice, vec3<f32>(jitter.xy, 0.0));
     let far_end = cell_point(column, slice, vec3<f32>(jitter.xy, 1.0));
     let length_m = fog_slice_length_m(fog_span);
@@ -162,7 +168,7 @@ fn light_cell(column: vec2<u32>, slice: u32) -> vec4<f32> {
     for (var sample = 0u; sample < CELL_SAMPLES; sample += 1u) {
         cell.points[sample] = cell_point(column, slice, fract(SAMPLE_SPREAD[sample] + jitter));
     }
-    let radiance = cell_radiance(cell, fog_column_list(column), clearance * clearance);
+    let radiance = cell_radiance(cell, ambient_at(at), fog_column_list(column), clearance * clearance);
     let light = min(values.color * radiance * lighting.exposure, vec3<f32>(MAX_CELL_LIGHT));
     return vec4<f32>(light, extinction);
 }

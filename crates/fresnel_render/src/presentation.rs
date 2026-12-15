@@ -9,6 +9,7 @@ use fresnel_assets::{
 use fresnel_assets::{ContentWatcher, watch_content};
 use fresnel_volumes::add_volumes;
 
+use crate::ambient_light::{AmbientVolumes, prepare_ambient};
 use crate::animated_sprite::animate_sprites;
 use crate::camera::Camera;
 use crate::decal::{DecalLimit, DecalOrder, age_decals};
@@ -58,8 +59,10 @@ const AGE_DECALS: &str = "render.age_decals";
 /// - `render.mesh_casters` places the shadow meshes of the animated sprites whose model has one, as each sprite
 ///   shows its model, and bakes them into the triangles the shadow maps draw, whenever one of them changed.
 /// - `render.lights` gathers the lights of the world: the [`PointLight`](crate::PointLight)s and
-///   [`SpotLight`](crate::SpotLight)s at their interpolated position, the [`DirectionalLight`](crate::DirectionalLight) and the
-///   [`AmbientLight`](crate::AmbientLight).
+///   [`SpotLight`](crate::SpotLight)s at their interpolated position, and the
+///   [`DirectionalLight`](crate::DirectionalLight).
+/// - `render.ambient` gathers the scene's [`AmbientLight`](crate::AmbientLight) and the volumes carrying one, at
+///   their interpolated position, in the order they apply: the renderer blends them at each lit point.
 /// - `render.fog` gathers the volumes carrying a [`Fog`](crate::Fog), at their interpolated position, in the order
 ///   they apply: the renderer blends them at each fogged point.
 /// - With the `dev` feature, `render.volume_lines` draws the volumes' shapes and margins, which the volumes' debug
@@ -82,8 +85,9 @@ const AGE_DECALS: &str = "render.age_decals";
 /// [`AnimatedSprite`](crate::AnimatedSprite), [`ShowsThrough`](crate::ShowsThrough), the lights and
 /// [`PostProcess`](crate::PostProcess) and [`Fog`](crate::Fog)), adding the registry if the game gave none: a game registers its own
 /// components in it. Scripts see the lights, sprites and post-processing ([`PointLight`](crate::PointLight),
-/// [`SpotLight`](crate::SpotLight), [`Sprite`](crate::Sprite), [`AnimatedSprite`](crate::AnimatedSprite),
-/// [`ShowsThrough`](crate::ShowsThrough), [`PostProcess`](crate::PostProcess), [`Fog`](crate::Fog)), on both sides: write them from the
+/// [`SpotLight`](crate::SpotLight), [`AmbientLight`](crate::AmbientLight), [`Sprite`](crate::Sprite),
+/// [`AnimatedSprite`](crate::AnimatedSprite), [`ShowsThrough`](crate::ShowsThrough),
+/// [`PostProcess`](crate::PostProcess), [`Fog`](crate::Fog)), on both sides: write them from the
 /// presentation's scripts, which a server does not run (ADR 0060).
 ///
 /// The windowed runner of `fresnel_platform` calls it before the first frame, once the game has added its own
@@ -102,6 +106,7 @@ pub fn add_render_systems(app: &mut App) {
     world.insert_resource(LightList::default());
     world.insert_resource(MeshCasters::default());
     world.insert_resource(FramePostProcess::default());
+    world.insert_resource(AmbientVolumes::default());
     world.insert_resource(FogVolumes::default());
     if world.resource::<Camera>().is_none() {
         world.insert_resource(Camera::default());
@@ -175,6 +180,7 @@ pub fn add_render_systems(app: &mut App) {
     schedule.add_system(world, stage, "render.decals", prepare_decals);
     schedule.add_system(world, stage, "render.mesh_casters", prepare_mesh_casters);
     schedule.add_system(world, stage, "render.lights", prepare_lights);
+    schedule.add_system(world, stage, "render.ambient", prepare_ambient);
     schedule.add_system(world, stage, "render.fog", prepare_fog);
     #[cfg(feature = "dev")]
     schedule.add_system(world, stage, "render.volume_lines", draw_volumes);

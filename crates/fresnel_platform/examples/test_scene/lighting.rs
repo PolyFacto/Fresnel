@@ -71,11 +71,7 @@ impl Mood {
             elevation: elevation_deg.to_radians(),
             ..DirectionalLight::default()
         };
-        let ambient = |sky, ground, illuminance_lux| AmbientLight {
-            sky,
-            ground,
-            illuminance_lux,
-        };
+        let ambient = AmbientLight::new;
         match self {
             Self::Dusk => MoodLights {
                 sun: sun(Color::new(1.0, 0.7, 0.45), 60.0, 25.0),

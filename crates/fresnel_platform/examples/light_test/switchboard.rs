@@ -1,24 +1,27 @@
 //! The lights of the light test, switched on and off by the keys or by the shots, the exposure, metered from the
-//! lights that are on, the fog volumes, the screen-space reflections, and the camera, panned across the scene's grading volumes
-//! (docs/architecture/rendering.md#light-test).
+//! lights that are on, the fog volumes, the places with their own ambient light, the screen-space reflections, and the
+//! camera, panned across the scene's grading volumes (docs/architecture/rendering.md#light-test).
 //!
 //! The scene's lights are taken stock of once its entities are spawned: its ambient light, its directional lights (one
 //! at a time is on: the renderer uses a single one), its point lights, its spot lights, its area lights, what glows
-//! (every animated sprite's emission) and its fog volumes. A light or a fog volume switched off loses its component,
-//! kept here until it is switched on again; the ambient light goes dark instead, the renderer lighting a world without
-//! one with a white one. The reflections are the quality's, kept here: switched off, the world's quality loses them.
+//! (every animated sprite's emission), its fog volumes and its places (the volumes carrying an ambient light of their
+//! own, ADR 0084). A light, a fog volume or a place switched off loses its component, kept here until it is switched
+//! on again; the scene's ambient light goes dark instead, the renderer lighting a world without one with a white one.
+//! The reflections are the quality's, kept here: switched off, the world's quality loses them.
 
 use std::f32::consts::PI;
 
 use fresnel_app::Position;
 use fresnel_core::info;
 use fresnel_core::math::{Vec2, Vec3};
-use fresnel_ecs::{Commands, Component, Entity, Query, Res, ResMut, Resource, With};
+use fresnel_ecs::{Commands, Component, Entity, Query, Res, ResMut, Resource, With, Without};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, AreaLight, Bloom, Camera, Color, DirectionalLight, Fog,
-    PointLight, PostProcess, QualityPreset, RenderQuality, SpotLight, Tonemapping,
+    AmbientLight, AnimatedSprite, AreaLight, BlendedAmbientLight, Bloom, Camera, Color,
+    DirectionalLight, Fog, PointLight, PostProcess, QualityPreset, RenderQuality, SpotLight,
+    Tonemapping,
 };
+use fresnel_volumes::{Volume, VolumeEffect};
 
 use crate::CAMERA_TARGET;
 
@@ -46,6 +49,7 @@ const SWITCH_AMBIENT: ButtonAction = ButtonAction::new("demo.switch_ambient");
 const SWITCH_SUN: ButtonAction = ButtonAction::new("demo.switch_sun");
 const SWITCH_EMISSION: ButtonAction = ButtonAction::new("demo.switch_emission");
 const SWITCH_FOG: ButtonAction = ButtonAction::new("demo.switch_fog");
+const SWITCH_PLACES: ButtonAction = ButtonAction::new("demo.switch_places");
 const SWITCH_REFLECTIONS: ButtonAction = ButtonAction::new("demo.switch_reflections");
 const NEXT_SUN: ButtonAction = ButtonAction::new("demo.next_sun");
 const BRIGHTER: ButtonAction = ButtonAction::new("demo.brighter");
@@ -79,7 +83,7 @@ const LIGHT_KEYS: [KeyCode; 6] = [
 pub const FIRST_LIGHT_KEY: usize = 4;
 
 /// Binds the keys, by their place on the keyboard (the digits' row, and letters at the same place on QWERTY and
-/// AZERTY keyboards): Space, 0 to 9, S, R, P, T, B and the arrows.
+/// AZERTY keyboards): Space, 0 to 9, L, S, R, P, T, B and the arrows.
 pub fn bind(bindings: &mut Bindings) {
     for (action, key) in [
         (NEXT_SHOT, KeyCode::Space),
@@ -87,6 +91,7 @@ pub fn bind(bindings: &mut Bindings) {
         (SWITCH_SUN, KeyCode::Digit2),
         (SWITCH_EMISSION, KeyCode::Digit3),
         (SWITCH_FOG, KeyCode::Digit0),
+        (SWITCH_PLACES, KeyCode::KeyL),
         (SWITCH_REFLECTIONS, KeyCode::KeyR),
         (NEXT_SUN, KeyCode::KeyS),
         (BRIGHTER, KeyCode::ArrowUp),
@@ -105,7 +110,8 @@ pub fn bind(bindings: &mut Bindings) {
 }
 
 /// A view of the scene to compare with Blender's: lights in clear air, a fog volume under the ambient light, lights
-/// in every fog volume, or lights and what the polished surfaces reflect of them.
+/// in every fog volume, lights and what the polished surfaces reflect of them, or a place under its own ambient
+/// light.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shot {
     /// The lights of a shot in clear air.
@@ -116,6 +122,9 @@ pub enum Shot {
     Fogged(Lit),
     /// The lights of a shot in clear air, with the screen-space reflections: Blender renders one glossy bounce.
     Reflected(Lit),
+    /// The place of this index, in the scene's order, alone, under the ambient light alone, with the screen-space
+    /// reflections: Blender renders the whole scene under that place's ambient light, to compare inside the place.
+    Place(usize),
 }
 
 /// The lights of a [`Shot`]: one light alone, or every light under one of the directional lights.
@@ -160,6 +169,17 @@ struct Inventory {
     /// Every animated sprite that may glow (its emission layer says where), and how bright.
     emitters: Vec<(Entity, f32)>,
     fogs: Vec<(Entity, Fog)>,
+    /// The places, in the order they apply: by priority, then in the scene's order.
+    places: Vec<(Entity, Place)>,
+}
+
+/// A place of the scene: a volume carrying an ambient light of its own, and where it stands.
+#[derive(Clone, Copy)]
+pub struct Place {
+    volume: Volume,
+    pub light: AmbientLight,
+    /// `None` for a global volume without a position.
+    position: Option<Vec3>,
 }
 
 /// Which lights are on, and the exposure.
@@ -174,12 +194,14 @@ pub struct Switches {
     pub areas: Vec<bool>,
     pub emission: bool,
     pub fogs: Vec<bool>,
+    pub places: Vec<bool>,
     /// Exposure values added to the meter's: the arrows' steps.
     pub compensation_ev: f32,
 }
 
 impl Switches {
-    /// What is on, as a name for a file: `ambient+sun2+point1+spot1+area1+emission+fog1`, `dark` when nothing is.
+    /// What is on, as a name for a file: `ambient+sun2+point1+spot1+area1+emission+fog1+place1`, `dark` when nothing
+    /// is.
     pub fn slug(&self) -> String {
         let mut parts = Vec::new();
         if self.ambient {
@@ -200,8 +222,10 @@ impl Switches {
         if self.emission {
             parts.push("emission".to_owned());
         }
-        for (index, _) in self.fogs.iter().enumerate().filter(|(_, on)| **on) {
-            parts.push(format!("fog{}", index + 1));
+        for (kind, volumes) in [("fog", &self.fogs), ("place", &self.places)] {
+            for (index, _) in volumes.iter().enumerate().filter(|(_, on)| **on) {
+                parts.push(format!("{kind}{}", index + 1));
+            }
         }
         if parts.is_empty() {
             "dark".to_owned()
@@ -336,7 +360,11 @@ impl Switchboard {
             Shot::Clear(lit) | Shot::Reflected(lit) => (lit, vec![false; fogs]),
             Shot::Fog(fog) => (Lit::Ambient, (0..fogs).map(|index| index == fog).collect()),
             Shot::Fogged(lit) => (lit, vec![true; fogs]),
+            Shot::Place(_) => (Lit::Ambient, vec![false; fogs]),
         };
+        let places = (0..inventory.places.len())
+            .map(|index| shot == Shot::Place(index))
+            .collect();
         let all = matches!(lit, Lit::All(_));
         let on = |count, light: fn(usize) -> Lit| -> Vec<bool> {
             (0..count).map(|index| all || lit == light(index)).collect()
@@ -353,9 +381,10 @@ impl Switchboard {
             areas: on(inventory.areas.len(), Lit::Area),
             emission: matches!(lit, Lit::Emission | Lit::All(_)),
             fogs,
+            places,
             compensation_ev: 0.0,
         };
-        self.reflects = matches!(shot, Shot::Reflected(_));
+        self.reflects = matches!(shot, Shot::Reflected(_) | Shot::Place(_));
         self.is_changed = true;
     }
 
@@ -366,6 +395,7 @@ impl Switchboard {
             Shot::Fog(fog) => format!("fog volume {} under the ambient light", fog + 1),
             Shot::Fogged(lit) => format!("{} in every fog volume", lit.name()),
             Shot::Reflected(lit) => format!("{} with reflections", lit.name()),
+            Shot::Place(place) => format!("place {} under its own ambient light", place + 1),
         }
     }
 
@@ -404,22 +434,93 @@ impl Switchboard {
             .flat_map(|inventory| inventory.fogs.iter().map(|(_, fog)| fog))
     }
 
+    /// The places of the scene, in the order they apply.
+    pub fn places(&self) -> impl Iterator<Item = &Place> {
+        self.inventory
+            .iter()
+            .flat_map(|inventory| inventory.places.iter().map(|(_, place)| place))
+    }
+
     /// The ambient light of the scene, if it has one.
     pub fn ambient(&self) -> Option<&AmbientLight> {
         self.inventory
             .as_ref()
             .and_then(|inventory| inventory.ambient.as_ref().map(|(_, ambient)| ambient))
     }
+
+    /// The ambient light at `point`, as the switches leave it: the scene's, then each place that is on, by its weight
+    /// there. The engine's before the scene's lights are taken stock of.
+    pub fn ambient_at(&self, point: Vec3) -> BlendedAmbientLight {
+        self.inventory
+            .as_ref()
+            .map_or_else(BlendedAmbientLight::default, |inventory| {
+                ambient_at(inventory, &self.switches, point)
+            })
+    }
+
+    /// The ambient light Blender's world stands for, which is the same everywhere, the camera looking at
+    /// `camera_target`: that of the place of a place's shot, as it is inside it; that at the camera's target otherwise.
+    pub fn reference_ambient(&self, camera_target: Vec3) -> BlendedAmbientLight {
+        let place = match self.shots.get(self.shot) {
+            Some(Shot::Place(place)) => self.places().nth(*place),
+            _ => None,
+        };
+        let inside = place.and_then(|place| place.position);
+        self.ambient_at(inside.unwrap_or(camera_target))
+    }
+}
+
+/// The ambient light at `point`, the lights of `inventory` switched as `switches` says: the scene's light, dark when
+/// off, then each place that is on, in the order they apply, by its weight there, as the renderer blends them.
+fn ambient_at(inventory: &Inventory, switches: &Switches, point: Vec3) -> BlendedAmbientLight {
+    let mut blended = BlendedAmbientLight::default();
+    if let Some((_, ambient)) = inventory.ambient {
+        shown_ambient(ambient, switches.ambient).blend_into(&mut blended, 1.0);
+    }
+    for ((_, place), _) in inventory
+        .places
+        .iter()
+        .zip(&switches.places)
+        .filter(|(_, on)| **on)
+    {
+        let weight = place.volume.weight(place.position, point);
+        place.light.blend_into(&mut blended, weight);
+    }
+    blended
+}
+
+/// The scene's `ambient` light when `on`; off, the same light giving nothing: without an ambient light, the renderer
+/// lights with a white one, and it is dark instead.
+fn shown_ambient(ambient: AmbientLight, on: bool) -> AmbientLight {
+    if on {
+        ambient
+    } else {
+        AmbientLight {
+            illuminance_lux: Some(0.0),
+            ..ambient
+        }
+    }
 }
 
 /// An entity of the scene and one of what [`take_stock`] switches.
 type Switched<T> = (Entity, &'static T);
 
-/// Takes stock of the scene's lights, glowing sprites and fog volumes once they are spawned, then shows the first
-/// shot (presentation).
+/// The scene's own ambient light: that of an entity without a volume.
+type SceneAmbient<'w> = Query<'w, Switched<AmbientLight>, Without<Volume>>;
+
+/// A volume of the scene carrying an ambient light, and its position if it has one.
+type PlaceVolume = (
+    Entity,
+    &'static AmbientLight,
+    &'static Volume,
+    Option<&'static Position>,
+);
+
+/// Takes stock of the scene's lights, glowing sprites, fog volumes and places once they are spawned, then shows the
+/// first shot (presentation).
 pub fn take_stock(
     mut board: ResMut<Switchboard>,
-    ambients: Query<(Entity, &AmbientLight)>,
+    ambients: (SceneAmbient, Query<PlaceVolume>),
     suns: Query<(Entity, &DirectionalLight)>,
     points: Query<(Entity, &PointLight)>,
     spots: Query<(Entity, &SpotLight)>,
@@ -427,6 +528,16 @@ pub fn take_stock(
     sprites: (Query<Switched<AnimatedSprite>>, Query<Switched<Fog>>),
 ) {
     let (sprites, fogs) = sprites;
+    let (ambients, places) = ambients;
+    let mut places = sorted(places.iter().map(|(entity, light, volume, position)| {
+        let place = Place {
+            volume: *volume,
+            light: *light,
+            position: position.map(|position| position.current),
+        };
+        (entity, place)
+    }));
+    places.sort_by_key(|(_, place)| place.volume.priority);
     let has_lights = ambients.iter().next().is_some()
         || suns.iter().next().is_some()
         || points.iter().next().is_some()
@@ -449,16 +560,18 @@ pub fn take_stock(
             .map(|(entity, sprite)| (entity, sprite.emission_nits))
             .collect(),
         fogs: sorted(fogs.iter().map(|(e, f)| (e, *f))),
+        places,
     };
     info!(
-        "light test: {}, {}, {}, {}, {}, {} whose emission is switched, {}",
+        "light test: {}, {}, {}, {}, {}, {} whose emission is switched, {}, {}",
         counted(usize::from(inventory.ambient.is_some()), "ambient light"),
         counted(inventory.suns.len(), "directional light"),
         counted(inventory.points.len(), "point light"),
         counted(inventory.spots.len(), "spot light"),
         counted(inventory.areas.len(), "area light"),
         counted(inventory.emitters.len(), "sprite"),
-        counted(inventory.fogs.len(), "fog volume")
+        counted(inventory.fogs.len(), "fog volume"),
+        counted(inventory.places.len(), "place")
     );
     board.shots = shots(&inventory);
     board.inventory = Some(inventory);
@@ -475,7 +588,7 @@ fn counted(count: usize, noun: &str) -> String {
 /// each fog volume under the ambient light; then, if it has fog volumes, each light but the ambient one and the
 /// emission (the fog volumes' own shots show the first, the second lights nothing) alone in every fog volume, then
 /// every light under the first directional light in them; then, with reflections, the emission alone, and every light
-/// under each directional light.
+/// under each directional light; then each place under its own ambient light.
 fn shots(inventory: &Inventory) -> Vec<Shot> {
     let suns = 0..inventory.suns.len();
     let lights = || {
@@ -500,6 +613,7 @@ fn shots(inventory: &Inventory) -> Vec<Shot> {
         .chain((0..inventory.fogs.len()).map(Shot::Fog))
         .chain(fogged.filter(|_| has_fog).map(Shot::Fogged))
         .chain(reflected.map(Shot::Reflected))
+        .chain((0..inventory.places.len()).map(Shot::Place))
         .collect()
 }
 
@@ -525,10 +639,15 @@ pub fn control(
     switches.ambient ^= actions.just_pressed(SWITCH_AMBIENT);
     switches.sun ^= actions.just_pressed(SWITCH_SUN);
     switches.emission ^= actions.just_pressed(SWITCH_EMISSION);
-    if actions.just_pressed(SWITCH_FOG) {
-        // All on, unless some were: then all off.
-        let on = !switches.fogs.iter().any(|on| *on);
-        switches.fogs.fill(on);
+    for (action, volumes) in [
+        (SWITCH_FOG, &mut switches.fogs),
+        (SWITCH_PLACES, &mut switches.places),
+    ] {
+        if actions.just_pressed(action) {
+            // All on, unless some were: then all off.
+            let on = !volumes.iter().any(|on| *on);
+            volumes.fill(on);
+        }
     }
     let lights = switches
         .points
@@ -594,7 +713,7 @@ pub fn control(
     camera.target = CAMERA_TARGET + right * board.pan_m();
 }
 
-/// Gives the lights and fog volumes that are on their component, takes it from the others, sets the sprites'
+/// Gives the lights, fog volumes and places that are on their component, takes it from the others, sets the sprites'
 /// emission, the quality (its reflections if they are on) and the exposure, metered at [`CAMERA_TARGET`] wherever the
 /// camera is panned, when the switches changed (presentation).
 pub fn apply(
@@ -617,12 +736,7 @@ pub fn apply(
         ..board.quality
     };
     if let Some((entity, ambient)) = inventory.ambient {
-        // Without an ambient light, the renderer lights with a white one: off, it is dark instead.
-        let dark = AmbientLight {
-            illuminance_lux: 0.0,
-            ..ambient
-        };
-        commands.insert(entity, if switches.ambient { ambient } else { dark });
+        commands.insert(entity, shown_ambient(ambient, switches.ambient));
     }
     for (index, (entity, sun)) in inventory.suns.iter().enumerate() {
         switch(
@@ -643,6 +757,9 @@ pub fn apply(
     }
     for ((entity, fog), on) in inventory.fogs.iter().zip(&switches.fogs) {
         switch(&mut commands, *entity, *fog, *on);
+    }
+    for ((entity, place), on) in inventory.places.iter().zip(&switches.places) {
+        switch(&mut commands, *entity, place.light, *on);
     }
     for (entity, sprite) in sprites.iter_mut() {
         if let Some((_, nits)) = inventory.emitters.iter().find(|(e, _)| *e == entity) {
@@ -707,12 +824,8 @@ fn metered_lux(
 ) -> f32 {
     let brightness =
         |color: Color| Vec3::new(color.red, color.green, color.blue).dot(LUMINANCE_WEIGHTS);
-    let ambient = inventory
-        .ambient
-        .filter(|_| switches.ambient)
-        .map_or(0.0, |(_, ambient)| {
-            ambient.illuminance_lux * brightness(ambient.sky)
-        });
+    let around = ambient_at(inventory, switches, target);
+    let ambient = around.illuminance_lux * brightness(around.sky);
     let sun = inventory
         .suns
         .get(switches.sun_index)

@@ -9,8 +9,8 @@ use fresnel_script::{
 };
 
 use crate::{
-    AnimatedSprite, AreaLight, Color, Decal, Fog, PointLight, PostProcess, ShowsThrough, SpotLight,
-    Sprite,
+    AmbientLight, AnimatedSprite, AreaLight, Color, Decal, Fog, PointLight, PostProcess,
+    ShowsThrough, SpotLight, Sprite,
 };
 
 /// A light a script spawns before giving it its fields: white, and dark until given its intensity.
@@ -45,6 +45,7 @@ pub(crate) fn register_script_components(world: &mut World) {
     register_component::<ShowsThrough>(world);
     register_component::<PostProcess>(world);
     register_component::<Fog>(world);
+    register_component::<AmbientLight>(world);
     register_component::<Decal>(world);
 }
 
@@ -254,7 +255,8 @@ impl ScriptComponent for ShowsThrough {
     }
 }
 
-/// Describes each optional field of what a volume carries ([`PostProcess`], [`Fog`]), as scripts see it: `nil` where
+/// Describes each optional field of what a volume carries ([`PostProcess`], [`Fog`], [`AmbientLight`]), as scripts
+/// see it: `nil` where
 /// the volume does not name it, and unnamed by writing `nil`.
 macro_rules! fields_or_nil {
     ($description:expr, $($field:ident),+ $(,)?) => {
@@ -311,6 +313,17 @@ impl ScriptComponent for Fog {
             swirl_size_m
         )
         .constructed_by(Self::default);
+    }
+}
+
+/// `AmbientLight[crypt].illuminance_lux = 0.5` darkens a crypt; `AmbientLight[crypt].sky = nil` leaves its sky to
+/// the scene's light and the volumes under it; `AmbientLight[sky].sky = vector.create(1, 0.5, 0.3)` turns the scene's
+/// sky to a sunset's, on the entity carrying the scene's light.
+impl ScriptComponent for AmbientLight {
+    const NAME: &'static str = "AmbientLight";
+
+    fn describe(description: &mut ComponentDescription<Self>) {
+        fields_or_nil!(description, sky, ground, illuminance_lux).constructed_by(Self::default);
     }
 }
 

@@ -12,9 +12,6 @@ struct Lighting {
     sun_direction: vec4<f32>,
     // Illuminance of a surface facing the directional light, lux, per color component: zero without one.
     sun_illuminance: vec4<f32>,
-    // Illuminance of a surface facing up from the sky, and of one facing down from the ground, lux.
-    sky_illuminance: vec4<f32>,
-    ground_illuminance: vec4<f32>,
     // What shows where nothing was drawn, linear, as shown: not lit, not exposed.
     clear_color: vec4<f32>,
     // Multiplies luminance into the value shown (`Exposure::scale`).

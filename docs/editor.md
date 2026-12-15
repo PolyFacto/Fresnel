@@ -116,7 +116,7 @@ The right panel edits the selected entities' components without touching the sce
   components come with theirs: assets for sprites, scripts and collisions, non-negative intensities and sizes, `Turn`
   as a 0–3 slider, a spot light's cone (0–180°) and blend (0–1) as sliders, aims' elevations from −90° (straight
   down) to 90°, a decal's opacity and layers' weights (0–1) as sliders, a volume's shape picked in a list and its
-  look's and fog's fields starting from the engine's defaults ([Volumes and decals](#volumes-and-decals)). An entity
+  look's, fog's and ambient light's fields starting from the engine's defaults ([Volumes and decals](#volumes-and-decals)). An entity
   holding a `Decal` is named after its image in the entity list (`scorch`); one holding a `Volume` after its shape
   ("Box volume", "Global volume").
 - Texts change once typed (Enter, or leaving the field): a path typed letter by letter would load each unfinished one.
@@ -321,7 +321,7 @@ laid on its surfaces ([ADR 0081](decisions/0081-deferred-decals.md)) are drawn i
   high) or a sphere (2 m across), standing on the grid's plane at the center of the view, with a 1 m blend margin;
   or a global volume, standing nowhere (its icon goes to the row along the view's top edge), the scene's own look.
   The new entity holds its position and its `Volume` alone, selected: what the place changes is added in the
-  inspector (**Add component**: `PostProcess`, `Fog`).
+  inspector (**Add component**: `PostProcess`, `Fog`, `AmbientLight`).
 - **The inspector**: the volume's shape is picked in a list (Box, Cylinder, Sphere, Everywhere), each starting at
   the new one's size; its margin and sizes are never negative; a higher `priority` wins where volumes overlap. Each
   field of its look and its fog has a box: ticked, the volume sets it, starting from the engine's default (white
@@ -331,6 +331,9 @@ laid on its surfaces ([ADR 0081](decisions/0081-deferred-decals.md)) are drawn i
   base value and its color; the saturation, the bloom, the vignette and the film grain are sliders. The fog's
   density varies by a slider from 0 to 1, its height's variation is never negative and its swirls are no smaller
   than 25 cm, smaller ones shimmering in the volumetric fog ([#220](https://github.com/PolyFacto/Fresnel/issues/220)).
+  A volume's ambient light ([#194](https://github.com/PolyFacto/Fresnel/issues/194)) has the same boxes for its
+  sky's color, its ground's and its illuminance, starting from the engine's white light; the scene's own ambient
+  light is the one of an entity without a volume, and what it leaves unticked is the engine's.
 - **Live preview**: while editing, the volumes are weighed at the center of the view: panning into a crypt shows its
   mood as the player would see it there, fading across its margin. While playing, the game's camera decides, as in
   the game.

@@ -15,6 +15,10 @@ use crate::camera::{Camera, CameraAngle};
 use crate::presentation::add_render_systems;
 use crate::sprite_list::SpriteList;
 
+mod points_shader;
+
+pub(crate) use points_shader::{FIRST_FREE_BINDING, PointsShader, points_around_the_origin};
+
 /// Tick rate of the tests: a tick lasts 20 ms, a whole number of nanoseconds.
 const TICK_RATE_HZ: u32 = 50;
 /// Half a tick at [`TICK_RATE_HZ`]: a frame that runs no tick, drawn halfway between two.

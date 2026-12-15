@@ -6,6 +6,7 @@
 
 use fresnel_ecs::{Entity, World};
 use fresnel_render::{AmbientLight, Exposure, FramePostProcess};
+use fresnel_volumes::Volume;
 
 use crate::scene_entities::SceneEntities;
 
@@ -37,7 +38,7 @@ impl PrefabLighting {
         match self {
             Self::Neutral => neutral,
             Self::Dark => AmbientLight {
-                illuminance_lux: 0.0,
+                illuminance_lux: Some(0.0),
                 ..neutral
             },
         }
@@ -53,16 +54,16 @@ pub(crate) struct PrefabLight {
 
 impl PrefabLight {
     /// Lights `world` as `lighting` says, at the frame's exposure, unless one of the open document's `entities`
-    /// holds an ambient light of its own; takes the light away when `lighting` is `None`: no prefab open.
+    /// holds an ambient light of its own (a volume's is a place's, which the editor's light shows under); takes the light away when `lighting` is `None`: no prefab open.
     pub(crate) fn follow(
         &mut self,
         world: &mut World,
         lighting: Option<PrefabLighting>,
         entities: &SceneEntities,
     ) {
-        let has_own = entities
-            .iter()
-            .any(|(_, entity)| world.get::<AmbientLight>(entity).is_some());
+        let has_own = entities.iter().any(|(_, entity)| {
+            world.get::<AmbientLight>(entity).is_some() && world.get::<Volume>(entity).is_none()
+        });
         let wanted = lighting.filter(|_| !has_own).map(|lighting| {
             lighting.ambient(
                 world
@@ -126,7 +127,7 @@ mod tests {
         light.follow(&mut world, Some(PrefabLighting::Dark), &none);
         let dark = lights(&world);
         assert_eq!(dark.len(), 1);
-        assert!(dark[0].illuminance_lux <= 0.0);
+        assert_eq!(dark[0].illuminance_lux, Some(0.0));
 
         light.follow(&mut world, None, &none);
         assert!(lights(&world).is_empty());
@@ -136,7 +137,7 @@ mod tests {
     fn a_prefab_holding_its_own_ambient_light_shows_under_it() {
         let mut world = World::new();
         let own = AmbientLight {
-            illuminance_lux: 2.0,
+            illuminance_lux: Some(2.0),
             ..AmbientLight::default()
         };
         let entity = world.spawn((own,));

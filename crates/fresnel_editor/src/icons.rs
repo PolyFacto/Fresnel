@@ -63,8 +63,9 @@ pub(crate) enum Icon {
 }
 
 impl Icon {
-    /// The icon of `entity` of `world`: `None` if it draws a sprite, which shows it already. A light first, then a
-    /// trigger zone, a volume, a decal, then a script.
+    /// The icon of `entity` of `world`: `None` if it draws a sprite, which shows it already. A light first (a volume
+    /// carrying an ambient light is a volume, the scene's ambient light a light), then a trigger zone, a volume, a
+    /// decal, then a script.
     pub(crate) fn of(world: &World, entity: Entity) -> Option<Self> {
         let has_sprite =
             world.get::<Sprite>(entity).is_some() || world.get::<AnimatedSprite>(entity).is_some();
@@ -76,9 +77,9 @@ impl Icon {
             (world.get::<SpotLight>(entity).is_some(), Self::Spot),
             (world.get::<AreaLight>(entity).is_some(), Self::Area),
             (world.get::<DirectionalLight>(entity).is_some(), Self::Sun),
+            (world.get::<Volume>(entity).is_some(), Self::Volume),
             (world.get::<AmbientLight>(entity).is_some(), Self::Ambient),
             (world.get::<Trigger>(entity).is_some(), Self::Trigger),
-            (world.get::<Volume>(entity).is_some(), Self::Volume),
             (world.get::<Decal>(entity).is_some(), Self::Decal),
             (
                 world.get::<Script>(entity).is_some()
