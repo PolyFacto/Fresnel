@@ -13,8 +13,8 @@ use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Component, Query, Res, ResMut, Resource, World};
 use fresnel_input::{Actions, Bindings, ButtonAction, ButtonInput, KeyCode};
 use fresnel_render::{
-    AmbientLight, AnimatedSprite, AreaLight, Color, DirectionalLight, Fog, PointLight, PostProcess,
-    SpotLight,
+    AmbientLight, AnimatedSprite, AreaLight, Color, Decal, DecalLayers, DirectionalLight, Fog,
+    PointLight, PostProcess, SpotLight,
 };
 use fresnel_volumes::{Volume, VolumeShape};
 
@@ -242,6 +242,38 @@ pub fn scorch(world: &mut World, sprite: Handle<PackedSprite>) {
         "the nave's floor: {} scorch marks",
         SCORCH_COLUMNS * SCORCH_ROWS
     );
+}
+
+/// The test scene's puddle (docs/asset-pipeline.md#the-test-scene), a decal's image, in the content.
+pub const PUDDLE: &str = "sprites/puddle/sprite.ron";
+/// Puddles laid over the floor, for the reflections' measurement: a grid of them, across the nave and along it, each
+/// this many times the puddle's size, wide enough to run into the next ones: nearly the whole floor is wet.
+const PUDDLE_COLUMNS: u32 = 6;
+const PUDDLE_ROWS: u32 = 10;
+const PUDDLE_SCALE: f32 = 2.4;
+/// How much of its dark color a puddle lays over the floor's: wet stone darkens, and still shows.
+const PUDDLE_COLOR_SHARE: f32 = 0.4;
+
+/// Covers the floor with puddles of `sprite`: nearly all of it then reflects what stands on it, the most the
+/// screen-space reflections can be asked (`--wet`).
+pub fn wet(world: &mut World, sprite: Handle<PackedSprite>) {
+    let floor = Vec2::new(COLUMNS as f32, ROWS as f32) * TILE_M;
+    let step = floor / Vec2::new(PUDDLE_COLUMNS as f32, PUDDLE_ROWS as f32);
+    for column in 0..PUDDLE_COLUMNS {
+        for row in 0..PUDDLE_ROWS {
+            let at = CORNER + (Vec2::new(column as f32, row as f32) + 0.5) * step;
+            let puddle = Decal {
+                scale: PUDDLE_SCALE,
+                layers: DecalLayers {
+                    albedo: PUDDLE_COLOR_SHARE,
+                    ..DecalLayers::ALL
+                },
+                ..Decal::new(sprite)
+            };
+            world.spawn((Position::new(at.extend(0.0)), puddle));
+        }
+    }
+    info!("the nave's floor: {} puddles", PUDDLE_COLUMNS * PUDDLE_ROWS);
 }
 
 /// The mist of the nave (`--fog`): lying on the floor, thick at it, nearly gone half a meter up, a little blue, as a

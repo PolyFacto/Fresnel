@@ -18,6 +18,8 @@ so that it renders as one animation of one frame (`static`).
 - `ball`: a ball of polished metal on a stone pedestal.
 - `barrel`: wooden staves bound by worn metal hoops: roughness and metal that vary over one surface.
 - `wall`: a straight wall of plain matte plaster, one color all over: how a light falls off reads on its face.
+- `slab`: a low slab of polished dark stone lying on the ground, the same all over: what stands on it and behind it
+  shows in it, faintly, as in any polished non-metal (ADR 0084).
 - `orb`: a glowing ball of magic, the projectile of the showcase demo: emission alone, white at its heart, blue at its
   rim. Unlike the others it is centered on the origin, not standing on it: it flies.
 - `scorch`: a decal's texture (ADR 0081), a scorch mark: a square lying on the ground around the origin, charred
@@ -25,7 +27,8 @@ so that it renders as one animation of one frame (`static`).
   settings, `scorch.pack.ron`, written next to it, say it is a decal.
 - `puddle`: a decal's texture, a puddle of still water: a flat, smooth, dark film of ragged, oval outline, a wet rim
   where it thins out. Laid with little of its color, it keeps the floor's and brings its smoothness and its flat
-  normal: glossy under the lights. Its pack settings, `puddle.pack.ron`, say it is a decal.
+  normal: glossy under the lights. Its pack settings, `puddle.pack.ron`, say it is a decal flattening what it lies
+  on, so that it mirrors what stands around it.
 """
 
 import functools
@@ -151,6 +154,10 @@ WALL_LENGTH_M = 4.0
 WALL_HEIGHT_M = 2.5
 WALL_THICKNESS_M = 0.2
 WALL_BEVEL_M = 0.02
+# Slab: its sides along X and Y, how high it stands above the ground, and its edges' bevel.
+SLAB_SIZE_M = (2.4, 2.0)
+SLAB_HEIGHT_M = 0.06
+SLAB_BEVEL_M = 0.01
 
 # Ball: polished metal on a square stone pedestal.
 BALL_RADIUS_M = 0.3
@@ -210,6 +217,11 @@ PackSettings(
 """.format(tile_m=TILE_PERIOD_M)
 # The pack settings written next to each decal's file.
 DECAL_PACK_SETTINGS = "// A decal's texture: rendered from straight above (ADR 0081).\nPackSettings(decal: true)\n"
+# The puddle's: still water levels the flags under it, whose relief its reflections would otherwise keep (ADR 0084).
+PUDDLE_PACK_SETTINGS = (
+    "// A decal's texture: rendered from straight above (ADR 0081), flattening what it lies on (ADR 0084).\n"
+    "PackSettings(decal: true, flattens: true)\n"
+)
 
 # Puddle: a square this wide, lying at z = 0 around the origin; the water thins out between two distances from its
 # center, measured on an oval this many times longer along Y than along X, its edge moved in and out by a noise.
@@ -235,6 +247,9 @@ PLASTER = (0.5, 0.5, 0.5)
 PLASTER_ROUGHNESS = 0.9
 POLISHED_METAL = (0.95, 0.93, 0.88)
 POLISHED_METAL_ROUGHNESS = 0.1
+# Polished dark stone: a non-metal as smooth as the polished metal, which reflects a few percent of what it mirrors.
+POLISHED_STONE = (0.05, 0.05, 0.055)
+POLISHED_STONE_ROUGHNESS = 0.1
 # How far a stave's color strays from the wood's, as a fraction of its brightness.
 STAVE_SHADE_JITTER = 0.2
 # Fire, from root to tip: the colors it glows.
@@ -267,13 +282,14 @@ def main():
         ("barrel", build_barrel),
         ("orb", build_orb),
         ("wall", build_wall),
+        ("slab", build_slab),
         ("scorch", build_scorch),
         ("puddle", build_puddle),
     )
     # Each prop its own generator, seeded alike: changing one prop leaves the others as they were.
     builders = [(name, functools.partial(build, random.Random(SEED))) for name, build in props]
     write_models(directory, builders, "test scene")
-    pack_settings = {"ground": GROUND_PACK_SETTINGS, "scorch": DECAL_PACK_SETTINGS, "puddle": DECAL_PACK_SETTINGS}
+    pack_settings = {"ground": GROUND_PACK_SETTINGS, "scorch": DECAL_PACK_SETTINGS, "puddle": PUDDLE_PACK_SETTINGS}
     for prop, settings in pack_settings.items():
         with open(os.path.join(directory, f"{prop}.pack.ron"), "w", encoding="utf-8", newline="\n") as file:
             file.write(settings)
@@ -478,6 +494,12 @@ def build_wall(_rng):
     add_object("wall", mesh, plaster_material(), smooth=False)
 
 
+def build_slab(_rng):
+    placement = Matrix.Translation((0, 0, SLAB_HEIGHT_M / 2))
+    mesh = box_mesh((*SLAB_SIZE_M, SLAB_HEIGHT_M), placement, SLAB_BEVEL_M)
+    add_object("slab", mesh, polished_stone_material(), smooth=False)
+
+
 def build_scorch(_rng):
     """A square lying on the ground, the mark painted on it: what lies beyond the mark is transparent."""
     add_object("scorch", ground_square(SCORCH_SIZE_M), scorch_material(), smooth=False)
@@ -587,6 +609,14 @@ def polished_metal_material():
     shader.set("Base Color", (*POLISHED_METAL, 1.0))
     shader.set("Metallic", 1.0)
     shader.set("Roughness", POLISHED_METAL_ROUGHNESS)
+    return shader.material
+
+
+def polished_stone_material():
+    shader = Shader("polished_stone")
+    shader.set("Base Color", (*POLISHED_STONE, 1.0))
+    shader.set("Metallic", 0.0)
+    shader.set("Roughness", POLISHED_STONE_ROUGHNESS)
     return shader.material
 
 

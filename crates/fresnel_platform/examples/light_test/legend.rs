@@ -6,9 +6,7 @@ use std::fmt::Write as _;
 
 use fresnel_core::math::Vec2;
 use fresnel_ecs::{Res, ResMut};
-use fresnel_render::{
-    BlendedFog, Color, FramePostProcess, RenderQuality, ScreenText, TextPlacement, Tonemapping,
-};
+use fresnel_render::{BlendedFog, Color, FramePostProcess, ScreenText, TextPlacement, Tonemapping};
 
 use crate::capture::Captures;
 use crate::switchboard::{FIRST_LIGHT_KEY, Switchboard};
@@ -28,14 +26,15 @@ const PERCENT: f32 = 100.0;
 pub fn write(
     board: Res<Switchboard>,
     captures: Res<Captures>,
-    look: (Res<FramePostProcess>, Res<Tonemapping>, Res<RenderQuality>),
+    look: (Res<FramePostProcess>, Res<Tonemapping>),
     mut text: ResMut<ScreenText>,
 ) {
     text.clear();
     if captures.is_busy() || !board.is_ready() {
         return;
     }
-    let (frame, tonemapping, quality) = look;
+    let (frame, tonemapping) = look;
+    let quality = board.quality();
     let switches = board.switches();
     let mut legend = format!(
         "Shot {}/{} (Space): {}\n",
@@ -65,6 +64,15 @@ pub fn write(
     let _ = writeln!(legend, "3 emission    {}", on(switches.emission));
     write_lamps(&mut legend, &board);
     write_fogs(&mut legend, &board);
+    let reflections = quality.reflections.map_or_else(
+        || "none at this quality".to_owned(),
+        |quality| quality.to_string(),
+    );
+    let _ = writeln!(
+        legend,
+        "R reflections {}  {reflections}",
+        on(board.reflects())
+    );
     let preset = quality
         .preset()
         .map_or_else(|| "custom".to_owned(), |preset| format!("{preset:?}"));

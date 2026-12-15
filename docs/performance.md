@@ -1461,6 +1461,77 @@ The GPU frame at High without reflections: 0.88 ms at 1080p, 3.72 ms at 4K. Step
 does; the gathering pass, at the screen's resolution, is the larger half at half resolution. What it decided, and the
 steadiness measured with it: [ADR 0084](decisions/0084-reflections.md). #193 measures the real passes.
 
+### Screen-space reflections ([#193](https://github.com/PolyFacto/Fresnel/issues/193), December 2026)
+
+Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round, VSync
+off), Windows 11, 2026-12-14. The nave as it is reflects in its three metal balls and the braziers' bowls alone;
+`--wet` covers most of its floor with puddles (60 of the test scene's `puddle`, 2.4 times their size, a
+decal flattening the flags' relief), in which the fires, the orbs and the pillars show: the most a level would ask.
+One run each, in milliseconds: the rays (`render.reflections.trace`), the gathering
+(`render.reflections.gather`), and the GPU frame.
+
+| Resolution | Preset (rays) | The nave: rays, gathering | The nave: GPU frame | Wet floor: rays, gathering | Wet floor: GPU frame |
+|---|---|---|---|---|---|
+| 1920×1080 | Low (none) | — | 0.722 | — | 1.040 |
+| 1920×1080 | Medium (half, 16 steps) | 0.046, 0.073 | 0.972 | 0.065, 0.158 | 1.723 |
+| 1920×1080 | High (half, 32 steps) | 0.062, 0.074 | 1.066 | 0.090, 0.185 | 1.981 |
+| 1920×1080 | Ultra (full, 32 steps) | 0.248, 0.068 | 2.073 | 0.344, 0.140 | 2.900 |
+| 3840×2160 | Low (none) | — | 3.126 | — | 3.296 |
+| 3840×2160 | Medium (half, 16 steps) | 0.226, 0.210 | 3.847 | 0.292, 0.477 | 4.650 |
+| 3840×2160 | High (half, 32 steps) | 0.290, 0.198 | 4.240 | 0.414, 0.491 | 5.075 |
+| 3840×2160 | Ultra (full, 32 steps) | 0.498, 0.187 | 7.801 | 1.055, 0.413 | 8.888 |
+
+The wet floor's frames also pay its 60 decals (0.07 to 0.16 ms at 1080p, 0.5 ms at 4K). Against the prototype
+([above](#reflections-prototype-192-december-2026)), both passes together: 0.14 ms then and now in the nave at 1080p
+at half resolution; 0.28 ms for 0.30 with a reflecting floor; 0.91 ms for 1.31 at 4K; 0.48 ms for 0.50 at full
+resolution. The gathering was trimmed where it reads: it tells a ray of the same surface from the depths alone (no
+position rebuilt for each of its thirteen rays), and takes the nearest rays alone where its disk is under half a
+pixel of the rays, which is every pixel reflecting nothing far. It stays the larger half at half resolution, since it
+runs at the screen's.
+
+Since then the rays walk each step they may have entered something in, a pixel at a time, instead of halving it
+(what a ray finds no longer depends on where its steps fall, on a wall or a pedestal). Measured again at 1080p, the
+rays' pass alone: 0.10 ms in the nave for 0.06 at Medium and High, 0.32 ms for 0.25 at Ultra; with a wet floor,
+0.14 ms for 0.09, and 0.54 ms for 0.34 at Ultra. The table above and the figures below predate it: about 0.04 ms
+more at 1080p at half resolution, 0.1 to 0.2 ms at full; 4K and steadiness are measured again with #248.
+
+What it means for the games:
+
+- **Reflections cost this GPU 0.12 to 0.14 ms at 1080p in a place with a few polished things, 0.22 to 0.28 ms with
+  most of its floor wet**, at Medium and High; 0.3 to 0.5 ms at Ultra, whose rays are found at every pixel. At 4K,
+  0.4 to 0.5 ms, up to 0.9 ms wet; 1.5 ms at Ultra.
+- **A place reflecting nothing still pays about 0.1 ms at 1080p and 0.4 ms at 4K**: both passes visit every pixel to
+  find out. Low has none, which is the minimum tier's preset ([ADR 0011](decisions/0011-hardware-targets.md)): it
+  pays nothing, and its puddles show the lights' highlights and the ambient light alone.
+- **Medium takes High's thirty-two steps.** The Medium rows above were measured with sixteen, as the issue asked:
+  they saved 0.02 to 0.03 ms at 1080p and 0.1 ms at 4K with a wet floor, and in the light test the ball on its
+  pedestal, a meter above the polished slab, showed in it cut and out of place, with specks along the slab's near
+  edge. With thirty-two, Medium's reflections are High's, and cost what High's rows say.
+- **Memory**: 23 MB at 1080p and 90 MB at 4K at half resolution, 41 MB and 166 MB at full
+  ([rendering.md](architecture/rendering.md#reflections)).
+
+**Steadiness**, as [the temporal anti-aliasing's](#temporal-anti-aliasings-steadiness-228-december-2026): the light
+test, 1280 × 720, 32 frames, every light under the moon without reflections (view 13) and with them (view 28: the
+polished slab, the puddle, the metal ball), the share of the pixels varying by 4, 8 and 16 levels or more.
+
+| Camera | Preset, anti-aliasing | Without reflections | With reflections |
+|---|---|---|---|
+| Still | High, none | 0.01 %, 0.00 %, 0.00 % | 0.01 %, 0.00 %, 0.00 % |
+| Still | High, temporal | 0.14 %, 0.05 %, 0.02 % | 0.24 %, 0.09 %, 0.03 % |
+| Still | Ultra, none | | 0.04 %, 0.00 %, 0.00 % |
+| Panning a pixel between captures | High, none | 0.19 %, 0.05 %, 0.02 % | 0.70 %, 0.32 %, 0.16 % |
+| Panning | High, temporal | 0.97 %, 0.25 %, 0.07 % | 1.32 %, 0.39 %, 0.11 % |
+| Panning | Ultra, none | 0.07 %, 0.00 %, 0.00 % | 0.21 %, 0.09 %, 0.04 % |
+| Panning | Ultra, temporal | 1.01 %, 0.24 %, 0.06 % | 1.21 %, 0.34 %, 0.09 % |
+
+A still picture does not change: the reflections have no noise and no history. Panning, rays at half resolution
+make 0.5 % of the pixels vary by 4 levels or more, 0.14 % at full resolution: a ray stands for 2 × 2 pixels, and as
+the camera moves the rays fall on other pixels of the picture, so the edges of what a polished surface mirrors (the
+test model's legs, the slab's rim) flip between two rays, as the shadows at half resolution do beside silhouettes
+([Shadows' steadiness](#shadows-steadiness-229-december-2026)). The temporal anti-aliasing, High's and Ultra's,
+takes most of it into its own shimmer: 0.35 % more with reflections than without. Within what the prototype
+measured for rays that are not drawn at random ([ADR 0084](decisions/0084-reflections.md)).
+
 ## Volumes
 
 The volumes' weights at the reference point, each frame ([volumes.md](architecture/volumes.md#the-weights-each-frame)):

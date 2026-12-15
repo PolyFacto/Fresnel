@@ -1,5 +1,6 @@
 //! The `light-reference` command: what the light test demo captured, rendered again in Blender (Cycles, direct light
-//! only, the same camera, lights and exposure), then compared (docs/architecture/rendering.md#light-test).
+//! only, with one glossy bounce where the capture shows reflections, the same camera, lights and exposure), then
+//! compared (docs/architecture/rendering.md#light-test).
 //!
 //! Each capture is a directory holding `fresnel.png`, the demo's frame, and `shot.json`, its description. Blender
 //! writes `blender.png` beside them (`blender/light_reference.py`); the tool then writes `comparison.png`, Fresnel's

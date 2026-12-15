@@ -399,6 +399,7 @@ fn create_box_pipeline(
                     4 => Float32x2,
                     5 => Float32x2,
                     6 => Float32x4,
+                    7 => Float32,
                 ],
             })],
         },
@@ -466,6 +467,6 @@ mod tests {
 
     #[test]
     fn an_instance_is_eighty_bytes() {
-        assert_eq!(INSTANCE_SIZE, 80);
+        assert_eq!(INSTANCE_SIZE, 84);
     }
 }

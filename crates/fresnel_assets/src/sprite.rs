@@ -98,6 +98,10 @@ pub struct PackedSprite {
     /// drawn by decals and never as a sprite. Left out of the description when `false`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub decal: bool,
+    /// Whether, as a decal, it flattens what it lies on (ADR 0084), as its pack settings said when packed: its
+    /// relief replaces the surface's, as still water's. Left out of the description when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flattens: bool,
 }
 
 impl PackedSprite {
@@ -188,6 +192,7 @@ mod tests {
             model: Some("art/hero.blend".to_owned()),
             decals: Some(true),
             decal: false,
+            flattens: false,
         };
         let text = ron::to_string(&sprite).expect("a packed sprite can be written");
         let read: PackedSprite = ron::from_str(&text).expect("a packed sprite can be read");
@@ -210,6 +215,7 @@ mod tests {
             model: None,
             decals,
             decal,
+            flattens: false,
         }
     }
 

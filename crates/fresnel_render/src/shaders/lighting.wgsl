@@ -2,7 +2,8 @@
 // directional light and the point, spot and area lights its tile lists (ADR 0044, ADR 0079), physically based
 // (metallic and roughness: GGX, Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer,
 // multiplied by the exposure; the directional light and the lights casting shadows are kept off what is hidden from
-// them, as the shadow mask says (`shadow_mask.wgsl`); then veiled by the fog of the volumes (ADR 0080,
+// them, as the shadow mask says (`shadow_mask.wgsl`); polished surfaces reflect what the screen-space reflections
+// found (`reflection_gather.wgsl`, ADR 0084), the ambient light elsewhere; then veiled by the fog of the volumes (ADR 0080,
 // `fog_density.wgsl`): read from the volumetric fog's cells where they were lit this frame (`volumetric_fog.wgsl`),
 // otherwise in closed form, the height fog. Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
 // `gbuffer.wgsl`, `light_records.wgsl`, `light_tiles.wgsl`, `light_reach.wgsl`, `shadow_settings.wgsl`,
@@ -44,6 +45,10 @@ var fog_accumulated: texture_3d<f32>;
 var fog_noise: texture_3d<f32>;
 @group(2) @binding(12)
 var fog_noise_sampler: sampler;
+// The screen-space reflections (`reflection_pass.rs`): their light, times the exposure, and in alpha how much of the
+// environment's reflection it stands for; one texel standing for nothing while they are off.
+@group(2) @binding(13)
+var reflections: texture_2d<f32>;
 // Where the shadows are bound
 // (`shadow_mask.wgsl`), after the frame's lights.
 const SHADOW_MASK_GROUP: u32 = 3u;
@@ -225,17 +230,30 @@ fn hemisphere(direction: vec3<f32>, blur: f32) -> vec3<f32> {
     return mix(lighting.ground_illuminance.rgb, lighting.sky_illuminance.rgb, sky_share);
 }
 
-// Luminance sent to the camera by `surface` under the ambient light, `occlusion` of it reaching the surface.
-fn ambient_light(surface: Shading, occlusion: f32) -> vec3<f32> {
-    let diffuse = surface.diffuse_color / PI * hemisphere(surface.normal, 1.0);
+// What the screen-space reflections found for `pixel`: the luminance its surface reflects, and in alpha how much of
+// the environment's reflection it stands for, 0 where no ray found anything or while they are off.
+fn screen_reflection(pixel: vec2<i32>) -> vec4<f32> {
+    let last = vec2<i32>(textureDimensions(reflections)) - 1;
+    let found = textureLoad(reflections, min(pixel, last), 0);
+    return vec4<f32>(found.rgb / lighting.exposure, found.a);
+}
+
+// Luminance sent to the camera by `surface`, shown at `pixel`, under the ambient light, `occlusion` of it reaching
+// the surface: what it scatters, and what it reflects of its environment, which is what the screen-space reflections
+// found where they found something (the occlusion then says nothing: the ray saw what stands there), the ambient
+// light elsewhere.
+fn ambient_light(surface: Shading, occlusion: f32, pixel: vec2<i32>) -> vec3<f32> {
+    let diffuse = surface.diffuse_color / PI * hemisphere(surface.normal, 1.0) * occlusion;
     let reflected = reflect(-surface.to_view, surface.normal);
     // Uniform sky and ground: their luminance is their illuminance over π.
-    let environment = hemisphere(reflected, max(surface.alpha, SHARPEST_HORIZON)) / PI;
+    let ambient = hemisphere(reflected, max(surface.alpha, SHARPEST_HORIZON)) / PI * occlusion;
+    let found = screen_reflection(pixel);
+    let environment = mix(ambient, found.rgb, found.a);
     let fit = surface.roughness * ENVIRONMENT_FIT_C0 + ENVIRONMENT_FIT_C1;
     let fresnel = min(fit.x * fit.x, exp2(ENVIRONMENT_FIT_FRESNEL * surface.normal_dot_view)) * fit.x + fit.y;
     let scale_bias = ENVIRONMENT_FIT_SCALE * fresnel + fit.zw;
     let specular = environment * (surface.reflectance * scale_bias.x + scale_bias.y);
-    return (diffuse + specular) * occlusion;
+    return diffuse + specular;
 }
 
 // `luminance`, sent towards the camera from `at`, as it reaches the camera through the height fog of the volumes
@@ -297,7 +315,7 @@ fn lit_pixel(position: vec4<f32>, has_area_lights: bool) -> vec4<f32> {
     let at = world_position(position.xy, size, depth);
     let mask = shadow_mask(pixel, depth);
     var lit = sun_light(shaded, mask);
-    lit.luminance += surface.emission + ambient_light(shaded, surface.ambient_occlusion);
+    lit.luminance += surface.emission + ambient_light(shaded, surface.ambient_occlusion, pixel);
     if lighting.culls_lights != 0u {
         // The lights the tile lists, in the order of `lights`: the sum is the same as over every light.
         let list = tile_list(vec2<u32>(pixel));

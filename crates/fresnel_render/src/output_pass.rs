@@ -1,6 +1,7 @@
 //! Makes the frame's image: the light buffer blended with its bloom (ADR 0046), graded as the frame's
 //! [`FramePostProcess`] says (ADR 0080), through the [`Tonemapping`] (ADR 0045); or, as the debug view shows, the
-//! shadows of each light casting them, the lights per tile of the light culling or a layer of the G-buffer. With
+//! shadows of each light casting them, the lights per tile of the light culling, a layer of the G-buffer or the
+//! screen-space reflections alone. With
 //! the film grain and dithered, against bands in the 8-bit surface's gradients; or sRGB-encoded into the image the
 //! edge anti-aliasing smooths, which adds the grain and dithers it.
 
@@ -23,6 +24,7 @@ use crate::color::Color;
 use crate::film_grain::FilmGrain;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_lights::{GpuLights, LightBuffer, lights_entries, lights_layout_entries};
+use crate::gpu_textures::texture_entry;
 use crate::post_process::{FramePostProcess, GpuGrading};
 use crate::screen_pass::{FRAGMENT_MAIN, ScreenPipeline, draw_screen_triangle};
 use crate::tonemapping::Tonemapping;
@@ -48,12 +50,14 @@ const SHADER: &str = concat!(
 );
 
 /// Where the light buffer, the settings, the frame's lights and the bloom are bound (`shaders/output.wgsl`), in
-/// group 0: the [`LIGHT_BUFFERS`] from [`LIGHTS_BINDING`] on, then the bloom's finest level and its sampler.
+/// group 0: the [`LIGHT_BUFFERS`] from [`LIGHTS_BINDING`] on, then the bloom's finest level and its sampler, then
+/// the screen-space reflections.
 const LIGHT_BUFFER_BINDING: u32 = 0;
 const SETTINGS_BINDING: u32 = 1;
 const LIGHTS_BINDING: u32 = 2;
 const BLOOM_BINDING: u32 = 4;
 const BLOOM_SAMPLER_BINDING: u32 = 5;
+const REFLECTIONS_BINDING: u32 = 6;
 /// The frame's lights the output reads, for the heat map of the lights per tile: the lighting's settings and the
 /// tiles' lists.
 const LIGHT_BUFFERS: [LightBuffer; 2] = [
@@ -80,7 +84,7 @@ pub(crate) const SHADOW_SLOT_COLORS: [Color; 8] = [
 ];
 
 /// What the frame's image shows: the picture, or, to check what the frame is made of, a debug view: the light
-/// alone, the shadows, the lights per tile, a layer of the G-buffer, the bloom or the motion.
+/// alone, the shadows, the lights per tile, a layer of the G-buffer, the bloom, the motion or the reflections.
 ///
 /// With the `dev` feature, the renderer shows the one [`Renderer::set_debug_view`](crate::Renderer::set_debug_view)
 /// chooses; otherwise always the picture.
@@ -124,11 +128,14 @@ pub enum DebugView {
     /// How far each pixel moved on the screen since the previous frame: red right, green down, grey for none,
     /// full color at 4 pixels.
     Motion,
+    /// The screen-space reflections alone, through the tonemapper: what each surface reflects of the screen, grey
+    /// where no ray found anything and the ambient light's reflection stands, or while they are off.
+    Reflections,
 }
 
 impl DebugView {
     /// Every view, in the order the debug key cycles through them (`SHOW_*` in `shaders/output.wgsl`).
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Picture,
         Self::LightAlone,
         Self::Shadows,
@@ -145,6 +152,7 @@ impl DebugView {
         Self::Emission,
         Self::Bloom,
         Self::Motion,
+        Self::Reflections,
     ];
 
     /// The view after this one, back to the first after the last.
@@ -173,6 +181,7 @@ impl DebugView {
             Self::Emission => "Emission",
             Self::Bloom => "Bloom",
             Self::Motion => "Motion",
+            Self::Reflections => "Reflections",
         }
     }
 
@@ -239,8 +248,8 @@ pub(crate) struct OutputPass {
     encoded_pipeline: RenderPipeline,
     layout: BindGroupLayout,
     settings: Buffer,
-    /// The light buffer, the settings, the frame's lights and the bloom: made again whenever the light buffer, the
-    /// lights' buffers or the bloom's levels are.
+    /// The light buffer, the settings, the frame's lights, the bloom and the reflections: made again whenever the
+    /// light buffer, the lights' buffers, the bloom's levels or the reflections' image are.
     bind_group: BindGroup,
     shown: DebugView,
 }
@@ -347,11 +356,14 @@ impl OutputPass {
     }
 }
 
-/// What the output reads besides the G-buffer: the light buffer, the frame's lights and the bloom.
+/// What the output reads besides the G-buffer: the light buffer, the frame's lights, the bloom and the screen-space
+/// reflections.
 pub(crate) struct OutputReads<'a> {
     pub(crate) light_buffer: &'a TextureView,
     pub(crate) lights: &'a GpuLights,
     pub(crate) bloom: &'a BloomPass,
+    /// [`ReflectionPass::gathered`](crate::reflection_pass::ReflectionPass::gathered).
+    pub(crate) reflections: &'a TextureView,
 }
 
 /// How the output shader declares the light buffer, its settings, the frame's lights and the bloom.
@@ -399,6 +411,7 @@ fn create_layout(device: &Device) -> BindGroupLayout {
                 ty: BindingType::Sampler(SamplerBindingType::Filtering),
                 count: None,
             },
+            texture_entry(REFLECTIONS_BINDING),
         ],
     })
 }
@@ -432,6 +445,10 @@ fn create_bind_group(
             BindGroupEntry {
                 binding: BLOOM_SAMPLER_BINDING,
                 resource: BindingResource::Sampler(reads.bloom.sampler()),
+            },
+            BindGroupEntry {
+                binding: REFLECTIONS_BINDING,
+                resource: BindingResource::TextureView(reads.reflections),
             },
         ],
     })
@@ -471,6 +488,11 @@ mod tests {
         assert!(shader.contains("const SHOW_BLOOM: u32 = 14u;"));
         assert_eq!(DebugView::Motion.code(), 15);
         assert!(shader.contains("const SHOW_MOTION: u32 = 15u;"));
+        assert_eq!(DebugView::Reflections.code(), 16);
+        assert!(shader.contains("const SHOW_REFLECTIONS: u32 = 16u;"));
+        assert!(shader.contains(&format!(
+            "@group(0) @binding({REFLECTIONS_BINDING})\nvar reflections: texture_2d<f32>;"
+        )));
     }
 
     #[test]

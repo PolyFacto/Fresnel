@@ -221,12 +221,7 @@ pub(crate) fn run(request: &PackRequest) -> Result<(), Error> {
             None => removed += usize::from(output.remove(name)?),
         }
     }
-    let packed = description::describe(
-        &rendered,
-        (&frames, &layout),
-        has_shadow_mesh,
-        settings.decals,
-    );
+    let packed = description::describe(&rendered, (&frames, &layout), has_shadow_mesh, &settings);
     output.write(DESCRIPTION_FILE, description::to_text(&packed).as_bytes())?;
 
     let (width, height) = rendered.packed_size_px();

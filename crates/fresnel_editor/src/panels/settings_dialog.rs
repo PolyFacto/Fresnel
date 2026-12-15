@@ -181,7 +181,8 @@ impl SettingsForm<ProjectFile> for ProjectForm {
 
 /// A sprite's pack settings' panel: its directions, the project's unless given; its mipmap levels; the layers kept
 /// uncompressed, a box each; what casts its shadows; whether decals land on it, its model's default unless given;
-/// whether it is a decal; its tile's sides along X and Y, if it is laid edge to edge with others.
+/// whether it is a decal, and one flattening what it lies on; its tile's sides along X and Y, if it is laid edge to
+/// edge with others.
 impl SettingsForm<PackSettings> for PackedSpriteFiles {
     fn title(&self) -> String {
         format!("Pack settings of {}", self.description)
@@ -195,6 +196,7 @@ impl SettingsForm<PackSettings> for PackedSpriteFiles {
             PackSetting::Shadow => "Shadows cast by",
             PackSetting::Decals => "Takes decals",
             PackSetting::Decal => "Decal",
+            PackSetting::Flattens => "Flattens",
             PackSetting::Tile => "Tile",
         }
     }
@@ -255,6 +257,12 @@ impl SettingsForm<PackSettings> for PackedSpriteFiles {
                 .inner
             }
             PackSetting::Decal => ui.checkbox(&mut settings.decal, "rendered from above"),
+            PackSetting::Flattens => {
+                ui.add_enabled_ui(settings.decal, |ui| {
+                    ui.checkbox(&mut settings.flattens, "levels the surface, as water")
+                })
+                .inner
+            }
             PackSetting::Tile => {
                 ui.horizontal(|ui| {
                     let mut is_tile = settings.tile_m.is_some();
