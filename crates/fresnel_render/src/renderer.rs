@@ -19,6 +19,7 @@ use wgpu::{
 };
 
 use crate::adapter::{backends_from_env, choose_adapter, create_instance};
+use crate::ambient_light::AmbientVolumes;
 use crate::anti_aliasing::AntiAliasing;
 use crate::anti_aliasing_pass::AntiAliasingPass;
 use crate::bloom::Bloom;
@@ -35,6 +36,7 @@ use crate::fog::FogVolumes;
 use crate::frame_capture::FrameCapture;
 use crate::gbuffer::GBuffer;
 use crate::gpu::Gpu;
+use crate::gpu_ambient::GpuAmbientBuffer;
 use crate::gpu_fog::GpuFogBuffer;
 use crate::gpu_lights::{GpuLights, LightFrame};
 use crate::gpu_pages::GpuPages;
@@ -105,6 +107,7 @@ pub struct Renderer {
     decals: DecalPass,
     lights: GpuLights,
     fog: GpuFogBuffer,
+    ambient: GpuAmbientBuffer,
     culling: LightCullingPass,
     shadows: ShadowPass,
     volumetric_fog: VolumetricFogPass,
@@ -134,6 +137,20 @@ pub struct Renderer {
     capture: FrameCapture,
 }
 
+/// Opens the GPU that presents to `window` and the window's surface, of `size` physical pixels.
+fn open_window(
+    window: Arc<dyn WindowTarget>,
+    size: (u32, u32),
+    is_vsync_enabled: bool,
+) -> Result<(wgpu::Instance, Gpu, WindowSurface), Error> {
+    let backends = backends_from_env()?;
+    let instance = create_instance(backends);
+    let surface = create_surface(&instance, &window)?;
+    let gpu = Gpu::open(choose_adapter(&instance, backends, &surface)?)?;
+    let surface = WindowSurface::new(window, surface, &gpu, size, is_vsync_enabled)?;
+    Ok((instance, gpu, surface))
+}
+
 impl Renderer {
     /// Opens the GPU that suits `window` best, and its surface, `width`×`height` physical pixels, with VSync on
     /// or off. Logs the GPU chosen and how the surface presents.
@@ -151,12 +168,8 @@ impl Renderer {
     where
         W: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static,
     {
-        let backends = backends_from_env()?;
-        let instance = create_instance(backends);
-        let window: Arc<dyn WindowTarget> = Arc::new(window);
-        let surface = create_surface(&instance, &window)?;
-        let gpu = Gpu::open(choose_adapter(&instance, backends, &surface)?)?;
-        let surface = WindowSurface::new(window, surface, &gpu, (width, height), is_vsync_enabled)?;
+        let (instance, gpu, surface) =
+            open_window(Arc::new(window), (width, height), is_vsync_enabled)?;
         let view = view_uniform(&gpu.device);
         let textures = GpuTextures::new(&gpu.device, &gpu.queue);
         let pages = GpuPages::new(&gpu.device);
@@ -166,6 +179,7 @@ impl Renderer {
         let lights = GpuLights::new(&gpu.device, gbuffer.size());
         let shadows = ShadowPass::new(&gpu.device, &view, &gbuffer, &textures, &pages);
         let fog = GpuFogBuffer::new(&gpu.device, &gpu.queue);
+        let ambient = GpuAmbientBuffer::new(&gpu.device);
         let volumetric_fog = VolumetricFogPass::new(
             &gpu.device,
             (&view, &gbuffer),
@@ -173,6 +187,7 @@ impl Renderer {
             &FogInputs {
                 lights: &lights,
                 fog: &fog,
+                ambient: &ambient,
                 shadows: &shadows,
             },
         );
@@ -185,6 +200,7 @@ impl Renderer {
             (&view, &gbuffer),
             &LightingReads {
                 lights: &lights,
+                ambient: &ambient,
                 fog: &fog,
                 grid: &volumetric_fog,
                 reflections: reflections.gathered(),
@@ -233,6 +249,7 @@ impl Renderer {
             culling,
             shadows,
             fog,
+            ambient,
             volumetric_fog,
             reflections,
             lighting,
@@ -574,6 +591,9 @@ impl Renderer {
         let no_fog = FogVolumes::default();
         let fog = world.resource::<FogVolumes>().unwrap_or(&no_fog);
         self.fog.prepare(&self.gpu.queue, fog, &camera_view);
+        let no_ambient = AmbientVolumes::default();
+        let ambient = world.resource::<AmbientVolumes>().unwrap_or(&no_ambient);
+        self.ambient.prepare(&self.gpu.queue, ambient, &camera_view);
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         let is_grid_remade = self.volumetric_fog.prepare(
             device,
@@ -637,6 +657,7 @@ impl Renderer {
             &FogInputs {
                 lights: &self.lights,
                 fog: &self.fog,
+                ambient: &self.ambient,
                 shadows: &self.shadows,
             },
         );
@@ -644,6 +665,7 @@ impl Renderer {
             device,
             &LightingReads {
                 lights: &self.lights,
+                ambient: &self.ambient,
                 fog: &self.fog,
                 grid: &self.volumetric_fog,
                 reflections: self.reflections.gathered(),

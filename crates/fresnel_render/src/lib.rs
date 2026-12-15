@@ -38,7 +38,8 @@
 //!
 //! Lights are components too, in physical units: a [`PointLight`] at an entity's `Position` (lumens), a
 //! [`SpotLight`] shining from it into a cone (lumens, Blender's cone), one [`DirectionalLight`] for the sun or the
-//! moon (lux), one [`AmbientLight`] for the sky and the ground (lux). Every
+//! moon (lux), an [`AmbientLight`] for the sky and the ground (lux): the scene's, and each place's own, carried by
+//! a volume. Every
 //! sprite is lit by them, physically based: its base color, normals, roughness and metallic decide how it
 //! scatters and reflects the light, its ambient occlusion how much of the surroundings it sees. Without any
 //! ambient light, a default one shows base colors as they are.
@@ -88,6 +89,7 @@
 #![forbid(unsafe_code)]
 
 mod adapter;
+mod ambient_light;
 mod animated_sprite;
 mod anti_aliasing;
 mod anti_aliasing_pass;
@@ -114,9 +116,11 @@ mod frame_capture;
 mod fxaa_pass;
 mod gbuffer;
 mod gpu;
+mod gpu_ambient;
 mod gpu_fog;
 mod gpu_pages;
 mod gpu_textures;
+mod gpu_volumes;
 mod grid_pass;
 // The same interface with and without the `profiling` feature, so that the renderer needs no `cfg`.
 mod gpu_lights;
@@ -139,6 +143,7 @@ mod mipmap_bias;
 mod output_pass;
 mod picking;
 mod pipeline;
+mod placed_volume;
 mod post_process;
 mod present;
 mod presentation;
@@ -186,6 +191,7 @@ mod volume_lines;
 mod volumetric_fog;
 mod volumetric_fog_pass;
 
+pub use ambient_light::{AmbientLight, BlendedAmbientLight};
 pub use animated_sprite::AnimatedSprite;
 pub use anti_aliasing::AntiAliasing;
 pub use bloom::{Bloom, BloomResolution};
@@ -198,7 +204,7 @@ pub use error::Error;
 pub use exposure::Exposure;
 pub use fog::{BlendedFog, Fog};
 pub use grid_pass::SceneGrid;
-pub use light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotLight};
+pub use light::{AreaLight, DirectionalLight, PointLight, SpotLight};
 pub use light_culling::LightCulling;
 pub use mipmap_bias::MipmapBias;
 pub use output_pass::DebugView;

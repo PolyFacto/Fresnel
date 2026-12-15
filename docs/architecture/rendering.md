@@ -141,7 +141,7 @@ them, its ambient occlusion how much of the surroundings it sees. Lights are in 
 // A night in the hall: a pale moon, a dark blue sky, a torch.
 world.spawn((
     DirectionalLight { color: Color::new(0.6, 0.7, 1.0), illuminance_lux: 1.0, ..DirectionalLight::default() },
-    AmbientLight { sky: Color::new(0.3, 0.4, 0.7), ground: Color::new(0.2, 0.2, 0.2), illuminance_lux: 1.5 },
+    AmbientLight::new(Color::new(0.3, 0.4, 0.7), Color::new(0.2, 0.2, 0.2), 1.5),
 ));
 let torch = PointLight::new(Color::new(1.0, 0.6, 0.3), 800.0, 8.0).with_shadows();
 world.spawn((Position::new(Vec3::new(2.0, 1.0, 1.5)), torch));
@@ -161,7 +161,7 @@ world.spawn((Volume::new(VolumeShape::Everywhere), PostProcess::with_exposure(1.
 | `SpotLight` | `color`, `intensity_lm`, `range_m`, `cone_angle`, `cone_blend`, `aim_heading`, `aim_elevation`, `casts_shadows` | A light at its entity's `Position` shining into a cone: a point light of the same lumens, range and shadows whose cone masks its light, as Blender's spot (ADR 0079). Along its axis, a spot of 800 lm lights as a bare bulb of 800 lm, and narrowing the cone darkens nothing inside it: its lumens are the bulb's, not the light it lets out. `cone_angle`, the cone's full angle in radians, up to π (Blender's *Spot Size*, 45° by default); `cone_blend`, from 0 (a hard edge) to 1 (Blender's *Blend*, 0.15 by default): the edge is `smoothstep((cos θ − cos(cone_angle / 2)) / ((1 − cos(cone_angle / 2)) · cone_blend))`, θ the angle from the axis. `aim_heading` and `aim_elevation`, the way it shines, in radians, as the sun's (−π/2 straight down, by default); `aim()` gives the unit vector, `cone_mask(direction)` what the cone lets out that way. `with_cone()`, `aimed()`, `with_shadows()`. Its aim is not interpolated between ticks |
 | `AreaLight` | `color`, `intensity_lm`, `range_m`, `width_m`, `height_m`, `aim_heading`, `aim_elevation`, `casts_shadows` | A rectangle lit on one side, centered on its entity's `Position`: a window, a neon strip, a glowing panel, as Blender's area light with *Normalize* on (ADR 0079). `intensity_lm` is what the whole rectangle sends out: its luminance is Φ / (π · `width_m` · `height_m`), `luminance_nits()`, so that enlarging it spreads the same light, and the sprite drawing it can glow as bright (`emission_nits`). Its width stays horizontal, along `right()`, the right of its aim's heading: a window in a wall stands upright, a panel facing down turns with its heading. `aim_heading` and `aim_elevation`, the way its lit side faces, as a spot's (straight down by default); `aim()` gives the unit vector. Its range is measured from the rectangle's nearest point, faded as a point light's; its shadows are cast from its center. Soft light, and on polished surfaces the long highlight of its shape; three times a point light's cost per pixel ([performance.md](../performance.md#area-lights-183-december-2026)). `aimed()`, `with_shadows()` |
 | `DirectionalLight` | `color`, `illuminance_lux`, `heading`, `elevation` | The sun or the moon: illuminance of a surface facing it, in lux (noon sun 100,000, sunset 400, full moon 0.3); where it stands, in radians, heading like the camera's yaw (0 towards +Y, π/2 towards +X), elevation above the horizon. `direction()` gives the unit vector towards it. It casts [shadows](#shadows) wherever it is among the lights bringing the most light to a place, as the point lights do |
-| `AmbientLight` | `sky`, `ground`, `illuminance_lux` | Light from all around: a surface facing up receives `illuminance_lux` of the sky's color, one facing down of the ground's, one facing sideways half of each; darkened by the sprites' ambient occlusion |
+| `AmbientLight` | `sky`, `ground`, `illuminance_lux`, each optional | Light from all around: a surface facing up receives `illuminance_lux` of the sky's color, one facing down of the ground's, one facing sideways half of each; darkened by the sprites' ambient occlusion. The scene's on an entity without a `Volume`, a place's own next to one ([The ambient light by place](#the-ambient-light-by-place)). `AmbientLight::new(sky, ground, illuminance_lux)` names the three |
 
 | Setting | Meaning | Default |
 |---|---|---|
@@ -171,12 +171,16 @@ world.spawn((Volume::new(VolumeShape::Everywhere), PostProcess::with_exposure(1.
 | `Shadows` | How shadows look ([Shadows](#shadows)): `thickness_m`, how far behind their front plain sprites reach; `sun_reach_m`, how long the directional light's shadows may be. What they cost is `RenderQuality::shadows` | 0.5 m, 6 m |
 | `RenderQuality` | The player's settings ([Quality presets](#quality-presets)); for the lights, `light_culling` (a `LightCulling`): `max_lights`, point, spot and area lights in view lighting the frame, at most; `max_lights_per_tile`, lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`, off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)). `shadows` (an `Option<ShadowQuality>`, `None` off): `resolution` (`Half`, `Full`), `steps`, `max_lights` (1 to 4) ([Shadows](#shadows)) | High: 4,096 lights, 256 per tile, enabled; shadows at half resolution, 16 steps, 4 lights |
 
-- **One directional light and one ambient light** are used: those of the entity of the smallest index, with a
-  warning (every 5 s) if there are several. Without a directional light, there is none (a night inside). Without
-  an ambient light, `AmbientLight::default()`: white all around, as bright as shows matte base colors as they are
-  at the default exposure. A world without lights therefore looks as the sprites were drawn, through the
+- **One directional light and one ambient light of the scene** (an `AmbientLight` without a `Volume`) are used:
+  those of the entity of the smallest index, with a warning (every 5 s) if there are several. Without a directional
+  light, there is none (a night inside). Without an ambient light, and for the fields the scene's does not name,
+  the engine's default, `BlendedAmbientLight::default()`: white all around, as bright as shows matte base colors as
+  they are at the default exposure. A world without lights therefore looks as the sprites were drawn, through the
   tonemapper: middle tones as they are, light ones a little darker. `AmbientLight::neutral(exposure)` is the same
-  light for another exposure: the editor shows a prefab under it ([editor.md](../editor.md#editing-a-prefab)).
+  light for another exposure, every field named: the editor shows a prefab under it
+  ([editor.md](../editor.md#editing-a-prefab)).
+- **Each place may have its own ambient light**, carried by a volume
+  ([The ambient light by place](#the-ambient-light-by-place)).
 - **Point, spot and area lights**: thousands; each pixel pays only for those reaching what its tile of the screen shows
   ([Light culling](#light-culling)). Beyond the limits of the quality's `LightCulling`, the **brightest** are kept
   (the most lumens, whatever their kind, then the entity of the smallest index), with a warning every 5 s. Lights
@@ -191,8 +195,8 @@ world.spawn((Volume::new(VolumeShape::Everywhere), PostProcess::with_exposure(1.
 The presentation system `render.lights` (stage `render.prepare`, after `render.sprites`) gathers them each frame:
 point, spot and area lights at their interpolated position, in **one list** sorted by luminous power (the
 brightest first, then by entity, then the point light, the spot and the area light of the same entity in that
-order), the directional and ambient
-lights in use. The renderer keeps the lights the camera may show (their bounding sphere against the view's box), as
+order), and the directional light in use; `render.ambient` gathers the ambient lights
+([The ambient light by place](#the-ambient-light-by-place)). The renderer keeps the lights the camera may show (their bounding sphere against the view's box), as
 many as `max_lights`, in that order.
 
 Every light reaches the GPU in **three records**, at the same index of three buffers, whatever its kind: its
@@ -249,7 +253,8 @@ drawn:
 2. **Material**: metallic and roughness. Non-metals scatter their base color (Lambert) and reflect 4 % facing the
    viewer; metals reflect their base color and scatter nothing. Specular reflection: GGX, height-correlated Smith
    visibility, Schlick's Fresnel; roughness at least 0.045.
-3. **Ambient light**: the hemisphere of sky and ground, scattered according to the normal, and reflected along the
+3. **Ambient light**, that of the pixel's place ([below](#the-ambient-light-by-place)): the hemisphere of sky and
+   ground, scattered according to the normal, and reflected along the
    reflected direction (a sharp horizon on polished surfaces, blurred on rough ones, weighted by Karis's fit of
    the environment's reflection), so that metal never goes black; both times the ambient occlusion. Where the
    [screen-space reflections](#reflections) found what the surface mirrors, their light stands for the reflected
@@ -295,6 +300,59 @@ That code, even never run, slowed point lights down by 15 to 40 % ([performance.
 | Target | Format | Content |
 |---|---|---|
 | Light buffer | `Rg11b10Ufloat` | The lit image, linear, times the exposure: 1 is white, above is brighter (HDR). 2 to 3 % of each value; 4 bytes per pixel, made again with the G-buffer at each window size |
+
+### The ambient light by place
+
+A crypt is lit by its own darkness and its brass reflects it; the courtyard beside it is lit by the sky
+([ADR 0084](../decisions/0084-reflections.md), [issue #194](https://github.com/PolyFacto/Fresnel/issues/194)). An
+`AmbientLight` next to a `Volume` on the same entity is **that place's**: where the volume stands, it changes the
+fields it names (the sky's color, the ground's, the illuminance), from the scene's ambient light or from the volumes
+applying before it, by its weight there, as every [volume](volumes.md#what-volumes-carry) blends what it carries.
+
+```rust
+// The scene's: dusk.
+world.spawn((AmbientLight::new(Color::new(0.6, 0.7, 1.0), Color::new(0.35, 0.3, 0.25), 20.0),));
+// The crypt's: twenty times darker under the same colors, fading in over a meter around it.
+world.spawn((
+    Position::new(Vec3::new(15.0, 6.0, 1.5)),
+    Volume { margin_m: 1.0, ..Volume::new(VolumeShape::Box { size_m: Vec3::new(6.0, 4.0, 3.0), heading: 0.5 }) },
+    AmbientLight { illuminance_lux: Some(1.0), ..AmbientLight::default() },
+));
+```
+
+- **Blended per pixel, from the pixel's place**, on the GPU, as the [fog](#height-fog) is, not at the camera's
+  target: a doorway between the crypt and the courtyard shows both ambient lights, each on its side, and what stands
+  in a volume's margin takes some of each. The presentation system `render.ambient` gathers the scene's light, then
+  the volumes carrying one, in the order they apply; the renderer copies those the camera may show into a uniform
+  buffer (their shapes, margins, the fields they name), at most **32**; the scene's light, and a volume standing
+  everywhere under every other, are blended once into what every pixel starts from, so that a scene without places
+  pays no volume. Beyond 32, those of the
+  lowest priorities are left out, with a warning every 5 s; the profiling overlay counts them
+  (`render.ambient_volumes`). The shapes, their distances and the fade are the fog's
+  (`shaders/volume_shape.wgsl`, shared), and the blend is `fresnel_volumes`': a test runs the shader at points all
+  around volumes of every shape and compares with the Rust.
+- **The scene's light applies first**, everywhere, whatever the volumes' priorities; each field is blended on its
+  own, then the colors are given the illuminance.
+- **What reads it**: the lighting's ambient term, both what a surface scatters and what it reflects where the
+  [screen-space reflections](#reflections) found nothing, so a place's metal shows that place's sky and ground; the
+  [height fog](#height-fog)'s mist, lit by the ambient light of the pixel's place; the
+  [volumetric fog](#volumetric-fog), each cell by the ambient light of its own place, the mist above the grid by that
+  of the grid's top.
+- **Every preset has it**: it is how places are lit, not an effect. Its cost is in
+  [performance.md](../performance.md#the-ambient-light-by-place-194-december-2026).
+- **Scenes, scripts, the editor**: `AmbientLight: (illuminance_lux: 1.0)` in a scene file, the fields named only
+  ([scenes.md](scenes.md)); `AmbientLight[crypt].illuminance_lux = 0.5` from a script, nil where unset
+  ([scripting.md](scripting.md#components)); the inspector's boxes, each field starting from the engine's default
+  ([editor.md](../editor.md#volumes-and-decals)), the view showing the light as it is edited.
+
+What it leaves out, by design:
+
+- **A volume is no wall**: light does not stop at a crypt's door, it fades across the volume's margin. A volume
+  without a margin cuts the ambient light along its faces, on the floor as on the walls.
+- **A reflection found on the screen shows what stands there, lit by its own place**; only where the rays found
+  nothing does a surface reflect its own place's sky and ground, which is not what stands beyond a doorway.
+- **No environment maps**: a place's reflection off the screen is a sky and a ground of two colors
+  ([ADR 0084](../decisions/0084-reflections.md)).
 
 ### Height fog
 
@@ -344,7 +402,8 @@ lavapipe on the Linux CI (`mesa-vulkan-drivers`), WARP on Windows'; it fails, ne
 **In the lighting pass**, no pass added, after the lights and the emission: the camera being orthographic, the optical
 depth of the mist from far above down to the pixel, along the view, has a closed form from the fog's values at the
 pixel, `τ = density × falloff / sin(elevation) × exp(−(z − height) / falloff)`, and the light reaching the camera is
-`surface × T + mist × (1 − T)`, `T = e^−τ`. The mist sends the ambient light it scatters: its color times the mean
+`surface × T + mist × (1 − T)`, `T = e^−τ`. The mist sends the ambient light it scatters, that of the pixel's place
+([The ambient light by place](#the-ambient-light-by-place)): its color times the mean
 radiance of the sky and the ground, `(E_sky + E_ground) / 2π`. It depends on the pixel's height and the camera's
 elevation only: the mist stays still as the view pans. **No distance fog**: every point is equally far from an
 orthographic eye. **The background** (`ClearColor`) shows unfogged: it is no place in the world, and a game wanting
@@ -1019,13 +1078,17 @@ the fog (#197, #198) and for the reflections (#193).
   volumes, off but in the fog's shots: a mist lying on the floor around the barrel and the pillar, right of the
   camera's target, which stays clear (a box of 2.6 × 3.4 × 1 m turned by 30°, a margin of 1 m; density 0.6 at
   0.1 m, falloff 0.35 m, a little blue, broken up by [noise](#fog-noise): its height ± 15 cm, its density ± 80 %,
-  in swirls of 1 m), and a haze everywhere (density 0.04 at the floor, falloff 3 m), even.
+  in swirls of 1 m), and a haze everywhere (density 0.04 at the floor, falloff 3 m), even; and two places with their
+  own [ambient light](#the-ambient-light-by-place) (#194), off but in their shots, boxes turned to the screen with
+  margins of 1.2 m that cross between them, where the polished ball stands: a crypt on the left (the test model, its
+  slab, the brazier; 5 lux, colder and greyer) and a courtyard on the right (the pillars, the barrel, the puddle;
+  80 lux under a bright blue sky).
 - **The demo**, `cargo run -p fresnel_platform --example light_test --release --features dev,profiling`: Space goes
   to the next shot (each light alone, the emission alone, every light under each sun, then each fog volume under the
   ambient light, then each light but the ambient one and the emission alone in both fog volumes, then every light
   under the low sun in them, then, with the screen-space reflections, the emission alone and every light under each
-  sun); 1 switches the ambient light, 2 the sun, 3 the emission, 4 to 9 the point lights, then the spot
-  lights, then the area lights, 0 the fog volumes; S steps through the suns; the up and down arrows change
+  sun, then each place alone under the ambient light); 1 switches the ambient light, 2 the sun, 3 the emission, 4 to 9 the point lights, then the spot
+  lights, then the area lights, 0 the fog volumes, L the places; S steps through the suns; the up and down arrows change
   the exposure by half a step; the left and right arrows pan the camera by half a meter, up to 3 m, across the grading
   volumes; R the screen-space reflections (off but in their shots: the other shots compare the direct light); P the
   quality preset, T the tonemapper, B the bloom (off at first: Blender has none);
@@ -1034,7 +1097,8 @@ the fog (#197, #198) and for the reflections (#193).
   with its white default ([Lighting](#lighting)).
 - **Captures**: C, or `--capture-all` (every shot, numbered, then every light under the low sun panned 3 and 1.5 m
   each way, then quits), saves the frame ([Frame capture](#frame-capture)) and a description of it, `shot.json`
-  (camera, exposure, tonemapper, the grading the volumes blended, every light on, the fog volumes on, whether the
+  (camera, exposure, tonemapper, the grading the volumes blended, every light on, the ambient light as the places
+  on leave it at the camera's target, or inside the place of a place's shot, the fog volumes on, whether the
   reflections are, every decal and every sprite, in the world's units), into `target/light_test/<shot>/`.
 - **The reference**: `fresnel_tools light-reference target/light_test --models target/test_scene` builds each
   capture's scene in Blender from its description (`blender/light_reference.py`, the models' own Blender files)
@@ -1153,6 +1217,17 @@ mist stays the same along the view (the haze, 0.1 of 255 apart on average); arou
 the mist the view crosses before the surface, closer to Cycles (1.8 levels above the shot without fog, 2.3 for the
 closed form).
 
+The places ([#194](https://github.com/PolyFacto/Fresnel/issues/194),
+[the ambient light by place](#the-ambient-light-by-place)): Blender's world is one light everywhere, so each place's
+shot is rendered under that place's ambient light, at the exposure the meter finds, and **compared inside the place
+alone**; the rest of the picture is lit by the scene's light in the engine and by the place's in Cycles, and
+`comparison.txt`'s numbers, taken over the whole picture, say nothing for these two shots. **Each place is lit as
+Cycles lights it**, the mean brightness of the floor well inside it, in levels of 255: the crypt (5 lux) 62.1 for
+59.5; the courtyard (80 lux) 145.5 for 146.1, its pillar 137.3 for 131.4 and its barrel 104.0 for 98.8, as far from
+Cycles as under the scene's ambient light alone (the same floors 137.5 for 131.7 and 139.2 for 140.5, the pillar
+126.8 for 121.6: the ambient occlusion, each model's own). Between the two, the engine's floor, wall and polished
+ball go from one light to the other across the margins, evenly, without a line.
+
 The spot light moved in [#184](https://github.com/PolyFacto/Fresnel/issues/184) to cast its shadows in view (−0.7,
 0.8, 3 % where it stood behind the camera, its shadows hidden behind what cast them).
 
@@ -1267,8 +1342,8 @@ without any single frame looking wrong, so it is measured
    - **screen-space reflections** for polished and wet floors, puddles and metal: one mirror ray a pixel through
      the screen's depth and the sprites' thickness, reading the previous frame's light, gathered over a disk as wide
      as the roughness and the distance to what was hit say. Implemented ([Reflections](#reflections));
-   - **the ambient light of the place**, carried by [volumes](volumes.md), where the screen has nothing
-     ([issue #194](https://github.com/PolyFacto/Fresnel/issues/194));
+   - **the ambient light of the place**, carried by [volumes](volumes.md), where the screen has nothing.
+     Implemented ([The ambient light by place](#the-ambient-light-by-place));
    - **water** as a smooth surface under the same rays, once a hole has some
      ([issue #195](https://github.com/PolyFacto/Fresnel/issues/195)).
    Environment maps rendered in Blender and sprites flipped over a water's plane were set aside, for now.
@@ -1827,7 +1902,10 @@ with any, the debug views' cycle and their names, lighting (lumens spread over t
 direction from its heading and elevation, the default ambient light showing base colors as they are at the default
 exposure, each exposure step halving the brightness, point lights interpolated between ticks, left out without a
 position, sorted brightest first then by entity, ten thousand listed, one directional and one ambient light used
-whatever their number, lights in lux on the GPU, the light buffer's 4 bytes per pixel, the lighting shader's and
+whatever their number, the ambient light by place (the scene's light applying under every volume whatever their
+priorities, a volume's standing over it by its weight and changing only what it names, the volumes the camera
+cannot show left out, the buffer's and the shader's layouts, and the shader's blend at points all around volumes of
+every shape against the Rust), lights in lux on the GPU, the light buffer's 4 bytes per pixel, the lighting shader's and
 its buffers' layouts), light culling (spheres reaching into the view kept, the tiles covering the screen, a
 workgroup per tile within WebGPU's limits, the default lists fitting a storage binding up to 8K and oversized ones
 shortened, the culling shader valid), tonemapping (the tonemappers numbered as the shader reads them, the output

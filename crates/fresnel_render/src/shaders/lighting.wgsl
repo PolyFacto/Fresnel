@@ -1,14 +1,15 @@
-// Deferred lighting (`lighting_pass.rs`, ADR 0043): each pixel of the G-buffer lit by the ambient light, the
-// directional light and the point, spot and area lights its tile lists (ADR 0044, ADR 0079), physically based
-// (metallic and roughness: GGX, Smith, Schlick's Fresnel, Lambert), plus its emission, into the light buffer,
+// Deferred lighting (`lighting_pass.rs`, ADR 0043): each pixel of the G-buffer lit by the ambient light of its place
+// (`ambient_light.wgsl`, ADR 0084), the directional light and the point, spot and area lights its tile lists
+// (ADR 0044, ADR 0079), physically based (metallic and roughness: GGX, Smith, Schlick's Fresnel, Lambert), plus its
+// emission, into the light buffer,
 // multiplied by the exposure; the directional light and the lights casting shadows are kept off what is hidden from
 // them, as the shadow mask says (`shadow_mask.wgsl`); polished surfaces reflect what the screen-space reflections
 // found (`reflection_gather.wgsl`, ADR 0084), the ambient light elsewhere; then veiled by the fog of the volumes (ADR 0080,
 // `fog_density.wgsl`): read from the volumetric fog's cells where they were lit this frame (`volumetric_fog.wgsl`),
 // otherwise in closed form, the height fog. Follows `view.wgsl`, `octahedral.wgsl`, `screen_triangle.wgsl`,
 // `gbuffer.wgsl`, `light_records.wgsl`, `light_tiles.wgsl`, `light_reach.wgsl`, `shadow_settings.wgsl`,
-// `shadow_edges.wgsl`, `shadow_mask.wgsl`, `fog_density.wgsl`, `fog_grid.wgsl` and `fog_light.wgsl`; `area_light.wgsl`
-// follows it.
+// `shadow_edges.wgsl`, `shadow_mask.wgsl`, `volume_shape.wgsl`, `fog_density.wgsl`, `ambient_light.wgsl`,
+// `fog_grid.wgsl` and `fog_light.wgsl`; `area_light.wgsl` follows it.
 //
 // Units: lights give illuminance (lux), surfaces send luminance (candelas per square meter) towards the camera.
 //
@@ -49,6 +50,9 @@ var fog_noise_sampler: sampler;
 // environment's reflection it stands for; one texel standing for nothing while they are off.
 @group(2) @binding(13)
 var reflections: texture_2d<f32>;
+// The frame's ambient light: the scene's and the volumes carrying one in view (`ambient_light.wgsl`).
+@group(2) @binding(14)
+var<uniform> ambient: Ambient;
 // Where the shadows are bound
 // (`shadow_mask.wgsl`), after the frame's lights.
 const SHADOW_MASK_GROUP: u32 = 3u;
@@ -223,11 +227,11 @@ fn sun_light(surface: Shading, mask: ShadowMask) -> PixelLight {
     return PixelLight(direct_light(surface, direction, illuminance), illuminance);
 }
 
-// The illuminance from the sky and the ground of a surface facing `direction`, blended over directions within
-// `blur` of the horizon: all of them (1) for a matte surface, a narrow band for a polished reflection.
-fn hemisphere(direction: vec3<f32>, blur: f32) -> vec3<f32> {
+// The illuminance from the sky and the ground of `around` of a surface facing `direction`, blended over directions
+// within `blur` of the horizon: all of them (1) for a matte surface, a narrow band for a polished reflection.
+fn hemisphere(around: AmbientLight, direction: vec3<f32>, blur: f32) -> vec3<f32> {
     let sky_share = saturate(0.5 + 0.5 * direction.z / blur);
-    return mix(lighting.ground_illuminance.rgb, lighting.sky_illuminance.rgb, sky_share);
+    return mix(around.ground_illuminance, around.sky_illuminance, sky_share);
 }
 
 // What the screen-space reflections found for `pixel`: the luminance its surface reflects, and in alpha how much of
@@ -238,17 +242,17 @@ fn screen_reflection(pixel: vec2<i32>) -> vec4<f32> {
     return vec4<f32>(found.rgb / lighting.exposure, found.a);
 }
 
-// Luminance sent to the camera by `surface`, shown at `pixel`, under the ambient light, `occlusion` of it reaching
-// the surface: what it scatters, and what it reflects of its environment, which is what the screen-space reflections
-// found where they found something (the occlusion then says nothing: the ray saw what stands there), the ambient
-// light elsewhere.
-fn ambient_light(surface: Shading, occlusion: f32, pixel: vec2<i32>) -> vec3<f32> {
-    let diffuse = surface.diffuse_color / PI * hemisphere(surface.normal, 1.0) * occlusion;
+// Luminance sent to the camera by `surface`, shown at `pixel`, under the ambient light `around` it, `occlusion` of it
+// reaching the surface: what it scatters, and what it reflects of its environment, which is what the screen-space
+// reflections found where they found something (the occlusion then says nothing: the ray saw what stands there), the
+// ambient light elsewhere.
+fn ambient_light(surface: Shading, around: AmbientLight, occlusion: f32, pixel: vec2<i32>) -> vec3<f32> {
+    let diffuse = surface.diffuse_color / PI * hemisphere(around, surface.normal, 1.0) * occlusion;
     let reflected = reflect(-surface.to_view, surface.normal);
     // Uniform sky and ground: their luminance is their illuminance over π.
-    let ambient = hemisphere(reflected, max(surface.alpha, SHARPEST_HORIZON)) / PI * occlusion;
+    let sky_and_ground = hemisphere(around, reflected, max(surface.alpha, SHARPEST_HORIZON)) / PI * occlusion;
     let found = screen_reflection(pixel);
-    let environment = mix(ambient, found.rgb, found.a);
+    let environment = mix(sky_and_ground, found.rgb, found.a);
     let fit = surface.roughness * ENVIRONMENT_FIT_C0 + ENVIRONMENT_FIT_C1;
     let fresnel = min(fit.x * fit.x, exp2(ENVIRONMENT_FIT_FRESNEL * surface.normal_dot_view)) * fit.x + fit.y;
     let scale_bias = ENVIRONMENT_FIT_SCALE * fresnel + fit.zw;
@@ -259,27 +263,43 @@ fn ambient_light(surface: Shading, occlusion: f32, pixel: vec2<i32>) -> vec3<f32
 // `luminance`, sent towards the camera from `at`, as it reaches the camera through the height fog of the volumes
 // there (ADR 0080): the mist's optical depth from far above down to `at`, along the view, has a closed form, the
 // camera being orthographic: `density × falloff / sin(elevation) × exp(−(z − height) / falloff)`, from the fog's
-// values at `at`. What the mist takes out of the light, it replaces by the ambient light it scatters: the sky and the
-// ground, uniform, seen from inside the mist, times its color. Nothing changes without fog volumes in view.
-fn height_fog(luminance: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
+// values at `at`. What the mist takes out of the light, it replaces by what it scatters of the ambient light `around`
+// `at`: the sky and the ground, uniform, seen from inside the mist, times its color. Nothing changes without fog
+// volumes in view.
+fn height_fog(luminance: vec3<f32>, at: vec3<f32>, around: AmbientLight) -> vec3<f32> {
     if fog.count == 0u {
         return luminance;
     }
     let values = fog_at(at);
     let transmittance = exp(-fog_depth_above(values, at.z, view_elevation_sine()));
-    return mix(values.color * mist_ambient_radiance(), luminance, transmittance);
+    return mix(values.color * mist_ambient_radiance(around), luminance, transmittance);
+}
+
+// The light the mist above the volumetric fog's grid scatters towards the camera, per unit of what it scatters: that
+// of the ambient light `around` it and the directional light's, which nothing shadows above what the frame shows. The
+// other lights' are left out: what lights stand more than the grid's headroom above everything in view light of the
+// mist is not found.
+fn mist_open_air_radiance(around: AmbientLight) -> vec3<f32> {
+    return mist_ambient_radiance(around) + lighting.sun_illuminance.rgb * ISOTROPIC_PHASE;
 }
 
 // `exposed`, the light sent towards the camera from `at` times the exposure, as it reaches the camera through the
 // volumetric fog, `at` showing at `uv` of the screen (0 to 1 across it and down it), of depth buffer value `depth`.
-// Above the grid, the height fog's closed form, lit by the ambient and directional lights unshadowed; then the grid,
-// read a little in front of the surface (`fog_surface_slices`), where the cells it blends lie above it, filtered
-// across the slices so that nothing steps from one to the next; then, from that point down to `at`, the mist lit as
-// the surface is (`in_air`, the lights' light there, shadowed as the pixel), through the fog's values at `at`, in
-// closed form: the same as the height fog where only the ambient light lights the mist, and the fog is the same along
-// the way. The mist lying on a floor, most of it within that stretch, so gets the floor's light and shadows to the
-// pixel, not the cells'.
-fn volumetric_fog(exposed: vec3<f32>, in_air: vec3<f32>, at: vec3<f32>, uv: vec2<f32>, depth: f32) -> vec3<f32> {
+// Above the grid, the height fog's closed form, lit by the ambient light there and the directional light, unshadowed;
+// then the grid, read a little in front of the surface (`fog_surface_slices`), where the cells it blends lie above
+// it, filtered across the slices so that nothing steps from one to the next; then, from that point down to `at`, the
+// mist lit as the surface is (`in_air`, the lights' light there, shadowed as the pixel, and the ambient light
+// `around` it), through the fog's values at `at`, in closed form: the same as the height fog where only the ambient
+// light lights the mist, and the fog is the same along the way. The mist lying on a floor, most of it within that
+// stretch, so gets the floor's light and shadows to the pixel, not the cells'.
+fn volumetric_fog(
+    exposed: vec3<f32>,
+    in_air: vec3<f32>,
+    at: vec3<f32>,
+    uv: vec2<f32>,
+    depth: f32,
+    around: AmbientLight,
+) -> vec3<f32> {
     let span = fog_span;
     let slices = f32(fog_grid.cells.z);
     let slice = clamp(fog_slice_of(span, depth), 0.0, slices);
@@ -288,12 +308,13 @@ fn volumetric_fog(exposed: vec3<f32>, in_air: vec3<f32>, at: vec3<f32>, uv: vec2
     let top = world_position(uv, vec2<f32>(1.0), span.near);
     let top_values = fog_at(top);
     let above = exp(-fog_depth_above(top_values, top.z, view_elevation_sine()));
-    let above_light = top_values.color * mist_open_air_radiance() * (lighting.exposure * (1.0 - above));
+    let open_air = mist_open_air_radiance(ambient_at(top));
+    let above_light = top_values.color * open_air * (lighting.exposure * (1.0 - above));
     let before = textureSampleLevel(fog_accumulated, linear_sampler, vec3<f32>(fog_grid_position(uv), read_at), 0.0);
     let start = world_position(uv, vec2<f32>(1.0), fog_slice_depth(span, read_slice));
     let values = fog_at(at);
     let through = exp(-fog_stretch_depth(values, at.z, start.z - at.z, distance(start, at)));
-    let mist_light = values.color * (mist_ambient_radiance() + in_air * ISOTROPIC_PHASE) * lighting.exposure;
+    let mist_light = values.color * (mist_ambient_radiance(around) + in_air * ISOTROPIC_PHASE) * lighting.exposure;
     let near_surface = mist_light * (1.0 - through) + exposed * through;
     return above_light + above * (before.rgb + before.a * near_surface);
 }
@@ -315,7 +336,8 @@ fn lit_pixel(position: vec4<f32>, has_area_lights: bool) -> vec4<f32> {
     let at = world_position(position.xy, size, depth);
     let mask = shadow_mask(pixel, depth);
     var lit = sun_light(shaded, mask);
-    lit.luminance += surface.emission + ambient_light(shaded, surface.ambient_occlusion, pixel);
+    let around = ambient_at(at);
+    lit.luminance += surface.emission + ambient_light(shaded, around, surface.ambient_occlusion, pixel);
     if lighting.culls_lights != 0u {
         // The lights the tile lists, in the order of `lights`: the sum is the same as over every light.
         let list = tile_list(vec2<u32>(pixel));
@@ -334,9 +356,9 @@ fn lit_pixel(position: vec4<f32>, has_area_lights: bool) -> vec4<f32> {
     }
     if fog_grid.is_enabled != 0u {
         let exposed = lit.luminance * lighting.exposure;
-        return vec4<f32>(volumetric_fog(exposed, lit.in_air, at, position.xy / size, depth), 1.0);
+        return vec4<f32>(volumetric_fog(exposed, lit.in_air, at, position.xy / size, depth, around), 1.0);
     }
-    return vec4<f32>(height_fog(lit.luminance, at) * lighting.exposure, 1.0);
+    return vec4<f32>(height_fog(lit.luminance, at, around) * lighting.exposure, 1.0);
 }
 
 // The lighting of a frame without area lights.

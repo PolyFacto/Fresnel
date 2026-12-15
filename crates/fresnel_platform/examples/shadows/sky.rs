@@ -47,21 +47,17 @@ impl Mood {
             Self::Day => (
                 Color::new(1.0, 0.95, 0.9),
                 60_000.0,
-                AmbientLight {
-                    sky: Color::new(0.5, 0.65, 1.0),
-                    ground: Color::new(0.4, 0.35, 0.3),
-                    illuminance_lux: 8_000.0,
-                },
+                AmbientLight::new(
+                    Color::new(0.5, 0.65, 1.0),
+                    Color::new(0.4, 0.35, 0.3),
+                    8_000.0,
+                ),
                 14.0,
             ),
             Self::Night => (
                 Color::new(0.6, 0.7, 1.0),
                 1.0,
-                AmbientLight {
-                    sky: Color::new(0.3, 0.4, 0.7),
-                    ground: Color::new(0.2, 0.2, 0.2),
-                    illuminance_lux: 1.0,
-                },
+                AmbientLight::new(Color::new(0.3, 0.4, 0.7), Color::new(0.2, 0.2, 0.2), 1.0),
                 1.5,
             ),
         }

@@ -8,14 +8,16 @@
 //! (an area light) above the camera's side, tilted towards the polished ball, the plaster wall, the stone pillar, the
 //! polished ball on its pedestal, a barrel, a glowing brazier, and the test model standing still on a slab of polished
 //! stone, a puddle before the pillars (issue #193); two fog volumes, off at first: a mist on the floor around the
-//! barrel and the pillar, and a haze everywhere (issue #197). The editor
-//! opens it too.
+//! barrel and the pillar, and a haze everywhere (issue #197); two places with their own ambient light, off at first:
+//! a crypt on the left, dark and cold, and a courtyard on the right, under a bright sky, the polished ball between
+//! them (issue #194). The editor opens it too.
 //!
 //! **Keys.** Space goes to the next shot: each light alone, the emission alone, every light under each directional
 //! light, then each fog volume under the ambient light; the exposure follows a light meter held at the camera's
 //! target. 1 switches the ambient light, 2 the directional light, 3 the emission, 4 to 9 the point lights, then the
-//! spot lights, then the area lights, 0 the fog volumes, R the screen-space reflections (off but in their own shots,
-//! the last ones, which Blender renders with one glossy bounce); S goes to the next directional light. The up and down arrows brighten or darken the picture by half an exposure value; P goes to the
+//! spot lights, then the area lights, 0 the fog volumes, L the places, R the screen-space reflections (off but in
+//! their own shots, which Blender renders with one glossy bounce, and in the places', the last ones, each rendered by
+//! Blender under that place's ambient light); S goes to the next directional light. The up and down arrows brighten or darken the picture by half an exposure value; P goes to the
 //! next quality preset, T to the other tonemapper; B turns the bloom on (off at first, Blender having none). With the
 //! `dev` feature, F4 shows the debug views (the light alone, the shadows, ...). The text in the corner says what is
 //! on.

@@ -6,8 +6,9 @@ use fresnel_assets::{
 use serde::{Deserialize, Serialize};
 
 use super::white;
+use crate::ambient_light::AmbientLight;
 use crate::color::Color;
-use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotLight};
+use crate::light::{AreaLight, DirectionalLight, PointLight, SpotLight};
 
 /// A [`PointLight`] as scene files write it: `PointLight: (intensity_lm: 800.0, range_m: 8.0)`, with `color` when
 /// it is not white and `casts_shadows: true` when it casts shadows.
@@ -182,33 +183,17 @@ impl SceneComponent for DirectionalLight {
     }
 }
 
-/// An [`AmbientLight`] as scene files write it: `AmbientLight: (sky: (red: 0.3, green: 0.4, blue: 0.6), ground:
-/// (red: 0.2, green: 0.15, blue: 0.1), illuminance_lux: 2.0)`.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SavedAmbientLight {
-    sky: Color,
-    ground: Color,
-    illuminance_lux: f32,
-}
-
+/// An [`AmbientLight`] as scene files write it, the fields it names only: `AmbientLight: (sky: (red: 0.3, green:
+/// 0.4, blue: 0.6), illuminance_lux: 2.0)`.
 impl SceneComponent for AmbientLight {
     const NAME: &'static str = "AmbientLight";
-    type Saved = SavedAmbientLight;
+    type Saved = Self;
 
-    fn from_saved(saved: SavedAmbientLight, _context: &mut SceneLoadContext<'_>) -> Self {
-        Self {
-            sky: saved.sky,
-            ground: saved.ground,
-            illuminance_lux: saved.illuminance_lux,
-        }
+    fn from_saved(saved: Self, _context: &mut SceneLoadContext<'_>) -> Self {
+        saved
     }
 
-    fn to_saved(&self, _context: &SceneSaveContext<'_>) -> Result<SavedAmbientLight, SaveProblem> {
-        Ok(SavedAmbientLight {
-            sky: self.sky,
-            ground: self.ground,
-            illuminance_lux: self.illuminance_lux,
-        })
+    fn to_saved(&self, _context: &SceneSaveContext<'_>) -> Result<Self, SaveProblem> {
+        Ok(*self)
     }
 }

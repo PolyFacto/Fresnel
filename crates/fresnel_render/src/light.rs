@@ -1,5 +1,5 @@
 //! The lights of the world, in physical units (ADR 0043, ADR 0079): point lights, spot lights, area lights, the sun
-//! or moon, the sky's and ground's ambient light.
+//! or moon. The sky's and ground's ambient light is `ambient_light.rs`'.
 
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI};
 
@@ -7,7 +7,6 @@ use fresnel_core::math::Vec3;
 use fresnel_ecs::Component;
 
 use crate::color::Color;
-use crate::exposure::Exposure;
 
 /// A light shining from a point in every direction, at the entity's [`Position`](fresnel_app::Position): a
 /// torch, a lamp, a spell. Entities without a `Position` give no light.
@@ -467,47 +466,6 @@ impl Default for DirectionalLight {
 /// Illuminance of the default directional light, in lux: daylight on a clear morning.
 const DEFAULT_SUN_LUX: f32 = 10_000.0;
 
-/// The light coming from all around: the sky above, the ground below. It lights every surface, darkened where
-/// the sprites' ambient occlusion says little of the surroundings is seen (inside a flute, under a barrel).
-/// The renderer uses one; without any, [`AmbientLight::default`].
-///
-/// A surface facing up receives the sky's light, a surface facing down the ground's, one facing sideways half of
-/// each. Polished surfaces reflect it too, so that metal never goes black.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AmbientLight {
-    /// The sky's color, linear.
-    pub sky: Color,
-    /// The ground's color, linear: the sky's light bounced back.
-    pub ground: Color,
-    /// Illuminance of a surface facing up, under a white sky, in lux: about 10,000 under an overcast day,
-    /// 1 at dusk, 0.01 on a moonless night.
-    pub illuminance_lux: f32,
-}
-
-impl Component for AmbientLight {}
-
-impl AmbientLight {
-    /// White all around, as bright as exposes the base color of matte surfaces as it is at `exposure`: a world lit by
-    /// it alone looks as the sprites were drawn, through the [`Tonemapping`](crate::Tonemapping) (middle tones as
-    /// they are, light ones a little darker).
-    #[must_use]
-    pub fn neutral(exposure: Exposure) -> Self {
-        Self {
-            sky: Color::WHITE,
-            ground: Color::WHITE,
-            illuminance_lux: PI / exposure.scale(),
-        }
-    }
-}
-
-impl Default for AmbientLight {
-    /// The [neutral](Self::neutral) light at the default [`Exposure`]: a world without lights looks as the sprites
-    /// were drawn.
-    fn default() -> Self {
-        Self::neutral(Exposure::default())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,18 +630,5 @@ mod tests {
                     .abs_diff_eq(towards, TOLERANCE)
             );
         }
-    }
-
-    #[test]
-    fn the_neutral_ambient_light_shows_base_colors_as_they_are_at_any_exposure() {
-        // A matte white surface facing up reflects E / π candelas per square meter.
-        for exposure in [Exposure::default(), Exposure { ev100: 10.0 }] {
-            let luminance = AmbientLight::neutral(exposure).illuminance_lux / PI;
-            assert!((luminance * exposure.scale() - 1.0).abs() < TOLERANCE);
-        }
-        assert_eq!(
-            AmbientLight::default(),
-            AmbientLight::neutral(Exposure::default())
-        );
     }
 }

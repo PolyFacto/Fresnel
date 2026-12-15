@@ -150,6 +150,7 @@ local levels = PointLight.get_many(torches, "intensity_lm") -- batched, one fiel
 | `Volume` | `fresnel_volumes` | `shape` (`"Box"`, `"Cylinder"`, `"Sphere"` or `"Everywhere"`), its sizes, nil where the shape lacks them (`size_m` and `heading`, radians, for a box; `radius_m` for a cylinder or a sphere; `height_m` for a cylinder), `margin_m`, `priority`; spawned global (`Volume = { shape = "Sphere", radius_m = 3 }` places a sphere); a new `shape` starts at its default size (a 1 m cube, a cylinder of 1 m radius and 2 m high, a sphere of 1 m radius) ([volumes.md](volumes.md#from-luau)) |
 | `PostProcess` | `fresnel_render` | A volume's look ([rendering.md](rendering.md#post-processing)): `exposure_ev100`, `bloom_intensity`, `temperature_k`, `tint`, `lift_base`, `lift_color`, `gamma_base`, `gamma_color`, `gain_base`, `gain_color` (colors as vectors), `saturation`, `vignette`, `film_grain`; each nil while unset, unset by writing nil; spawned with none set. A red flash on a missed shot, from a presentation script: `world.spawn({ Volume = { priority = 100 }, PostProcess = { gain_color = vector.create(4, 0.2, 0.2) } })`, a global volume over every other, its `gain_color` brought back to white over a few frames, then despawned |
 | `Fog` | `fresnel_render` | A volume's mist ([rendering.md](rendering.md#height-fog)): `density`, `height_m`, `falloff_m`, `color` (a vector), `height_variation_m`, `density_variation`, `swirl_size_m` ([noise](rendering.md#fog-noise)); each nil while unset, unset by writing nil; spawned with none set. A mist rising in a pit when its gate opens: `Fog[pit].density = 0.6 * t`, `t` growing from 0 to 1 over a few seconds |
+| `AmbientLight` | `fresnel_render` | The scene's ambient light, or a volume's ([rendering.md](rendering.md#the-ambient-light-by-place)): `sky`, `ground` (vectors), `illuminance_lux`; each nil while unset, unset by writing nil; spawned with none set. A crypt going dark as its torches die: `AmbientLight[crypt].illuminance_lux = 5 * (1 - t)` |
 
 Rendering components and `Volume` are registered by `add_render_systems`: a headless server does not know them.
 Write them from presentation scripts.
@@ -176,7 +177,7 @@ constructor cannot be added by scripts. `read_only_in_world(name, get)` gives a 
 and the world (`Ball.ground`: the surface's name, from the static world), nil when `get` gives `None`.
 `asset_field(name, get, set)` gives a field naming an asset (`Decal.sprite`): scripts read the asset's path in the
 content, and writing a path loads the asset if it is not loaded yet; nil for an asset made in code.
-`field_or_nil(name, get, set)` gives a field the component may leave unset (`PostProcess`'s and `Fog`'s, an `Option`): nil
+`field_or_nil(name, get, set)` gives a field the component may leave unset (`PostProcess`'s, `Fog`'s and `AmbientLight`'s, an `Option`): nil
 while `None`, set to `None` by writing nil. `optional_field(name, get, set)` gives a field only some of the component's values have (a volume's `radius_m`,
 which a box lacks): nil where `get` gives `None`, and the error `set` returns where it cannot be written, which
 stops the script at its line. Fields given together in a table (`Volume = { radius_m = 3, shape = "Sphere" }`) are

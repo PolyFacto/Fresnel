@@ -94,7 +94,11 @@ fn main_name(world: &World, entity: Entity, components: &[&'static str]) -> Stri
             world.get::<DirectionalLight>(entity).is_some(),
             "Directional light",
         ),
-        (world.get::<AmbientLight>(entity).is_some(), "Ambient light"),
+        // The scene's: a volume carrying one is a volume.
+        (
+            world.get::<AmbientLight>(entity).is_some() && world.get::<Volume>(entity).is_none(),
+            "Ambient light",
+        ),
         (world.get::<Trigger>(entity).is_some(), "Trigger"),
     ];
     if let Some((_, kind)) = kinds.iter().find(|(is_held, _)| *is_held) {

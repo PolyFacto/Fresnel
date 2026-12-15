@@ -15,11 +15,12 @@ use fresnel_assets::{
 use fresnel_core::math::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::ambient_light::AmbientLight;
 use crate::animated_sprite::AnimatedSprite;
 use crate::color::Color;
 use crate::decal::Decal;
 use crate::fog::Fog;
-use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotLight};
+use crate::light::{AreaLight, DirectionalLight, PointLight, SpotLight};
 use crate::post_process::PostProcess;
 use crate::shows_through::ShowsThrough;
 use crate::sprite::{Sprite, TextureRegion};

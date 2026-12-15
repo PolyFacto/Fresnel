@@ -4,7 +4,7 @@
 // Entities 1 to 9 are the lights, in the order of the demo's keys; then the wall and the props; then the floor; then
 // two grading volumes the demo's arrows pan the camera across; then two fog volumes, which the demo keeps off but in
 // their own shots (docs/architecture/rendering.md#light-test); then what reflects the scene (ADR 0084): a polished
-// slab and a puddle.
+// slab and two puddles; then two places with their own ambient light, which the demo keeps off but in their own shots.
 (
     entities: {
         // The ambient light: a dusk sky, the ground's bounce warmer and dimmer.
@@ -608,6 +608,30 @@
                 layers: (albedo: 0.4, normal: 1.0, orm: 1.0),
             ),
             Position: (-2.8, 1.16, 0.0),
+        ),
+        // A crypt, left of the polished ball on the screen: the test model, its slab and the brazier in a dim, cold
+        // ambient light. A box turned to the screen, its near face 0.9 m left of the camera's target, fading out over
+        // 1.2 m towards the right: the ball stands in the middle of its margin.
+        126: (
+            Volume: (shape: Box(size_m: (5.0, 14.0, 4.0), heading_deg: 45.0), margin_m: 1.2, priority: 1),
+            AmbientLight: (
+                sky: (red: 0.45, green: 0.5, blue: 0.7),
+                ground: (red: 0.2, green: 0.2, blue: 0.24),
+                illuminance_lux: 5.0,
+            ),
+            Position: (-1.7, 3.1, 1.5),
+        ),
+        // A courtyard, right of the ball: the pillars, the barrel and the puddle under a bright sky. The same box,
+        // its near face 0.3 m right of the camera's target, fading out over 1.2 m towards the left, across the
+        // crypt's margin: between them, both ambient lights blend.
+        127: (
+            Volume: (shape: Box(size_m: (5.0, 14.0, 4.0), heading_deg: 45.0), margin_m: 1.2, priority: 1),
+            AmbientLight: (
+                sky: (red: 0.5, green: 0.65, blue: 1.0),
+                ground: (red: 0.4, green: 0.35, blue: 0.3),
+                illuminance_lux: 80.0,
+            ),
+            Position: (2.68, -1.28, 1.5),
         ),
     },
 )

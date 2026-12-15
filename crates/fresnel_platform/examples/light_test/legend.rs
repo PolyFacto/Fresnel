@@ -1,12 +1,15 @@
-//! The text over the light test: the shot, which lights and fog volumes are on and their keys, the exposure, the pan
+//! The text over the light test: the shot, which lights, fog volumes and places are on and their keys, the exposure, the pan
 //! and the look, as the volumes blend it at the camera's target. Gone while a capture settles, so that the captured
 //! frame shows the scene alone.
 
 use std::fmt::Write as _;
 
-use fresnel_core::math::Vec2;
+use fresnel_core::math::{Vec2, Vec3};
 use fresnel_ecs::{Res, ResMut};
-use fresnel_render::{BlendedFog, Color, FramePostProcess, ScreenText, TextPlacement, Tonemapping};
+use fresnel_render::{
+    BlendedAmbientLight, BlendedFog, Camera, Color, FramePostProcess, ScreenText, TextPlacement,
+    Tonemapping,
+};
 
 use crate::capture::Captures;
 use crate::switchboard::{FIRST_LIGHT_KEY, Switchboard};
@@ -26,14 +29,14 @@ const PERCENT: f32 = 100.0;
 pub fn write(
     board: Res<Switchboard>,
     captures: Res<Captures>,
-    look: (Res<FramePostProcess>, Res<Tonemapping>),
+    look: (Res<FramePostProcess>, Res<Tonemapping>, Res<Camera>),
     mut text: ResMut<ScreenText>,
 ) {
     text.clear();
     if captures.is_busy() || !board.is_ready() {
         return;
     }
-    let (frame, tonemapping) = look;
+    let (frame, tonemapping, camera) = look;
     let quality = board.quality();
     let switches = board.switches();
     let mut legend = format!(
@@ -47,7 +50,7 @@ pub fn write(
             legend,
             "1 ambient     {}  {} lux",
             on(switches.ambient),
-            ambient.illuminance_lux
+            lux(ambient.illuminance_lux)
         );
     }
     let suns = board.suns().count();
@@ -64,6 +67,7 @@ pub fn write(
     let _ = writeln!(legend, "3 emission    {}", on(switches.emission));
     write_lamps(&mut legend, &board);
     write_fogs(&mut legend, &board);
+    write_places(&mut legend, &board, camera.target);
     let reflections = quality.reflections.map_or_else(
         || "none at this quality".to_owned(),
         |quality| quality.to_string(),
@@ -167,6 +171,32 @@ fn write_fogs(legend: &mut String, board: &Switchboard) {
             fog.swirl_size_m.unwrap_or(BlendedFog::DEFAULT.swirl_size_m)
         );
     }
+}
+
+/// Writes a line per place, then the ambient light the places leave at `camera_target`: L switches them all.
+fn write_places(legend: &mut String, board: &Switchboard, camera_target: Vec3) {
+    let switches = board.switches();
+    for (index, (place, is_on)) in board.places().zip(&switches.places).enumerate() {
+        let _ = writeln!(
+            legend,
+            "L place {}     {}  {} lux",
+            index + 1,
+            on(*is_on),
+            lux(place.light.illuminance_lux)
+        );
+    }
+    if switches.places.contains(&true) {
+        let _ = writeln!(
+            legend,
+            "  ambient light at the camera's target: {:.1} lux",
+            board.ambient_at(camera_target).illuminance_lux
+        );
+    }
+}
+
+/// An ambient light's illuminance, the engine's default where the light does not name it.
+fn lux(illuminance_lux: Option<f32>) -> f32 {
+    illuminance_lux.unwrap_or_else(|| BlendedAmbientLight::default().illuminance_lux)
 }
 
 /// How the legend shows a switch.

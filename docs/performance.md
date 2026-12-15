@@ -1532,6 +1532,42 @@ test model's legs, the slab's rim) flip between two rays, as the shadows at half
 takes most of it into its own shimmer: 0.35 % more with reflections than without. Within what the prototype
 measured for rays that are not drawn at random ([ADR 0084](decisions/0084-reflections.md)).
 
+### The ambient light by place ([#194](https://github.com/PolyFacto/Fresnel/issues/194), December 2026)
+
+Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the round, VSync
+off), Windows 11, 2026-12-15. A temporary change, not kept, spawned volumes carrying an ambient light: boxes of 1 km
+around the nave, turned, with a margin, each naming every field, so that every pixel blends each of them, the worst
+case. `render.lighting`, in milliseconds, one run each, other programs compiling beside the first rows:
+
+| Resolution | Preset | Before (`main`) | The scene's light alone | 1 place | 16 places |
+|---|---|---|---|---|---|
+| 1920×1080 | Low | 0.182 | 0.161 | 0.213 | 0.355 |
+| 1920×1080 | Medium | 0.138 | 0.152 | 0.170 | 0.386 |
+| 1920×1080 | High | 0.140 | 0.156 | 0.175 | 0.372 |
+| 1920×1080 | Ultra | 0.128 | 0.142 | 0.159 | 0.303 |
+| 3840×2160 | Low | 0.603 | 0.663 | 0.786 | 1.268 |
+| 3840×2160 | Medium | 0.533 | 0.583 | 0.677 | 1.335 |
+| 3840×2160 | High | 0.535 | 0.583 | 0.688 | 1.302 |
+| 3840×2160 | Ultra | 0.530 | 0.582 | 0.619 | 1.129 |
+
+When these were measured, the scene's light was itself one of the volumes each pixel blended (a volume standing
+everywhere): the 0.015 ms at 1080p and 0.05 ms at 4K between the first two columns. Since then it is blended once a
+frame into what every pixel starts from ([rendering.md](architecture/rendering.md#the-ambient-light-by-place)): a
+scene without places should cost what `main` did, and each count of places one volume less than its column says.
+**Not measured again**: the figures are small enough to wait for the next series of measurements.
+
+What it means for the games:
+
+- **A place's ambient light costs what a fog volume does**
+  ([Height fog](#height-fog-197-december-2026)): about 0.02 ms at 1080p and 0.1 ms at 4K for the first, about 13 µs
+  and 45 µs for each more in view, wherever it stands. A level's few places cost hundredths of a millisecond; 32,
+  the most the frame takes, about 0.4 ms at 1080p.
+- **Low keeps its target**: on the GPUs of [ADR 0011](decisions/0011-hardware-targets.md), about a twentieth of this
+  one, a level's few places would cost around 0.5 to 1 ms at 1080p, to confirm on the hardware
+  ([issue #105](https://github.com/PolyFacto/Fresnel/issues/105)).
+- The volumetric fog's cells blend the places too, a hundred times fewer than the pixels: not measured apart (the
+  nave has no fog).
+
 ## Volumes
 
 The volumes' weights at the reference point, each frame ([volumes.md](architecture/volumes.md#the-weights-each-frame)):

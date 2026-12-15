@@ -1,5 +1,5 @@
 //! The frame's lights, ready for the GPU: point, spot and area lights at their interpolated position, in one list,
-//! the brightest first (ADR 0079), the directional light and the ambient light the renderer uses.
+//! the brightest first (ADR 0079), and the directional light the renderer uses.
 //!
 //! Each light reaches the GPU as three records, at the same index of three buffers: its bounding sphere, which the
 //! culling alone reads; what the lighting reads of every light, 32 bytes as point lights were before spots; its shape,
@@ -14,9 +14,9 @@ use fresnel_app::{FrameTime, Position};
 use fresnel_core::log::Level;
 use fresnel_core::log_every;
 use fresnel_core::math::{Vec3, Vec4};
-use fresnel_ecs::{Component, Entity, Query, Res, ResMut, Resource};
+use fresnel_ecs::{Entity, Query, Res, ResMut, Resource};
 
-use crate::light::{AmbientLight, AreaLight, DirectionalLight, PointLight, SpotCone, SpotLight};
+use crate::light::{AreaLight, DirectionalLight, PointLight, SpotCone, SpotLight};
 use crate::shadow_maps::PointMaps;
 
 /// Interval between two warnings about the frame's lights, which may repeat every frame.
@@ -150,7 +150,6 @@ pub(crate) struct LightList {
     /// rather than the entries moves 16 bytes a light, not a hundred.
     order: Vec<(u64, u32)>,
     sun: Option<DirectionalLight>,
-    ambient: AmbientLight,
 }
 
 /// Who a light is from frame to frame: its entity, and its kind, an entity holding a light of each kind.
@@ -311,11 +310,6 @@ impl LightList {
         self.sun.as_ref()
     }
 
-    /// The ambient light: the world's, or the default one.
-    pub(crate) fn ambient(&self) -> &AmbientLight {
-        &self.ambient
-    }
-
     /// Sets the list to the lights of the world, point, spot and area lights at `interpolation` of the way from the
     /// previous tick to the current one, the brightest first.
     fn prepare(
@@ -324,7 +318,6 @@ impl LightList {
         spots: &Query<'_, (Entity, &SpotLight, &Position)>,
         areas: &Query<'_, (Entity, &AreaLight, &Position)>,
         suns: &Query<'_, (Entity, &DirectionalLight)>,
-        ambients: &Query<'_, (Entity, &AmbientLight)>,
         interpolation: f32,
     ) {
         self.lights.clear();
@@ -347,17 +340,16 @@ impl LightList {
                 (entry.rank, index)
             }));
         self.order.sort_unstable();
-        self.sun = the_one(suns, "directional lights");
-        self.ambient = the_one(ambients, "ambient lights").unwrap_or_default();
+        self.sun = the_one(suns);
     }
 }
 
-/// The component of `lights` the renderer uses, if any: that of the entity of the smallest index, so that the
-/// choice does not change from frame to frame while they stay. Several are reported, as `kind`.
-fn the_one<T: Component + Copy>(lights: &Query<'_, (Entity, &T)>, kind: &str) -> Option<T> {
-    let mut chosen: Option<(Entity, T)> = None;
+/// The directional light of `suns` the renderer uses, if any: that of the entity of the smallest index, so that the
+/// choice does not change from frame to frame while they stay. Several are reported.
+fn the_one(suns: &Query<'_, (Entity, &DirectionalLight)>) -> Option<DirectionalLight> {
+    let mut chosen: Option<(Entity, DirectionalLight)> = None;
     let mut count = 0_usize;
-    for (entity, light) in lights.iter() {
+    for (entity, light) in suns.iter() {
         count += 1;
         if chosen.is_none_or(|(first, _)| entity.index() < first.index()) {
             chosen = Some((entity, *light));
@@ -367,7 +359,7 @@ fn the_one<T: Component + Copy>(lights: &Query<'_, (Entity, &T)>, kind: &str) ->
         log_every!(
             REPORT_INTERVAL,
             Level::Warn,
-            "{count} {kind} in the world: only one is used"
+            "{count} directional lights in the world: only one is used"
         );
     }
     chosen.map(|(_, light)| light)
@@ -380,18 +372,10 @@ pub(crate) fn prepare_lights(
     spots: Query<(Entity, &SpotLight, &Position)>,
     areas: Query<(Entity, &AreaLight, &Position)>,
     suns: Query<(Entity, &DirectionalLight)>,
-    ambients: Query<(Entity, &AmbientLight)>,
     time: Res<FrameTime>,
     mut list: ResMut<LightList>,
 ) {
-    list.prepare(
-        &points,
-        &spots,
-        &areas,
-        &suns,
-        &ambients,
-        time.interpolation(),
-    );
+    list.prepare(&points, &spots, &areas, &suns, time.interpolation());
 }
 
 #[cfg(test)]
@@ -570,24 +554,18 @@ mod tests {
     }
 
     #[test]
-    fn the_first_directional_and_ambient_lights_are_used() {
+    fn the_first_directional_light_is_used() {
         let mut app = app(CameraAngle::DIMETRIC);
         assert_eq!(prepare(&mut app).sun(), None);
-        assert_eq!(*prepare(&mut app).ambient(), AmbientLight::default());
 
-        let night = AmbientLight {
-            illuminance_lux: 0.01,
-            ..AmbientLight::default()
-        };
         let moon = DirectionalLight {
             illuminance_lux: 0.3,
             ..DirectionalLight::default()
         };
         let world = app.world_mut();
-        let first = world.spawn((night, moon));
-        world.spawn((AmbientLight::default(), DirectionalLight::default()));
+        let first = world.spawn((moon,));
+        world.spawn((DirectionalLight::default(),));
         assert_eq!(prepare(&mut app).sun(), Some(&moon));
-        assert_eq!(*prepare(&mut app).ambient(), night);
 
         app.world_mut().despawn(first).expect("alive");
         assert_eq!(prepare(&mut app).sun(), Some(&DirectionalLight::default()));

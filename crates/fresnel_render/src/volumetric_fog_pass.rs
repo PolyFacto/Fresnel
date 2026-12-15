@@ -32,6 +32,7 @@ use wgpu::{
 use crate::camera::CameraView;
 use crate::fog_noise::FogNoise;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
+use crate::gpu_ambient::GpuAmbientBuffer;
 use crate::gpu_fog::GpuFogBuffer;
 use crate::gpu_lights::{
     GpuLights, LightBuffer, buffer_binding, buffer_entry, lights_entries, lights_layout_entries,
@@ -54,7 +55,9 @@ const SHADER: &str = with_view!(
     "shaders/light_records.wgsl",
     "shaders/light_tiles.wgsl",
     "shaders/light_reach.wgsl",
+    "shaders/volume_shape.wgsl",
     "shaders/fog_density.wgsl",
+    "shaders/ambient_light.wgsl",
     "shaders/fog_grid.wgsl",
     "shaders/fog_light.wgsl",
     "shaders/shadow_settings.wgsl",
@@ -99,6 +102,7 @@ const GRID_BINDING: u32 = 6;
 const SPAN_BINDING: u32 = 7;
 const LIT_CELLS_BINDING: u32 = 8;
 const FOG_NOISE_BINDING: u32 = 9;
+const AMBIENT_BINDING: u32 = FOG_NOISE_BINDING + 2;
 
 /// The bindings of the shader blending the cells in its group (`shaders/volumetric_fog_blend.wgsl`).
 const BLEND_GRID_BINDING: u32 = 0;
@@ -216,6 +220,7 @@ pub(crate) struct FogGridFrame<'a> {
 pub(crate) struct FogInputs<'a> {
     pub(crate) lights: &'a GpuLights,
     pub(crate) fog: &'a GpuFogBuffer,
+    pub(crate) ambient: &'a GpuAmbientBuffer,
     pub(crate) shadows: &'a ShadowPass,
 }
 
@@ -260,6 +265,7 @@ impl FogResources {
                 view_binding(LIT_CELLS_BINDING, &self.textures.lit),
                 noise,
                 noise_sampler,
+                inputs.ambient.entry(AMBIENT_BINDING),
             ],
         })
     }
@@ -692,6 +698,7 @@ fn create_layout(device: &Device) -> BindGroupLayout {
             written_cells_entry(LIT_CELLS_BINDING),
             noise,
             noise_sampler,
+            GpuAmbientBuffer::layout_entry(AMBIENT_BINDING, compute),
         ],
     })
 }
@@ -757,7 +764,7 @@ mod tests {
     #[test]
     fn the_bindings_are_the_shaders() {
         let shader = include_str!("shaders/volumetric_fog.wgsl");
-        for binding in 0..=FOG_NOISE_BINDING + 1 {
+        for binding in 0..=AMBIENT_BINDING {
             assert!(
                 shader.contains(&format!("@group(2) @binding({binding})")),
                 "{binding}"
