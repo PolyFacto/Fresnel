@@ -19,7 +19,9 @@ pub enum Pass {
     Shadows,
     /// The volumetric fog's cells, lit.
     VolumetricFog,
-    /// The screen-space reflections' rays, then their gathering at the screen's resolution.
+    /// The screen-space reflections: the depth brought down for the rays, the rays, then their gathering at the
+    /// screen's resolution.
+    ReflectionDepths,
     ReflectionRays,
     ReflectionGathering,
     Lighting,
@@ -31,12 +33,13 @@ pub enum Pass {
 }
 
 impl Pass {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::GBuffer,
         Self::Decals,
         Self::LightCulling,
         Self::Shadows,
         Self::VolumetricFog,
+        Self::ReflectionDepths,
         Self::ReflectionRays,
         Self::ReflectionGathering,
         Self::Lighting,
@@ -53,6 +56,7 @@ impl Pass {
             Self::LightCulling => &["render.light_culling"],
             Self::Shadows => &["render.shadows"],
             Self::VolumetricFog => &["render.volumetric_fog"],
+            Self::ReflectionDepths => &["render.reflections.depths"],
             Self::ReflectionRays => &["render.reflections.trace"],
             Self::ReflectionGathering => &["render.reflections.gather"],
             Self::Lighting => &["render.lighting"],
@@ -70,6 +74,7 @@ impl Pass {
             Self::LightCulling => "`render.light_culling` (ms)",
             Self::Shadows => "`render.shadows` (ms)",
             Self::VolumetricFog => "`render.volumetric_fog` (ms)",
+            Self::ReflectionDepths => "`render.reflections.depths` (ms)",
             Self::ReflectionRays => "`render.reflections.trace` (ms)",
             Self::ReflectionGathering => "`render.reflections.gather` (ms)",
             Self::Lighting => "`render.lighting` (ms)",

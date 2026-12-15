@@ -780,6 +780,7 @@ impl Renderer {
                 camera,
                 exposure: post_process.exposure().scale(),
                 light_buffer: self.lighting.target(),
+                depth: self.gbuffer.depth(),
             },
         )
     }

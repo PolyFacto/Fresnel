@@ -1,6 +1,6 @@
-//! The screen-space reflections' passes (ADR 0084), before the lighting: one mirror ray a pixel through the
-//! G-buffer's depth (`shaders/reflection_trace.wgsl`), reading the light buffer as the previous frame left it, then
-//! the rays gathered at the screen's resolution over a disk as wide as the roughness and the distance to what was hit
+//! The screen-space reflections' passes (ADR 0084), before the lighting: the G-buffer's depth brought down to a
+//! pyramid (`depth_pyramid.rs`), one mirror ray a pixel through it (`shaders/reflection_trace.wgsl`), reading the
+//! light buffer as the previous frame left it, then the rays gathered at the screen's resolution over a disk as wide as the roughness and the distance to what was hit
 //! say (`shaders/reflection_gather.wgsl`). The lighting reads the result as its environment's reflection.
 
 use bytemuck::{Pod, Zeroable};
@@ -12,6 +12,7 @@ use wgpu::{
 };
 
 use crate::camera::CameraView;
+use crate::depth_pyramid::{DepthPyramid, DepthPyramidStages};
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_textures::create_sampler;
 use crate::gpu_timer::GpuTimer;
@@ -19,8 +20,8 @@ use crate::post_process::PostProcess;
 use crate::reflections::{ReflectionQuality, Reflections};
 use crate::render_target::RenderTarget;
 use crate::screen_pass::{
-    FRAGMENT_MAIN, ScreenPipeline, begin_screen_pass, draw_screen_triangle, sampled_bind_group,
-    sampled_layout,
+    FRAGMENT_MAIN, ScreenPipeline, begin_screen_pass, draw_screen_triangle,
+    sampled_and_loaded_layout, sampled_bind_group, sampled_layout,
 };
 use crate::uniform::Uniform;
 use crate::view_uniform::{ViewUniform, with_view};
@@ -28,6 +29,8 @@ use crate::view_uniform::{ViewUniform, with_view};
 /// The GPU zones of the two passes: the rays, then their gathering.
 pub(crate) const TRACE_PASS: &str = "render.reflections.trace";
 pub(crate) const GATHER_PASS: &str = "render.reflections.gather";
+/// Draw calls of the rays and their gathering: one each.
+const RAY_DRAWS: u32 = 2;
 
 const TRACE_SHADER: &str = with_view!(
     "shaders/octahedral.wgsl",
@@ -67,9 +70,10 @@ const GATHERED: RenderTarget = RenderTarget {
 /// G-buffer, then the images a pass reads.
 const SETTINGS_GROUP: u32 = GBUFFER_GROUP + 1;
 const IMAGES_GROUP: u32 = SETTINGS_GROUP + 1;
-/// Where the rays' shader binds the light buffer, after the sampler reading it, and where the gathering's binds the
-/// rays' two images.
+/// Where the rays' shader binds the light buffer, after the sampler reading it, then the depth pyramid, and where
+/// the gathering's binds the rays' two images.
 const PREVIOUS_LIGHT_BINDING: u32 = 1;
+const DEPTH_PYRAMID_BINDING: u32 = 2;
 const TRACED_BINDINGS: [u32; 2] = [1, 2];
 
 /// `ReflectionSettings` in `shaders/reflection_settings.wgsl`.
@@ -103,7 +107,7 @@ pub(crate) struct ReflectionFrame<'a> {
     /// and [`FramePostProcess::reflection_max_roughness`](crate::FramePostProcess::reflection_max_roughness).
     pub(crate) intensity: f32,
     pub(crate) max_roughness: f32,
-    /// [`Shadows::thickness_m`](crate::Shadows::thickness_m): how far behind its front a surface of unknown
+    /// [`Shadows::thickness_m`](crate::Shadows::thickness_m): how far behind its front a surface without a
     /// thickness is taken to fill.
     pub(crate) thickness_m: f32,
     /// The G-buffer's size, pixels.
@@ -111,8 +115,10 @@ pub(crate) struct ReflectionFrame<'a> {
     pub(crate) camera: &'a CameraView,
     /// [`Exposure::scale`](crate::Exposure::scale): what the frame's light is multiplied by in the light buffer.
     pub(crate) exposure: f32,
-    /// The light buffer, of the screen's size: made again only when the screen's size changes.
+    /// The light buffer and the G-buffer's depth, of the screen's size: made again only when the screen's size
+    /// changes.
     pub(crate) light_buffer: &'a TextureView,
+    pub(crate) depth: &'a TextureView,
 }
 
 /// What the previous frame left in the light buffer.
@@ -144,7 +150,9 @@ struct Targets {
     traced: TextureView,
     traced_ray: TextureView,
     gathered: TextureView,
-    /// The light buffer, for the rays.
+    /// The frame's depth brought down, which the rays walk through.
+    depths: DepthPyramid,
+    /// The light buffer and the depth pyramid, for the rays.
     trace_group: BindGroup,
     /// The rays' images, for their gathering.
     gather_group: BindGroup,
@@ -155,9 +163,10 @@ impl Targets {
         device: &Device,
         stages: &Stages,
         (screen, scale): (UVec2, u32),
-        light_buffer: &TextureView,
+        (light_buffer, depth): (&TextureView, &TextureView),
     ) -> Self {
         let rays = (screen / scale).max(UVec2::ONE);
+        let depths = DepthPyramid::new(device, &stages.depths, screen, depth);
         let traced = TRACED.create(device, rays);
         let traced_ray = TRACED_RAY.create(device, rays);
         let trace_group = sampled_bind_group(
@@ -165,7 +174,10 @@ impl Targets {
             TRACE_PASS,
             &stages.trace_layout,
             &stages.sampler,
-            &[(PREVIOUS_LIGHT_BINDING, light_buffer)],
+            &[
+                (PREVIOUS_LIGHT_BINDING, light_buffer),
+                (DEPTH_PYRAMID_BINDING, depths.levels()),
+            ],
         );
         let gather_group = sampled_bind_group(
             device,
@@ -183,14 +195,16 @@ impl Targets {
             traced,
             traced_ray,
             gathered: GATHERED.create(device, screen),
+            depths,
             trace_group,
             gather_group,
         }
     }
 }
 
-/// The two passes' pipelines and how they bind what they read.
+/// The passes' pipelines and how they bind what they read.
 struct Stages {
+    depths: DepthPyramidStages,
     trace: RenderPipeline,
     gather: RenderPipeline,
     trace_layout: BindGroupLayout,
@@ -206,7 +220,12 @@ impl Stages {
         gbuffer: &GBuffer,
         settings: &BindGroupLayout,
     ) -> Self {
-        let trace_layout = sampled_layout(device, TRACE_PASS, &[PREVIOUS_LIGHT_BINDING]);
+        let trace_layout = sampled_and_loaded_layout(
+            device,
+            TRACE_PASS,
+            &[PREVIOUS_LIGHT_BINDING],
+            &[DEPTH_PYRAMID_BINDING],
+        );
         let gather_layout = sampled_layout(device, GATHER_PASS, &TRACED_BINDINGS);
         let pipeline = |label, shader, images, formats: &[TextureFormat]| {
             ScreenPipeline {
@@ -220,6 +239,7 @@ impl Stages {
             .create(device)
         };
         Self {
+            depths: DepthPyramidStages::new(device),
             trace: pipeline(
                 TRACE_PASS,
                 TRACE_SHADER,
@@ -308,7 +328,7 @@ impl ReflectionPass {
                 device,
                 &self.stages,
                 (frame.screen, scale),
-                frame.light_buffer,
+                (frame.light_buffer, frame.depth),
             ));
         }
         !is_kept
@@ -322,8 +342,9 @@ impl ReflectionPass {
             .map_or(&self.idle, |targets| &targets.gathered)
     }
 
-    /// Records into `encoder` the rays, reading `view`, `gbuffer` and the light buffer as the previous frame left
-    /// it, then their gathering, timed by `timer`; returns their draw calls: none while the reflections are off.
+    /// Records into `encoder` the depth pyramid, the rays, reading `view`, `gbuffer`, the pyramid and the light
+    /// buffer as the previous frame left it, then their gathering, timed by `timer`; returns their draw calls: none
+    /// while the reflections are off.
     pub(crate) fn record(
         &self,
         encoder: &mut CommandEncoder,
@@ -344,6 +365,7 @@ impl ReflectionPass {
                 },
             })
         };
+        let depth_draws = targets.depths.record(encoder, timer, &self.stages.depths);
         let reads = (view, gbuffer, &self.settings);
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -361,7 +383,7 @@ impl ReflectionPass {
             timer.pass(GATHER_PASS),
         );
         draw_stage(&mut pass, &self.stages.gather, reads, &targets.gather_group);
-        2
+        depth_draws + RAY_DRAWS
     }
 }
 
@@ -409,6 +431,9 @@ mod tests {
         let trace = include_str!("shaders/reflection_trace.wgsl");
         assert!(trace.contains(&format!(
             "@group({IMAGES_GROUP}) @binding({PREVIOUS_LIGHT_BINDING})\nvar previous_light: texture_2d<f32>;"
+        )));
+        assert!(trace.contains(&format!(
+            "@group({IMAGES_GROUP}) @binding({DEPTH_PYRAMID_BINDING})\nvar depth_pyramid: texture_2d<f32>;"
         )));
         let gather = include_str!("shaders/reflection_gather.wgsl");
         for (binding, name) in TRACED_BINDINGS.into_iter().zip(["traced", "traced_ray"]) {

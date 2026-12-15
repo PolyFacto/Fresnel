@@ -1,9 +1,13 @@
 //! The `steadiness` command: how much a run of frames captured from a demo changes where nothing should
 //! (docs/architecture/rendering.md#steadiness): the light test's `--capture-run` writes such runs, of a still scene
-//! seen by a still camera or by one panning by whole pixels between two frames.
+//! seen by a still camera or by one panning evenly between two frames.
 //!
 //! The frames are the PNG files of a directory, in the order of their names. Each is first moved back by what the
-//! camera panned since the first, so that a steady renderer gives the same frame every time; the command then logs
+//! camera panned since the first, so that a steady renderer gives the same frame every time: exactly when the pan is
+//! a whole number of pixels. By a fraction of a pixel (a drift: the frames then see what the renderer does between
+//! two pixels, where rays at half the resolution fall on other pixels), each frame is moved back between its pixels,
+//! blending the two nearest: the picture's own edges then vary a little too, and a run is read against another of
+//! the same pan (without the effect, or before a change). The command then logs
 //! how much each pixel's luma varies over the run, in levels of 255, and can write a picture of where. `--region`
 //! keeps a rectangle of what every frame shows: what one effect does (a light's cone in the mist), apart from the
 //! rest of the picture.
@@ -42,8 +46,9 @@ const HEATMAP_PICTURE_SHARE: f32 = 0.5;
 /// [`Error::WriteOutput`] if the heat map cannot be written.
 pub(crate) fn run(request: &SteadinessRequest) -> Result<(), Error> {
     let frames = list_frames(&request.frames)?;
-    let pan_px = request.pan_px as usize;
-    let panned_px = pan_px * (frames.len() - 1);
+    let last = frames.len() - 1;
+    // Pixels out of what every frame shows: what the camera panned over the run, a started pixel counting whole.
+    let panned_px = (request.pan_px * last as f32).ceil() as usize;
     let mut size = (0, 0);
     let mut measured_size = (0, 0);
     let mut run: Option<Run> = None;
@@ -87,10 +92,16 @@ pub(crate) fn run(request: &SteadinessRequest) -> Result<(), Error> {
         }
         measured_size = (region.width, region.height);
         // The camera pans right, the picture moves left: what the last frame shows from its left edge, the first
-        // shows `panned_px` farther right.
-        let start_px = panned_px - index * pan_px;
+        // shows what the camera panned since farther right.
+        let ahead_px = request.pan_px * (last - index) as f32;
+        let start_px = ahead_px.floor() as usize;
         let columns = start_px + columns.start..start_px + columns.end;
-        let lumas = aligned_lumas(&frame.values(), width as usize, columns, rows);
+        let lumas = aligned_lumas(
+            &frame.values(),
+            width as usize,
+            (columns, ahead_px.fract()),
+            rows,
+        );
         run.get_or_insert_with(|| Run::new(lumas.len())).add(&lumas);
     }
     let run = run.expect("`list_frames` gives two frames at least");
@@ -135,27 +146,38 @@ fn list_frames(directory: &Path) -> Result<Vec<PathBuf>, Error> {
 }
 
 /// The luma, in levels of 255, of the pixels of a frame `width` pixels wide whose RGBA `values` go from 0 to 1: of
-/// each of its `rows`, the pixels of `columns`.
+/// each of its `rows`, the pixels of `columns`, each blended with the pixel on its right by `toward_next`, from 0 to
+/// 1: the picture moved left by that fraction of a pixel.
 fn aligned_lumas(
     values: &[f32],
     width: usize,
-    columns: Range<usize>,
+    (columns, toward_next): (Range<usize>, f32),
     rows: Range<usize>,
 ) -> Vec<f32> {
+    let luma = |pixel: &[f32; RGBA]| {
+        let luma: f32 = pixel
+            .iter()
+            .zip(LUMA_WEIGHTS)
+            .map(|(value, weight)| value * weight)
+            .sum();
+        luma * LEVELS
+    };
     values
         .as_chunks::<RGBA>()
         .0
         .chunks_exact(width)
         .skip(rows.start)
         .take(rows.len())
-        .flat_map(|row| &row[columns.clone()])
-        .map(|pixel| {
-            let luma: f32 = pixel
-                .iter()
-                .zip(LUMA_WEIGHTS)
-                .map(|(value, weight)| value * weight)
-                .sum();
-            luma * LEVELS
+        .flat_map(|row| {
+            columns.clone().map(move |column| {
+                let here = luma(&row[column]);
+                // A whole pan reads no neighbor: the last column kept may be the frame's last.
+                if toward_next > 0.0 {
+                    here + (luma(&row[column + 1]) - here) * toward_next
+                } else {
+                    here
+                }
+            })
         })
         .collect()
 }
@@ -387,7 +409,7 @@ mod tests {
         fs::create_dir_all(heatmap.parent().expect("in a directory")).expect("created");
         let mut request = SteadinessRequest {
             frames: directory.path().to_path_buf(),
-            pan_px: 1,
+            pan_px: 1.0,
             region: None,
             heatmap: Some(heatmap.clone()),
         };
@@ -404,13 +426,51 @@ mod tests {
                 .all(|pixel| pixel[0] == pixel[1])
         );
 
-        request.pan_px = 2;
+        request.pan_px = 2.0;
         let problem = run(&request)
             .expect_err("nothing shows in every frame")
             .to_string();
         assert!(
             problem.contains("the camera panned 4 px over the run"),
             "{problem}"
+        );
+    }
+
+    #[test]
+    fn a_drift_moves_the_frames_back_between_their_pixels() {
+        // A ramp of 10 levels a pixel, the camera drifting half a pixel right between two frames: the picture moves
+        // half a pixel left, 5 levels more at every pixel.
+        let directory = TemporaryDirectory::new("steadiness_drift");
+        directory.write(
+            Path::new("000.png"),
+            &frame_file(&[10.0, 20.0, 30.0, 40.0], 4),
+        );
+        directory.write(
+            Path::new("001.png"),
+            &frame_file(&[15.0, 25.0, 35.0, 45.0], 4),
+        );
+        directory.write(
+            Path::new("002.png"),
+            &frame_file(&[20.0, 30.0, 40.0, 50.0], 4),
+        );
+        let heatmap = directory.path().join("map.png");
+        let request = SteadinessRequest {
+            frames: directory.path().to_path_buf(),
+            pan_px: 0.5,
+            region: None,
+            heatmap: Some(heatmap.clone()),
+        };
+        run(&request).expect("three frames of the same size");
+        let written = read_frame(&heatmap).expect("the heat map is written");
+        assert_eq!(written.size(), (3, 1), "a pixel panned over the run");
+        // 20, 30 and 40 in every frame once moved back: nothing varies.
+        assert!(
+            written
+                .values()
+                .as_chunks::<RGBA>()
+                .0
+                .iter()
+                .all(|pixel| pixel[0] == pixel[1])
         );
     }
 
@@ -429,7 +489,7 @@ mod tests {
         let heatmap = directory.path().join("map.png");
         let mut request = SteadinessRequest {
             frames: directory.path().to_path_buf(),
-            pan_px: 0,
+            pan_px: 0.0,
             region: Some(Region {
                 x: 1,
                 y: 0,
@@ -467,7 +527,7 @@ mod tests {
         directory.write(Path::new("000.png"), &frame_file(&[10.0, 20.0], 2));
         let request = SteadinessRequest {
             frames: directory.path().to_path_buf(),
-            pan_px: 0,
+            pan_px: 0.0,
             region: None,
             heatmap: None,
         };

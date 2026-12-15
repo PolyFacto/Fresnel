@@ -1492,8 +1492,9 @@ runs at the screen's.
 Since then the rays walk each step they may have entered something in, a pixel at a time, instead of halving it
 (what a ray finds no longer depends on where its steps fall, on a wall or a pedestal). Measured again at 1080p, the
 rays' pass alone: 0.10 ms in the nave for 0.06 at Medium and High, 0.32 ms for 0.25 at Ultra; with a wet floor,
-0.14 ms for 0.09, and 0.54 ms for 0.34 at Ultra. The table above and the figures below predate it: about 0.04 ms
-more at 1080p at half resolution, 0.1 to 0.2 ms at full; 4K and steadiness are measured again with #248.
+0.14 ms for 0.09, and 0.54 ms for 0.34 at Ultra. The table above and the figures below predate it, and #248
+replaced that walk: what reflections cost and how steady they are now is
+[below](#reflections-rays-that-skip-nothing-248-december-2026).
 
 What it means for the games:
 
@@ -1531,6 +1532,86 @@ test model's legs, the slab's rim) flip between two rays, as the shadows at half
 ([Shadows' steadiness](#shadows-steadiness-229-december-2026)). The temporal anti-aliasing, High's and Ultra's,
 takes most of it into its own shimmer: 0.35 % more with reflections than without. Within what the prototype
 measured for rays that are not drawn at random ([ADR 0084](decisions/0084-reflections.md)).
+
+### Reflections: rays that skip nothing ([#248](https://github.com/PolyFacto/Fresnel/issues/248), December 2026)
+
+A flame's reflection in a puddle came out as blocks that changed as the camera moved. The rays now walk through a
+pyramid of the nearest depths and read every pixel where they may meet something, 128 depths at most; what casts its
+shadows by its mesh is no longer hollow to them
+([rendering.md](architecture/rendering.md#reflections), [ADR 0084](decisions/0084-reflections.md#amendment-2026-12-15-issue-248)).
+
+**Cost.** Same machine and demo as for the quality presets (showcase, `--measure`, every preset over one lap of the
+round, VSync off), Windows 11, 2026-12-15, one run each, in milliseconds: the depth pyramid
+(`render.reflections.depths`), the rays (`render.reflections.trace`), the gathering (`render.reflections.gather`),
+and the GPU frame. These replace [#193's table](#screen-space-reflections-193-december-2026).
+
+| Resolution | Preset (rays) | The nave: depths, rays, gathering | The nave: GPU frame | Wet floor: depths, rays, gathering | Wet floor: GPU frame |
+|---|---|---|---|---|---|
+| 1920×1080 | Low (none) | — | 0.873 | — | 0.982 |
+| 1920×1080 | Medium (half, 128 depths) | 0.024, 0.114, 0.062 | 1.214 | 0.036, 0.175, 0.123 | 1.604 |
+| 1920×1080 | High (half, 128 depths) | 0.048, 0.114, 0.070 | 1.247 | 0.034, 0.176, 0.121 | 1.643 |
+| 1920×1080 | Ultra (full, 128 depths) | 0.036, 0.326, 0.064 | 2.347 | 0.033, 0.653, 0.127 | 2.875 |
+| 3840×2160 | Low (none) | — | 2.873 | — | 3.150 |
+| 3840×2160 | Medium (half, 128 depths) | 0.097, 0.358, 0.186 | 3.953 | 0.104, 0.744, 0.443 | 5.014 |
+| 3840×2160 | High (half, 128 depths) | 0.096, 0.349, 0.177 | 4.214 | 0.121, 0.841, 0.465 | 5.431 |
+| 3840×2160 | Ultra (full, 128 depths) | 0.095, 0.701, 0.167 | 7.888 | 0.088, 2.574, 0.408 | 10.500 |
+
+What it means for the games:
+
+- **Finding everything costs 0.04 to 0.07 ms more at 1080p on Medium and High**: the pyramid and the rays together
+  take 0.14 to 0.16 ms in a place with a few polished things and 0.21 ms with most of its floor wet, where the rays
+  alone took 0.10 and 0.14 ms. On Ultra, 0.36 ms for 0.32 and 0.69 ms for 0.54. The gathering does not change.
+- **The pyramid is 0.02 to 0.05 ms at 1080p and 0.1 ms at 4K**, whatever reflects; Low does not make it.
+- **4K pays more, since a ray crosses twice the pixels**: with most of the floor wet, the rays take 0.74 to
+  0.84 ms on Medium and High where they took 0.29 to 0.41, and 2.6 ms on Ultra for 1.1; in the nave as it is, 0.35 ms
+  for 0.29 and 0.70 ms for 0.50. The frame stays at 5.0 to 5.4 ms on Medium and High there. Rays at half
+  resolution reading the pyramid no finer than their own pixels would take about half of it back: not tried.
+- **The most depths a ray reads matters at the margin**: most rays read a few tens. With 64, the columns of rays
+  running beside a character's arm or a pedestal's edge hurried too early and the puddle's rays with them: 0.44 %
+  of the light test's picture varying by 4 levels or more on Ultra with the camera panning and 1.16 % of the
+  puddle, for 0.20 % and 0.25 % with 128, and 0.14 % of the picture with no limit at all.
+- **Memory**: the pyramid adds 3 MB at 1080p and 11 MB at 4K: 26 MB and 101 MB in all at half resolution, 44 MB and
+  177 MB at full ([rendering.md](architecture/rendering.md#reflections)).
+
+**Steadiness**, as [the temporal anti-aliasing's](#temporal-anti-aliasings-steadiness-228-december-2026): the light
+test's view 28 (every light under the moon, with the reflections), 1280 × 720, 32 frames; the share of the pixels
+varying by 4, 8, 16 and 32 levels or more, in the puddle before the brazier (`--region 150,560,160,90`), then in the
+whole picture. "Drifting" pans a pixel and a quarter between two captures (`--pan-px=1.25`), which this issue added:
+the frames are then moved back between their pixels, every edge of the picture varies a little of its own, and a
+drifting row compares with another drifting row only.
+
+| Camera | Preset, anti-aliasing | The puddle, before | The puddle, now | The picture, before | The picture, now |
+|---|---|---|---|---|---|
+| Still | High, none | 0.00, 0.00, 0.00, 0.00 % | 0.00, 0.00, 0.00, 0.00 % | 0.01, 0.00, 0.00, 0.00 % | 0.01, 0.00, 0.00, 0.00 % |
+| Still | High, temporal | 1.62, 0.67, 0.31, 0.04 % | 0.36, 0.09, 0.01, 0.00 % | 0.26, 0.10, 0.03, 0.01 % | 0.28, 0.09, 0.03, 0.01 % |
+| Panning a pixel | Medium, SMAA | 4.88, 2.88, 1.69, 0.74 % | 2.81, 1.11, 0.44, 0.14 % | 0.84, 0.38, 0.17, 0.06 % | 0.91, 0.37, 0.16, 0.06 % |
+| Panning | High, none | 4.65, 2.73, 1.73, 0.78 % | 2.68, 1.03, 0.46, 0.14 % | 0.72, 0.32, 0.16, 0.07 % | 0.80, 0.31, 0.15, 0.07 % |
+| Panning | High, temporal | 6.92, 2.49, 0.91, 0.14 % | 2.90, 0.59, 0.12, 0.01 % | 1.36, 0.40, 0.11, 0.04 % | 1.37, 0.38, 0.11, 0.04 % |
+| Panning | Ultra, none | 0.45, 0.19, 0.10, 0.08 % | 0.25, 0.10, 0.04, 0.02 % | 0.18, 0.06, 0.02, 0.01 % | 0.20, 0.05, 0.02, 0.01 % |
+| Panning | Ultra, temporal | 4.60, 1.59, 0.51, 0.03 % | 1.94, 0.31, 0.05, 0.00 % | 1.20, 0.32, 0.09, 0.02 % | 1.23, 0.33, 0.08, 0.02 % |
+| Drifting | Medium, SMAA | 13.49, 7.99, 4.37, 2.04 % | 8.21, 3.63, 1.49, 0.50 % | 4.33, 2.12, 0.81, 0.24 % | 4.41, 2.11, 0.79, 0.24 % |
+| Drifting | High, none | 12.40, 7.39, 4.45, 2.15 % | 7.19, 3.19, 1.74, 0.56 % | 3.81, 1.78, 0.75, 0.28 % | 3.88, 1.78, 0.74, 0.27 % |
+| Drifting | High, temporal | 7.15, 2.86, 0.85, 0.10 % | 2.93, 0.95, 0.15, 0.07 % | 1.39, 0.42, 0.14, 0.05 % | 1.41, 0.41, 0.14, 0.06 % |
+| Drifting | Ultra, none | 7.02, 4.30, 2.91, 1.29 % | 4.38, 2.23, 1.31, 0.33 % | 3.32, 1.52, 0.60, 0.22 % | 3.38, 1.50, 0.60, 0.21 % |
+| Drifting | Ultra, temporal | 4.40, 1.77, 0.36, 0.00 % | 1.73, 0.51, 0.03, 0.00 % | 1.25, 0.36, 0.12, 0.04 % | 1.28, 0.34, 0.11, 0.04 % |
+
+- **The flame's reflection no longer breaks up**: in the puddle, with the camera panning and no temporal
+  anti-aliasing, the pixels varying by 32 levels or more (the blocks jumping) go from 0.78 % to 0.14 % on High and
+  from 0.74 % to 0.14 % on Medium; by 4 levels or more, from 4.7 % to 2.7 %. Under the temporal anti-aliasing, from
+  6.9 % to 2.9 %, and a still picture's shimmer there from 1.6 % to 0.4 %. In the pictures it is one shape, as in
+  Cycles, where it was a band with pieces around it that came and went.
+- **What is left on Medium and High is the half resolution's**, as measured for #193: a ray stands for 2 × 2 pixels,
+  and the rim of what a puddle mirrors flips between two rays as the camera moves. Ultra, a ray a pixel, has 0.25 %.
+  Without reflections at all (view 13), the same rectangle varies by 0.16 % panning and 1.96 % drifting: the
+  drifting rows' floor.
+- **Drifting shows the same gain**: 12.4 % to 7.2 % on High in the puddle, 2.15 % to 0.56 % at 32 levels; under
+  the temporal anti-aliasing, 7.2 % to 2.9 %.
+- **The whole picture is where it was**: within 0.1 % at every row. Its reflections (the test model's legs and the
+  pedestal in the slab, the metal ball) were found before and are found now.
+- **No pixel of lag as the camera pans**: at a pixel a frame on Ultra, the slab's reflections of a frame moved back
+  match the still camera's best at no offset (mean difference 0.7 level, against 1.9 and 2.2 a pixel either way),
+  as the things themselves do. A thing that moves is read through its own motion in the same way; its reflection
+  takes its light of the frame before.
 
 ### The ambient light by place ([#194](https://github.com/PolyFacto/Fresnel/issues/194), December 2026)
 

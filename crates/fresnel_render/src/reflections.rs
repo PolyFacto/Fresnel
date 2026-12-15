@@ -36,8 +36,7 @@ use serde::{Deserialize, Serialize};
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reflections {
-    /// Meters a ray goes from the surface reflecting: what stands further is not reflected. Shorter, the depths read
-    /// along a ray stand closer together and thin things are found more surely.
+    /// Meters a ray goes from the surface reflecting: what stands further is not reflected.
     pub reach_m: f32,
 }
 
@@ -87,13 +86,16 @@ impl Resource for Reflections {}
 pub struct ReflectionQuality {
     /// The resolution the rays are sent at; they are then gathered at the screen's.
     pub resolution: ReflectionResolution,
-    /// Depths read along each ray, at least 1: more finds thinner things far from the surface reflecting them.
+    /// The most depths read along each ray, at least 1. A ray strides over the empty parts of the screen and reads
+    /// every pixel where it may meet something, so it skips nothing however small; one running out of depths (along
+    /// the silhouette of something nearer, or far behind it) finds nothing, and the surface reflects the ambient
+    /// light there.
     pub steps: u32,
 }
 
 impl ReflectionQuality {
-    /// Default [`steps`](Self::steps): every preset's.
-    pub const DEFAULT_STEPS: u32 = 32;
+    /// Default [`steps`](Self::steps): every preset's. What shows past a standing character is still found.
+    pub const DEFAULT_STEPS: u32 = 128;
 }
 
 impl Default for ReflectionQuality {
@@ -151,6 +153,6 @@ mod tests {
 
     #[test]
     fn the_quality_describes_itself_in_a_few_characters() {
-        assert_eq!(ReflectionQuality::default().to_string(), "1/2, 32 steps");
+        assert_eq!(ReflectionQuality::default().to_string(), "1/2, 128 steps");
     }
 }
