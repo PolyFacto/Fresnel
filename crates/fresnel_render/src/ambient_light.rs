@@ -104,7 +104,7 @@ impl AmbientLight {
 
 /// The ambient light at a point, every field resolved: the engine's defaults (the [neutral](Self::neutral) light at
 /// the default [`Exposure`]), moved by the scene's [`AmbientLight`], then by each volume carrying one by its weight
-/// there. The GPU blends it at each lit point; [`ambient_light_at`] gives it at any point.
+/// there. The GPU blends it at each lit point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlendedAmbientLight {
     /// [`AmbientLight::sky`].
