@@ -328,7 +328,9 @@ laid on its surfaces ([ADR 0081](decisions/0081-deferred-decals.md)) are drawn i
   balance 6,500 K, saturation 1, no fog…), which changes nothing until it is moved; unticked, the field falls to
   the volumes around. The white balance is in kelvins, from a candle's 1,800 K to a blue sky's 100,000 K, and its
   tint from −150 to 150, as Blender's node takes them; the color balance's lift, gamma and gain are each Blender's
-  base value and its color; the saturation, the bloom, the vignette and the film grain are sliders. The fog's
+  base value and its color; the saturation, the bloom, the vignette and the film grain are sliders, and so are the
+  reflections' intensity (0 to 1) and max roughness (0 to 1, starting at 0.6:
+  [rendering.md](architecture/rendering.md#reflections-by-place)). The fog's
   density varies by a slider from 0 to 1, its height's variation is never negative and its swirls are no smaller
   than 25 cm, smaller ones shimmering in the volumetric fog ([#220](https://github.com/PolyFacto/Fresnel/issues/220)).
   A volume's ambient light ([#194](https://github.com/PolyFacto/Fresnel/issues/194)) has the same boxes for its

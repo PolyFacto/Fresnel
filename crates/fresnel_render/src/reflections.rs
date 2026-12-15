@@ -13,10 +13,15 @@ use serde::{Deserialize, Serialize};
 ///
 /// A surface reflects by its roughness and metallic alone: polished metal mirrors the scene at full strength, a
 /// polished non-metal (wet stone, water) sends back a few percent of it, so that only what glows or is brightly lit
-/// shows in it, and a surface rougher than 0.6 reflects the ambient light alone. A wet floor is a
+/// shows in it, and a surface rougher than 0.6, by default, reflects the ambient light alone. A wet floor is a
 /// [`Decal`](crate::Decal) lowering the roughness. Reflections show what the camera sees and nothing else: what is
 /// off the screen, behind something or facing away is not reflected, and reflections fade out towards the screen's
 /// edges; the ambient light's reflection stands there.
+///
+/// How much of a reflection is laid, and the roughness reflections fade out at, are set by place, as the rest of
+/// the look, through volumes ([`PostProcess::reflection_intensity`](crate::PostProcess::reflection_intensity) and
+/// [`PostProcess::reflection_max_roughness`](crate::PostProcess::reflection_max_roughness), ADR 0080): a damp crypt
+/// reflects in rougher metal than a dry hall does. How far a ray goes is the game's.
 ///
 /// What the reflections cost, and whether the player turned them off, are the player's settings:
 /// [`RenderQuality`](crate::RenderQuality)'s `reflections`. Without the resource, [`Reflections::default`].
@@ -39,6 +44,15 @@ pub struct Reflections {
 impl Reflections {
     /// Default [`reach_m`](Self::reach_m): across a hall.
     pub const DEFAULT_REACH_M: f32 = 12.0;
+    /// The default intensity, the frame's without volumes naming one
+    /// ([`FramePostProcess`](crate::FramePostProcess)): a reflection found is laid whole, as Blender shows it.
+    pub const DEFAULT_INTENSITY: f32 = 1.0;
+    /// The default roughness reflections fade out at, the frame's without volumes naming one
+    /// ([`FramePostProcess`](crate::FramePostProcess)): beyond, a surface's lobe is so wide that the ambient light
+    /// stands for it.
+    pub const DEFAULT_MAX_ROUGHNESS: f32 = 0.6;
+    /// How far under the roughness reflections fade out at they start to fade.
+    pub const FADE_SPAN: f32 = 0.2;
 }
 
 impl Default for Reflections {

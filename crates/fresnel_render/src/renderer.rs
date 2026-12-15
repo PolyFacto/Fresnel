@@ -606,11 +606,8 @@ impl Renderer {
                 has_fog: self.fog.has_volumes(),
             },
         );
-        let are_reflections_remade = self.prepare_reflections(
-            world,
-            quality.reflections,
-            (&camera_view, post_process.exposure().scale()),
-        );
+        let are_reflections_remade =
+            self.prepare_reflections(world, quality.reflections, (&camera_view, &post_process));
         if are_lights_remade || is_grid_remade || are_reflections_remade {
             self.bind_lights();
         }
@@ -761,13 +758,13 @@ impl Renderer {
         );
     }
 
-    /// Copies the settings of the reflections of `world`, of `quality`, seen through `camera` under `exposure`, to
-    /// the GPU; returns whether the image the lighting and the output read of them is another one.
+    /// Copies the settings of the reflections of `world`, of `quality`, seen through `camera` under the frame's
+    /// `post_process`, to the GPU; returns whether the image the lighting and the output read of them is another one.
     fn prepare_reflections(
         &mut self,
         world: &World,
         quality: Option<ReflectionQuality>,
-        (camera, exposure): (&CameraView, f32),
+        (camera, post_process): (&CameraView, &FramePostProcess),
     ) -> bool {
         let shadows = world.resource::<Shadows>().copied().unwrap_or_default();
         self.reflections.prepare(
@@ -776,10 +773,12 @@ impl Renderer {
             &ReflectionFrame {
                 quality,
                 look: world.resource::<Reflections>().copied().unwrap_or_default(),
+                intensity: post_process.reflection_intensity,
+                max_roughness: post_process.reflection_max_roughness,
                 thickness_m: shadows.thickness_m,
                 screen: self.gbuffer.size(),
                 camera,
-                exposure,
+                exposure: post_process.exposure().scale(),
                 light_buffer: self.lighting.target(),
             },
         )

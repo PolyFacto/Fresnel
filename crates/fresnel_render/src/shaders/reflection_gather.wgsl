@@ -155,7 +155,7 @@ fn disk_rays(center: vec2<f32>, radius: f32, gatherer: Gatherer) -> Gathered {
 fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(position.xy);
     let depth = load_depth(pixel);
-    if depth >= FAR_DEPTH || reflecting_roughness(pixel) >= MAX_ROUGHNESS {
+    if depth >= FAR_DEPTH || reflection.intensity <= 0.0 || reflecting_roughness(pixel) >= reflection.max_roughness {
         return vec4<f32>(0.0);
     }
     let normal = load_normal(pixel);
@@ -174,5 +174,5 @@ fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
     if gathered.weight <= 0.0 {
         return vec4<f32>(0.0);
     }
-    return vec4<f32>(gathered.light / gathered.weight, gathered.trust / gathered.count);
+    return vec4<f32>(gathered.light / gathered.weight, reflection.intensity * gathered.trust / gathered.count);
 }

@@ -191,7 +191,7 @@ fn entry_share(near: vec3<f32>, delta: vec3<f32>, reach_m: f32) -> f32 {
 @fragment
 fn fragment_main(@builtin(position) position: vec4<f32>) -> Traced {
     let none = Traced(vec4<f32>(0.0), vec2<f32>(0.0));
-    if reflection.light_scale <= 0.0 {
+    if reflection.light_scale <= 0.0 || reflection.intensity <= 0.0 {
         return none;
     }
     let pixel = ray_pixel(vec2<i32>(position.xy));
@@ -200,7 +200,7 @@ fn fragment_main(@builtin(position) position: vec4<f32>) -> Traced {
         return none;
     }
     let own_roughness = reflecting_roughness(pixel);
-    if own_roughness >= MAX_ROUGHNESS {
+    if own_roughness >= reflection.max_roughness {
         return none;
     }
     let spacing = NORMAL_SPACING * f32(reflection.scale);
@@ -238,6 +238,6 @@ fn fragment_main(@builtin(position) position: vec4<f32>) -> Traced {
     let light = min(previous * reflection.light_scale, vec3<f32>(MAX_LIGHT));
     let from_edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
     let trust = smoothstep(0.0, EDGE_FADE, from_edge)
-        * (1.0 - smoothstep(FADE_ROUGHNESS, MAX_ROUGHNESS, surface.roughness));
+        * (1.0 - smoothstep(reflection.max_roughness - FADE_SPAN, reflection.max_roughness, surface.roughness));
     return Traced(vec4<f32>(light, trust), vec2<f32>(hit * reach_m, surface.roughness));
 }

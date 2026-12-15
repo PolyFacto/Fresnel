@@ -279,6 +279,8 @@ impl ScriptComponent for PostProcess {
             description,
             exposure_ev100,
             bloom_intensity,
+            reflection_intensity,
+            reflection_max_roughness,
             temperature_k,
             tint,
             lift_base,

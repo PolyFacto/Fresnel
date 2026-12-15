@@ -1568,6 +1568,45 @@ What it means for the games:
 - The volumetric fog's cells blend the places too, a hundred times fewer than the pixels: not measured apart (the
   nave has no fog).
 
+### Reflections by place ([#249](https://github.com/PolyFacto/Fresnel/issues/249), December 2026)
+
+A volume's look sets the roughness reflections fade out at (`reflection_max_roughness`, 0.6 by default, up to 1).
+Above 0.6 more of the screen sends rays, and wider lobes are gathered from the same thirteen rays. Measured before
+choosing how high it may go, by a temporary change, not kept, forcing the value.
+
+**Cost**: same machine and demo as for the quality presets (showcase, `--measure`, the nave as it is, VSync off),
+Windows 11, 2026-12-15, 1920×1080, one run each: the rays (`render.reflections.trace`), the gathering
+(`render.reflections.gather`), in milliseconds. At 1 every pixel of the screen reflects: the worst a place can ask.
+
+| Preset (rays) | Max roughness 0.6: rays, gathering | Max roughness 1: rays, gathering |
+|---|---|---|
+| Medium (half, 32 steps) | 0.098, 0.065 | 0.211, 0.158 |
+| High (half, 32 steps) | 0.099, 0.067 | 0.211, 0.162 |
+| Ultra (full, 32 steps) | 0.328, 0.067 | 0.759, 0.158 |
+
+**Steadiness**: the light test's view 28 (every light under the moon, with the reflections), High, no anti-aliasing,
+1280 × 720 (`--capture-run=28 --anti-aliasing=off [--pan-px=1]`, then `fresnel_tools steadiness`;
+[how it works](architecture/rendering.md#steadiness)). The share of the pixels whose luma varies by 4, 8 and 16
+levels of 255 or more:
+
+| Max roughness | Still camera, 4 | Panning, 4 | Panning, 8 | Panning, 16 |
+|---|---|---|---|---|
+| 0.6 | 0.01 % | 0.72 % | 0.32 % | 0.16 % |
+| 0.8 | 0.01 % | 0.95 % | 0.47 % | 0.24 % |
+| 1 | 0.01 % | 1.13 % | 0.53 % | 0.27 % |
+
+What it means for the games:
+
+- **A place where everything reflects costs this GPU 0.37 ms at 1080p for 0.17**, at Medium and High; 0.92 ms for
+  0.40 at Ultra. About what a wet floor costs
+  ([above](#screen-space-reflections-193-december-2026)), for the whole screen. Not measured at 4K.
+- **A still picture stays still; panning, a third to a half more pixels vary**, all on the small rough metal that
+  starts to reflect (the barrel's hoops, the brazier's legs and bowl), at half resolution, as the edges of what
+  polished surfaces mirror already do. The pictures show no blotches: the plaster wall, at 1, shows faint rings of a level
+  or two of 255, seen only in a difference of two captures.
+- **The max roughness may go up to 1**, a place's choice and cost: the default stays 0.6, and a volume raises it
+  where rough metal should reflect.
+
 ## Volumes
 
 The volumes' weights at the reference point, each frame ([volumes.md](architecture/volumes.md#the-weights-each-frame)):
