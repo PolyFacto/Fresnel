@@ -18,8 +18,9 @@ const VOLUME_SIZES: [&str; 4] = [
     "shape.radius_m",
     "shape.height_m",
 ];
-/// The shares of a look, from none to whole, as sliders: the bloom's, the vignette's up to its strongest.
-const BLOOM_INTENSITY: (f64, f64) = (0.0, 1.0);
+/// The shares of a look, from none to whole, as sliders: the bloom's, the reflections', the vignette's up to its
+/// strongest.
+const SHARE: (f64, f64) = (0.0, 1.0);
 /// How colorful a look makes the picture: from grey to twice as colorful as lit.
 const SATURATION: (f64, f64) = (0.0, 2.0);
 /// A lift's base value: Blender's slider takes it from −1 to 1 around none.
@@ -66,7 +67,12 @@ pub(super) fn add(hints: &mut InspectorHints) {
     let (least_tint, most_tint) = PostProcess::TINT_RANGE;
     let sliders = [
         ("tint", (f64::from(least_tint), f64::from(most_tint))),
-        ("bloom_intensity", BLOOM_INTENSITY),
+        ("bloom_intensity", SHARE),
+        ("reflection_intensity", SHARE),
+        (
+            "reflection_max_roughness",
+            (0.0, f64::from(PostProcess::MAX_REFLECTION_ROUGHNESS)),
+        ),
         ("saturation", SATURATION),
         ("lift_base", LIFT_BASE),
         ("vignette", (0.0, f64::from(PostProcess::MAX_VIGNETTE))),
@@ -158,6 +164,10 @@ mod tests {
             Some(SceneValue::Number(Number::F32(1.0)))
         );
         assert!(start(PostProcess::NAME, "gain_color").is_some(), "white");
+        assert_eq!(
+            start(PostProcess::NAME, "reflection_max_roughness"),
+            Some(SceneValue::Number(Number::F32(0.6)))
+        );
         assert_eq!(
             start(AmbientLight::NAME, "illuminance_lux"),
             Some(SceneValue::Number(Number::F32(

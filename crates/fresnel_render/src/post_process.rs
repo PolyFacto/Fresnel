@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::bloom::Bloom;
 use crate::color::Color;
 use crate::exposure::Exposure;
+use crate::reflections::Reflections;
 
 pub(crate) use grading::GpuGrading;
 use white_balance::{NEUTRAL_TEMPERATURE_K, NEUTRAL_TINT};
@@ -63,6 +64,15 @@ pub struct PostProcess {
     /// The share of each pixel's light the bloom spreads around it, from 0 to 1 ([`Bloom`]'s look; its reach
     /// stays the game's).
     pub bloom_intensity: Option<f32>,
+    /// How much of a reflection of the screen is laid where one was found, from 0 to 1
+    /// ([`Reflections`]' look; its reach stays the game's): at 0.5, half of it and half of the ambient light's
+    /// reflection; at 0, the ambient light's alone. Others are brought within.
+    pub reflection_intensity: Option<f32>,
+    /// The roughness the reflections of the screen fade out at, from 0 to
+    /// [`MAX_REFLECTION_ROUGHNESS`](Self::MAX_REFLECTION_ROUGHNESS): rougher surfaces reflect the ambient light
+    /// alone, and the fade starts [`Reflections::FADE_SPAN`] under it. Higher, rougher metal reflects what stands
+    /// around it, and more of the screen casts rays. Others are brought within.
+    pub reflection_max_roughness: Option<f32>,
     /// The white balance: the color temperature, in kelvins, of the light the picture is taken as lit by, made
     /// white. Blender's *Color Balance* in *White Point* mode, its input *Temperature*: below 6,500 K (a warmer
     /// light) the picture turns colder, above it warmer. From 1,800 K to 100,000 K.
@@ -108,6 +118,8 @@ impl PostProcess {
     /// The strongest vignette: the corners keep a hundredth of their light. At 1, they would keep none, which no
     /// lens does. Stronger ones are brought to it.
     pub const MAX_VIGNETTE: f32 = 0.99;
+    /// The highest [`reflection_max_roughness`](Self::reflection_max_roughness): every surface reflects the screen.
+    pub const MAX_REFLECTION_ROUGHNESS: f32 = 1.0;
 
     /// A look naming only its exposure, at `ev100` ([`exposure_ev100`](Self::exposure_ev100)): a scene's global
     /// volume where the defaults suit the rest.
@@ -125,13 +137,18 @@ impl PostProcess {
 /// the presentation's `render.post_process` system: games set the look through volumes, never here.
 ///
 /// The fields are [`PostProcess`]'s; the defaults change nothing in the picture but the bloom's
-/// ([`Bloom::DEFAULT_INTENSITY`]) and the exposure (0 EV).
+/// ([`Bloom::DEFAULT_INTENSITY`]), the reflections' ([`Reflections::DEFAULT_INTENSITY`] and
+/// [`Reflections::DEFAULT_MAX_ROUGHNESS`]) and the exposure (0 EV).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FramePostProcess {
     /// [`PostProcess::exposure_ev100`].
     pub exposure_ev100: f32,
     /// [`PostProcess::bloom_intensity`].
     pub bloom_intensity: f32,
+    /// [`PostProcess::reflection_intensity`].
+    pub reflection_intensity: f32,
+    /// [`PostProcess::reflection_max_roughness`].
+    pub reflection_max_roughness: f32,
     /// [`PostProcess::temperature_k`].
     pub temperature_k: f32,
     /// [`PostProcess::tint`].
@@ -159,10 +176,12 @@ pub struct FramePostProcess {
 impl Resource for FramePostProcess {}
 
 impl FramePostProcess {
-    /// The engine's defaults: the default [`Exposure`] and bloom, and grading that changes nothing.
+    /// The engine's defaults: the default [`Exposure`], bloom and reflections, and grading that changes nothing.
     pub const DEFAULT: Self = Self {
         exposure_ev100: Exposure::DEFAULT.ev100,
         bloom_intensity: Bloom::DEFAULT_INTENSITY,
+        reflection_intensity: Reflections::DEFAULT_INTENSITY,
+        reflection_max_roughness: Reflections::DEFAULT_MAX_ROUGHNESS,
         temperature_k: NEUTRAL_TEMPERATURE_K,
         tint: NEUTRAL_TINT,
         lift_base: 0.0,
@@ -199,6 +218,8 @@ impl From<FramePostProcess> for PostProcess {
         Self {
             exposure_ev100: Some(frame.exposure_ev100),
             bloom_intensity: Some(frame.bloom_intensity),
+            reflection_intensity: Some(frame.reflection_intensity),
+            reflection_max_roughness: Some(frame.reflection_max_roughness),
             temperature_k: Some(frame.temperature_k),
             tint: Some(frame.tint),
             lift_base: Some(frame.lift_base),
@@ -220,6 +241,16 @@ impl VolumeEffect for PostProcess {
     fn blend_into(&self, blended: &mut FramePostProcess, weight: f32) {
         mix_field(&mut blended.exposure_ev100, self.exposure_ev100, weight);
         mix_field(&mut blended.bloom_intensity, self.bloom_intensity, weight);
+        mix_field(
+            &mut blended.reflection_intensity,
+            self.reflection_intensity,
+            weight,
+        );
+        mix_field(
+            &mut blended.reflection_max_roughness,
+            self.reflection_max_roughness,
+            weight,
+        );
         mix_field(&mut blended.temperature_k, self.temperature_k, weight);
         mix_field(&mut blended.tint, self.tint, weight);
         mix_field(&mut blended.lift_base, self.lift_base, weight);
@@ -305,6 +336,7 @@ mod tests {
             PostProcess {
                 exposure_ev100: Some(4.0),
                 lift_color: Some(Color::new(1.0, 0.0, 0.5)),
+                reflection_intensity: Some(0.5),
                 ..PostProcess::default()
             },
         ));
@@ -324,6 +356,7 @@ mod tests {
                 exposure_ev100: 3.0,
                 saturation: 0.5,
                 lift_color: Color::new(1.0, 0.5, 0.75),
+                reflection_intensity: 0.75,
                 ..FramePostProcess::DEFAULT
             }
         );

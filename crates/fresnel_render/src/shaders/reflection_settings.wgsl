@@ -16,6 +16,11 @@ struct ReflectionSettings {
     // What brings the light buffer the previous frame left under this frame's exposure: this frame's exposure over
     // the previous one's; 0 while the light buffer holds no previous frame, and no ray finds anything.
     light_scale: f32,
+    // How much of a reflection found is laid, from 0 to 1 (`FramePostProcess::reflection_intensity`).
+    intensity: f32,
+    // The roughness from which a surface reflects the ambient light alone: its lobe is then taken as so wide that
+    // the ambient light stands for it (`FramePostProcess::reflection_max_roughness`).
+    max_roughness: f32,
 }
 
 // Where the reflections' settings are bound, after the view and the G-buffer, then the images a pass reads.
@@ -24,10 +29,8 @@ var<uniform> reflection: ReflectionSettings;
 
 // The least roughness a surface reflects with (`MIN_ROUGHNESS` in `lighting.wgsl`).
 const MIN_REFLECTING_ROUGHNESS: f32 = 0.045;
-// The roughness from which reflections fade out, and the one from which a surface reflects the ambient light alone:
-// its lobe is then so wide that the ambient light stands for it.
-const FADE_ROUGHNESS: f32 = 0.4;
-const MAX_ROUGHNESS: f32 = 0.6;
+// How far under the settings' `max_roughness` reflections start to fade out (`Reflections::FADE_SPAN`).
+const FADE_SPAN: f32 = 0.2;
 
 // The roughness of what `pixel` shows, as its reflection sees it.
 fn reflecting_roughness(pixel: vec2<i32>) -> f32 {

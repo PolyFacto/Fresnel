@@ -167,6 +167,7 @@ world.spawn((Volume::new(VolumeShape::Everywhere), PostProcess::with_exposure(1.
 |---|---|---|
 | `PostProcess`'s `exposure_ev100`, a volume's ([Post-processing](#post-processing)) | The exposure value at ISO 100: each step up halves the brightness shown. About 15 for a sunny day, 7 for a lit room, 2 for a street at night. The renderer reads the frame's, `FramePostProcess::exposure()`, blended from the volumes at the camera's target | 0: 1.2 cd/m² gives 1, the light buffer's white, which the tonemapper shows light grey (0.18 cd/m² gives middle grey, shown as it is) |
 | `Tonemapping` (resource) | How the exposed light reaches the screen ([Output](#output)): `AgX` or `AcesFilmic` | `AgX` |
+| `Reflections` (resource) | How far a reflection's ray goes ([Reflections](#reflections)): `reach_m`; how much is laid and up to which roughness are a volume's `reflection_intensity` and `reflection_max_roughness` | 12 m |
 | `Bloom` (resource) | How far bright light glows around itself ([Bloom](#bloom)): `levels`; how much is a volume's `bloom_intensity` | 6 levels |
 | `Shadows` | How shadows look ([Shadows](#shadows)): `thickness_m`, how far behind their front plain sprites reach; `sun_reach_m`, how long the directional light's shadows may be. What they cost is `RenderQuality::shadows` | 0.5 m, 6 m |
 | `RenderQuality` | The player's settings ([Quality presets](#quality-presets)); for the lights, `light_culling` (a `LightCulling`): `max_lights`, point, spot and area lights in view lighting the frame, at most; `max_lights_per_tile`, lights a tile of the screen lists, at most, what a pixel pays for in the worst case; `is_enabled`, off, every pixel reads every light, the same picture, slower ([Light culling](#light-culling)). `shadows` (an `Option<ShadowQuality>`, `None` off): `resolution` (`Half`, `Full`), `steps`, `max_lights` (1 to 4) ([Shadows](#shadows)) | High: 4,096 lights, 256 per tile, enabled; shadows at half resolution, 16 steps, 4 lights |
@@ -741,7 +742,8 @@ usual angle, so that in a dark place only what glows or is brightly lit shows in
 test scene's `puddle`: laid over a bumpy floor's relief instead, its reflection would blur away.
 
 1. **The rays** (`shaders/reflection_trace.wgsl`, `render.reflections.trace`), at the screen's resolution or half of
-   it. Each pixel smoother than a roughness of 0.6 reflects the view about its normal and walks that way through the
+   it. Each pixel smoother than the place's **max roughness** (0.6 by default, [below](#reflections-by-place))
+   reflects the view about its normal and walks that way through the
    G-buffer's depth: the camera being orthographic, a straight way in the world is straight on the screen and in
    depth, and the ray is plain interpolation. It starts 2 cm off the surface, goes `Reflections::reach_m` (12 m) or to
    the screen's edge in `steps` depths, crowded near the pixel (the `n`-th of `N` at `(n / N)^1.6` of the way) so that
@@ -755,7 +757,8 @@ test scene's `puddle`: laid over a bumpy floor's relief instead, its reflection 
    reflections of reflections for free, and under the temporal anti-aliasing a light already steadied. Reflections
    are a frame late. A ray leaving the screen, entering nothing, or hitting what was off the screen at the previous
    frame finds nothing. Each ray keeps how far it went and how far it can be **trusted** (0 to 1): fading over the
-   last 8 % of the screen before each edge, and from a roughness of 0.4 to nothing at 0.6.
+   last 8 % of the screen before each edge, and over the last 0.2 of roughness before the max roughness (from 0.4
+   to nothing at 0.6 by default).
 2. **A surface's fine relief is smoothed for its reflection**: the ray reflects about the mean of the normals of
    the 3 × 3 pixels around, two pixels apart, that face the same way, and their spread widens the lobe (Kaplanyan and
    Hill, 2016). A stone floor's bumps, a pixel wide, would otherwise break a fire's reflection into sparks that
@@ -767,7 +770,8 @@ test scene's `puddle`: laid over a bumpy floor's relief instead, its reflection 
    alone, and their normals within 26° of its own): a foot's reflection is sharp where it touches the floor and blurs
    away from it. A ray far brighter than the others weighs no more than they do. Where the disk is under half a pixel
    of the rays, the nearest rays alone, blended by how near each starts: one ray at full resolution, four at half.
-   **No noise, no history**: a still picture does not change.
+   **No noise, no history**: a still picture does not change. The trust it gives is multiplied by the place's
+   **intensity** (1 by default).
 4. **The lighting** ([Lighting pass](#lighting-pass)) takes the result as its environment's reflection, by how far
    it can be trusted, in place of the ambient light's reflected term, weighed as that term is (Karis's fit, the
    surface's reflectance); the ambient occlusion dims the ambient light's part only. Direct light and its highlights
@@ -782,6 +786,31 @@ world.insert_resource(RenderQuality {
     ..QualityPreset::High.quality()
 });
 ```
+
+#### Reflections by place
+
+Two fields of a volume's look ([Post-processing](#post-processing),
+[issue #249](https://github.com/PolyFacto/Fresnel/issues/249)) say how a place reflects, without touching its
+models: a damp crypt, a dry hall. They are blended at the camera's target as the exposure and the bloom are, so
+they hold for the whole screen, and fade as the camera crosses a volume's margin.
+
+| `PostProcess` field | Meaning | Default |
+|---|---|---|
+| `reflection_intensity` | How much of a reflection found on the screen is laid, from 0 to 1: at 0.5, half of it and half of the ambient light's reflection; at 0, the ambient light's alone, and no ray is sent | 1 (`Reflections::DEFAULT_INTENSITY`) |
+| `reflection_max_roughness` | The roughness reflections fade out at, from 0 to 1 (`PostProcess::MAX_REFLECTION_ROUGHNESS`), the fade starting 0.2 under it (`Reflections::FADE_SPAN`). Higher, rougher metal (a barrel's hoops, a brazier's bowl) reflects what stands around it | 0.6 (`Reflections::DEFAULT_MAX_ROUGHNESS`) |
+
+```rust
+// A damp crypt: its rough metal reflects too, everything a little less than a mirror would.
+PostProcess { reflection_intensity: Some(0.8), reflection_max_roughness: Some(0.85), ..PostProcess::default() }
+```
+
+**This steps away from the reference on purpose**: Blender has no such settings, and the defaults are what compares
+with Cycles; the light test keeps them. **A higher max roughness costs**: every pixel under it sends a ray and
+gathers thirteen, with no more taps for the wider lobes. At 1, the whole screen does: 0.37 ms for 0.17 at 1080p at
+half resolution, and a little more shimmer on small rough metal as the camera moves
+([performance.md](../performance.md#reflections-by-place-249-december-2026)). Rough non-metals (stone, wood)
+reflect about 4 % of a blur as wide as the ambient light's: raising the max roughness for them pays the cost for
+nothing to see.
 
 **Images**, made when the reflections turn on and with the window's size and the resolution, freed while they are
 off (the lighting then reads one texel standing for nothing): the rays' light and trust (`Rgba16Float`) and their
@@ -877,6 +906,7 @@ world.spawn((
 |---|---|---|
 | `exposure_ev100` | The exposure ([Lighting](#lighting)) | 0 |
 | `bloom_intensity` | The bloom's share ([Bloom](#bloom)) | 0.08 |
+| `reflection_intensity`, `reflection_max_roughness` | How much of a screen-space reflection is laid, from 0 to 1, and the roughness reflections fade out at, from 0 to 1 ([Reflections by place](#reflections-by-place)) | 1, 0.6 |
 | `temperature_k`, `tint` | Blender's Color Balance in *White Point* mode, its input temperature and tint: the white of the light the picture is taken under, brought back to white. A warm light (3,200 K) gives a colder picture; above 10, the light is taken as greener and the picture turns magenta. 1,800 to 100,000 K, −150 to 150 | 6,500 K, 10 |
 | `lift_base`, `lift_color`; `gamma_base`, `gamma_color`; `gain_base`, `gain_color` | Blender's Color Balance in *Lift/Gamma/Gain* mode, each a base value and a color as Blender shows them: lift = base + color, gamma and gain = base × color, per channel. Lift raises the darks, gamma the middle tones, gain scales everything; beyond 1 they work on light above white, as in Blender | 0 and white, 1 and white, 1 and white |
 | `saturation` | Blender's RGB to BW node mixed with the image by this factor, unclamped: 0 grey, 1 as it is, above 1 richer | 1 |
@@ -1374,7 +1404,7 @@ runner of `fresnel_platform` owns the `Renderer`, and games describe what to dra
 | `ClearColor` | The `Color` shown where nothing was drawn: not lit, not exposed, but tonemapped like the rest | Black (also without the resource) |
 | `Tonemapping` | How the exposed light reaches the screen ([Output](#output)) | `AgX` |
 | `Bloom` | How far bright light glows around itself ([Bloom](#bloom)) | 6 levels |
-| `FramePostProcess` | The frame's look, blended from the volumes' `PostProcess` each frame: exposure, bloom intensity, grading ([Post-processing](#post-processing)); read only | `FramePostProcess::DEFAULT` |
+| `FramePostProcess` | The frame's look, blended from the volumes' `PostProcess` each frame: exposure, bloom intensity, the reflections' intensity and max roughness, grading ([Post-processing](#post-processing)); read only | `FramePostProcess::DEFAULT` |
 | `RenderQuality` | The player's settings ([Quality presets](#quality-presets)): the anti-aliasing (`Taa`, `Smaa`, `Fxaa` or `Off`, [Anti-aliasing](#anti-aliasing)), the bloom's resolution or none ([Bloom](#bloom)), how many point lights the frame and each tile of the screen take ([Lighting](#lighting)) | High: TAA, bloom at half, 4,096 lights, 256 per tile |
 | `MipmapBias` | How many levels sharper (below 0) or steadier (above 0) packed sprites' mipmaps are read ([Animated sprites](#animated-sprites)) | 0 |
 | `Camera` | What the window shows, and from which angle ([Camera](#camera)) | `Camera::default()` |

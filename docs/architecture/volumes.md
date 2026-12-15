@@ -65,7 +65,7 @@ Other components on the volume's entity; `fresnel_volumes` knows shapes and weig
 
 | Component | Blended | Fields | Issue |
 |---|---|---|---|
-| `PostProcess` | At the reference point | Exposure (EV100), bloom intensity, white balance (temperature, tint), color balance (lift, gamma, gain, as Blender's), saturation, vignette, film grain | Implemented, #188 ([rendering.md](rendering.md#post-processing)) |
+| `PostProcess` | At the reference point | Exposure (EV100), bloom intensity, the screen-space reflections' intensity and max roughness, white balance (temperature, tint), color balance (lift, gamma, gain, as Blender's), saturation, vignette, film grain | Implemented, #188 ([rendering.md](rendering.md#post-processing)) |
 | `Fog` | At each fogged point, on the GPU | `density` at `height_m`, `falloff_m` (exponential, denser below), `color` | Height fog implemented, #197 ([rendering.md](rendering.md#height-fog)); volumetric lighting #198 |
 | Reverb, filtering (muffled sounds), see [audio.md](audio.md) | At the listener | | Later |
 | `AmbientLight` | At each lit point, on the GPU | `sky`, `ground`, `illuminance_lux`: what the place is lit by from all around, what its polished surfaces reflect where the screen has nothing, and what lights its mist ([ADR 0084](../decisions/0084-reflections.md)). Without a `Volume`, the scene's: the light of everywhere a volume says nothing | Implemented, #194 ([rendering.md](rendering.md#the-ambient-light-by-place)) |

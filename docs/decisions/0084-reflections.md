@@ -1,6 +1,7 @@
 # 0084 — Reflections: mirror rays through the screen, blurred by roughness; the ambient light by place elsewhere
 
-- **Status**: Accepted
+- **Status**: Accepted; how much of a reflection is laid and the roughness reflections fade out at set by place on
+  2026-12-15 ([Amendment](#amendment-2026-12-15-issue-249))
 - **Date**: 2026-12-14
 
 ## Context
@@ -229,3 +230,29 @@ up to 30 % between runs on this barely loaded GPU; each figure is the mean of th
   lowering the roughness already says "wet".
 - **The reflections added after the lighting, from the frame's own light**: they would miss the fog and the
   exposure the lighting applies, need the ambient light's reflection taken back out, and show one bounce only.
+
+## Amendment (2026-12-15, issue #249)
+
+[Issue #249](https://github.com/PolyFacto/Fresnel/issues/249). The decision above fixed the roughness reflections
+fade at in the engine ("The roughness at which reflections fade is the engine's"): right next to Blender, but it left
+no way to say "this crypt is damp, that hall is dry" without touching every model. The founder asked for the lever
+Unreal's post-process volumes give (screen-space reflections: intensity, max roughness) while tuning the mini golf's
+crypt.
+
+- **Two fields of a volume's look** ([ADR 0080](0080-volumes-and-post-processing.md)), `PostProcess`'s
+  `reflection_intensity` (0 to 1, 1 by default) and `reflection_max_roughness` (0 to 1, 0.6 by default), blended at
+  the reference point as the exposure and the bloom are. The intensity multiplies how far a gathered reflection is
+  trusted: the ambient light's reflection takes the rest. The fade still spans the last 0.2 of roughness under the
+  max. Their defaults are constants beside `Reflections` (`DEFAULT_INTENSITY`, `DEFAULT_MAX_ROUGHNESS`), as the
+  bloom's is beside `Bloom`.
+- **A deliberate step away from the reference, by place**: Blender has no such settings. The defaults are what was
+  compared with Cycles, and the light test keeps them.
+- **The max roughness may go up to 1, with the same thirteen rays gathered.** More taps for the wider lobes were
+  expected to be needed; measured, they are not: no blotches in the pictures, a still picture as steady, 1.13 % of
+  the pixels varying by 4 levels or more for 0.72 % when panning, on small rough metal. What it costs is the rays of
+  more pixels: 0.37 ms for 0.17 at 1080p at half resolution with every pixel reflecting
+  ([performance.md](../performance.md#reflections-by-place-249-december-2026)).
+- **By the reference point, not by pixel**: the settings hold for the whole screen, as Unreal's do. Per pixel, as the
+  ambient light is, both passes would read the volumes; no game asks for two places reflecting differently in one
+  view.
+- **Not by material or by decal**: the roughness and a decal's layers already say that.

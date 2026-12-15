@@ -15,6 +15,7 @@ use crate::camera::CameraView;
 use crate::gbuffer::{GBUFFER_GROUP, GBuffer};
 use crate::gpu_textures::create_sampler;
 use crate::gpu_timer::GpuTimer;
+use crate::post_process::PostProcess;
 use crate::reflections::{ReflectionQuality, Reflections};
 use crate::render_target::RenderTarget;
 use crate::screen_pass::{
@@ -85,6 +86,11 @@ struct GpuReflectionSettings {
     pixels_per_meter: f32,
     /// This frame's exposure over the previous frame's; 0 while the light buffer holds no previous frame.
     light_scale: f32,
+    /// [`FramePostProcess::reflection_intensity`](crate::FramePostProcess::reflection_intensity), from 0 to 1.
+    intensity: f32,
+    /// [`FramePostProcess::reflection_max_roughness`](crate::FramePostProcess::reflection_max_roughness), within
+    /// what it may be.
+    max_roughness: f32,
 }
 
 /// What the reflections of a frame are found from.
@@ -93,6 +99,10 @@ pub(crate) struct ReflectionFrame<'a> {
     pub(crate) quality: Option<ReflectionQuality>,
     /// The game's look.
     pub(crate) look: Reflections,
+    /// The place's look: [`FramePostProcess::reflection_intensity`](crate::FramePostProcess::reflection_intensity)
+    /// and [`FramePostProcess::reflection_max_roughness`](crate::FramePostProcess::reflection_max_roughness).
+    pub(crate) intensity: f32,
+    pub(crate) max_roughness: f32,
     /// [`Shadows::thickness_m`](crate::Shadows::thickness_m): how far behind its front a surface of unknown
     /// thickness is taken to fill.
     pub(crate) thickness_m: f32,
@@ -283,6 +293,10 @@ impl ReflectionPass {
                 thickness_m: frame.thickness_m,
                 pixels_per_meter: frame.screen.y as f32 / frame.camera.visible_size_m().y,
                 light_scale,
+                intensity: frame.intensity.clamp(0.0, 1.0),
+                max_roughness: frame
+                    .max_roughness
+                    .clamp(0.0, PostProcess::MAX_REFLECTION_ROUGHNESS),
             },
         );
         let is_kept = self
@@ -382,8 +396,8 @@ mod tests {
 
     #[test]
     fn settings_layout_matches_the_shader() {
-        // Two `u32` and four `f32`, packed.
-        assert_eq!(size_of::<GpuReflectionSettings>(), 24);
+        // Two `u32` and six `f32`, packed.
+        assert_eq!(size_of::<GpuReflectionSettings>(), 32);
     }
 
     #[test]
